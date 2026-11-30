@@ -1,17 +1,89 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { Sidebar } from './sidebar';
 import { Topbar } from './topbar';
 import { CommandPalette } from '../ui/command-palette';
 import { useAuth } from '@/lib/auth-context';
 
+const SIDEBAR_WIDTH_KEY = 'nirvagam_sidebar_width';
+const SIDEBAR_COLLAPSED_KEY = 'nirvagam_sidebar_collapsed';
+const DEFAULT_SIDEBAR_WIDTH = 224;
+const MIN_SIDEBAR_WIDTH = 180;
+const MAX_SIDEBAR_WIDTH = 400;
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, tenant, loading } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [isResizing, setIsResizing] = useState(false);
+
+  useEffect(() => {
+    try {
+      const savedWidth = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+      if (!Number.isNaN(savedWidth) && savedWidth >= MIN_SIDEBAR_WIDTH && savedWidth <= MAX_SIDEBAR_WIDTH) {
+        setSidebarWidth(savedWidth);
+      }
+      const savedCollapsed = localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
+      if (savedCollapsed === 'true') {
+        setSidebarCollapsed(true);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next));
+      } catch {
+        // Ignore storage access errors
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isResizing) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const clamped = Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, e.clientX));
+      setSidebarWidth(clamped);
+    };
+
+    const handleMouseUp = () => {
+      setIsResizing(false);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+    };
+
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+
+    return () => {
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isResizing]);
+
+  useEffect(() => {
+    if (isResizing) return;
+    try {
+      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [sidebarWidth, isResizing]);
 
   const isAuthPage = pathname === '/login' || pathname === '/register';
   const isChangePasswordPage = pathname === '/change-password';
@@ -96,9 +168,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <Sidebar
         mobileOpen={mobileNavOpen}
         onMobileClose={() => setMobileNavOpen(false)}
+        width={sidebarWidth}
+        collapsed={sidebarCollapsed}
+        isResizing={isResizing}
       />
+      {!sidebarCollapsed && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            setIsResizing(true);
+          }}
+          className={`hidden lg:block w-1 shrink-0 cursor-col-resize transition-colors hover:bg-accent/50 ${
+            isResizing ? 'bg-accent' : 'bg-transparent'
+          }`}
+        />
+      )}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <Topbar onOpenMobileNav={() => setMobileNavOpen(true)} />
+        <Topbar
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={toggleSidebar}
+        />
         <main className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 lg:p-6 page-transition">
           {children}
         </main>

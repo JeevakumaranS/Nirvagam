@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { apiFetch } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs } from '@/components/ui/tabs';
@@ -52,6 +53,7 @@ function getPartnerValidationError(phone: string, gstin: string) {
 }
 
 export default function PartnersPage() {
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState('customers');
   const [customers, setCustomers] = useState<any[]>([]);
   const [suppliers, setSuppliers] = useState<any[]>([]);
@@ -264,9 +266,9 @@ export default function PartnersPage() {
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-text-primary">Commercial Partners Directory</h2>
+          <h2 className="text-base font-semibold text-text-primary">{t('page_partnersTitle')}</h2>
           <p className="text-xs text-text-secondary mt-0.5">
-            Customer receivables, supplier payables, credit limits, and running ledger statements.
+            {t('page_partnersSub')}
           </p>
         </div>
         <div className="flex items-center gap-2">

@@ -1,0 +1,380 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import { AccountingState, accountingService } from '@/services/accounting/accounting.service';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Download, Printer, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { exportToCsv, formatINR } from '../format';
+
+export type StatementMode = 'TRIAL_BALANCE' | 'PROFIT_LOSS' | 'BALANCE_SHEET' | 'CASH_FLOW';
+
+interface FinancialStatementsViewProps {
+  mode: StatementMode;
+  state: AccountingState;
+  branchId: string;
+  onOpenLedger: (accountId: string) => void;
+}
+
+export function FinancialStatementsView({
+  mode,
+  state,
+  branchId,
+  onOpenLedger,
+}: FinancialStatementsViewProps) {
+  const [fromDate, setFromDate] = useState('2026-04-01');
+  const [toDate, setToDate] = useState(new Date().toISOString().slice(0, 10));
+
+  const tb = useMemo(
+    () => accountingService.getTrialBalance(toDate, branchId),
+    [toDate, branchId, state],
+  );
+  const pl = useMemo(
+    () => accountingService.getProfitAndLoss(fromDate, toDate, branchId),
+    [fromDate, toDate, branchId, state],
+  );
+  const bs = useMemo(
+    () => accountingService.getBalanceSheet(toDate, branchId),
+    [toDate, branchId, state],
+  );
+  const cf = useMemo(
+    () => accountingService.getCashFlowStatement(fromDate, toDate, branchId),
+    [fromDate, toDate, branchId, state],
+  );
+
+  const titleMap: Record<StatementMode, string> = {
+    TRIAL_BALANCE: 'Trial Balance',
+    PROFIT_LOSS: 'Profit & Loss Statement',
+    BALANCE_SHEET: 'Balance Sheet',
+    CASH_FLOW: 'Cash Flow Statement',
+  };
+
+  const handleCsv = () => {
+    if (mode === 'TRIAL_BALANCE') {
+      exportToCsv(
+        'trial-balance.csv',
+        ['Code', 'Account', 'Type', 'Opening Dr', 'Opening Cr', 'Period Dr', 'Period Cr', 'Closing Dr', 'Closing Cr'],
+        tb.rows.map((r) => [
+          r.code,
+          r.name,
+          r.type,
+          r.openingDebit,
+          r.openingCredit,
+          r.periodDebit,
+          r.periodCredit,
+          r.closingDebit,
+          r.closingCredit,
+        ]),
+      );
+    } else if (mode === 'PROFIT_LOSS') {
+      exportToCsv(
+        'profit-and-loss.csv',
+        ['Section', 'Account', 'Amount'],
+        [
+          ...pl.incomeRows.map((r) => ['Income', `${r.code} ${r.name}`, r.amount]),
+          ...pl.expenseRows.map((r) => ['Expense', `${r.code} ${r.name}`, r.amount]),
+          ['Summary', 'Net Profit', pl.netProfit],
+        ],
+      );
+    } else if (mode === 'BALANCE_SHEET') {
+      exportToCsv(
+        'balance-sheet.csv',
+        ['Section', 'Account', 'Amount'],
+        [
+          ...bs.assets.map((r) => ['Asset', `${r.code} ${r.name}`, r.amount]),
+          ...bs.liabilities.map((r) => ['Liability', `${r.code} ${r.name}`, r.amount]),
+          ...bs.equity.map((r) => ['Equity', `${r.code} ${r.name}`, r.amount]),
+          ['Equity', 'Current Year Earnings', bs.currentYearEarnings],
+        ],
+      );
+    } else {
+      exportToCsv(
+        'cash-flow.csv',
+        ['Item', 'Amount'],
+        [
+          ['Opening Cash & Bank', cf.openingCash],
+          ['Operating Inflows', cf.operatingInflow],
+          ['Operating Outflows', -cf.operatingOutflow],
+          ['Net Operating Cash Flow', cf.netOperating],
+          ['Investing Cash Flow', cf.investingFlow],
+          ['Financing Cash Flow', cf.financingFlow],
+          ['Closing Cash & Bank', cf.closingCash],
+        ],
+      );
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-text-primary">{titleMap[mode]}</h2>
+          <p className="text-xs text-text-secondary">
+            Computed directly from double-entry ledger postings.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {(mode === 'PROFIT_LOSS' || mode === 'CASH_FLOW') && (
+            <Input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="w-36"
+            />
+          )}
+          <Input
+            type="date"
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+            className="w-36"
+          />
+          <Button type="button" variant="outline" size="sm" onClick={handleCsv}>
+            <Download className="mr-1.5 h-4 w-4" /> CSV
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => window.print()}>
+            <Printer className="mr-1.5 h-4 w-4" /> Print
+          </Button>
+        </div>
+      </div>
+
+      {mode === 'TRIAL_BALANCE' && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            {tb.isBalanced ? (
+              <Badge variant="success">
+                <CheckCircle2 className="mr-1 h-3.5 w-3.5" /> Balanced: Dr = Cr (
+                {formatINR(tb.totalDebit)})
+              </Badge>
+            ) : (
+              <Badge variant="danger">
+                <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Out of balance by{' '}
+                {formatINR(Math.abs(tb.totalDebit - tb.totalCredit))}
+              </Badge>
+            )}
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-border bg-surface">
+            <table className="w-full min-w-[680px] text-left text-sm">
+              <thead className="bg-surface-secondary text-xs uppercase text-text-secondary">
+                <tr>
+                  <th className="px-3 py-2.5">Code</th>
+                  <th className="px-3 py-2.5">Account</th>
+                  <th className="px-3 py-2.5">Group</th>
+                  <th className="px-3 py-2.5 text-right">Closing Debit</th>
+                  <th className="px-3 py-2.5 text-right">Closing Credit</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {tb.rows.map((r) => (
+                  <tr key={r.accountId} className="hover:bg-surface-secondary/40">
+                    <td className="px-3 py-2 font-mono text-xs text-text-tertiary">{r.code}</td>
+                    <td className="px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() => onOpenLedger(r.accountId)}
+                        className="font-medium text-accent hover:underline"
+                      >
+                        {r.name}
+                      </button>
+                    </td>
+                    <td className="px-3 py-2 text-xs text-text-secondary">{r.groupName}</td>
+                    <td className="px-3 py-2 text-right font-mono">
+                      {r.closingDebit > 0 ? formatINR(r.closingDebit) : '—'}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono">
+                      {r.closingCredit > 0 ? formatINR(r.closingCredit) : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="border-t-2 border-border bg-surface-secondary/70 font-semibold">
+                <tr>
+                  <td colSpan={3} className="px-3 py-2.5 text-right">
+                    Totals
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono">{formatINR(tb.totalDebit)}</td>
+                  <td className="px-3 py-2.5 text-right font-mono">{formatINR(tb.totalCredit)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {mode === 'PROFIT_LOSS' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+            <div className="rounded-xl border border-border bg-surface p-3">
+              <div className="text-xs text-text-secondary">Total Income</div>
+              <div className="mt-1 font-mono text-lg font-bold text-emerald-600">
+                {formatINR(pl.totalIncome)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-border bg-surface p-3">
+              <div className="text-xs text-text-secondary">COGS</div>
+              <div className="mt-1 font-mono text-lg font-bold text-text-primary">
+                {formatINR(pl.cogs)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-border bg-surface p-3">
+              <div className="text-xs text-text-secondary">Gross Profit</div>
+              <div className="mt-1 font-mono text-lg font-bold text-text-primary">
+                {formatINR(pl.grossProfit)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-border bg-surface p-3">
+              <div className="text-xs text-text-secondary">Net Profit</div>
+              <div
+                className={`mt-1 font-mono text-lg font-bold ${
+                  pl.netProfit >= 0 ? 'text-emerald-600' : 'text-rose-500'
+                }`}
+              >
+                {formatINR(pl.netProfit)}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="rounded-xl border border-border bg-surface p-4">
+              <h3 className="mb-3 text-sm font-bold text-text-primary">Income</h3>
+              <div className="divide-y divide-border text-sm">
+                {pl.incomeRows.map((r) => (
+                  <div key={r.id} className="flex justify-between py-2">
+                    <span className="text-text-primary">
+                      {r.code} — {r.name}
+                    </span>
+                    <span className="font-mono font-medium">{formatINR(r.amount)}</span>
+                  </div>
+                ))}
+                <div className="flex justify-between pt-3 font-bold">
+                  <span>Total Income</span>
+                  <span className="font-mono">{formatINR(pl.totalIncome)}</span>
+                </div>
+              </div>
+            </div>
+            <div className="rounded-xl border border-border bg-surface p-4">
+              <h3 className="mb-3 text-sm font-bold text-text-primary">Expenses</h3>
+              <div className="divide-y divide-border text-sm">
+                {pl.expenseRows.map((r) => (
+                  <div key={r.id} className="flex justify-between py-2">
+                    <span className="text-text-primary">
+                      {r.code} — {r.name}
+                    </span>
+                    <span className="font-mono font-medium">{formatINR(r.amount)}</span>
+                  </div>
+                ))}
+                <div className="flex justify-between pt-3 font-bold">
+                  <span>Total Expenses (incl. COGS)</span>
+                  <span className="font-mono">
+                    {formatINR(pl.cogs + pl.operatingExpenses)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mode === 'BALANCE_SHEET' && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2">
+            {bs.isMatched ? (
+              <Badge variant="success">
+                <CheckCircle2 className="mr-1 h-3.5 w-3.5" /> Assets = Liabilities + Equity (
+                {formatINR(bs.totalAssets)})
+              </Badge>
+            ) : (
+              <Badge variant="danger">
+                <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Difference:{' '}
+                {formatINR(Math.abs(bs.totalAssets - bs.totalLiabilitiesAndEquity))}
+              </Badge>
+            )}
+          </div>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="rounded-xl border border-border bg-surface p-4">
+              <h3 className="mb-3 text-sm font-bold text-text-primary">Assets</h3>
+              <div className="divide-y divide-border text-sm">
+                {bs.assets.map((r) => (
+                  <div key={r.accountId} className="flex justify-between py-2">
+                    <span>
+                      {r.code} — {r.name}
+                    </span>
+                    <span className="font-mono">{formatINR(r.amount)}</span>
+                  </div>
+                ))}
+                <div className="flex justify-between pt-3 font-bold">
+                  <span>Total Assets</span>
+                  <span className="font-mono">{formatINR(bs.totalAssets)}</span>
+                </div>
+              </div>
+            </div>
+            <div className="rounded-xl border border-border bg-surface p-4">
+              <h3 className="mb-3 text-sm font-bold text-text-primary">Liabilities & Equity</h3>
+              <div className="divide-y divide-border text-sm">
+                {bs.liabilities.map((r) => (
+                  <div key={r.accountId} className="flex justify-between py-2">
+                    <span>
+                      {r.code} — {r.name}
+                    </span>
+                    <span className="font-mono">{formatINR(r.amount)}</span>
+                  </div>
+                ))}
+                {bs.equity.map((r) => (
+                  <div key={r.accountId} className="flex justify-between py-2">
+                    <span>
+                      {r.code} — {r.name}
+                    </span>
+                    <span className="font-mono">{formatINR(r.amount)}</span>
+                  </div>
+                ))}
+                <div className="flex justify-between py-2 text-accent">
+                  <span>Current Period Earnings</span>
+                  <span className="font-mono">{formatINR(bs.currentYearEarnings)}</span>
+                </div>
+                <div className="flex justify-between pt-3 font-bold">
+                  <span>Total Liabilities & Equity</span>
+                  <span className="font-mono">{formatINR(bs.totalLiabilitiesAndEquity)}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mode === 'CASH_FLOW' && (
+        <div className="rounded-xl border border-border bg-surface p-4">
+          <div className="divide-y divide-border text-sm">
+            <div className="flex justify-between py-2.5">
+              <span className="text-text-secondary">Opening Cash & Bank Balance</span>
+              <span className="font-mono font-semibold">{formatINR(cf.openingCash)}</span>
+            </div>
+            <div className="flex justify-between py-2.5">
+              <span>Operating Cash Inflows</span>
+              <span className="font-mono text-emerald-600">+{formatINR(cf.operatingInflow)}</span>
+            </div>
+            <div className="flex justify-between py-2.5">
+              <span>Operating Cash Outflows</span>
+              <span className="font-mono text-rose-500">-{formatINR(cf.operatingOutflow)}</span>
+            </div>
+            <div className="flex justify-between py-2.5 font-medium">
+              <span>Net Cash from Operating Activities</span>
+              <span className="font-mono">{formatINR(cf.netOperating)}</span>
+            </div>
+            <div className="flex justify-between py-2.5">
+              <span>Net Cash from Investing Activities (Fixed Assets)</span>
+              <span className="font-mono">{formatINR(cf.investingFlow)}</span>
+            </div>
+            <div className="flex justify-between py-2.5">
+              <span>Net Cash from Financing Activities (Loans / Capital)</span>
+              <span className="font-mono">{formatINR(cf.financingFlow)}</span>
+            </div>
+            <div className="flex justify-between py-3 text-base font-bold text-accent">
+              <span>Closing Cash & Bank Balance</span>
+              <span className="font-mono">{formatINR(cf.closingCash)}</span>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

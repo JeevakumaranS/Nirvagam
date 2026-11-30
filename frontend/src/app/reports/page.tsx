@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useI18n } from '@/lib/i18n';
 import {
   Activity,
   AlertTriangle,
@@ -104,6 +105,7 @@ function ReportCard({ report }: { report: ReportDefinition }) {
 }
 
 export default function ReportsHomePage() {
+  const { t } = useI18n();
   const [search, setSearch] = useState('');
   const [recentIds, setRecentIds] = useState<string[]>([]);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -144,9 +146,9 @@ export default function ReportsHomePage() {
       {/* Header & Search */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-bold text-text-primary">Reports Center</h1>
+          <h1 className="text-lg font-bold text-text-primary">{t('page_reportsTitle')}</h1>
           <p className="text-xs text-text-secondary mt-0.5">
-            Unified Sales, Purchase, Financial, Inventory, and Statutory reports powered by shared business data.
+            {t('page_reportsSub')}
           </p>
         </div>
 

@@ -150,6 +150,68 @@ const en = {
   loadingDashboard: 'Loading financial dashboard…',
   retry: 'Retry',
   errorLoading: 'Could not load dashboard data.',
+
+  // Topbar & Navigation
+  quickSearch: 'Quick search...',
+  signOut: 'Sign out',
+  navGroup_commercial: 'COMMERCIAL',
+  navGroup_operations: 'OPERATIONS',
+  navGroup_organization: 'ORGANIZATION',
+  navGroup_platform: 'PLATFORM MANAGEMENT',
+  nav_dashboard: 'Dashboard',
+  nav_sales: 'Sales & Billing',
+  nav_pos: 'POS Checkout',
+  nav_purchases: 'Purchases & GRN',
+  nav_inventory: 'Inventory & Stock',
+  nav_partners: 'Customers & Vendors',
+  nav_accounting: 'Double-Entry Ledger',
+  nav_reports: 'Reports & Analytics',
+  nav_business: 'Business Profile',
+  nav_users: 'Team Members',
+  nav_roles: 'Roles & Access',
+  nav_settings: 'Settings',
+  nav_platformDashboard: 'Dashboard',
+  nav_businessReg: 'Business Registration',
+  nav_support: 'Support Requests',
+  nav_subscriptions: 'Subscriptions',
+  nav_finance: 'Payments & Revenue',
+  nav_auditLogs: 'Activity Logs',
+  nav_systemRoles: 'System-Level Roles',
+  nav_platformAdmins: 'Platform Administrators',
+
+  // Page Headers & Subtitles
+  page_salesTitle: 'Sales & Billing',
+  page_salesSub: 'Create tax invoices, manage customer orders, and track payments.',
+  page_posTitle: 'POS Checkout',
+  page_posSub: 'Fast retail point-of-sale billing, barcode scanning, and split payments.',
+  page_purchasesTitle: 'Purchases & GRN',
+  page_purchasesSub: 'Record supplier purchase bills, goods receipts, and purchase returns.',
+  page_inventoryTitle: 'Inventory & Stock',
+  page_inventorySub: 'Manage products, stock levels, batches, and warehouse adjustments.',
+  page_partnersTitle: 'Customers & Vendors',
+  page_partnersSub: 'Manage customer and supplier profiles, GSTINs, and balances.',
+  page_accountingTitle: 'Accounting & Double-Entry',
+  page_accountingSub: 'Central ledger engine, vouchers, expenses, income, AR/AP, bank reconciliation & financial statements.',
+  page_reportsTitle: 'Reports & Analytics',
+  page_reportsSub: 'Real-time sales, purchase, financial, and inventory reports.',
+  page_businessTitle: 'Business Profile',
+  page_businessSub: 'Configure company details, GST registration, and branch preferences.',
+  page_usersTitle: 'Team Members',
+  page_usersSub: 'Invite staff, assign roles, and manage branch access.',
+  page_rolesTitle: 'Roles & Permissions',
+  page_rolesSub: 'Manage predefined and business-specific roles.',
+  page_customizationTitle: 'Customization & Settings',
+  page_customizationSub: 'Configure workspace preferences, themes, and module behavior.',
+
+  // Common Actions
+  common_save: 'Save',
+  common_cancel: 'Cancel',
+  common_delete: 'Delete',
+  common_edit: 'Edit',
+  common_search: 'Search',
+  common_exportCsv: 'Export CSV',
+  common_print: 'Print',
+  common_allBranches: 'All Branches',
 } as const;
 
 export type TranslationKey = keyof typeof en;
@@ -282,6 +344,68 @@ const ta: Record<TranslationKey, string> = {
   loadingDashboard: 'நிதி நிலை பலகை ஏற்றப்படுகிறது…',
   retry: 'மீண்டும் முயற்சி',
   errorLoading: 'பலகை தரவை ஏற்ற முடியவில்லை.',
+
+  // Topbar & Navigation
+  quickSearch: 'விரைவு தேடல்...',
+  signOut: 'வெளியேறு',
+  navGroup_commercial: 'வணிகம்',
+  navGroup_operations: 'செயல்பாடுகள்',
+  navGroup_organization: 'நிறுவனம்',
+  navGroup_platform: 'தள மேலாண்மை',
+  nav_dashboard: 'முகப்பு பலகை',
+  nav_sales: 'விற்பனை & பில்லிங்',
+  nav_pos: 'பிஓஎஸ் (POS) பில்லிங்',
+  nav_purchases: 'கொள்முதல் & GRN',
+  nav_inventory: 'சரக்கு & கையிருப்பு',
+  nav_partners: 'வாடிக்கையாளர் & சப்ளையர்',
+  nav_accounting: 'இரட்டைப் பதிவு கணக்கியல்',
+  nav_reports: 'அறிக்கைகள் & பகுப்பாய்வு',
+  nav_business: 'வணிக விவரம்',
+  nav_users: 'குழு உறுப்பினர்கள்',
+  nav_roles: 'பதவிகள் & அனுமதிகள்',
+  nav_settings: 'அமைப்புகள்',
+  nav_platformDashboard: 'முகப்பு பலகை',
+  nav_businessReg: 'வணிகப் பதிவு',
+  nav_support: 'ஆதரவு கோரிக்கைகள்',
+  nav_subscriptions: 'சந்தாக்கள்',
+  nav_finance: 'கட்டணங்கள் & வருவாய்',
+  nav_auditLogs: 'செயல்பாட்டுப் பதிவுகள்',
+  nav_systemRoles: 'கணினி பதவிகள்',
+  nav_platformAdmins: 'தள நிர்வாகிகள்',
+
+  // Page Headers & Subtitles
+  page_salesTitle: 'விற்பனை & பில்லிங்',
+  page_salesSub: 'வரி விலைப்பட்டியல்கள், வாடிக்கையாளர் ஆர்டர்கள் மற்றும் கட்டணங்களை நிர்வகிக்கவும்.',
+  page_posTitle: 'பிஓஎஸ் (POS) பில்லிங்',
+  page_posSub: 'விரைவான சில்லறை விற்பனை, பார்கோடு ஸ்கேன் மற்றும் பகுதி கட்டணங்கள்.',
+  page_purchasesTitle: 'கொள்முதல் & GRN',
+  page_purchasesSub: 'சப்ளையர் பில்கள், சரக்கு வரவு மற்றும் கொள்முதல் திருப்பங்களைப் பதிவு செய்யவும்.',
+  page_inventoryTitle: 'சரக்கு & கையிருப்பு',
+  page_inventorySub: 'பொருட்கள், கையிருப்பு அளவுகள் மற்றும் கிடங்கு மாற்றங்களை நிர்வகிக்கவும்.',
+  page_partnersTitle: 'வாடிக்கையாளர் & சப்ளையர்',
+  page_partnersSub: 'வாடிக்கையாளர் மற்றும் சப்ளையர் விவரங்கள், GSTIN மற்றும் நிலுவைகளை நிர்வகிக்கவும்.',
+  page_accountingTitle: 'கணக்கியல் & இரட்டைப் பதிவு',
+  page_accountingSub: 'முதன்மை பேரேடு, வவுச்சர்கள், செலவுகள், வருமானம், வங்கி சமரசம் & நிதி அறிக்கைகள்.',
+  page_reportsTitle: 'அறிக்கைகள் & பகுப்பாய்வு',
+  page_reportsSub: 'நிகழ்நேர விற்பனை, கொள்முதல், நிதி மற்றும் சரக்கு அறிக்கைகள்.',
+  page_businessTitle: 'வணிக விவரம்',
+  page_businessSub: 'நிறுவன விவரங்கள், ஜிஎஸ்டி பதிவு மற்றும் கிளை அமைப்புகளை நிர்வகிக்கவும்.',
+  page_usersTitle: 'குழு உறுப்பினர்கள்',
+  page_usersSub: 'ஊழியர்களை அழைக்கவும், பதவிகள் மற்றும் கிளை அணுகலை வழங்கவும்.',
+  page_rolesTitle: 'பதவிகள் & அனுமதிகள்',
+  page_rolesSub: 'முன்வரையறுக்கப்பட்ட மற்றும் தனிப்பயன் பதவிகளை நிர்வகிக்கவும்.',
+  page_customizationTitle: 'தனிப்பயனாக்கம் & அமைப்புகள்',
+  page_customizationSub: 'பணியிட விருப்பங்கள், தீம் மற்றும் தொகுதி செயல்பாடுகளை அமைக்கவும்.',
+
+  // Common Actions
+  common_save: 'சேமி',
+  common_cancel: 'ரத்து',
+  common_delete: 'நீக்கு',
+  common_edit: 'திருத்து',
+  common_search: 'தேடு',
+  common_exportCsv: 'CSV ஏற்றுமதி',
+  common_print: 'அச்சிடு',
+  common_allBranches: 'அனைத்து கிளைகள்',
 };
 
 const dictionaries: Record<SupportedLocale, Record<TranslationKey, string>> = {
@@ -289,24 +413,55 @@ const dictionaries: Record<SupportedLocale, Record<TranslationKey, string>> = {
   ta,
 };
 
-export function useDashboardI18n() {
+const LOCALE_CHANGE_EVENT = 'nirvagam-locale-change';
+
+export function useI18n() {
   const [locale, setLocaleState] = useState<SupportedLocale>('en');
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(LOCALE_STORAGE_KEY) as SupportedLocale | null;
-      if (saved && (saved === 'en' || saved === 'ta')) {
-        setLocaleState(saved);
+    const syncFromStorage = () => {
+      try {
+        const saved = localStorage.getItem(LOCALE_STORAGE_KEY) as SupportedLocale | null;
+        if (saved && (saved === 'en' || saved === 'ta')) {
+          setLocaleState(saved);
+          document.documentElement.lang = saved;
+        }
+      } catch {
+        // Ignore storage access errors
       }
-    } catch {
-      // Ignore storage access errors
-    }
+    };
+
+    syncFromStorage();
+
+    const onLocaleEvent = (event: Event) => {
+      const next = (event as CustomEvent<SupportedLocale>).detail;
+      if (next === 'en' || next === 'ta') {
+        setLocaleState(next);
+        document.documentElement.lang = next;
+      }
+    };
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === LOCALE_STORAGE_KEY && (event.newValue === 'en' || event.newValue === 'ta')) {
+        setLocaleState(event.newValue);
+        document.documentElement.lang = event.newValue;
+      }
+    };
+
+    window.addEventListener(LOCALE_CHANGE_EVENT, onLocaleEvent);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(LOCALE_CHANGE_EVENT, onLocaleEvent);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   const setLocale = useCallback((next: SupportedLocale) => {
     setLocaleState(next);
     try {
       localStorage.setItem(LOCALE_STORAGE_KEY, next);
+      document.documentElement.lang = next;
+      window.dispatchEvent(new CustomEvent<SupportedLocale>(LOCALE_CHANGE_EVENT, { detail: next }));
     } catch {
       // Ignore storage access errors
     }
@@ -347,3 +502,5 @@ export function useDashboardI18n() {
     formatDate,
   };
 }
+
+export const useDashboardI18n = useI18n;

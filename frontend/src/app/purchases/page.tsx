@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { formatSupplierDisplayName } from "@/lib/formatters";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,6 +43,7 @@ type MainTab =
   | "grns";
 
 export default function PurchasesPage() {
+  const { t } = useI18n();
   const { toast } = useToast();
   const [tab, setTab] = useState<MainTab>("requests");
   const [loading, setLoading] = useState(true);
@@ -209,10 +211,10 @@ export default function PurchasesPage() {
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-text-primary">
-            Purchase Management
+            {t("page_purchasesTitle")}
           </h2>
           <p className="text-xs text-text-secondary mt-0.5">
-            Manage purchase requests, orders, goods received, and supplier invoices.
+            {t("page_purchasesSub")}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

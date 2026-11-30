@@ -1,418 +1,553 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { apiFetch } from '@/lib/api';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
-import { Tabs } from '@/components/ui/tabs';
-import { Modal } from '@/components/ui/modal';
-import { Badge } from '@/components/ui/badge';
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableEmptyState } from '@/components/ui/table';
-import { useToast } from '@/components/ui/toast';
-import { BookOpen, Plus, RefreshCw, CheckCircle2, AlertCircle, Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AccountingRole, Voucher, VoucherType } from '@/services/accounting/types';
+import {
+  AccountingState,
+  accountingService,
+  canPerform,
+} from '@/services/accounting/accounting.service';
+import { CoaView } from '@/components/accounting/views/CoaView';
+import { LedgersView } from '@/components/accounting/views/LedgersView';
+import { VouchersView } from '@/components/accounting/views/VouchersView';
+import { ExpenseIncomeView } from '@/components/accounting/views/ExpenseIncomeView';
+import { ReceivablesPayablesView } from '@/components/accounting/views/ReceivablesPayablesView';
+import { FinancialStatementsView } from '@/components/accounting/views/FinancialStatementsView';
+import { BankReconciliationView } from '@/components/accounting/views/BankReconciliationView';
+import { SetupAndGovernanceView } from '@/components/accounting/views/SetupAndGovernanceView';
+import { VoucherForm } from '@/components/accounting/VoucherForm';
+import { VoucherDetailModal } from '@/components/accounting/VoucherDetailModal';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Badge } from '@/components/ui/badge';
+import { useI18n } from '@/lib/i18n';
+import {
+  BookOpen,
+  Building2,
+  Calculator,
+  CheckSquare,
+  Coins,
+  CreditCard,
+  FileSpreadsheet,
+  FileText,
+  FolderTree,
+  Landmark,
+  Layers,
+  Lock,
+  Receipt,
+  Repeat,
+  Scale,
+  Settings,
+  ShieldCheck,
+  TrendingDown,
+  TrendingUp,
+  Users,
+  Wallet,
+} from 'lucide-react';
+
+type AccountingMenuId =
+  | 'coa'
+  | 'general-ledger'
+  | 'cash-book'
+  | 'bank-book'
+  | 'journal-entries'
+  | 'payment-vouchers'
+  | 'receipt-vouchers'
+  | 'contra-vouchers'
+  | 'expense-vouchers'
+  | 'income-management'
+  | 'accounts-receivable'
+  | 'accounts-payable'
+  | 'customer-ledger'
+  | 'supplier-ledger'
+  | 'trial-balance'
+  | 'profit-loss'
+  | 'balance-sheet'
+  | 'cash-flow'
+  | 'bank-reconciliation'
+  | 'opening-balances'
+  | 'period-locking'
+  | 'recon-health'
+  | 'settings';
+
+interface MenuGroup {
+  label: string;
+  items: Array<{ id: AccountingMenuId; label: string; icon: React.ComponentType<{ className?: string }> }>;
+}
+
+const MENU_GROUPS: MenuGroup[] = [
+  {
+    label: 'Ledgers & Books',
+    items: [
+      { id: 'coa', label: 'Chart of Accounts', icon: FolderTree },
+      { id: 'general-ledger', label: 'General Ledger', icon: BookOpen },
+      { id: 'cash-book', label: 'Cash Book', icon: Wallet },
+      { id: 'bank-book', label: 'Bank Book', icon: Landmark },
+    ],
+  },
+  {
+    label: 'Vouchers',
+    items: [
+      { id: 'journal-entries', label: 'Journal Entries', icon: FileText },
+      { id: 'payment-vouchers', label: 'Payment Vouchers', icon: CreditCard },
+      { id: 'receipt-vouchers', label: 'Receipt Vouchers', icon: Receipt },
+      { id: 'contra-vouchers', label: 'Contra Vouchers', icon: Repeat },
+    ],
+  },
+  {
+    label: 'Expenses & Income',
+    items: [
+      { id: 'expense-vouchers', label: 'Expense Vouchers', icon: TrendingDown },
+      { id: 'income-management', label: 'Income Management', icon: TrendingUp },
+    ],
+  },
+  {
+    label: 'Parties & Ageing',
+    items: [
+      { id: 'accounts-receivable', label: 'Accounts Receivable', icon: Coins },
+      { id: 'accounts-payable', label: 'Accounts Payable', icon: Layers },
+      { id: 'customer-ledger', label: 'Customer Ledger', icon: Users },
+      { id: 'supplier-ledger', label: 'Supplier Ledger', icon: Building2 },
+    ],
+  },
+  {
+    label: 'Financial Statements',
+    items: [
+      { id: 'trial-balance', label: 'Trial Balance', icon: Scale },
+      { id: 'profit-loss', label: 'Profit & Loss', icon: Calculator },
+      { id: 'balance-sheet', label: 'Balance Sheet', icon: FileSpreadsheet },
+      { id: 'cash-flow', label: 'Cash Flow Statement', icon: CheckSquare },
+    ],
+  },
+  {
+    label: 'Control & Setup',
+    items: [
+      { id: 'bank-reconciliation', label: 'Bank Reconciliation', icon: Landmark },
+      { id: 'opening-balances', label: 'Opening Balances', icon: Scale },
+      { id: 'period-locking', label: 'FY & Period Locking', icon: Lock },
+      { id: 'recon-health', label: 'Reconciliation Health', icon: ShieldCheck },
+      { id: 'settings', label: 'Accounting Settings', icon: Settings },
+    ],
+  },
+];
 
 export default function AccountingPage() {
-  const [activeTab, setActiveTab] = useState('coa');
-  const [coa, setCoa] = useState<any[]>([]);
-  const [journals, setJournals] = useState<any[]>([]);
-  const [trialBalance, setTrialBalance] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const { t } = useI18n();
+  const [state, setState] = useState<AccountingState | null>(null);
+  const [activeMenu, setActiveMenu] = useState<AccountingMenuId>('coa');
+  const [branchId, setBranchId] = useState('ALL');
+  const [role, setRole] = useState<AccountingRole>('ADMIN');
+  const [ledgerAccountId, setLedgerAccountId] = useState<string | undefined>(undefined);
 
-  // Journal Entry Modal
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [narration, setNarration] = useState('');
-  const [reference, setReference] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const [voucherFormOpen, setVoucherFormOpen] = useState(false);
+  const [voucherFormType, setVoucherFormType] = useState<VoucherType>('JOURNAL');
+  const [editingDraft, setEditingDraft] = useState<Voucher | null>(null);
+  const [correctionOfId, setCorrectionOfId] = useState<string | undefined>(undefined);
+  const [viewingVoucher, setViewingVoucher] = useState<Voucher | null>(null);
 
-  const [lines, setLines] = useState<Array<{ accountId: string; debit: number; credit: number; notes: string }>>([
-    { accountId: '', debit: 0, credit: 0, notes: '' },
-    { accountId: '', debit: 0, credit: 0, notes: '' },
-  ]);
-
-  const { toast } = useToast();
-
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      const [coaRes, jrnRes, tbRes] = await Promise.all([
-        apiFetch('/accounting/chart-of-accounts'),
-        apiFetch('/accounting/journals'),
-        apiFetch('/accounting/trial-balance'),
-      ]);
-      setCoa(coaRes || []);
-      setJournals(jrnRes?.data || []);
-      setTrialBalance(tbRes);
-
-      if (coaRes?.[0]?.id) {
-        setLines([
-          { accountId: coaRes[0].id, debit: 0, credit: 0, notes: '' },
-          { accountId: coaRes[1]?.id || coaRes[0].id, debit: 0, credit: 0, notes: '' },
-        ]);
-      }
-    } catch (err: any) {
-      toast({ type: 'error', title: 'Error', message: err.message });
-    } finally {
-      setLoading(false);
-    }
+  const refresh = () => {
+    setState(accountingService.getState());
   };
 
   useEffect(() => {
-    loadData();
+    refresh();
   }, []);
 
-  // Validation math for journal
-  const totalDebit = lines.reduce((sum, l) => sum + Number(l.debit || 0), 0);
-  const totalCredit = lines.reduce((sum, l) => sum + Number(l.credit || 0), 0);
-  const isBalanced = Math.abs(totalDebit - totalCredit) < 0.01 && totalDebit > 0;
+  if (!state) {
+    return (
+      <div className="space-y-4 p-6">
+        <Skeleton className="h-10 w-64" />
+        <Skeleton className="h-96 w-full" />
+      </div>
+    );
+  }
 
-  const addLine = () => {
-    setLines([...lines, { accountId: coa[0]?.id || '', debit: 0, credit: 0, notes: '' }]);
+  const actor = `${role} User`;
+
+  const openNewVoucher = (type: VoucherType) => {
+    setEditingDraft(null);
+    setCorrectionOfId(undefined);
+    setVoucherFormType(type);
+    setVoucherFormOpen(true);
   };
 
-  const removeLine = (index: number) => {
-    if (lines.length <= 2) return;
-    setLines(lines.filter((_, idx) => idx !== index));
+  const openVoucherById = (id: string) => {
+    const found = state.vouchers.find((v) => v.id === id);
+    if (found) setViewingVoucher(found);
   };
 
-  const updateLine = (index: number, field: string, val: any) => {
-    const copy = [...lines];
-    (copy[index] as any)[field] = val;
-    setLines(copy);
-  };
-
-  const handleCreateJournal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!narration.trim()) {
-      toast({ type: 'warning', title: 'Missing Narration', message: 'Please describe the transaction.' });
-      return;
-    }
-    if (!isBalanced) {
-      toast({
-        type: 'warning',
-        title: 'Unbalanced Entry',
-        message: `Debit (₹${totalDebit}) must equal Credit (₹${totalCredit}).`,
-      });
-      return;
-    }
-
-    try {
-      setSubmitting(true);
-      await apiFetch('/accounting/journals', {
-        method: 'POST',
-        body: JSON.stringify({
-          narration,
-          reference,
-          lines: lines.map((l) => ({
-            accountId: l.accountId,
-            debit: Number(l.debit || 0),
-            credit: Number(l.credit || 0),
-            notes: l.notes,
-          })),
-        }),
-      });
-
-      toast({ type: 'success', title: 'Journal Posted', message: 'Double-entry transaction posted.' });
-      setIsModalOpen(false);
-      setNarration('');
-      setReference('');
-      loadData();
-    } catch (err: any) {
-      toast({ type: 'error', title: 'Failed to post', message: err.message });
-    } finally {
-      setSubmitting(false);
-    }
+  const openLedgerForAccount = (accountId: string) => {
+    setLedgerAccountId(accountId);
+    setActiveMenu('general-ledger');
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-semibold text-text-primary">Double-Entry Financial Accounting</h2>
-          <p className="text-xs text-text-secondary mt-0.5">
-            Strict double-entry general ledger, chart of accounts, automated journal postings, and trial balance.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button size="sm" variant="secondary" onClick={loadData} icon={<RefreshCw className="w-3.5 h-3.5" />}>
-            Refresh
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => setIsModalOpen(true)}
-            icon={<Plus className="w-3.5 h-3.5" />}
-          >
-            New Journal Entry
-          </Button>
+    <div className="min-h-screen bg-background p-4 sm:p-6">
+      <div className="mx-auto max-w-[1440px] space-y-4">
+        <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-bold text-text-primary">{t('page_accountingTitle')}</h1>
+              <Badge variant="outline">{state.settings.inventoryMethod}</Badge>
+            </div>
+            <p className="text-xs text-text-secondary">
+              {t('page_accountingSub')}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={branchId}
+              onChange={(e) => setBranchId(e.target.value)}
+              className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text-primary"
+              aria-label="Filter Branch"
+            >
+              <option value="ALL">All Branches</option>
+              {state.branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={role}
+              onChange={(e) => setRole(e.target.value as AccountingRole)}
+              className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text-primary"
+              aria-label="Simulated Role"
+            >
+              <option value="ADMIN">Role: Admin</option>
+              <option value="ACCOUNTANT">Role: Accountant</option>
+              <option value="MANAGER">Role: Manager</option>
+              <option value="CASHIER">Role: Cashier</option>
+            </select>
+          </div>
+        </header>
+
+        <div className="flex flex-col gap-4 lg:flex-row">
+          <aside className="w-full shrink-0 lg:w-64">
+            <nav className="rounded-xl border border-border bg-surface p-3 space-y-4">
+              {MENU_GROUPS.map((grp) => (
+                <div key={grp.label}>
+                  <div className="mb-1.5 px-2 text-[11px] font-bold uppercase tracking-wider text-text-tertiary">
+                    {grp.label}
+                  </div>
+                  <div className="space-y-0.5">
+                    {grp.items.map((item) => {
+                      const Icon = item.icon;
+                      const active = activeMenu === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setActiveMenu(item.id)}
+                          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
+                            active
+                              ? 'bg-accent text-white'
+                              : 'text-text-secondary hover:bg-surface-secondary hover:text-text-primary'
+                          }`}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </nav>
+          </aside>
+
+          <main className="min-w-0 flex-1 rounded-xl border border-border bg-surface p-4 sm:p-5">
+            {activeMenu === 'coa' && (
+              <CoaView
+                state={state}
+                branchId={branchId}
+                canManage={canPerform(role, 'MANAGE_COA')}
+                onRefresh={refresh}
+                onOpenLedger={openLedgerForAccount}
+              />
+            )}
+
+            {activeMenu === 'general-ledger' && (
+              <LedgersView
+                mode="GENERAL"
+                state={state}
+                branchId={branchId}
+                initialAccountId={ledgerAccountId}
+                onSelectVoucherId={openVoucherById}
+              />
+            )}
+            {activeMenu === 'cash-book' && (
+              <LedgersView
+                mode="CASH_BOOK"
+                state={state}
+                branchId={branchId}
+                onSelectVoucherId={openVoucherById}
+              />
+            )}
+            {activeMenu === 'bank-book' && (
+              <LedgersView
+                mode="BANK_BOOK"
+                state={state}
+                branchId={branchId}
+                onSelectVoucherId={openVoucherById}
+              />
+            )}
+            {activeMenu === 'customer-ledger' && (
+              <LedgersView
+                mode="CUSTOMER"
+                state={state}
+                branchId={branchId}
+                onSelectVoucherId={openVoucherById}
+              />
+            )}
+            {activeMenu === 'supplier-ledger' && (
+              <LedgersView
+                mode="SUPPLIER"
+                state={state}
+                branchId={branchId}
+                onSelectVoucherId={openVoucherById}
+              />
+            )}
+
+            {activeMenu === 'journal-entries' && (
+              <VouchersView
+                title="Journal Entries"
+                defaultType="JOURNAL"
+                state={state}
+                branchId={branchId}
+                canCreate={canPerform(role, 'CREATE_DRAFT')}
+                onNewVoucher={openNewVoucher}
+                onEditDraft={(v) => {
+                  setEditingDraft(v);
+                  setVoucherFormOpen(true);
+                }}
+                onViewVoucher={setViewingVoucher}
+                onRefresh={refresh}
+              />
+            )}
+            {activeMenu === 'payment-vouchers' && (
+              <VouchersView
+                title="Payment Vouchers"
+                defaultType="PAYMENT"
+                allowedTypes={['PAYMENT']}
+                state={state}
+                branchId={branchId}
+                canCreate={canPerform(role, 'CREATE_DRAFT')}
+                onNewVoucher={openNewVoucher}
+                onEditDraft={(v) => {
+                  setEditingDraft(v);
+                  setVoucherFormOpen(true);
+                }}
+                onViewVoucher={setViewingVoucher}
+                onRefresh={refresh}
+              />
+            )}
+            {activeMenu === 'receipt-vouchers' && (
+              <VouchersView
+                title="Receipt Vouchers"
+                defaultType="RECEIPT"
+                allowedTypes={['RECEIPT']}
+                state={state}
+                branchId={branchId}
+                canCreate={canPerform(role, 'CREATE_DRAFT')}
+                onNewVoucher={openNewVoucher}
+                onEditDraft={(v) => {
+                  setEditingDraft(v);
+                  setVoucherFormOpen(true);
+                }}
+                onViewVoucher={setViewingVoucher}
+                onRefresh={refresh}
+              />
+            )}
+            {activeMenu === 'contra-vouchers' && (
+              <VouchersView
+                title="Contra Vouchers (Cash ↔ Bank)"
+                defaultType="CONTRA"
+                allowedTypes={['CONTRA']}
+                state={state}
+                branchId={branchId}
+                canCreate={canPerform(role, 'CREATE_DRAFT')}
+                onNewVoucher={openNewVoucher}
+                onEditDraft={(v) => {
+                  setEditingDraft(v);
+                  setVoucherFormOpen(true);
+                }}
+                onViewVoucher={setViewingVoucher}
+                onRefresh={refresh}
+              />
+            )}
+
+            {activeMenu === 'expense-vouchers' && (
+              <ExpenseIncomeView
+                kind="EXPENSE"
+                state={state}
+                branchId={branchId}
+                actor={actor}
+                canApprove={canPerform(role, 'APPROVE_EXPENSE')}
+                canPost={canPerform(role, 'POST_VOUCHER')}
+                onRefresh={refresh}
+              />
+            )}
+            {activeMenu === 'income-management' && (
+              <ExpenseIncomeView
+                kind="INCOME"
+                state={state}
+                branchId={branchId}
+                actor={actor}
+                canApprove={canPerform(role, 'APPROVE_EXPENSE')}
+                canPost={canPerform(role, 'POST_VOUCHER')}
+                onRefresh={refresh}
+              />
+            )}
+
+            {activeMenu === 'accounts-receivable' && (
+              <ReceivablesPayablesView
+                mode="AR"
+                state={state}
+                branchId={branchId}
+                actor={actor}
+                canPost={canPerform(role, 'POST_VOUCHER')}
+                onRefresh={refresh}
+              />
+            )}
+            {activeMenu === 'accounts-payable' && (
+              <ReceivablesPayablesView
+                mode="AP"
+                state={state}
+                branchId={branchId}
+                actor={actor}
+                canPost={canPerform(role, 'POST_VOUCHER')}
+                onRefresh={refresh}
+              />
+            )}
+
+            {activeMenu === 'trial-balance' && (
+              <FinancialStatementsView
+                mode="TRIAL_BALANCE"
+                state={state}
+                branchId={branchId}
+                onOpenLedger={openLedgerForAccount}
+              />
+            )}
+            {activeMenu === 'profit-loss' && (
+              <FinancialStatementsView
+                mode="PROFIT_LOSS"
+                state={state}
+                branchId={branchId}
+                onOpenLedger={openLedgerForAccount}
+              />
+            )}
+            {activeMenu === 'balance-sheet' && (
+              <FinancialStatementsView
+                mode="BALANCE_SHEET"
+                state={state}
+                branchId={branchId}
+                onOpenLedger={openLedgerForAccount}
+              />
+            )}
+            {activeMenu === 'cash-flow' && (
+              <FinancialStatementsView
+                mode="CASH_FLOW"
+                state={state}
+                branchId={branchId}
+                onOpenLedger={openLedgerForAccount}
+              />
+            )}
+
+            {activeMenu === 'bank-reconciliation' && (
+              <BankReconciliationView
+                state={state}
+                branchId={branchId}
+                canReconcile={canPerform(role, 'BANK_RECONCILE')}
+                onRefresh={refresh}
+              />
+            )}
+
+            {activeMenu === 'opening-balances' && (
+              <SetupAndGovernanceView
+                mode="OPENING_BALANCES"
+                state={state}
+                actor={actor}
+                canManageOpening={canPerform(role, 'MANAGE_OPENING')}
+                canLockPeriod={canPerform(role, 'LOCK_PERIOD')}
+                canEditSettings={canPerform(role, 'EDIT_SETTINGS')}
+                onRefresh={refresh}
+              />
+            )}
+            {activeMenu === 'period-locking' && (
+              <SetupAndGovernanceView
+                mode="PERIOD_LOCK"
+                state={state}
+                actor={actor}
+                canManageOpening={canPerform(role, 'MANAGE_OPENING')}
+                canLockPeriod={canPerform(role, 'LOCK_PERIOD')}
+                canEditSettings={canPerform(role, 'EDIT_SETTINGS')}
+                onRefresh={refresh}
+              />
+            )}
+            {activeMenu === 'recon-health' && (
+              <SetupAndGovernanceView
+                mode="RECON_HEALTH"
+                state={state}
+                actor={actor}
+                canManageOpening={canPerform(role, 'MANAGE_OPENING')}
+                canLockPeriod={canPerform(role, 'LOCK_PERIOD')}
+                canEditSettings={canPerform(role, 'EDIT_SETTINGS')}
+                onRefresh={refresh}
+              />
+            )}
+            {activeMenu === 'settings' && (
+              <SetupAndGovernanceView
+                mode="SETTINGS"
+                state={state}
+                actor={actor}
+                canManageOpening={canPerform(role, 'MANAGE_OPENING')}
+                canLockPeriod={canPerform(role, 'LOCK_PERIOD')}
+                canEditSettings={canPerform(role, 'EDIT_SETTINGS')}
+                onRefresh={refresh}
+              />
+            )}
+          </main>
         </div>
       </div>
 
-      <Tabs
-        tabs={[
-          { id: 'coa', label: 'Chart of Accounts', count: coa.length },
-          { id: 'journals', label: 'Journal Entries', count: journals.length },
-          { id: 'trial_balance', label: 'Trial Balance' },
-        ]}
-        activeTab={activeTab}
-        onChange={setActiveTab}
-      />
-
-      {loading ? (
-        <div className="space-y-2">
-          <Skeleton className="h-9 w-full" />
-          <Skeleton className="h-12 w-full" />
-        </div>
-      ) : activeTab === 'coa' ? (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Code</TableHead>
-              <TableHead>Account Name</TableHead>
-              <TableHead>Classification</TableHead>
-              <TableHead>Sub-Group</TableHead>
-              <TableHead className="text-right">Total Debits</TableHead>
-              <TableHead className="text-right">Total Credits</TableHead>
-              <TableHead className="text-right">Net Ledger Balance</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {coa.map((acc) => (
-              <TableRow key={acc.id}>
-                <TableCell className="font-mono text-accent font-semibold">{acc.code}</TableCell>
-                <TableCell className="font-medium text-text-primary">{acc.name}</TableCell>
-                <TableCell>
-                  <Badge
-                    size="sm"
-                    variant={
-                      acc.group === 'ASSET'
-                        ? 'success'
-                        : acc.group === 'LIABILITY'
-                        ? 'warning'
-                        : acc.group === 'INCOME'
-                        ? 'accent'
-                        : 'neutral'
-                    }
-                  >
-                    {acc.group}
-                  </Badge>
-                </TableCell>
-                <TableCell className="text-text-secondary text-xs">{acc.subGroup || '-'}</TableCell>
-                <TableCell className="text-right font-mono text-xs">
-                  ₹ {Number(acc.totalDebit).toFixed(2)}
-                </TableCell>
-                <TableCell className="text-right font-mono text-xs">
-                  ₹ {Number(acc.totalCredit).toFixed(2)}
-                </TableCell>
-                <TableCell className="text-right font-mono font-semibold text-text-primary">
-                  ₹ {Number(acc.netBalance).toFixed(2)}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      ) : activeTab === 'journals' ? (
-        <div className="space-y-3">
-          {journals.length === 0 ? (
-            <div className="py-12 text-center text-xs text-text-tertiary border border-border rounded">
-              No journal entries recorded.
-            </div>
-          ) : (
-            journals.map((j) => (
-              <div key={j.id} className="p-3 bg-background border border-border rounded-lg space-y-2">
-                <div className="flex items-center justify-between pb-2 border-b border-border text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-accent">{j.entryNumber}</span>
-                    <span className="text-text-primary font-medium">{j.narration}</span>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="text-text-tertiary font-mono">
-                      {new Date(j.date).toLocaleDateString()}
-                    </span>
-                    <Badge size="sm" variant="success">Posted</Badge>
-                  </div>
-                </div>
-
-                <div className="space-y-1 pt-1 font-mono text-xs">
-                  {j.lines?.map((line: any) => (
-                    <div key={line.id} className="flex justify-between py-0.5 text-[11px]">
-                      <span className="text-text-secondary">
-                        {line.debit > 0 ? line.account?.name : `  To ${line.account?.name}`}
-                      </span>
-                      <div className="flex gap-4">
-                        <span className="w-20 text-right">
-                          {line.debit > 0 ? `Dr ₹${Number(line.debit).toFixed(2)}` : ''}
-                        </span>
-                        <span className="w-20 text-right text-text-tertiary">
-                          {line.credit > 0 ? `Cr ₹${Number(line.credit).toFixed(2)}` : ''}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      ) : (
-        /* Trial Balance */
-        <div className="space-y-3">
-          <div className="p-3 bg-surface-secondary border border-border rounded-lg flex items-center justify-between">
-            <span className="text-xs font-semibold text-text-primary font-mono uppercase tracking-wider">
-              Trial Balance Integrity Check
-            </span>
-            {trialBalance?.isBalanced ? (
-              <Badge size="sm" variant="success">
-                <CheckCircle2 className="w-3 h-3" /> Balanced (Dr = Cr)
-              </Badge>
-            ) : (
-              <Badge size="sm" variant="danger">
-                <AlertCircle className="w-3 h-3" /> Unbalanced Discrepancy
-              </Badge>
-            )}
-          </div>
-
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Account Code</TableHead>
-                <TableHead>Account Title</TableHead>
-                <TableHead>Group</TableHead>
-                <TableHead className="text-right">Debit Balance (₹)</TableHead>
-                <TableHead className="text-right">Credit Balance (₹)</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {trialBalance?.accounts?.map((row: any, idx: number) => (
-                <TableRow key={idx}>
-                  <TableCell className="font-mono text-accent">{row.code}</TableCell>
-                  <TableCell className="font-medium">{row.name}</TableCell>
-                  <TableCell className="text-text-secondary">{row.group}</TableCell>
-                  <TableCell className="text-right font-mono">
-                    {row.debit > 0 ? Number(row.debit).toFixed(2) : '-'}
-                  </TableCell>
-                  <TableCell className="text-right font-mono">
-                    {row.credit > 0 ? Number(row.credit).toFixed(2) : '-'}
-                  </TableCell>
-                </TableRow>
-              ))}
-              <TableRow className="bg-surface-secondary font-bold">
-                <TableCell colSpan={3}>TOTAL</TableCell>
-                <TableCell className="text-right font-mono text-accent">
-                  ₹ {Number(trialBalance?.totalDebit || 0).toFixed(2)}
-                </TableCell>
-                <TableCell className="text-right font-mono text-accent">
-                  ₹ {Number(trialBalance?.totalCredit || 0).toFixed(2)}
-                </TableCell>
-              </TableRow>
-            </TableBody>
-          </Table>
-        </div>
+      {voucherFormOpen && (
+        <VoucherForm
+          open={voucherFormOpen}
+          onClose={() => setVoucherFormOpen(false)}
+          onSaved={refresh}
+          defaultType={voucherFormType}
+          editingDraft={editingDraft}
+          correctionOfVoucherId={correctionOfId}
+          actor={actor}
+          canPost={canPerform(role, 'POST_VOUCHER')}
+          accounts={state.accounts}
+          branches={state.branches}
+          financialYears={state.financialYears}
+          customers={state.customers}
+          suppliers={state.suppliers}
+          departments={state.departments}
+        />
       )}
 
-      {/* New Journal Entry Modal */}
-      <Modal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        title="Post Double-Entry Journal Voucher"
-        description="Every posted entry must satisfy Sum(Debit) = Sum(Credit)."
-        maxWidth="xl"
-      >
-        <form onSubmit={handleCreateJournal} className="space-y-4">
-          <Input
-            label="Transaction Narration *"
-            value={narration}
-            onChange={(e) => setNarration(e.target.value)}
-            placeholder="e.g. Electricity bill payment from Bank Account"
-            required
-          />
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-text-primary uppercase tracking-wider font-mono">
-                Debit / Credit Lines
-              </span>
-              <Button type="button" size="sm" variant="secondary" onClick={addLine}>
-                + Add Line
-              </Button>
-            </div>
-
-            <div className="space-y-2 max-h-56 overflow-y-auto">
-              {lines.map((l, idx) => (
-                <div key={idx} className="flex items-center gap-2 p-2 bg-surface-secondary border border-border rounded">
-                  <div className="flex-1">
-                    <select
-                      value={l.accountId}
-                      onChange={(e) => updateLine(idx, 'accountId', e.target.value)}
-                      className="w-full h-8 px-2 text-xs bg-background border border-border rounded"
-                    >
-                      {coa.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.code} - {a.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <input
-                    type="number"
-                    step="0.01"
-                    placeholder="Debit"
-                    value={l.debit || ''}
-                    onChange={(e) => updateLine(idx, 'debit', Number(e.target.value))}
-                    className="w-24 h-8 px-2 text-right font-mono text-xs bg-background border border-border rounded"
-                  />
-
-                  <input
-                    type="number"
-                    step="0.01"
-                    placeholder="Credit"
-                    value={l.credit || ''}
-                    onChange={(e) => updateLine(idx, 'credit', Number(e.target.value))}
-                    className="w-24 h-8 px-2 text-right font-mono text-xs bg-background border border-border rounded"
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => removeLine(idx)}
-                    className="p-1 text-text-tertiary hover:text-red-500"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Validation Balance Box */}
-          <div className="p-3 bg-surface-secondary border border-border rounded space-y-1 text-xs font-mono">
-            <div className="flex justify-between">
-              <span>Total Debit:</span>
-              <span className="font-bold">₹ {totalDebit.toFixed(2)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>Total Credit:</span>
-              <span className="font-bold">₹ {totalCredit.toFixed(2)}</span>
-            </div>
-            <div className="flex justify-between pt-1 border-t border-border">
-              <span>Difference:</span>
-              <span className={isBalanced ? 'text-emerald-500 font-bold' : 'text-red-500 font-bold'}>
-                ₹ {Math.abs(totalDebit - totalCredit).toFixed(2)} {isBalanced ? '(Balanced ✓)' : '(Unbalanced ✗)'}
-              </span>
-            </div>
-          </div>
-
-          <div className="pt-2 flex justify-end gap-2 border-t border-border">
-            <Button type="button" variant="secondary" onClick={() => setIsModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" loading={submitting} disabled={!isBalanced}>
-              Post Journal Voucher
-            </Button>
-          </div>
-        </form>
-      </Modal>
+      <VoucherDetailModal
+        voucher={viewingVoucher}
+        accounts={state.accounts}
+        allVouchers={state.vouchers}
+        branches={state.branches}
+        canReverse={canPerform(role, 'REVERSE_VOUCHER')}
+        actor={actor}
+        onClose={() => setViewingVoucher(null)}
+        onChanged={refresh}
+        onSelectVoucher={(v) => setViewingVoucher(v)}
+        onCreateCorrection={(reversed) => {
+          setEditingDraft(null);
+          setCorrectionOfId(reversed.id);
+          setVoucherFormType(reversed.voucherType);
+          setVoucherFormOpen(true);
+        }}
+      />
     </div>
   );
 }
