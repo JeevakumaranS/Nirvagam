@@ -3,9 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
+import { apiFetch } from '@/lib/api';
 import { resolvePresetRange } from '@/services/reports/date-utils';
 import { REPORT_REGISTRY } from '@/services/reports/report-registry';
 import { ReportsService } from '@/services/reports/reports.service';
+import { ReportDataset, setReportDataset } from '@/services/reports/live-dataset';
 import { ReportFilterState, ReportResult } from '@/services/reports/types';
 import { ReportLayout } from '@/components/reports/ReportLayout';
 
@@ -28,8 +30,8 @@ export default function DynamicReportPage() {
       branchId: 'ALL',
       period: reportId === 'purchase-summary' ? 'MONTHLY' : 'DAILY',
       topBottom: 'ALL',
-      accountId: 'acc-4000',
-      bankAccountId: 'acc-1015',
+      accountId: '',
+      bankAccountId: '',
       productId: 'ALL',
       valuationMethod: 'AVERAGE',
       deadStockDays: 60,
@@ -39,8 +41,44 @@ export default function DynamicReportPage() {
   const [result, setResult] = useState<ReportResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [lastGenerated, setLastGenerated] = useState('');
+  const [dataMeta, setDataMeta] = useState<ReturnType<typeof ReportsService.getMeta>>(() => ({
+    branches: [],
+    accounts: [],
+    bankAccounts: [],
+    products: [],
+  }));
+  const [datasetVersion, setDatasetVersion] = useState(0);
+  const [datasetLoading, setDatasetLoading] = useState(true);
+  const [datasetError, setDatasetError] = useState('');
 
-  const dataMeta = useMemo(() => ReportsService.getMeta(), []);
+  const loadDataset = useCallback(async () => {
+    setDatasetLoading(true);
+    setDatasetError('');
+    try {
+      const dataset = await apiFetch<ReportDataset>('/reports/dataset');
+      setReportDataset(dataset);
+      const nextMeta = ReportsService.getMeta();
+      setDataMeta(nextMeta);
+      setFilters((current) => ({
+        ...current,
+        accountId: nextMeta.accounts.some((account) => account.id === current.accountId)
+          ? current.accountId
+          : nextMeta.accounts.find((account) => account.group === 'INCOME')?.id || '',
+        bankAccountId: nextMeta.bankAccounts.some((account) => account.id === current.bankAccountId)
+          ? current.bankAccountId
+          : nextMeta.bankAccounts[0]?.id || '',
+      }));
+      setDatasetVersion((version) => version + 1);
+    } catch (error) {
+      setDatasetError(error instanceof Error ? error.message : 'Unable to load report data.');
+    } finally {
+      setDatasetLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDataset();
+  }, [loadDataset, reportId]);
 
   // Track recently viewed reports
   useEffect(() => {
@@ -56,7 +94,7 @@ export default function DynamicReportPage() {
   }, [meta]);
 
   const loadReport = useCallback(() => {
-    if (!meta) return;
+    if (!meta || datasetVersion === 0) return;
     setLoading(true);
     const timer = setTimeout(() => {
       const nextResult = ReportsService.runReport(meta.id, filters);
@@ -65,7 +103,7 @@ export default function DynamicReportPage() {
       setLoading(false);
     }, 120);
     return () => clearTimeout(timer);
-  }, [meta, filters]);
+  }, [meta, filters, datasetVersion]);
 
   useEffect(() => {
     return loadReport();
@@ -88,15 +126,31 @@ export default function DynamicReportPage() {
     );
   }
 
+  if (datasetError) {
+    return (
+      <div className="p-8 rounded-xl border border-border bg-surface text-center space-y-3">
+        <h1 className="text-base font-bold text-text-primary">Unable to load report data</h1>
+        <p className="text-xs text-text-secondary">{datasetError}</p>
+        <button
+          type="button"
+          onClick={() => void loadDataset()}
+          className="inline-flex h-9 px-4 items-center rounded-lg bg-accent text-white text-xs font-semibold"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
   return (
     <ReportLayout
       meta={meta}
       result={result}
-      loading={loading}
+      loading={loading || datasetLoading}
       lastGenerated={lastGenerated}
       filters={filters}
       onFilterChange={setFilters}
-      onRefresh={loadReport}
+      onRefresh={() => void loadDataset()}
       branches={dataMeta.branches}
       accounts={dataMeta.accounts}
       bankAccounts={dataMeta.bankAccounts}

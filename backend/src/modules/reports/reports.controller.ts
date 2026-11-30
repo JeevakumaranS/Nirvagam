@@ -37,6 +37,13 @@ export class ReportsController {
     });
   }
 
+  @Get('dataset')
+  @RequirePermissions('report:view', 'report:access_reports')
+  @ApiOperation({ summary: 'Live tenant data used by operational reports' })
+  async getReportDataset(@CurrentUser() user: AuthUser) {
+    return this.reportsService.getReportDataset(user.businessId, user.branchId);
+  }
+
   @Get('gst')
   @RequirePermissions('gst_report:view', 'gst_report:access_reports')
   @ApiOperation({ summary: 'GSTR-1 and GSTR-3B tax data breakdown' })
