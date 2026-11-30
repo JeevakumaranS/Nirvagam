@@ -1,18 +1,119 @@
 'use client';
 
-import React from 'react';
-import { usePathname } from 'next/navigation';
+import React, { Suspense, useMemo } from 'react';
+import Link from 'next/link';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { Search, Moon, Sun, LogOut, ChevronRight, Menu } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
+import { REPORT_GROUPS, REPORT_REGISTRY } from '@/services/reports/report-registry';
+
+interface BreadcrumbItem {
+  label: string;
+  href?: string;
+}
+
+function formatSegmentLabel(segment: string): string {
+  return segment
+    .split('-')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+function TopbarBreadcrumbContent() {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const groupParam = searchParams.get('group');
+
+  const items: BreadcrumbItem[] = useMemo(() => {
+    const rawSegments = pathname.split('/').filter(Boolean);
+    if (rawSegments.length === 0) {
+      return [{ label: 'Dashboard' }];
+    }
+
+    if (rawSegments[0] === 'reports') {
+      if (rawSegments.length === 1) {
+        const activeGroup = groupParam
+          ? REPORT_GROUPS.find((g) => g.id === groupParam)
+          : undefined;
+        if (activeGroup) {
+          return [
+            { label: 'Reports', href: '/reports' },
+            { label: activeGroup.label },
+          ];
+        }
+        return [{ label: 'Reports' }];
+      }
+
+      const reportId = rawSegments[1];
+      const reportMeta = REPORT_REGISTRY.find((r) => r.id === reportId);
+      if (reportMeta) {
+        const groupMeta = REPORT_GROUPS.find((g) => g.id === reportMeta.group);
+        return [
+          { label: 'Reports', href: '/reports' },
+          ...(groupMeta
+            ? [{ label: groupMeta.label, href: `/reports?group=${groupMeta.id}` }]
+            : []),
+          { label: reportMeta.title },
+        ];
+      }
+
+      return [
+        { label: 'Reports', href: '/reports' },
+        { label: formatSegmentLabel(reportId) },
+      ];
+    }
+
+    return rawSegments.map((seg, idx) => ({
+      label: formatSegmentLabel(seg),
+      href:
+        idx < rawSegments.length - 1 && seg !== 'settings' && seg !== 'platform'
+          ? `/${rawSegments.slice(0, idx + 1).join('/')}`
+          : undefined,
+    }));
+  }, [pathname, groupParam]);
+
+  return (
+    <nav aria-label="Breadcrumb" className="min-w-0 flex-1 text-[12px] text-text-secondary">
+      <div className="hidden sm:flex items-center gap-1.5 min-w-0">
+        {items.map((item, index) => {
+          const isLast = index === items.length - 1;
+          return (
+            <React.Fragment key={`${item.label}-${index}`}>
+              {index > 0 && (
+                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-text-tertiary stroke-[1.5]" />
+              )}
+              {item.href && !isLast ? (
+                <Link
+                  href={item.href}
+                  className="truncate font-normal text-text-secondary hover:text-text-primary transition-colors"
+                >
+                  {item.label}
+                </Link>
+              ) : (
+                <span
+                  className={`truncate ${
+                    isLast ? 'font-medium text-text-primary' : 'font-normal text-text-secondary'
+                  }`}
+                >
+                  {item.label}
+                </span>
+              )}
+            </React.Fragment>
+          );
+        })}
+      </div>
+      <span className="sm:hidden block truncate font-medium text-text-primary">
+        {items.length > 1
+          ? `${items[0].label} · ${items[items.length - 1].label}`
+          : items[0]?.label}
+      </span>
+    </nav>
+  );
+}
 
 export function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }) {
-  const pathname = usePathname();
   const { user, theme, toggleTheme, logout } = useAuth();
-
-  const segments = pathname
-    .split('/')
-    .filter(Boolean)
-    .map((s) => s.charAt(0).toUpperCase() + s.slice(1));
 
   return (
     <header className="min-h-12 px-3 sm:px-5 flex items-center gap-3 macos-vibrancy border-b border-border/80 shrink-0 select-none transition-colors duration-200">
@@ -24,28 +125,9 @@ export function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }) {
       >
         <Menu className="w-4 h-4" />
       </button>
-      <nav aria-label="Breadcrumb" className="min-w-0 flex-1 text-[12px] text-text-secondary">
-        <div className="hidden sm:flex items-center gap-1.5 min-w-0">
-          <span className="shrink-0 font-normal text-text-secondary">Nirvagam</span>
-          {segments.map((segment, index) => (
-            <React.Fragment key={`${segment}-${index}`}>
-              <ChevronRight className="w-3.5 h-3.5 shrink-0 text-text-tertiary stroke-[1.5]" />
-              <span
-                className={`truncate ${
-                  index === segments.length - 1
-                    ? 'font-medium text-text-primary'
-                    : 'font-normal text-text-secondary'
-                }`}
-              >
-                {segment}
-              </span>
-            </React.Fragment>
-          ))}
-        </div>
-        <span className="sm:hidden block truncate font-medium text-text-primary">
-          {segments.length > 1 ? `${segments[0]} · ${segments[segments.length - 1]}` : segments[0]}
-        </span>
-      </nav>
+      <Suspense fallback={<div className="min-w-0 flex-1" />}>
+        <TopbarBreadcrumbContent />
+      </Suspense>
 
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
         <button

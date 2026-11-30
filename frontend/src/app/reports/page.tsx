@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   Activity,
   AlertTriangle,
@@ -103,7 +104,14 @@ function ReportCard({ report }: { report: ReportDefinition }) {
   );
 }
 
-export default function ReportsHomePage() {
+function ReportsHomeContent() {
+  const searchParams = useSearchParams();
+  const activeGroupId = searchParams.get('group');
+  const activeGroup = useMemo(
+    () => (activeGroupId ? REPORT_GROUPS.find((g) => g.id === activeGroupId) || null : null),
+    [activeGroupId],
+  );
+
   const [search, setSearch] = useState('');
   const [recentIds, setRecentIds] = useState<string[]>([]);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -130,23 +138,29 @@ export default function ReportsHomePage() {
 
   const filteredReports = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return REPORT_REGISTRY;
-    return REPORT_REGISTRY.filter(
-      (r) =>
+    return REPORT_REGISTRY.filter((r) => {
+      if (activeGroup && r.group !== activeGroup.id) return false;
+      if (!q) return true;
+      return (
         r.title.toLowerCase().includes(q) ||
         r.description.toLowerCase().includes(q) ||
-        r.group.toLowerCase().includes(q),
-    );
-  }, [search]);
+        r.group.toLowerCase().includes(q)
+      );
+    });
+  }, [search, activeGroup]);
 
   return (
     <div className="space-y-6">
       {/* Header & Search */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-bold text-text-primary">Reports Center</h1>
+          <h1 className="text-lg font-bold text-text-primary">
+            {activeGroup ? activeGroup.label : 'Reports Center'}
+          </h1>
           <p className="text-xs text-text-secondary mt-0.5">
-            Unified Sales, Purchase, Financial, Inventory, and Statutory reports powered by shared business data.
+            {activeGroup
+              ? activeGroup.description
+              : 'Unified Sales, Purchase, Financial, Inventory, and Statutory reports powered by shared business data.'}
           </p>
         </div>
 
@@ -173,7 +187,7 @@ export default function ReportsHomePage() {
       </div>
 
       {/* Recently Viewed Row */}
-      {!search.trim() && recentReports.length > 0 && (
+      {!search.trim() && !activeGroup && recentReports.length > 0 && (
         <section className="space-y-2.5">
           <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-text-tertiary">
             <History className="w-3.5 h-3.5 text-accent" />
@@ -241,5 +255,13 @@ export default function ReportsHomePage() {
         </div>
       </Modal>
     </div>
+  );
+}
+
+export default function ReportsHomePage() {
+  return (
+    <Suspense fallback={<div className="p-6 text-xs text-text-secondary">Loading reports…</div>}>
+      <ReportsHomeContent />
+    </Suspense>
   );
 }

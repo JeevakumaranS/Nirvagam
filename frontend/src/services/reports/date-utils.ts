@@ -24,6 +24,15 @@ export function resolvePresetRange(preset: DateRangePreset, refDate = new Date()
       start.setDate(start.getDate() - diff);
       return { from: toIsoDate(start), to: toIsoDate(today) };
     }
+    case 'LAST_WEEK': {
+      const end = new Date(today);
+      const day = end.getDay();
+      const diffToMonday = day === 0 ? 6 : day - 1;
+      end.setDate(end.getDate() - diffToMonday - 1);
+      const start = new Date(end);
+      start.setDate(start.getDate() - 6);
+      return { from: toIsoDate(start), to: toIsoDate(end) };
+    }
     case 'THIS_MONTH': {
       const start = new Date(today.getFullYear(), today.getMonth(), 1);
       return { from: toIsoDate(start), to: toIsoDate(today) };
@@ -43,6 +52,12 @@ export function resolvePresetRange(preset: DateRangePreset, refDate = new Date()
       const fyStartYear = today.getMonth() >= 3 ? today.getFullYear() : today.getFullYear() - 1;
       const start = new Date(fyStartYear, 3, 1);
       return { from: toIsoDate(start), to: toIsoDate(today) };
+    }
+    case 'LAST_FY': {
+      const fyStartYear = today.getMonth() >= 3 ? today.getFullYear() - 1 : today.getFullYear() - 2;
+      const start = new Date(fyStartYear, 3, 1);
+      const end = new Date(fyStartYear + 1, 2, 31);
+      return { from: toIsoDate(start), to: toIsoDate(end) };
     }
     default:
       return {
