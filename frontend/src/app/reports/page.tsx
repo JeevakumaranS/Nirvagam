@@ -112,8 +112,6 @@ function ReportsHomeContent() {
     () => (activeGroupId ? REPORT_GROUPS.find((g) => g.id === activeGroupId) || null : null),
     [activeGroupId],
   );
-
-export default function ReportsHomePage() {
   const { t } = useI18n();
   const [search, setSearch] = useState('');
   const [recentIds, setRecentIds] = useState<string[]>([]);
@@ -158,15 +156,10 @@ export default function ReportsHomePage() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-text-primary">
-            {activeGroup ? activeGroup.label : 'Reports Center'}
+            {activeGroup ? activeGroup.label : t('page_reportsTitle')}
           </h1>
           <p className="text-xs text-text-secondary mt-0.5">
-            {activeGroup
-              ? activeGroup.description
-              : 'Unified Sales, Purchase, Financial, Inventory, and Statutory reports powered by shared business data.'}
-          <h1 className="text-lg font-bold text-text-primary">{t('page_reportsTitle')}</h1>
-          <p className="text-xs text-text-secondary mt-0.5">
-            {t('page_reportsSub')}
+            {activeGroup ? activeGroup.description : t('page_reportsSub')}
           </p>
         </div>
 
