@@ -1,421 +1,1137 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
-import { apiFetch } from '@/lib/api';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
-import { Modal } from '@/components/ui/modal';
-import { useToast } from '@/components/ui/toast';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Barcode,
-  Search,
-  ShoppingCart,
-  Trash2,
-  CreditCard,
-  Banknote,
-  QrCode,
-  Printer,
-  CheckCircle2,
+  AlertTriangle,
+  ArchiveRestore,
+  ChevronUp,
+  HelpCircle,
+  Lock,
+  Menu,
+  Moon,
+  RotateCcw,
+  Settings as SettingsIcon,
+  ShoppingBag,
   Store,
+  Sun,
+  Wifi,
+  WifiOff,
+  X,
 } from 'lucide-react';
-import { Skeleton } from '@/components/ui/skeleton';
+import { useAuth } from '@/lib/auth-context';
+import { useToast } from '@/components/ui/toast';
+import { Modal } from '@/components/ui/modal';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { calculateCartTotals } from '@/services/pos/calculations';
+import { openCashDrawer, playPosBeep } from '@/services/pos/hardware';
+import { PosService } from '@/services/pos/pos.service';
+import {
+  PosBill,
+  PosCartItem,
+  PosCustomer,
+  PosDiscountType,
+  PosHeldBill,
+  PosPaymentLine,
+  PosProduct,
+  PosSettings,
+  PosShift,
+} from '@/services/pos/types';
+import { SearchBar } from '@/components/pos/SearchBar';
+import { CategoryChips } from '@/components/pos/CategoryChips';
+import { ProductGrid } from '@/components/pos/ProductGrid';
+import { CustomerSelector } from '@/components/pos/CustomerSelector';
+import { QuickAddCustomerModal } from '@/components/pos/QuickAddCustomerModal';
+import { Cart } from '@/components/pos/Cart';
+import { HeldBillsBar } from '@/components/pos/HeldBillsBar';
+import { PaymentModal } from '@/components/pos/PaymentModal';
+import { ReceiptPreview } from '@/components/pos/ReceiptPreview';
+import { ReturnScreen } from '@/components/pos/ReturnScreen';
+import { ShiftOpenModal } from '@/components/pos/ShiftOpenModal';
+import { ShiftCloseScreen } from '@/components/pos/ShiftCloseScreen';
+import { ShortcutsHelp } from '@/components/pos/ShortcutsHelp';
+import { SettingsModal } from '@/components/pos/SettingsModal';
+import { BarcodeScannerModal } from '@/components/pos/BarcodeScannerModal';
 
 export default function PosBillingPage() {
-  const [products, setProducts] = useState<any[]>([]);
-  const [customers, setCustomers] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [barcodeInput, setBarcodeInput] = useState('');
-  const [search, setSearch] = useState('');
-  const [cart, setCart] = useState<
-    Array<{ variantId: string; name: string; sku: string; price: number; gstRate: number; qty: number }>
-  >([]);
-  const [selectedCustomerId, setSelectedCustomerId] = useState('');
-  const [tenderMode, setTenderMode] = useState<'CASH' | 'UPI' | 'CARD'>('CASH');
-  const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
-  const [lastInvoice, setLastInvoice] = useState<any>(null);
-  const [processing, setProcessing] = useState(false);
-
-  const barcodeRef = useRef<HTMLInputElement>(null);
+  const { user, theme, toggleTheme } = useAuth();
   const { toast } = useToast();
 
+  // Core data state
+  const [products, setProducts] = useState<PosProduct[]>([]);
+  const [customers, setCustomers] = useState<PosCustomer[]>([]);
+  const [bills, setBills] = useState<PosBill[]>([]);
+  const [heldBills, setHeldBills] = useState<PosHeldBill[]>([]);
+  const [shift, setShift] = useState<PosShift | null>(null);
+  const [settings, setSettings] = useState<PosSettings>(() => PosService.getSettings());
+  const [loadingProducts, setLoadingProducts] = useState(true);
+
+  // Live clock & online status
+  const [now, setNow] = useState<Date>(() => new Date());
+  const [isOnline, setIsOnline] = useState(true);
+
+  // Search & catalog filters
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [searchShaking, setSearchShaking] = useState(false);
+
+  // Current bill state
+  const [cart, setCart] = useState<PosCartItem[]>([]);
+  const [selectedCartIdx, setSelectedCartIdx] = useState(0);
+  const [lastAddedProductId, setLastAddedProductId] = useState<string | null>(null);
+  const [selectedCustomerId, setSelectedCustomerId] = useState('cust-walkin');
+  const [billDiscountType, setBillDiscountType] = useState<PosDiscountType>('PERCENT');
+  const [billDiscountValue, setBillDiscountValue] = useState(0);
+
+  // Undo remove banner
+  const [undoState, setUndoState] = useState<{ item: PosCartItem; index: number } | null>(null);
+
+  // Modals & drawers
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [quickAddCustomerOpen, setQuickAddCustomerOpen] = useState(false);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [receiptBill, setReceiptBill] = useState<PosBill | null>(null);
+  const [returnOpen, setReturnOpen] = useState(false);
+  const [closeShiftOpen, setCloseShiftOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [stockConfirm, setStockConfirm] = useState<{ product: PosProduct; nextQty: number } | null>(null);
+  const [recallConfirm, setRecallConfirm] = useState<PosHeldBill | null>(null);
+
+  // Resizable split-panel state (persisted in localStorage)
+  const SPLIT_STORAGE_KEY = 'nirvagam_pos_split_pct_v2';
+  const MIN_LEFT_PX = 280;
+  const MIN_RIGHT_PX = 360;
+  const [leftPanelPct, setLeftPanelPct] = useState<number>(40);
+  const [isResizing, setIsResizing] = useState(false);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+
+  // Refs
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const billDiscountInputRef = useRef<HTMLInputElement>(null);
+  const customerSearchRef = useRef<HTMLInputElement>(null);
+  const cartContainerRef = useRef<HTMLDivElement>(null);
+
+  const anyModalOpen =
+    !shift ||
+    quickAddCustomerOpen ||
+    paymentOpen ||
+    Boolean(receiptBill) ||
+    returnOpen ||
+    closeShiftOpen ||
+    shortcutsOpen ||
+    settingsOpen ||
+    scannerOpen ||
+    Boolean(stockConfirm) ||
+    Boolean(recallConfirm);
+
+  // Initial load
   useEffect(() => {
-    async function loadPosData() {
+    let mounted = true;
+    async function init() {
+      setLoadingProducts(true);
+      const [prods, custs, pastBills] = await Promise.all([
+        PosService.getProducts(),
+        PosService.getCustomers(),
+        PosService.getBills(),
+      ]);
+      if (!mounted) return;
+      setProducts(prods);
+      setCustomers(custs);
+      setBills(pastBills);
+      setHeldBills(PosService.getHeldBills());
+      setShift(PosService.getActiveShift());
+      setSettings(PosService.getSettings());
       try {
-        setLoading(true);
-        const [prodRes, custRes] = await Promise.all([apiFetch('/products'), apiFetch('/customers')]);
-        setProducts(prodRes?.data || []);
-        setCustomers(custRes?.data || []);
-        if (custRes?.data?.[0]?.id) {
-          setSelectedCustomerId(custRes.data[0].id);
+        const savedPct = Number(localStorage.getItem(SPLIT_STORAGE_KEY));
+        if (Number.isFinite(savedPct) && savedPct >= 25 && savedPct <= 80) {
+          setLeftPanelPct(savedPct);
         }
-      } catch (err: any) {
-        toast({ type: 'error', title: 'POS Error', message: err.message });
-      } finally {
-        setLoading(false);
+      } catch {
+        // Ignore storage errors
       }
+      setLoadingProducts(false);
     }
-    loadPosData();
+    init();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
-  const addToCart = (product: any) => {
-    const variant = product.variants?.[0];
-    if (!variant) return;
+  // Clock & network status
+  useEffect(() => {
+    setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
-    const existingIdx = cart.findIndex((item) => item.variantId === variant.id);
-    if (existingIdx >= 0) {
-      const updated = [...cart];
-      updated[existingIdx].qty += 1;
-      setCart(updated);
-    } else {
-      setCart([
-        ...cart,
-        {
-          variantId: variant.id,
-          name: product.name,
-          sku: product.sku,
-          price: Number(variant.retailPrice ?? variant.salesPrice ?? 0),
-          gstRate: Number(variant.taxRate?.rate ?? 18),
-          qty: 1,
-        },
-      ]);
-    }
-  };
+  const clampSplitPct = useCallback((pct: number): number => {
+    const width = splitContainerRef.current?.getBoundingClientRect().width || 0;
+    if (width <= 0) return Math.min(78, Math.max(28, pct));
+    const minLeftPct = Math.min(48, (MIN_LEFT_PX / width) * 100);
+    const maxLeftPct = Math.max(52, 100 - (MIN_RIGHT_PX / width) * 100);
+    return Math.min(maxLeftPct, Math.max(minLeftPct, pct));
+  }, []);
 
-  const handleBarcodeSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!barcodeInput.trim()) return;
-
-    const match = products.find(
-      (p) =>
-        p.barcode === barcodeInput.trim() ||
-        p.sku.toLowerCase() === barcodeInput.trim().toLowerCase()
-    );
-
-    if (match) {
-      addToCart(match);
-      setBarcodeInput('');
-    } else {
-      toast({ type: 'warning', title: 'Not Found', message: `No item found for code: ${barcodeInput}` });
-    }
-  };
-
-  const updateCartQty = (idx: number, delta: number) => {
-    const updated = [...cart];
-    updated[idx].qty += delta;
-    if (updated[idx].qty <= 0) {
-      setCart(cart.filter((_, i) => i !== idx));
-    } else {
-      setCart(updated);
-    }
-  };
-
-  // Cart Calculations
-  let subtotal = 0;
-  let taxTotal = 0;
-  cart.forEach((item) => {
-    const itemTotal = item.qty * item.price;
-    subtotal += itemTotal;
-    taxTotal += (itemTotal * item.gstRate) / 100;
-  });
-  const grandTotal = Math.round(subtotal + taxTotal);
-
-  const handleCompleteSale = async () => {
-    if (cart.length === 0) {
-      toast({ type: 'warning', title: 'Empty Cart', message: 'Add items before checkout.' });
-      return;
-    }
-    if (!selectedCustomerId) {
-      toast({ type: 'warning', title: 'Customer Missing', message: 'Select customer account.' });
-      return;
-    }
-
+  const persistSplitPct = useCallback((pct: number) => {
     try {
-      setProcessing(true);
-      const invoice = await apiFetch('/sales/invoices', {
-        method: 'POST',
-        body: JSON.stringify({
-          customerId: selectedCustomerId,
-          invoiceType: 'POS_RECEIPT',
-          notes: `POS Retail Sale • Payment Mode: ${tenderMode}`,
-          items: cart.map((c) => ({
-            variantId: c.variantId,
-            quantity: c.qty,
-            unitPrice: c.price,
-            gstRate: c.gstRate,
-          })),
-        }),
-      });
-
-      setLastInvoice(invoice);
-      setCheckoutModalOpen(true);
-      setCart([]);
-      toast({ type: 'success', title: 'Sale Completed', message: `Invoice #${invoice.invoiceNumber} recorded.` });
-    } catch (err: any) {
-      toast({ type: 'error', title: 'Checkout Failed', message: err.message });
-    } finally {
-      setProcessing(false);
+      localStorage.setItem(SPLIT_STORAGE_KEY, pct.toFixed(2));
+    } catch {
+      // Ignore storage errors
     }
-  };
+  }, []);
 
-  const filteredProducts = products.filter(
-    (p) =>
-      p.name.toLowerCase().includes(search.toLowerCase()) ||
-      p.sku.toLowerCase().includes(search.toLowerCase())
+  useEffect(() => {
+    const onWindowResize = () => {
+      setLeftPanelPct((prev) => clampSplitPct(prev));
+    };
+    window.addEventListener('resize', onWindowResize);
+    return () => window.removeEventListener('resize', onWindowResize);
+  }, [clampSplitPct]);
+
+  const startResizing = useCallback(
+    (clientXStart?: number) => {
+      if (!splitContainerRef.current) return;
+      setIsResizing(true);
+      document.body.style.cursor = 'col-resize';
+
+      let latestPct = leftPanelPct;
+
+      const updateFromClientX = (clientX: number) => {
+        const rect = splitContainerRef.current?.getBoundingClientRect();
+        if (!rect || rect.width <= 0) return;
+        const rawPct = ((clientX - rect.left) / rect.width) * 100;
+        const clamped = clampSplitPct(rawPct);
+        latestPct = clamped;
+        setLeftPanelPct(clamped);
+      };
+
+      if (typeof clientXStart === 'number') {
+        updateFromClientX(clientXStart);
+      }
+
+      const onMouseMove = (e: MouseEvent) => {
+        e.preventDefault();
+        updateFromClientX(e.clientX);
+      };
+      const onTouchMove = (e: TouchEvent) => {
+        if (e.touches[0]) updateFromClientX(e.touches[0].clientX);
+      };
+      const stop = () => {
+        setIsResizing(false);
+        document.body.style.cursor = '';
+        persistSplitPct(latestPct);
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mouseup', stop);
+        window.removeEventListener('touchmove', onTouchMove);
+        window.removeEventListener('touchend', stop);
+      };
+
+      window.addEventListener('mousemove', onMouseMove);
+      window.addEventListener('mouseup', stop);
+      window.addEventListener('touchmove', onTouchMove, { passive: true });
+      window.addEventListener('touchend', stop);
+    },
+    [leftPanelPct, clampSplitPct, persistSplitPct],
   );
 
+  // Keep search bar focused when no modal is open
+  useEffect(() => {
+    if (!anyModalOpen) {
+      const id = setTimeout(() => searchInputRef.current?.focus(), 60);
+      return () => clearTimeout(id);
+    }
+  }, [anyModalOpen]);
+
+  const categories = useMemo(
+    () => Array.from(new Set(products.map((p) => p.category).filter(Boolean))).sort(),
+    [products],
+  );
+
+  const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return products.filter((p) => {
+      const catMatch = selectedCategory === 'All' || p.category === selectedCategory;
+      if (!catMatch) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        p.barcode.toLowerCase().includes(q)
+      );
+    });
+  }, [products, selectedCategory, searchQuery]);
+
+  const selectedCustomer = useMemo(
+    () => customers.find((c) => c.id === selectedCustomerId) || customers[0] || {
+      id: 'cust-walkin',
+      name: 'Walk-in Customer',
+      phone: '',
+      isWalkIn: true,
+      balanceDue: 0,
+    },
+    [customers, selectedCustomerId],
+  );
+
+  const totals = useMemo(
+    () => calculateCartTotals(cart, billDiscountType, billDiscountValue),
+    [cart, billDiscountType, billDiscountValue],
+  );
+
+  const commitAddToCart = useCallback(
+    (product: PosProduct) => {
+      setCart((prev) => {
+        const idx = prev.findIndex((i) => i.productId === product.id);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = { ...copy[idx], qty: copy[idx].qty + 1 };
+          setSelectedCartIdx(idx);
+          return copy;
+        }
+        const next: PosCartItem = {
+          productId: product.id,
+          name: product.name,
+          sku: product.sku,
+          barcode: product.barcode,
+          price: product.price,
+          taxRate: product.taxRate,
+          unit: product.unit,
+          qty: 1,
+          discountType: 'PERCENT',
+          discountValue: 0,
+        };
+        setSelectedCartIdx(prev.length);
+        return [...prev, next];
+      });
+      setLastAddedProductId(product.id);
+      playPosBeep('success', settings.soundEnabled);
+      toast({
+        type: 'success',
+        title: 'Added to bill',
+        message: `${product.name} (₹${product.price})`,
+        duration: 1600,
+      });
+    },
+    [settings.soundEnabled, toast],
+  );
+
+  const handleSelectProduct = useCallback(
+    (product: PosProduct) => {
+      const currentInCart = cart.find((i) => i.productId === product.id)?.qty || 0;
+      const nextQty = currentInCart + 1;
+      if (product.stock <= 0 || nextQty > product.stock) {
+        playPosBeep('error', settings.soundEnabled);
+        setStockConfirm({ product, nextQty });
+        return;
+      }
+      commitAddToCart(product);
+    },
+    [cart, commitAddToCart, settings.soundEnabled],
+  );
+
+  const handleBarcodeEnter = useCallback(
+    (rawQuery: string) => {
+      const q = rawQuery.trim();
+      if (!q) return;
+      const exactMatch = products.find(
+        (p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase(),
+      );
+      if (exactMatch) {
+        handleSelectProduct(exactMatch);
+        setSearchQuery('');
+        return;
+      }
+      if (filteredProducts.length === 1) {
+        handleSelectProduct(filteredProducts[0]);
+        setSearchQuery('');
+        return;
+      }
+      // Unknown barcode feedback: shake + error beep
+      playPosBeep('error', settings.soundEnabled);
+      setSearchShaking(true);
+      setTimeout(() => setSearchShaking(false), 360);
+      toast({
+        type: 'error',
+        title: 'Unknown Barcode / SKU',
+        message: `No product matched "${q}"`,
+        duration: 2200,
+      });
+    },
+    [products, filteredProducts, handleSelectProduct, settings.soundEnabled, toast],
+  );
+
+  const handleUpdateQty = useCallback(
+    (idx: number, nextQty: number) => {
+      if (nextQty <= 0) {
+        const removed = cart[idx];
+        if (!removed) return;
+        setCart((prev) => prev.filter((_, i) => i !== idx));
+        setUndoState({ item: removed, index: idx });
+        setSelectedCartIdx((prev) => Math.max(0, Math.min(prev, cart.length - 2)));
+        return;
+      }
+      const item = cart[idx];
+      if (!item) return;
+      const prod = products.find((p) => p.id === item.productId);
+      if (prod && nextQty > prod.stock && nextQty > item.qty) {
+        setStockConfirm({ product: prod, nextQty });
+        return;
+      }
+      setCart((prev) => prev.map((c, i) => (i === idx ? { ...c, qty: nextQty } : c)));
+    },
+    [cart, products],
+  );
+
+  const handleRemoveItem = useCallback(
+    (idx: number) => {
+      const removed = cart[idx];
+      if (!removed) return;
+      setCart((prev) => prev.filter((_, i) => i !== idx));
+      setUndoState({ item: removed, index: idx });
+      setSelectedCartIdx((prev) => Math.max(0, Math.min(prev, cart.length - 2)));
+    },
+    [cart],
+  );
+
+  const handleUndoRemove = () => {
+    if (!undoState) return;
+    setCart((prev) => {
+      const copy = [...prev];
+      copy.splice(Math.min(undoState.index, copy.length), 0, undoState.item);
+      return copy;
+    });
+    setUndoState(null);
+  };
+
+  const resetCurrentBill = useCallback(() => {
+    setCart([]);
+    setSelectedCartIdx(0);
+    setLastAddedProductId(null);
+    setSelectedCustomerId('cust-walkin');
+    setBillDiscountType('PERCENT');
+    setBillDiscountValue(0);
+    setUndoState(null);
+    setMobileCartOpen(false);
+  }, []);
+
+  const holdCurrentBill = useCallback(() => {
+    if (cart.length === 0) return;
+    const label = selectedCustomer.isWalkIn
+      ? `Hold #${heldBills.length + 1}`
+      : selectedCustomer.name.split(' ')[0];
+    const held: PosHeldBill = {
+      id: `hold-${Date.now()}`,
+      label,
+      createdAt: new Date().toISOString(),
+      customerId: selectedCustomerId,
+      items: cart,
+      billDiscountType,
+      billDiscountValue,
+      total: totals.grandTotal,
+    };
+    const next = [...heldBills, held];
+    setHeldBills(next);
+    PosService.saveHeldBills(next);
+    resetCurrentBill();
+    toast({ type: 'info', title: 'Bill Held', message: `${label} saved to held bills.` });
+  }, [cart, selectedCustomer, heldBills, selectedCustomerId, billDiscountType, billDiscountValue, totals.grandTotal, resetCurrentBill, toast]);
+
+  const loadHeldBill = (hb: PosHeldBill) => {
+    setCart(hb.items);
+    setSelectedCustomerId(hb.customerId || 'cust-walkin');
+    setBillDiscountType(hb.billDiscountType);
+    setBillDiscountValue(hb.billDiscountValue);
+    setSelectedCartIdx(0);
+    const next = heldBills.filter((x) => x.id !== hb.id);
+    setHeldBills(next);
+    PosService.saveHeldBills(next);
+  };
+
+  const handleRecallHeldBill = (hb: PosHeldBill) => {
+    if (cart.length > 0) {
+      setRecallConfirm(hb);
+      return;
+    }
+    loadHeldBill(hb);
+  };
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (quickAddCustomerOpen) setQuickAddCustomerOpen(false);
+        else if (paymentOpen) setPaymentOpen(false);
+        else if (receiptBill) setReceiptBill(null);
+        else if (returnOpen) setReturnOpen(false);
+        else if (closeShiftOpen) setCloseShiftOpen(false);
+        else if (shortcutsOpen) setShortcutsOpen(false);
+        else if (settingsOpen) setSettingsOpen(false);
+        else if (scannerOpen) setScannerOpen(false);
+        else if (stockConfirm) setStockConfirm(null);
+        else if (recallConfirm) setRecallConfirm(null);
+        else if (menuOpen) setMenuOpen(false);
+        return;
+      }
+
+      if (!shift) return;
+
+      if (e.ctrlKey && e.code === 'Space') {
+        e.preventDefault();
+        if (document.activeElement === searchInputRef.current) {
+          searchInputRef.current?.blur();
+          cartContainerRef.current?.focus();
+        } else {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }
+        return;
+      }
+
+      if (e.key === 'F2') {
+        e.preventDefault();
+        setScannerOpen((prev) => !prev);
+        return;
+      }
+      if (e.key === 'F4') {
+        e.preventDefault();
+        setQuickAddCustomerOpen(true);
+        return;
+      }
+      if (e.key === 'F6') {
+        e.preventDefault();
+        billDiscountInputRef.current?.focus();
+        billDiscountInputRef.current?.select();
+        return;
+      }
+      if (e.key === 'F8') {
+        e.preventDefault();
+        holdCurrentBill();
+        return;
+      }
+      if (e.key === 'F9') {
+        e.preventDefault();
+        if (cart.length > 0 && !anyModalOpen) {
+          setPaymentOpen(true);
+        }
+        return;
+      }
+
+      const tag = (e.target as HTMLElement)?.tagName;
+      const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (isTyping || anyModalOpen) return;
+
+      if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen(true);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (cart.length > 0) setSelectedCartIdx((i) => Math.min(i + 1, cart.length - 1));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (cart.length > 0) setSelectedCartIdx((i) => Math.max(i - 1, 0));
+      } else if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        if (cart[selectedCartIdx]) handleUpdateQty(selectedCartIdx, cart[selectedCartIdx].qty + 1);
+      } else if (e.key === '-') {
+        e.preventDefault();
+        if (cart[selectedCartIdx]) handleUpdateQty(selectedCartIdx, cart[selectedCartIdx].qty - 1);
+      } else if (e.key === 'Delete') {
+        e.preventDefault();
+        if (cart[selectedCartIdx]) handleRemoveItem(selectedCartIdx);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    shift,
+    anyModalOpen,
+    cart,
+    selectedCartIdx,
+    quickAddCustomerOpen,
+    paymentOpen,
+    receiptBill,
+    returnOpen,
+    closeShiftOpen,
+    shortcutsOpen,
+    settingsOpen,
+    stockConfirm,
+    recallConfirm,
+    menuOpen,
+    holdCurrentBill,
+    handleUpdateQty,
+    handleRemoveItem,
+  ]);
+
+  const handleConfirmPayment = async (
+    payments: PosPaymentLine[],
+    totalPaid: number,
+    changeReturned: number,
+    balanceDue: number,
+  ) => {
+    const res = await PosService.completeBill({
+      cashierName: shift?.cashierName || user?.firstName || 'Cashier',
+      customer: selectedCustomer,
+      items: cart,
+      products,
+      customers,
+      subtotal: totals.subtotal,
+      discountTotal: totals.discountTotal,
+      taxTotal: totals.taxTotal,
+      roundOff: totals.roundOff,
+      grandTotal: totals.grandTotal,
+      payments,
+      totalPaid,
+      changeReturned,
+      balanceDue,
+    });
+    setProducts(res.products);
+    setCustomers(res.customers);
+    setBills((prev) => [res.bill, ...prev]);
+    return res.bill;
+  };
+
   return (
-    <div className="h-[calc(100vh-5rem)] flex flex-col gap-3">
-      {/* Top Bar for POS */}
-      <div className="flex items-center justify-between p-3 bg-surface-secondary border border-border rounded-lg shrink-0">
-        <div className="flex items-center gap-2">
-          <Store className="w-4 h-4 text-accent" />
-          <span className="font-semibold text-xs text-text-primary">POS Checkout Counter</span>
-          <Badge size="sm" variant="success">Shift Active</Badge>
+    <div className="h-[calc(100vh-5.25rem)] flex flex-col gap-2.5 overflow-hidden select-none">
+      {/* TOP BAR */}
+      <header className="shrink-0 px-3 py-2 rounded-xl border border-border bg-surface shadow-subtle flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-accent/15 text-accent flex items-center justify-center shrink-0">
+            <Store className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="text-sm font-bold text-text-primary truncate">{settings.storeName}</h1>
+              <Badge size="sm" variant={shift ? 'success' : 'danger'}>
+                {shift ? 'Shift Open' : 'Shift Closed'}
+              </Badge>
+            </div>
+            <div className="text-[11px] text-text-secondary flex items-center gap-2 flex-wrap">
+              <span>Cashier: <strong>{shift?.cashierName || '—'}</strong></span>
+              <span>•</span>
+              <span className="font-mono">
+                {now.toLocaleDateString()} {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+              </span>
+            </div>
+          </div>
         </div>
 
-        <form onSubmit={handleBarcodeSubmit} className="flex items-center gap-2 max-w-sm w-full">
-          <Input
-            ref={barcodeRef}
-            value={barcodeInput}
-            onChange={(e) => setBarcodeInput(e.target.value)}
-            placeholder="Scan barcode or press Enter..."
-            prefixIcon={<Barcode className="w-3.5 h-3.5" />}
-            autoFocus
-          />
-        </form>
-
         <div className="flex items-center gap-2">
-          <select
-            value={selectedCustomerId}
-            onChange={(e) => setSelectedCustomerId(e.target.value)}
-            className="h-8 px-2.5 text-xs bg-background border border-border rounded text-text-primary focus:outline-none"
+          <div
+            className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${
+              isOnline
+                ? 'border-success/30 bg-success/10 text-success'
+                : 'border-danger/30 bg-danger/10 text-danger'
+            }`}
           >
-            {customers.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+            {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{isOnline ? 'Online' : 'Offline'}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label="Toggle theme"
+            className="min-w-[44px] min-h-[44px] rounded-xl border border-border bg-surface hover:bg-surface-secondary flex items-center justify-center text-text-secondary"
+          >
+            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen(true)}
+            aria-label="Keyboard shortcuts"
+            className="min-w-[44px] min-h-[44px] rounded-xl border border-border bg-surface hover:bg-surface-secondary flex items-center justify-center text-text-secondary"
+          >
+            <HelpCircle className="w-4 h-4" />
+          </button>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((p) => !p)}
+              className="min-h-[44px] px-3 rounded-xl border border-border bg-surface hover:bg-surface-secondary text-xs font-semibold text-text-primary flex items-center gap-1.5"
+            >
+              <Menu className="w-4 h-4" />
+              <span>Menu</span>
+            </button>
+            {menuOpen && (
+              <div className="absolute right-0 top-full mt-1.5 w-56 z-40 rounded-xl border border-border bg-surface shadow-modal py-1 divide-y divide-border/50 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setReturnOpen(true);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 text-left hover:bg-surface-secondary flex items-center gap-2.5 text-text-primary font-medium"
+                >
+                  <RotateCcw className="w-4 h-4 text-accent" />
+                  <span>Sales Return / Refund</span>
+                </button>
+                {settings.cashDrawerEnabled && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setMenuOpen(false);
+                      const res = await openCashDrawer(settings);
+                      toast({ type: res.ok ? 'info' : 'warning', title: 'Cash Drawer', message: res.message });
+                    }}
+                    className="w-full min-h-[44px] px-3.5 text-left hover:bg-surface-secondary flex items-center gap-2.5 text-text-primary font-medium"
+                  >
+                    <ArchiveRestore className="w-4 h-4 text-accent" />
+                    <span>Open Drawer</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setSettingsOpen(true);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 text-left hover:bg-surface-secondary flex items-center gap-2.5 text-text-primary font-medium"
+                >
+                  <SettingsIcon className="w-4 h-4 text-text-secondary" />
+                  <span>POS Settings</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setShortcutsOpen(true);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 text-left hover:bg-surface-secondary flex items-center gap-2.5 text-text-primary font-medium"
+                >
+                  <HelpCircle className="w-4 h-4 text-text-secondary" />
+                  <span>Keyboard Shortcuts</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setCloseShiftOpen(true);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 text-left hover:bg-danger/10 flex items-center gap-2.5 text-danger font-semibold"
+                >
+                  <Lock className="w-4 h-4" />
+                  <span>Close Shift</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
+      </header>
+
+      {/* MAIN BILLING SPLIT AREA */}
+      <div
+        ref={splitContainerRef}
+        className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden"
+      >
+        {/* LEFT / CENTER: PRODUCT AREA */}
+        <section
+          style={{ ['--pos-left-width' as string]: `${leftPanelPct}%` }}
+          className="flex-1 md:flex-none md:w-[var(--pos-left-width)] flex flex-col gap-2.5 min-h-0 min-w-0 overflow-hidden"
+        >
+          <SearchBar
+            inputRef={searchInputRef}
+            value={searchQuery}
+            onChange={setSearchQuery}
+            onEnterSubmit={handleBarcodeEnter}
+            onOpenCameraScanner={() => setScannerOpen(true)}
+            shaking={searchShaking}
+          />
+          <CategoryChips
+            categories={categories}
+            selected={selectedCategory}
+            onSelect={setSelectedCategory}
+          />
+          <ProductGrid
+            products={filteredProducts}
+            loading={loadingProducts}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+            onSelectProduct={handleSelectProduct}
+            onResetFilters={() => {
+              setSearchQuery('');
+              setSelectedCategory('All');
+            }}
+          />
+        </section>
+
+        {/* DRAGGABLE VERTICAL DIVIDER (Desktop & Tablet) */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize product and cart panels"
+          aria-valuenow={Math.round(leftPanelPct)}
+          tabIndex={0}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            startResizing(e.clientX);
+          }}
+          onTouchStart={(e) => {
+            if (e.touches[0]) startResizing(e.touches[0].clientX);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              const next = clampSplitPct(leftPanelPct - 2);
+              setLeftPanelPct(next);
+              persistSplitPct(next);
+            } else if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              const next = clampSplitPct(leftPanelPct + 2);
+              setLeftPanelPct(next);
+              persistSplitPct(next);
+            }
+          }}
+          className="hidden md:flex w-3 shrink-0 items-center justify-center cursor-col-resize group focus:outline-none"
+          title="Drag to resize panels"
+        >
+          <div
+            className={`w-1 h-14 rounded-full transition-colors ${
+              isResizing
+                ? 'bg-accent h-24'
+                : 'bg-border group-hover:bg-accent group-focus:bg-accent'
+            }`}
+          />
+        </div>
+
+        {/* RIGHT: CART PANEL (Desktop & Tablet) */}
+        <aside className="hidden md:flex flex-1 min-w-0 flex-col min-h-0 p-3 rounded-xl border border-border bg-surface shadow-card overflow-hidden">
+          <div className="shrink-0 pb-2.5 mb-2 border-b border-border">
+            <CustomerSelector
+              customers={customers}
+              selectedCustomerId={selectedCustomerId}
+              onSelect={setSelectedCustomerId}
+              onOpenQuickAdd={() => setQuickAddCustomerOpen(true)}
+              searchInputRef={customerSearchRef}
+            />
+          </div>
+          <Cart
+            items={cart}
+            selectedIndex={selectedCartIdx}
+            lastAddedProductId={lastAddedProductId}
+            onSelectIndex={setSelectedCartIdx}
+            onUpdateQty={handleUpdateQty}
+            onUpdateItemDiscount={(idx, type, value) =>
+              setCart((prev) =>
+                prev.map((c, i) => (i === idx ? { ...c, discountType: type, discountValue: value } : c)),
+              )
+            }
+            onRemoveItem={handleRemoveItem}
+            billDiscountType={billDiscountType}
+            billDiscountValue={billDiscountValue}
+            onBillDiscountChange={(type, val) => {
+              setBillDiscountType(type);
+              setBillDiscountValue(val);
+            }}
+            billDiscountInputRef={billDiscountInputRef}
+            cartContainerRef={cartContainerRef}
+            totals={totals}
+            onHoldBill={holdCurrentBill}
+            onClearBill={resetCurrentBill}
+            onOpenPayment={() => setPaymentOpen(true)}
+          />
+        </aside>
       </div>
 
-      {/* Main 2-Column POS Area */}
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-3 gap-3 min-h-0">
-        {/* Left: Product Catalog Grid */}
-        <div className="lg:col-span-2 flex flex-col bg-background border border-border rounded-lg overflow-hidden">
-          <div className="p-2.5 border-b border-border bg-surface-secondary flex items-center justify-between">
-            <span className="text-xs font-semibold text-text-primary uppercase tracking-wider font-mono">
-              Item Catalog
-            </span>
-            <div className="w-48">
-              <Input
-                placeholder="Search catalog..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                prefixIcon={<Search className="w-3 h-3" />}
+      {/* BOTTOM STRIP: HELD BILLS (Desktop/Tablet) */}
+      <footer className="hidden md:block shrink-0">
+        <HeldBillsBar
+          heldBills={heldBills}
+          onRecall={handleRecallHeldBill}
+          onDiscard={(id) => {
+            const next = heldBills.filter((x) => x.id !== id);
+            setHeldBills(next);
+            PosService.saveHeldBills(next);
+          }}
+        />
+      </footer>
+
+      {/* MOBILE STICKY BOTTOM BAR + SLIDE-UP CART */}
+      <div className="md:hidden shrink-0">
+        <button
+          type="button"
+          onClick={() => setMobileCartOpen(true)}
+          className="w-full min-h-[52px] px-4 rounded-xl bg-accent text-white flex items-center justify-between shadow-card"
+        >
+          <div className="flex items-center gap-2 text-xs font-bold">
+            <ShoppingBag className="w-4 h-4" />
+            <span>{cart.reduce((s, i) => s + i.qty, 0)} items</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-lg font-extrabold font-mono">₹{totals.grandTotal}</span>
+            <ChevronUp className="w-4 h-4" />
+          </div>
+        </button>
+
+        {mobileCartOpen && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex flex-col justify-end">
+            <div className="h-[85vh] bg-surface rounded-t-2xl p-4 flex flex-col gap-3 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-border pb-2">
+                <span className="text-sm font-bold text-text-primary">Current Bill</span>
+                <button
+                  type="button"
+                  onClick={() => setMobileCartOpen(false)}
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-text-secondary"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <CustomerSelector
+                customers={customers}
+                selectedCustomerId={selectedCustomerId}
+                onSelect={setSelectedCustomerId}
+                onOpenQuickAdd={() => setQuickAddCustomerOpen(true)}
+              />
+              <Cart
+                items={cart}
+                selectedIndex={selectedCartIdx}
+                lastAddedProductId={lastAddedProductId}
+                onSelectIndex={setSelectedCartIdx}
+                onUpdateQty={handleUpdateQty}
+                onUpdateItemDiscount={(idx, type, value) =>
+                  setCart((prev) =>
+                    prev.map((c, i) => (i === idx ? { ...c, discountType: type, discountValue: value } : c)),
+                  )
+                }
+                onRemoveItem={handleRemoveItem}
+                billDiscountType={billDiscountType}
+                billDiscountValue={billDiscountValue}
+                onBillDiscountChange={(type, val) => {
+                  setBillDiscountType(type);
+                  setBillDiscountValue(val);
+                }}
+                billDiscountInputRef={billDiscountInputRef}
+                totals={totals}
+                onHoldBill={holdCurrentBill}
+                onClearBill={resetCurrentBill}
+                onOpenPayment={() => {
+                  setMobileCartOpen(false);
+                  setPaymentOpen(true);
+                }}
               />
             </div>
           </div>
-
-          <div className="flex-1 overflow-y-auto p-3 grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
-            {loading ? (
-              <Skeleton className="h-28 w-full" />
-            ) : filteredProducts.length === 0 ? (
-              <div className="col-span-full py-12 text-center text-xs text-text-tertiary">
-                No catalog items found.
-              </div>
-            ) : (
-              filteredProducts.map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => addToCart(p)}
-                  className="flex flex-col justify-between p-3 rounded-lg border border-border bg-surface-secondary/50 hover:bg-surface-secondary hover:border-accent text-left transition-colors"
-                >
-                  <div>
-                    <span className="text-[10px] font-mono text-text-tertiary">{p.sku}</span>
-                    <p className="text-xs font-medium text-text-primary line-clamp-2 mt-0.5">{p.name}</p>
-                  </div>
-                  <div className="mt-2 flex items-center justify-between pt-2 border-t border-border/60">
-                    <span className="font-mono text-xs font-semibold text-accent">₹{p.salesPrice}</span>
-                    <span className="text-[10px] text-text-tertiary font-mono">Qty: {p.totalStock}</span>
-                  </div>
-                </button>
-              ))
-            )}
-          </div>
-        </div>
-
-        {/* Right: Cart & Tender Register */}
-        <div className="flex flex-col bg-background border border-border rounded-lg overflow-hidden">
-          <div className="p-2.5 border-b border-border bg-surface-secondary flex items-center justify-between">
-            <div className="flex items-center gap-1.5">
-              <ShoppingCart className="w-4 h-4 text-accent" />
-              <span className="text-xs font-semibold text-text-primary">Current Bill</span>
-            </div>
-            <Badge size="sm" variant="accent">{cart.length} items</Badge>
-          </div>
-
-          {/* Cart Item List */}
-          <div className="flex-1 overflow-y-auto p-2 space-y-1.5 divide-y divide-border/60">
-            {cart.length === 0 ? (
-              <div className="py-16 text-center text-xs text-text-tertiary">
-                Cart is empty. Tap items on the left or scan barcode.
-              </div>
-            ) : (
-              cart.map((item, idx) => (
-                <div key={idx} className="pt-1.5 first:pt-0 flex items-center justify-between text-xs">
-                  <div className="flex-1 min-w-0 pr-2">
-                    <p className="font-medium text-text-primary truncate">{item.name}</p>
-                    <p className="text-[10px] text-text-tertiary font-mono">₹{item.price} each</p>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <div className="flex items-center border border-border rounded bg-surface-secondary">
-                      <button
-                        onClick={() => updateCartQty(idx, -1)}
-                        className="px-2 py-0.5 hover:bg-app-frame text-text-primary"
-                      >
-                        -
-                      </button>
-                      <span className="px-2 font-mono text-xs">{item.qty}</span>
-                      <button
-                        onClick={() => updateCartQty(idx, 1)}
-                        className="px-2 py-0.5 hover:bg-app-frame text-text-primary"
-                      >
-                        +
-                      </button>
-                    </div>
-
-                    <span className="w-16 text-right font-mono font-medium">
-                      ₹{(item.qty * item.price).toFixed(2)}
-                    </span>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-
-          {/* Tender Mode & Checkout Footer */}
-          <div className="p-3 bg-surface-secondary border-t border-border space-y-2.5">
-            <div className="space-y-1 text-xs font-mono">
-              <div className="flex justify-between text-text-secondary">
-                <span>Subtotal:</span>
-                <span>₹ {subtotal.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-text-secondary">
-                <span>Tax Breakdown:</span>
-                <span>₹ {taxTotal.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-base font-semibold text-text-primary pt-1 border-t border-border">
-                <span>Total Due:</span>
-                <span className="text-accent">₹ {grandTotal.toFixed(2)}</span>
-              </div>
-            </div>
-
-            {/* Payment Method Selector */}
-            <div className="grid grid-cols-3 gap-1.5 pt-1">
-              <button
-                type="button"
-                onClick={() => setTenderMode('CASH')}
-                className={`py-1.5 px-2 rounded text-xs flex items-center justify-center gap-1 border ${
-                  tenderMode === 'CASH'
-                    ? 'bg-accent text-white border-accent'
-                    : 'bg-background border-border text-text-secondary hover:text-text-primary'
-                }`}
-              >
-                <Banknote className="w-3.5 h-3.5" />
-                <span>Cash</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setTenderMode('UPI')}
-                className={`py-1.5 px-2 rounded text-xs flex items-center justify-center gap-1 border ${
-                  tenderMode === 'UPI'
-                    ? 'bg-accent text-white border-accent'
-                    : 'bg-background border-border text-text-secondary hover:text-text-primary'
-                }`}
-              >
-                <QrCode className="w-3.5 h-3.5" />
-                <span>UPI</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setTenderMode('CARD')}
-                className={`py-1.5 px-2 rounded text-xs flex items-center justify-center gap-1 border ${
-                  tenderMode === 'CARD'
-                    ? 'bg-accent text-white border-accent'
-                    : 'bg-background border-border text-text-secondary hover:text-text-primary'
-                }`}
-              >
-                <CreditCard className="w-3.5 h-3.5" />
-                <span>Card</span>
-              </button>
-            </div>
-
-            <Button
-              variant="primary"
-              onClick={handleCompleteSale}
-              loading={processing}
-              className="w-full text-xs h-9 font-semibold"
-            >
-              Complete Sale (₹ {grandTotal})
-            </Button>
-          </div>
-        </div>
+        )}
       </div>
 
-      {/* POS Thermal Receipt Modal */}
+      {/* UNDO REMOVE TOAST */}
+      {undoState && (
+        <div className="fixed bottom-16 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl border border-border bg-surface shadow-2xl text-xs">
+          <span className="text-text-primary">
+            Removed <strong>{undoState.item.name}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={handleUndoRemove}
+            className="min-h-[36px] px-3 rounded-lg bg-accent text-white font-bold"
+          >
+            Undo
+          </button>
+          <button
+            type="button"
+            onClick={() => setUndoState(null)}
+            className="text-text-tertiary hover:text-text-primary p-1"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* OUT OF STOCK / LOW STOCK CONFIRMATION */}
       <Modal
-        isOpen={checkoutModalOpen}
-        onClose={() => setCheckoutModalOpen(false)}
-        title="POS Retail Slip"
-        description="Sale successfully recorded and posted."
+        isOpen={Boolean(stockConfirm)}
+        onClose={() => setStockConfirm(null)}
+        title="Insufficient Stock Warning"
         maxWidth="sm"
       >
-        <div className="space-y-4">
-          <div className="p-4 bg-surface-secondary border border-border rounded font-mono text-xs space-y-2 text-center">
-            <h4 className="font-bold text-sm text-text-primary">NIRVAGAM RETAIL</h4>
-            <p className="text-[11px] text-text-tertiary">GSTIN: 33AAAAA0000A1Z5</p>
-            <div className="border-b border-dashed border-border py-1">
-              <p>Receipt #{lastInvoice?.invoiceNumber}</p>
-              <p className="text-[10px] text-text-tertiary">{new Date().toLocaleString()}</p>
-            </div>
-
-            <div className="py-2 text-left space-y-1">
-              <div className="flex justify-between font-bold">
-                <span>Grand Total:</span>
-                <span>₹ {Number(lastInvoice?.grandTotal || 0).toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-text-tertiary text-[11px]">
-                <span>Tender:</span>
-                <span>{tenderMode}</span>
+        {stockConfirm && (
+          <div className="space-y-4">
+            <div className="p-3 rounded-xl bg-warning/10 border border-warning/40 text-xs text-warning flex items-start gap-2.5">
+              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+              <div>
+                <strong>{stockConfirm.product.name}</strong>{' '}
+                {stockConfirm.product.stock <= 0
+                  ? 'is currently out of stock (0 available).'
+                  : `only has ${stockConfirm.product.stock} in stock (requested ${stockConfirm.nextQty}).`}
               </div>
             </div>
-
-            <p className="text-[10px] text-text-tertiary pt-2 border-t border-dashed border-border">
-              Thank you for shopping with us!
+            <p className="text-xs text-text-secondary">
+              Do you still want to add this item to the current bill?
             </p>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => setStockConfirm(null)} className="min-h-[44px]">
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => {
+                  commitAddToCart(stockConfirm.product);
+                  setStockConfirm(null);
+                }}
+                className="min-h-[44px]"
+              >
+                Proceed Anyway
+              </Button>
+            </div>
           </div>
-
-          <div className="flex gap-2 justify-end">
-            <Button
-              variant="secondary"
-              onClick={() => {
-                window.print();
-              }}
-              icon={<Printer className="w-3.5 h-3.5" />}
-            >
-              Print 80mm Slip
-            </Button>
-            <Button variant="primary" onClick={() => setCheckoutModalOpen(false)}>
-              Done
-            </Button>
-          </div>
-        </div>
+        )}
       </Modal>
+
+      {/* RECALL HELD BILL CONFIRMATION */}
+      <Modal
+        isOpen={Boolean(recallConfirm)}
+        onClose={() => setRecallConfirm(null)}
+        title="Current Cart Has Items"
+        maxWidth="sm"
+      >
+        {recallConfirm && (
+          <div className="space-y-4 text-xs">
+            <p className="text-text-secondary">
+              Hold the current bill before recalling <strong>{recallConfirm.label}</strong>?
+            </p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => setRecallConfirm(null)} className="min-h-[44px]">
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  const target = recallConfirm;
+                  setRecallConfirm(null);
+                  loadHeldBill(target);
+                }}
+                className="min-h-[44px]"
+              >
+                Discard Current & Recall
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => {
+                  const target = recallConfirm;
+                  setRecallConfirm(null);
+                  holdCurrentBill();
+                  loadHeldBill(target);
+                }}
+                className="min-h-[44px]"
+              >
+                Hold Current & Recall
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* MODALS */}
+      <ShiftOpenModal
+        isOpen={!shift}
+        storeName={settings.storeName}
+        defaultCashierName={user?.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : 'Aarav'}
+        onOpenShift={(name, openingCash) => {
+          const opened = PosService.openShift(name, openingCash);
+          setShift(opened);
+          toast({ type: 'success', title: 'Shift Opened', message: `Welcome ${opened.cashierName}!` });
+        }}
+      />
+
+      <QuickAddCustomerModal
+        isOpen={quickAddCustomerOpen}
+        onClose={() => setQuickAddCustomerOpen(false)}
+        onCreate={async (data) => {
+          const created = await PosService.createCustomer(data);
+          setCustomers((prev) => [...prev, created]);
+          setSelectedCustomerId(created.id);
+          toast({ type: 'success', title: 'Customer Added', message: created.name });
+        }}
+      />
+
+      <PaymentModal
+        isOpen={paymentOpen}
+        onClose={() => setPaymentOpen(false)}
+        grandTotal={totals.grandTotal}
+        customer={selectedCustomer}
+        onConfirmPayment={handleConfirmPayment}
+        onPrintReceipt={(bill) => setReceiptBill(bill)}
+        onNewBill={() => {
+          setPaymentOpen(false);
+          resetCurrentBill();
+        }}
+      />
+
+      <ReceiptPreview
+        isOpen={Boolean(receiptBill)}
+        onClose={() => setReceiptBill(null)}
+        bill={receiptBill}
+        settings={settings}
+      />
+
+      <ReturnScreen
+        isOpen={returnOpen}
+        onClose={() => setReturnOpen(false)}
+        bills={bills}
+        onProcessReturn={async (payload) => {
+          const res = await PosService.processReturn({
+            ...payload,
+            products,
+            cashierName: shift?.cashierName || 'Cashier',
+          });
+          setProducts(res.products);
+          setBills(res.bills);
+          toast({ type: 'success', title: 'Refund Processed', message: res.refundBill.billNumber });
+          return res.refundBill;
+        }}
+        onPrintRefundReceipt={(refundBill) => setReceiptBill(refundBill)}
+      />
+
+      <ShiftCloseScreen
+        isOpen={closeShiftOpen}
+        onClose={() => setCloseShiftOpen(false)}
+        shift={shift}
+        bills={bills}
+        settings={settings}
+        onConfirmCloseShift={(countedCash) => {
+          PosService.closeShift(countedCash);
+          setShift(null);
+          setCloseShiftOpen(false);
+          resetCurrentBill();
+          toast({ type: 'info', title: 'Shift Closed', message: 'End-of-day shift closed.' });
+        }}
+      />
+
+      <ShortcutsHelp isOpen={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      <BarcodeScannerModal
+        isOpen={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onDetected={handleBarcodeEnter}
+      />
+
+      <SettingsModal
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        settings={settings}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onSave={(next) => {
+          setSettings(PosService.saveSettings(next));
+          toast({ type: 'success', title: 'Settings Saved', message: 'POS preferences updated.' });
+        }}
+      />
     </div>
   );
 }

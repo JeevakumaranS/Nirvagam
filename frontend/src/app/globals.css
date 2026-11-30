@@ -153,6 +153,41 @@
     }
   }
 
+  @keyframes posShake {
+    0%, 100% { transform: translateX(0); }
+    20% { transform: translateX(-6px); }
+    40% { transform: translateX(6px); }
+    60% { transform: translateX(-4px); }
+    80% { transform: translateX(4px); }
+  }
+
+  .pos-shake {
+    animation: posShake 320ms var(--ease-standard);
+  }
+
+  @media print {
+    body * {
+      visibility: hidden !important;
+    }
+    .pos-receipt-printable,
+    .pos-receipt-printable * {
+      visibility: visible !important;
+    }
+    .pos-receipt-printable {
+      position: fixed !important;
+      left: 0 !important;
+      top: 0 !important;
+      width: 100% !important;
+      max-width: none !important;
+      margin: 0 !important;
+      padding: 4mm !important;
+      background: #ffffff !important;
+      color: #000000 !important;
+      box-shadow: none !important;
+      border: none !important;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     ::before,
