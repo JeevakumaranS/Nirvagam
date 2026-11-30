@@ -78,6 +78,7 @@ const paymentDocumentTypes = new Set<InvoiceType>([
   InvoiceType.BILL_OF_SUPPLY,
   InvoiceType.NON_GST,
   InvoiceType.POS_RECEIPT,
+  InvoiceType.PROFORMA,
   InvoiceType.DEBIT_NOTE,
 ]);
 
@@ -417,8 +418,12 @@ export default function SalesPage() {
       const rate = Number(taxRate.value);
       return Number.isFinite(rate) && rate >= 0;
     });
-  const getEffectiveGstRate = (item: (typeof items)[number]) =>
-    invoiceTaxRate === '' ? item.gstRate : Number(invoiceTaxRate);
+  const getEffectiveGstRate = (item: (typeof items)[number]) => {
+    if (invoiceType === InvoiceType.BILL_OF_SUPPLY || invoiceType === InvoiceType.NON_GST) {
+      return 0;
+    }
+    return invoiceTaxRate === '' ? item.gstRate : Number(invoiceTaxRate);
+  };
   const previewSellerRegistered =
     taxContext.registered &&
     invoiceType !== InvoiceType.BILL_OF_SUPPLY &&
@@ -616,7 +621,7 @@ export default function SalesPage() {
           customerId,
           invoiceType,
           invoiceNumber: invoiceNumber.trim() || undefined,
-          relatedInvoiceId: adjustmentDocumentTypes.has(invoiceType) ? relatedInvoiceId : undefined,
+          relatedInvoiceId: relatedInvoiceId || undefined,
           recurrenceFrequency:
             invoiceType === InvoiceType.RECURRING_INVOICE ? recurrenceFrequency : undefined,
           invoiceDate,
@@ -740,7 +745,17 @@ export default function SalesPage() {
           ? InvoiceType.TAX_INVOICE
           : originalInvoice.invoiceType
       );
-      setRelatedInvoiceId('');
+      setRelatedInvoiceId(
+        [
+          InvoiceType.QUOTATION,
+          InvoiceType.ESTIMATE,
+          InvoiceType.PROFORMA,
+          InvoiceType.SALES_ORDER,
+          InvoiceType.DELIVERY_CHALLAN,
+        ].includes(originalInvoice.invoiceType)
+          ? originalInvoice.id
+          : ''
+      );
       setInvoiceNumber('');
       setInvoiceTaxRate('');
       setInvoiceDate(today());

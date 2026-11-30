@@ -36,7 +36,10 @@ const STOCK_OUT_DOCUMENT_TYPES = new Set<string>([
   InvoiceType.DELIVERY_CHALLAN,
 ]);
 
-const STOCK_IN_DOCUMENT_TYPES = new Set<string>([InvoiceType.SALES_RETURN]);
+const STOCK_IN_DOCUMENT_TYPES = new Set<string>([
+  InvoiceType.SALES_RETURN,
+  InvoiceType.CREDIT_NOTE,
+]);
 
 const isPastDue = (dueDate: Date, now = new Date()) =>
   Date.UTC(dueDate.getUTCFullYear(), dueDate.getUTCMonth(), dueDate.getUTCDate()) <
@@ -197,8 +200,6 @@ export class SalesService {
     const isCreditDocument =
       invoiceType === InvoiceType.CREDIT_NOTE || invoiceType === InvoiceType.SALES_RETURN;
     const shouldPostAccounting = ACCOUNTING_DOCUMENT_TYPES.has(invoiceType);
-    const shouldUpdateStock =
-      STOCK_OUT_DOCUMENT_TYPES.has(invoiceType) || STOCK_IN_DOCUMENT_TYPES.has(invoiceType);
     if (
       [InvoiceType.CREDIT_NOTE, InvoiceType.DEBIT_NOTE, InvoiceType.SALES_RETURN].includes(invoiceType) &&
       !dto.relatedInvoiceId
@@ -206,29 +207,47 @@ export class SalesService {
       throw new BadRequestException('Select the original invoice for this adjustment document');
     }
 
-    let relatedInvoice: { id: string; grandTotal: unknown } | null = null;
+    let relatedInvoice: { id: string; grandTotal: unknown; invoiceType: string } | null = null;
     if (dto.relatedInvoiceId) {
+      const allowedRelatedTypes = [
+        InvoiceType.CREDIT_NOTE,
+        InvoiceType.DEBIT_NOTE,
+        InvoiceType.SALES_RETURN,
+      ].includes(invoiceType)
+        ? [
+            InvoiceType.TAX_INVOICE,
+            InvoiceType.BILL_OF_SUPPLY,
+            InvoiceType.NON_GST,
+            InvoiceType.POS_RECEIPT,
+          ]
+        : [
+            InvoiceType.QUOTATION,
+            InvoiceType.ESTIMATE,
+            InvoiceType.PROFORMA,
+            InvoiceType.SALES_ORDER,
+            InvoiceType.DELIVERY_CHALLAN,
+          ];
       relatedInvoice = await this.prisma.salesInvoice.findFirst({
         where: {
           id: dto.relatedInvoiceId,
           customerId: customer.id,
-          invoiceType: {
-            in: [
-              InvoiceType.TAX_INVOICE,
-              InvoiceType.BILL_OF_SUPPLY,
-              InvoiceType.NON_GST,
-              InvoiceType.POS_RECEIPT,
-            ],
-          },
+          invoiceType: { in: allowedRelatedTypes },
           branch: { businessId },
-          status: { notIn: [InvoiceStatus.CANCELLED, InvoiceStatus.DRAFT] },
+          status: { notIn: [InvoiceStatus.CANCELLED] },
         },
-        select: { id: true, grandTotal: true },
+        select: { id: true, grandTotal: true, invoiceType: true },
       });
       if (!relatedInvoice) {
-        throw new NotFoundException('Referenced invoice was not found or is not eligible for adjustment');
+        throw new NotFoundException('Referenced document was not found or is not eligible');
       }
     }
+
+    const billedFromDeliveryChallan =
+      [InvoiceType.TAX_INVOICE, InvoiceType.BILL_OF_SUPPLY, InvoiceType.NON_GST].includes(invoiceType) &&
+      relatedInvoice?.invoiceType === InvoiceType.DELIVERY_CHALLAN;
+    const shouldUpdateStock =
+      !billedFromDeliveryChallan &&
+      (STOCK_OUT_DOCUMENT_TYPES.has(invoiceType) || STOCK_IN_DOCUMENT_TYPES.has(invoiceType));
 
     if (isCreditDocument && relatedInvoice) {
       const [sourceItems, previousReturns] = await Promise.all([
@@ -239,7 +258,7 @@ export class SalesService {
         this.prisma.salesInvoice.findMany({
           where: {
             relatedInvoiceId: relatedInvoice.id,
-            invoiceType: InvoiceType.SALES_RETURN,
+            invoiceType: { in: [InvoiceType.SALES_RETURN, InvoiceType.CREDIT_NOTE] },
             status: { not: InvoiceStatus.CANCELLED },
           },
           include: { items: { select: { variantId: true, quantity: true } } },
@@ -753,6 +772,22 @@ export class SalesService {
             },
           });
         }
+      }
+
+      if (
+        relatedInvoice &&
+        [
+          InvoiceType.QUOTATION,
+          InvoiceType.ESTIMATE,
+          InvoiceType.PROFORMA,
+          InvoiceType.SALES_ORDER,
+          InvoiceType.DELIVERY_CHALLAN,
+        ].includes(relatedInvoice.invoiceType as InvoiceType)
+      ) {
+        await tx.salesInvoice.update({
+          where: { id: relatedInvoice.id },
+          data: { status: InvoiceStatus.PAID },
+        });
       }
 
       return invoice;
