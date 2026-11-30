@@ -4,10 +4,12 @@ export type DateRangePreset =
   | 'TODAY'
   | 'YESTERDAY'
   | 'THIS_WEEK'
+  | 'LAST_WEEK'
   | 'THIS_MONTH'
   | 'LAST_MONTH'
   | 'THIS_QUARTER'
   | 'THIS_FY'
+  | 'LAST_FY'
   | 'CUSTOM';
 
 export type PeriodGranularity = 'DAILY' | 'MONTHLY' | 'YEARLY';

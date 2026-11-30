@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { ChevronRight, ExternalLink, Printer, RefreshCw, ShoppingCart } from 'lucide-react';
+import { ExternalLink, Printer, RefreshCw, ShoppingCart } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -14,7 +14,6 @@ import {
   ReportResult,
   SourceDocumentDetail,
 } from '@/services/reports/types';
-import { REPORT_GROUPS } from '@/services/reports/report-registry';
 import { ReportsService } from '@/services/reports/reports.service';
 import { FilterBar } from './FilterBar';
 import { SummaryCards } from './SummaryCards';
@@ -52,7 +51,6 @@ export function ReportLayout({
   products,
 }: ReportLayoutProps) {
   const [sourceDoc, setSourceDoc] = useState<SourceDocumentDetail | null>(null);
-  const groupLabel = REPORT_GROUPS.find((g) => g.id === meta.group)?.label || 'Reports';
   const branchName =
     filters.branchId === 'ALL'
       ? 'All Branches'
@@ -69,17 +67,10 @@ export function ReportLayout({
         </div>
       </div>
 
-      {/* Breadcrumbs + Title + Actions */}
+      {/* Title + Actions */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
-          <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-text-tertiary print:hidden">
-            <Link href="/reports" className="hover:text-accent">Reports</Link>
-            <ChevronRight className="w-3.5 h-3.5" />
-            <span>{groupLabel}</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-            <span className="text-text-primary font-medium">{meta.title}</span>
-          </nav>
-          <div className="flex items-center gap-2.5 mt-1 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-lg font-bold text-text-primary">{result?.title || meta.title}</h1>
             {meta.sourceLink && (
               <Link
