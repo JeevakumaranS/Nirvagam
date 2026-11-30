@@ -1,253 +1,245 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { apiFetch } from '@/lib/api';
-import { Button } from '@/components/ui/button';
-import { Tabs } from '@/components/ui/tabs';
+import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowLeftRight,
+  Banknote,
+  BarChart3,
+  BookOpen,
+  Boxes,
+  Building2,
+  Calculator,
+  CalendarClock,
+  Clock,
+  Clock4,
+  CreditCard,
+  FileText,
+  FileWarning,
+  History,
+  Landmark,
+  Layers,
+  ListChecks,
+  MapPin,
+  Package,
+  PackageX,
+  Receipt,
+  RotateCcw,
+  Scale,
+  Search,
+  ShoppingBag,
+  TrendingUp,
+  Truck,
+  UserCheck,
+  Users,
+  Wallet,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
-import { useToast } from '@/components/ui/toast';
-import { PieChart, TrendingUp, RefreshCw, Download, FileSpreadsheet } from 'lucide-react';
-import { Skeleton } from '@/components/ui/skeleton';
+import { Modal } from '@/components/ui/modal';
+import { REPORT_GROUPS, REPORT_REGISTRY } from '@/services/reports/report-registry';
+import { ReportDefinition } from '@/services/reports/types';
 
-export default function ReportsPage() {
-  const [activeTab, setActiveTab] = useState('pl');
-  const [plData, setPlData] = useState<any>(null);
-  const [gstData, setGstData] = useState<any>(null);
-  const [kpiData, setKpiData] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+const RECENT_STORAGE_KEY = 'nirvagam_recent_reports_v1';
 
-  const { toast } = useToast();
+const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  Activity,
+  AlertTriangle,
+  ArrowLeftRight,
+  Banknote,
+  BarChart3,
+  BookOpen,
+  Boxes,
+  Building2,
+  Calculator,
+  CalendarClock,
+  Clock,
+  Clock4,
+  CreditCard,
+  FileText,
+  FileWarning,
+  Landmark,
+  Layers,
+  ListChecks,
+  MapPin,
+  Package,
+  PackageX,
+  Receipt,
+  RotateCcw,
+  Scale,
+  ShoppingBag,
+  TrendingUp,
+  Truck,
+  UserCheck,
+  Users,
+  Wallet,
+};
 
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      const [plRes, gstRes, kpiRes] = await Promise.all([
-        apiFetch('/accounting/profit-loss'),
-        apiFetch('/reports/gst'),
-        apiFetch('/reports/dashboard'),
-      ]);
-      setPlData(plRes);
-      setGstData(gstRes);
-      setKpiData(kpiRes);
-    } catch (err: any) {
-      toast({ type: 'error', title: 'Error', message: err.message });
-    } finally {
-      setLoading(false);
-    }
-  };
+function ReportCard({ report }: { report: ReportDefinition }) {
+  const Icon = ICONS[report.iconName] || FileText;
+  return (
+    <Link
+      href={`/reports/${report.id}`}
+      className="group p-4 rounded-xl border border-border bg-surface hover:border-accent hover:shadow-card transition-all flex items-start gap-3"
+    >
+      <div className="w-10 h-10 rounded-xl bg-accent/10 text-accent flex items-center justify-center shrink-0 group-hover:bg-accent group-hover:text-white transition-colors">
+        <Icon className="w-5 h-5" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-text-primary group-hover:text-accent transition-colors truncate">
+            {report.title}
+          </h3>
+          {report.decision !== 'Kept' && (
+            <Badge size="sm" variant={report.decision === 'Reused' ? 'accent' : 'neutral'}>
+              {report.decision}
+            </Badge>
+          )}
+        </div>
+        <p className="text-xs text-text-secondary mt-1 line-clamp-2">{report.description}</p>
+      </div>
+    </Link>
+  );
+}
+
+export default function ReportsHomePage() {
+  const [search, setSearch] = useState('');
+  const [recentIds, setRecentIds] = useState<string[]>([]);
+  const [reviewOpen, setReviewOpen] = useState(false);
 
   useEffect(() => {
-    loadData();
+    try {
+      const raw = localStorage.getItem(RECENT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setRecentIds(parsed);
+      }
+    } catch {
+      // Ignore storage errors
+    }
   }, []);
 
+  const recentReports = useMemo(
+    () =>
+      recentIds
+        .map((id) => REPORT_REGISTRY.find((r) => r.id === id))
+        .filter((r): r is ReportDefinition => Boolean(r)),
+    [recentIds],
+  );
+
+  const filteredReports = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return REPORT_REGISTRY;
+    return REPORT_REGISTRY.filter(
+      (r) =>
+        r.title.toLowerCase().includes(q) ||
+        r.description.toLowerCase().includes(q) ||
+        r.group.toLowerCase().includes(q),
+    );
+  }, [search]);
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="space-y-6">
+      {/* Header & Search */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-text-primary">Reports & Financial Statements</h2>
+          <h1 className="text-lg font-bold text-text-primary">Reports Center</h1>
           <p className="text-xs text-text-secondary mt-0.5">
-            Real-time Profit & Loss statement, Balance Sheet summary, and GSTR-1/3B statutory compliance.
+            Unified Sales, Purchase, Financial, Inventory, and Statutory reports powered by shared business data.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button size="sm" variant="secondary" onClick={loadData} icon={<RefreshCw className="w-3.5 h-3.5" />}>
-            Refresh
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => window.print()}
-            icon={<Download className="w-3.5 h-3.5" />}
+
+        <div className="flex items-center gap-2 w-full md:w-auto">
+          <div className="relative flex-1 md:w-72">
+            <Search className="w-4 h-4 text-text-tertiary absolute left-3 top-2.5" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search reports..."
+              aria-label="Search reports"
+              className="w-full h-9 pl-9 pr-3 rounded-xl border border-border bg-surface text-xs text-text-primary focus:outline-none focus:border-accent"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setReviewOpen(true)}
+            className="h-9 px-3 rounded-xl border border-border bg-surface hover:bg-surface-secondary text-xs font-medium text-text-primary shrink-0"
           >
-            Export PDF
-          </Button>
+            Review Summary
+          </button>
         </div>
       </div>
 
-      <Tabs
-        tabs={[
-          { id: 'pl', label: 'Profit & Loss Statement' },
-          { id: 'gst', label: 'GST Statutory Returns (GSTR-1 & 3B)' },
-          { id: 'kpi', label: 'Executive Metrics' },
-        ]}
-        activeTab={activeTab}
-        onChange={setActiveTab}
-      />
-
-      {loading ? (
-        <div className="space-y-2">
-          <Skeleton className="h-9 w-full" />
-          <Skeleton className="h-40 w-full" />
-        </div>
-      ) : activeTab === 'pl' ? (
-        <div className="space-y-4 max-w-3xl">
-          {/* Net Profit Banner */}
-          <div className="p-4 bg-surface-secondary border border-border rounded-lg flex items-center justify-between">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-text-tertiary font-mono">
-                NET OPERATING PROFIT / (LOSS)
-              </p>
-              <p
-                className={`text-xl font-bold font-mono tracking-tight mt-1 ${
-                  (plData?.netProfit || 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'
-                }`}
-              >
-                ₹ {Number(plData?.netProfit || 0).toFixed(2)}
-              </p>
-            </div>
-            <Badge size="sm" variant="accent">FY 2026-2027</Badge>
+      {/* Recently Viewed Row */}
+      {!search.trim() && recentReports.length > 0 && (
+        <section className="space-y-2.5">
+          <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-text-tertiary">
+            <History className="w-3.5 h-3.5 text-accent" />
+            <span>Recently Viewed</span>
           </div>
-
-          {/* Revenue Breakdown */}
-          <div className="p-4 bg-background border border-border rounded-lg space-y-3">
-            <h3 className="text-xs font-semibold text-text-primary uppercase tracking-wider font-mono">
-              Operating Revenue (Income)
-            </h3>
-            <div className="divide-y divide-border text-xs font-mono">
-              {plData?.incomeAccounts?.map((acc: any) => (
-                <div key={acc.id} className="py-2 flex justify-between">
-                  <span className="text-text-primary">{acc.code} - {acc.name}</span>
-                  <span className="font-semibold text-text-primary">₹ {Number(acc.netBalance).toFixed(2)}</span>
-                </div>
-              ))}
-              <div className="pt-2 flex justify-between font-bold text-accent">
-                <span>TOTAL REVENUE</span>
-                <span>₹ {Number(plData?.totalRevenue || 0).toFixed(2)}</span>
-              </div>
-            </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {recentReports.slice(0, 4).map((report) => (
+              <ReportCard key={`recent-${report.id}`} report={report} />
+            ))}
           </div>
+        </section>
+      )}
 
-          {/* Expense Breakdown */}
-          <div className="p-4 bg-background border border-border rounded-lg space-y-3">
-            <h3 className="text-xs font-semibold text-text-primary uppercase tracking-wider font-mono">
-              Operating & Administrative Expenses
-            </h3>
-            <div className="divide-y divide-border text-xs font-mono">
-              {plData?.expenseAccounts?.map((acc: any) => (
-                <div key={acc.id} className="py-2 flex justify-between">
-                  <span className="text-text-primary">{acc.code} - {acc.name}</span>
-                  <span className="text-text-secondary">₹ {Number(acc.netBalance).toFixed(2)}</span>
-                </div>
-              ))}
-              <div className="pt-2 flex justify-between font-bold text-red-500">
-                <span>TOTAL EXPENSES</span>
-                <span>₹ {Number(plData?.totalExpenses || 0).toFixed(2)}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : activeTab === 'gst' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* GSTR-1 Outward Supplies */}
-          <div className="p-4 bg-background border border-border rounded-lg space-y-3">
-            <div className="flex items-center justify-between pb-2 border-b border-border">
-              <h3 className="text-xs font-semibold text-text-primary uppercase tracking-wider font-mono">
-                GSTR-1 Outward Supplies (Sales)
-              </h3>
-              <Badge size="sm" variant="accent">
-                {gstData?.gstr1Summary?.totalInvoices} Invoices
-              </Badge>
-            </div>
-
-            <div className="space-y-2 text-xs font-mono">
-              <div className="flex justify-between text-text-secondary">
-                <span>Total Taxable Sales:</span>
-                <span className="font-semibold text-text-primary">
-                  ₹ {Number(gstData?.gstr1Summary?.taxableAmount || 0).toFixed(2)}
-                </span>
-              </div>
-              <div className="flex justify-between text-text-secondary">
-                <span>Output CGST:</span>
-                <span>₹ {Number(gstData?.gstr1Summary?.cgst || 0).toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-text-secondary">
-                <span>Output SGST:</span>
-                <span>₹ {Number(gstData?.gstr1Summary?.sgst || 0).toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-text-secondary">
-                <span>Output IGST:</span>
-                <span>₹ {Number(gstData?.gstr1Summary?.igst || 0).toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-sm font-bold text-accent pt-2 border-t border-border">
-                <span>Total Output Tax Liability:</span>
-                <span>₹ {Number(gstData?.gstr1Summary?.totalTaxLiability || 0).toFixed(2)}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* GSTR-3B Inward Supplies */}
-          <div className="p-4 bg-background border border-border rounded-lg space-y-3">
-            <div className="flex items-center justify-between pb-2 border-b border-border">
-              <h3 className="text-xs font-semibold text-text-primary uppercase tracking-wider font-mono">
-                GSTR-3B Eligible Input Tax Credit (ITC)
-              </h3>
-              <Badge size="sm" variant="success">
-                {gstData?.gstr3bSummary?.totalPurchaseBills} Bills
-              </Badge>
-            </div>
-
-            <div className="space-y-2 text-xs font-mono">
-              <div className="flex justify-between text-text-secondary">
-                <span>Total Taxable Purchases:</span>
-                <span className="font-semibold text-text-primary">
-                  ₹ {Number(gstData?.gstr3bSummary?.taxableAmount || 0).toFixed(2)}
-                </span>
-              </div>
-              <div className="flex justify-between text-text-secondary">
-                <span>Input CGST Claimable:</span>
-                <span className="text-emerald-500">
-                  ₹ {Number(gstData?.gstr3bSummary?.eligibleItcCgst || 0).toFixed(2)}
-                </span>
-              </div>
-              <div className="flex justify-between text-text-secondary">
-                <span>Input SGST Claimable:</span>
-                <span className="text-emerald-500">
-                  ₹ {Number(gstData?.gstr3bSummary?.eligibleItcSgst || 0).toFixed(2)}
-                </span>
-              </div>
-              <div className="flex justify-between text-text-secondary">
-                <span>Input IGST Claimable:</span>
-                <span className="text-emerald-500">
-                  ₹ {Number(gstData?.gstr3bSummary?.eligibleItcIgst || 0).toFixed(2)}
-                </span>
-              </div>
-              <div className="flex justify-between text-sm font-bold text-emerald-600 dark:text-emerald-400 pt-2 border-t border-border">
-                <span>Total Eligible ITC:</span>
-                <span>₹ {Number(gstData?.gstr3bSummary?.totalEligibleItc || 0).toFixed(2)}</span>
-              </div>
-            </div>
-          </div>
+      {/* Grouped Sections */}
+      {filteredReports.length === 0 ? (
+        <div className="p-10 rounded-xl border border-dashed border-border bg-surface text-center">
+          <p className="text-sm font-semibold text-text-primary">No matching reports found</p>
+          <p className="text-xs text-text-secondary mt-1">Try searching for sales, stock, ledger, or GST.</p>
         </div>
       ) : (
-        /* Executive Metrics */
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div className="p-3.5 bg-background border border-border rounded-lg space-y-1">
-            <p className="text-[10px] font-mono font-semibold text-text-tertiary">TOTAL SALES</p>
-            <p className="text-lg font-bold font-mono text-text-primary">
-              ₹ {Number(kpiData?.totalSales || 0).toFixed(2)}
-            </p>
-          </div>
-          <div className="p-3.5 bg-background border border-border rounded-lg space-y-1">
-            <p className="text-[10px] font-mono font-semibold text-text-tertiary">TOTAL PURCHASES</p>
-            <p className="text-lg font-bold font-mono text-text-primary">
-              ₹ {Number(kpiData?.totalPurchases || 0).toFixed(2)}
-            </p>
-          </div>
-          <div className="p-3.5 bg-background border border-border rounded-lg space-y-1">
-            <p className="text-[10px] font-mono font-semibold text-text-tertiary">RECEIVABLES</p>
-            <p className="text-lg font-bold font-mono text-accent">
-              ₹ {Number(kpiData?.totalReceivables || 0).toFixed(2)}
-            </p>
-          </div>
-          <div className="p-3.5 bg-background border border-border rounded-lg space-y-1">
-            <p className="text-[10px] font-mono font-semibold text-text-tertiary">STOCK VALUATION</p>
-            <p className="text-lg font-bold font-mono text-emerald-500">
-              ₹ {Number(kpiData?.stockValuation || 0).toFixed(2)}
-            </p>
-          </div>
-        </div>
+        REPORT_GROUPS.map((group) => {
+          const items = filteredReports.filter((r) => r.group === group.id);
+          if (items.length === 0) return null;
+          return (
+            <section key={group.id} className="space-y-3">
+              <div>
+                <h2 className="text-sm font-bold text-text-primary">{group.label}</h2>
+                <p className="text-xs text-text-secondary">{group.description}</p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {items.map((report) => (
+                  <ReportCard key={report.id} report={report} />
+                ))}
+              </div>
+            </section>
+          );
+        })
       )}
+
+      {/* Review Summary Modal */}
+      <Modal isOpen={reviewOpen} onClose={() => setReviewOpen(false)} title="Reports Architecture — Review Summary" maxWidth="2xl">
+        <div className="max-h-[70vh] overflow-y-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-surface-secondary text-[10px] uppercase text-text-tertiary border-b border-border">
+              <tr>
+                <th className="text-left px-3 py-2">Report</th>
+                <th className="text-left px-3 py-2">Decision</th>
+                <th className="text-left px-3 py-2">Reason</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/60">
+              {REPORT_REGISTRY.map((r) => (
+                <tr key={r.id}>
+                  <td className="px-3 py-2 font-medium text-text-primary">{r.title}</td>
+                  <td className="px-3 py-2">
+                    <Badge size="sm" variant={r.decision === 'Reused' ? 'accent' : r.decision === 'Merged' ? 'warning' : 'success'}>
+                      {r.decision}
+                    </Badge>
+                  </td>
+                  <td className="px-3 py-2 text-text-secondary">{r.decisionNote}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Modal>
     </div>
   );
 }

@@ -170,7 +170,9 @@
       visibility: hidden !important;
     }
     .pos-receipt-printable,
-    .pos-receipt-printable * {
+    .pos-receipt-printable *,
+    .report-printable,
+    .report-printable * {
       visibility: visible !important;
     }
     .pos-receipt-printable {
@@ -185,6 +187,15 @@
       color: #000000 !important;
       box-shadow: none !important;
       border: none !important;
+    }
+    .report-printable {
+      position: absolute !important;
+      left: 0 !important;
+      top: 0 !important;
+      width: 100% !important;
+      padding: 8mm !important;
+      background: #ffffff !important;
+      color: #000000 !important;
     }
   }
 
