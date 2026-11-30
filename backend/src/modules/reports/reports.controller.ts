@@ -1,5 +1,5 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { ReportsService } from './reports.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
@@ -17,9 +17,24 @@ export class ReportsController {
 
   @Get('dashboard')
   @RequirePermissions('report:view', 'report:access_reports')
-  @ApiOperation({ summary: 'Real-time dashboard executive KPIs' })
-  async getDashboardKpis(@CurrentUser() user: AuthUser) {
-    return this.reportsService.getDashboardKpis(user.businessId, user.branchId);
+  @ApiOperation({ summary: 'Real-time financial dashboard KPIs, charts, and operational insights' })
+  @ApiQuery({ name: 'period', required: false })
+  @ApiQuery({ name: 'startDate', required: false })
+  @ApiQuery({ name: 'endDate', required: false })
+  @ApiQuery({ name: 'granularity', required: false, enum: ['daily', 'weekly', 'monthly'] })
+  async getDashboardKpis(
+    @CurrentUser() user: AuthUser,
+    @Query('period') period?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+    @Query('granularity') granularity?: string,
+  ) {
+    return this.reportsService.getDashboardKpis(user.businessId, user.branchId, {
+      period,
+      startDate,
+      endDate,
+      granularity,
+    });
   }
 
   @Get('gst')
