@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { apiFetch } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -120,6 +121,7 @@ interface UserProfileRecord {
 /* -------------------------------------------------------------------------- */
 
 export default function UsersSettingsPage() {
+  const { t } = useI18n();
   const [branches, setBranches] = useState<BranchHierarchy[]>([]);
   const [rawUsers, setRawUsers] = useState<any[]>([]);
   const [roles, setRoles] = useState<any[]>([]);
@@ -734,15 +736,14 @@ export default function UsersSettingsPage() {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-semibold tracking-[-0.015em] text-text-primary">
-              Team Members & Hierarchy
+              {t("page_usersTitle")}
             </h1>
             <Badge size="sm" variant="accent" className="font-mono text-[11px]">
               {branches.reduce((acc, b) => acc + b.memberCount, 0)} Total Staff
             </Badge>
           </div>
           <p className="text-xs text-text-secondary mt-1">
-            Visual organizational structure across branches. Indented connector
-            lines illustrate reporting hierarchy and department teams.
+            {t("page_usersSub")}
           </p>
         </div>
 

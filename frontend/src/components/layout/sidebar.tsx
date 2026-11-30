@@ -21,42 +21,53 @@ import {
   ScrollText,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
+import { useI18n } from '@/lib/i18n';
 
 type SidebarProps = {
   mobileOpen: boolean;
   onMobileClose: () => void;
+  width?: number;
+  collapsed?: boolean;
+  isResizing?: boolean;
 };
 
-export function Sidebar({ mobileOpen, onMobileClose }: SidebarProps) {
+export function Sidebar({
+  mobileOpen,
+  onMobileClose,
+  width = 224,
+  collapsed = false,
+  isResizing = false,
+}: SidebarProps) {
   const pathname = usePathname();
   const { tenant, activeBusiness, user } = useAuth();
+  const { t } = useI18n();
 
   const tenantNavGroups = [
     {
-      title: 'COMMERCIAL',
+      title: t('navGroup_commercial'),
       items: [
-        { label: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
-        { label: 'Sales & Billing', href: '/sales', icon: Receipt },
-        { label: 'POS Checkout', href: '/pos', icon: ShoppingCart },
-        { label: 'Purchases & GRN', href: '/purchases', icon: Package },
+        { label: t('nav_dashboard'), href: '/dashboard', icon: LayoutDashboard },
+        { label: t('nav_sales'), href: '/sales', icon: Receipt },
+        { label: t('nav_pos'), href: '/pos', icon: ShoppingCart },
+        { label: t('nav_purchases'), href: '/purchases', icon: Package },
       ],
     },
     {
-      title: 'OPERATIONS',
+      title: t('navGroup_operations'),
       items: [
-        { label: 'Inventory & Stock', href: '/inventory', icon: Layers },
-        { label: 'Customers & Vendors', href: '/partners', icon: Users2 },
-        { label: 'Double-Entry Ledger', href: '/accounting', icon: BookOpen },
-        { label: 'Reports & Analytics', href: '/reports', icon: PieChart },
+        { label: t('nav_inventory'), href: '/inventory', icon: Layers },
+        { label: t('nav_partners'), href: '/partners', icon: Users2 },
+        { label: t('nav_accounting'), href: '/accounting', icon: BookOpen },
+        { label: t('nav_reports'), href: '/reports', icon: PieChart },
       ],
     },
     {
-      title: 'ORGANIZATION',
+      title: t('navGroup_organization'),
       items: [
-        { label: 'Business Profile', href: '/settings/business', icon: Building2 },
-        { label: 'Team Members', href: '/settings/users', icon: Users2 },
-        { label: 'Roles & Access', href: '/settings/roles', icon: ShieldCheck },
-        { label: 'Settings', href: '/settings/customization', icon: SlidersHorizontal },
+        { label: t('nav_business'), href: '/settings/business', icon: Building2 },
+        { label: t('nav_users'), href: '/settings/users', icon: Users2 },
+        { label: t('nav_roles'), href: '/settings/roles', icon: ShieldCheck },
+        { label: t('nav_settings'), href: '/settings/customization', icon: SlidersHorizontal },
       ],
     },
   ];
@@ -71,17 +82,17 @@ export function Sidebar({ mobileOpen, onMobileClose }: SidebarProps) {
     isSuperAdmin || user?.permissions?.includes(permission);
   const platformNavGroups = [
     {
-      title: 'PLATFORM MANAGEMENT',
+      title: t('navGroup_platform'),
       items: [
-        { label: 'Dashboard', href: '/platform/dashboard', icon: LayoutDashboard, permission: 'platform_dashboard:view' },
-        { label: 'Business Registration', href: '/platform/business-registration', icon: Building2, permission: 'platform_tenants:view' },
-        { label: 'Support Requests', href: '/platform/support', icon: Users2, permission: 'support_requests:view' },
-        { label: 'Subscriptions', href: '/platform/subscriptions', icon: Receipt, permission: 'subscriptions:view' },
-        { label: 'Payments & Revenue', href: '/platform/finance', icon: CreditCard, permission: 'payments:view' },
-        { label: 'Activity Logs', href: '/platform/audit-logs', icon: ScrollText, permission: 'activity_logs:view' },
+        { label: t('nav_platformDashboard'), href: '/platform/dashboard', icon: LayoutDashboard, permission: 'platform_dashboard:view' },
+        { label: t('nav_businessReg'), href: '/platform/business-registration', icon: Building2, permission: 'platform_tenants:view' },
+        { label: t('nav_support'), href: '/platform/support', icon: Users2, permission: 'support_requests:view' },
+        { label: t('nav_subscriptions'), href: '/platform/subscriptions', icon: Receipt, permission: 'subscriptions:view' },
+        { label: t('nav_finance'), href: '/platform/finance', icon: CreditCard, permission: 'payments:view' },
+        { label: t('nav_auditLogs'), href: '/platform/audit-logs', icon: ScrollText, permission: 'activity_logs:view' },
         ...(isSuperAdmin ? [
-          { label: 'System-Level Roles', href: '/platform/system-roles', icon: ShieldCheck, permission: 'platform_roles:view' },
-          { label: 'Platform Administrators', href: '/platform/administrators', icon: Users2, permission: 'platform_users:manage' },
+          { label: t('nav_systemRoles'), href: '/platform/system-roles', icon: ShieldCheck, permission: 'platform_roles:view' },
+          { label: t('nav_platformAdmins'), href: '/platform/administrators', icon: Users2, permission: 'platform_users:manage' },
         ] : []),
       ],
     },
@@ -166,8 +177,18 @@ export function Sidebar({ mobileOpen, onMobileClose }: SidebarProps) {
 
   return (
     <>
-      <aside className="hidden lg:flex w-56 h-screen flex-col macos-vibrancy border-r border-border/80 shrink-0 select-none transition-colors duration-200">
-        {content}
+      <aside
+        style={{ width: collapsed ? 0 : width }}
+        aria-hidden={collapsed}
+        className={clsx(
+          'hidden lg:flex h-screen flex-col macos-vibrancy shrink-0 select-none overflow-hidden',
+          collapsed ? 'border-r-0 pointer-events-none' : 'border-r border-border/80',
+          isResizing ? 'transition-none' : 'transition-[width] duration-200 ease-out'
+        )}
+      >
+        <div style={{ width }} className="flex h-full flex-col min-w-0">
+          {content}
+        </div>
       </aside>
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden">

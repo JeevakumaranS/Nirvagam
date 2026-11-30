@@ -380,21 +380,6 @@ export default function DashboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 rounded-sm border border-border bg-surface px-2 py-1 text-xs">
-            <Globe className="h-3.5 w-3.5 text-text-tertiary" />
-            <select
-              aria-label={t("language")}
-              value={locale}
-              onChange={(e) => setLocale(e.target.value as SupportedLocale)}
-              className="cursor-pointer bg-transparent text-xs font-medium text-text-primary focus:outline-none"
-            >
-              {SUPPORTED_LOCALES.map((loc) => (
-                <option key={loc.code} value={loc.code}>
-                  {loc.nativeLabel}
-                </option>
-              ))}
-            </select>
-          </div>
           <Link href="/settings/users">
             <Button
               size="sm"

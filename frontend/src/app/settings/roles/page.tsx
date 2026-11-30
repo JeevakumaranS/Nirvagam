@@ -10,8 +10,10 @@ import { Shield, Check, ChevronRight, Plus, Pencil, Trash2, UsersRound } from 'l
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/lib/auth-context';
 import { useToast } from '@/components/ui/toast';
+import { useI18n } from '@/lib/i18n';
 
 export default function RolesSettingsPage() {
+  const { t } = useI18n();
   const [roles, setRoles] = useState<any[]>([]);
   const [permissions, setPermissions] = useState<Record<string, any[]>>({});
   const [selectedRole, setSelectedRole] = useState<any>(null);
@@ -255,10 +257,10 @@ export default function RolesSettingsPage() {
       <div className="shrink-0 flex items-start justify-between gap-4">
         <div>
           <h2 className="text-[17px] font-semibold text-text-primary tracking-[-0.01em]">
-            Roles & Permissions Matrix
+            {t('page_rolesTitle')}
           </h2>
           <p className="text-[12px] text-text-secondary mt-0.5">
-            Warning: changes to predefined roles affect every tenant using that role.
+            {t('page_rolesSub')}
           </p>
         </div>
         {canManageRoles && (
@@ -301,9 +303,11 @@ export default function RolesSettingsPage() {
                       {formatRoleName(r.name)}
                     </span>
                   </div>
-                  <p className="text-[12px] text-text-secondary truncate mt-0.5">
-                    {r.description || 'Custom business workspace role'}
-                  </p>
+                  {r.description && (
+                    <p className="text-[12px] text-text-secondary truncate mt-0.5">
+                      {r.description}
+                    </p>
+                  )}
                 </button>
               );
             })}
@@ -321,9 +325,11 @@ export default function RolesSettingsPage() {
                   {selectedRole ? formatRoleName(selectedRole.name) : 'Select a role'}
                 </h3>
               </div>
-              <p className="text-[12px] text-text-secondary mt-0.5 truncate">
-                {selectedRole?.description || 'Manage module-level privileges and access limitations.'}
-              </p>
+              {selectedRole?.description && (
+                <p className="text-[12px] text-text-secondary mt-0.5 truncate">
+                  {selectedRole.description}
+                </p>
+              )}
             </div>
             <div className="shrink-0 flex flex-wrap items-center justify-end gap-2">
               {canEditSelectedRole && hasUnsavedChanges && (
@@ -485,9 +491,11 @@ export default function RolesSettingsPage() {
                   <span className="block truncate text-[13px] font-medium text-text-primary">
                     {formatRoleName(role.name)}
                   </span>
-                  <span className="block truncate text-xs text-text-secondary">
-                    {role.description || 'Custom business workspace role'}
-                  </span>
+                  {role.description && (
+                    <span className="block truncate text-xs text-text-secondary">
+                      {role.description}
+                    </span>
+                  )}
                 </button>
                 <div className="flex shrink-0 items-center gap-1">
                   <button

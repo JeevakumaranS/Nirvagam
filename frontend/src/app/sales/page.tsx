@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { apiFetch } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -95,6 +96,7 @@ const getProductUnitPrice = (product: any, variant = product?.variants?.[0]) => 
 };
 
 export default function SalesPage() {
+  const { t } = useI18n();
   const [invoices, setInvoices] = useState<any[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
   const [customerOptions, setCustomerOptions] = useState<any[]>([]);
@@ -844,9 +846,9 @@ export default function SalesPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-text-primary">Commercial Sales & Billing</h2>
+          <h2 className="text-base font-semibold text-text-primary">{t('page_salesTitle')}</h2>
           <p className="text-xs text-text-secondary mt-0.5">
-            GST Tax Invoices, credit management, automated double-entry postings, and stock updates.
+            {t('page_salesSub')}
           </p>
         </div>
         <div className="flex items-center gap-2">

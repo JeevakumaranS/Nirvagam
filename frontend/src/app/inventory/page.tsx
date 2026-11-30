@@ -1,6 +1,7 @@
 "use client";
 import React, { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -82,6 +83,7 @@ const emptyVariant = (taxRateId = "") => ({
 });
 
 export default function InventoryPage() {
+  const { t } = useI18n();
   const [tab, setTab] = useState<Tab>("overview");
   const [products, setProducts] = useState<any[]>([]);
   const [inventoryVariants, setInventoryVariants] = useState<any[]>([]);
@@ -506,10 +508,10 @@ export default function InventoryPage() {
       <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-text-primary">
-            Inventory &amp; Stock
+            {t("page_inventoryTitle")}
           </h2>
           <p className="mt-0.5 text-xs text-text-secondary">
-            Product masters, stock balances, movements and valuation.
+            {t("page_inventorySub")}
           </p>
         </div>
         <div className="flex shrink-0 gap-2 self-start sm:self-auto">

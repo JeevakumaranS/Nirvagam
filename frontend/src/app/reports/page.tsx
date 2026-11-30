@@ -3,6 +3,7 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { useI18n } from '@/lib/i18n';
 import {
   Activity,
   AlertTriangle,
@@ -112,6 +113,8 @@ function ReportsHomeContent() {
     [activeGroupId],
   );
 
+export default function ReportsHomePage() {
+  const { t } = useI18n();
   const [search, setSearch] = useState('');
   const [recentIds, setRecentIds] = useState<string[]>([]);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -161,6 +164,9 @@ function ReportsHomeContent() {
             {activeGroup
               ? activeGroup.description
               : 'Unified Sales, Purchase, Financial, Inventory, and Statutory reports powered by shared business data.'}
+          <h1 className="text-lg font-bold text-text-primary">{t('page_reportsTitle')}</h1>
+          <p className="text-xs text-text-secondary mt-0.5">
+            {t('page_reportsSub')}
           </p>
         </div>
 

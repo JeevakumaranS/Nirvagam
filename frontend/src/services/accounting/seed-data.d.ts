@@ -1,0 +1,21 @@
+import { Account, AccountGroup, AccountingPeriod, AccountingSettings, ApprovalRule, BankStatementLine, Department, ExpenseCategory, ExpenseIncomeRecord, FinancialYear, OpenBillRecord, PartySummary, RecurringRule, Voucher } from './types';
+export declare const ACCOUNTING_BRANCHES: {
+    id: string;
+    name: string;
+    code: string;
+}[];
+export declare const SEED_CUSTOMERS: PartySummary[];
+export declare const SEED_SUPPLIERS: PartySummary[];
+export declare const SEED_ACCOUNT_GROUPS: AccountGroup[];
+export declare const SEED_ACCOUNTS: Account[];
+export declare const SEED_EXPENSE_CATEGORIES: ExpenseCategory[];
+export declare const SEED_DEPARTMENTS: Department[];
+export declare const SEED_FINANCIAL_YEARS: FinancialYear[];
+export declare const SEED_PERIODS: AccountingPeriod[];
+export declare const DEFAULT_ACCOUNTING_SETTINGS: AccountingSettings;
+export declare const SEED_APPROVAL_RULES: ApprovalRule[];
+export declare const SEED_RECURRING_RULES: RecurringRule[];
+export declare const SEED_VOUCHERS: Voucher[];
+export declare const SEED_EXPENSE_INCOME: ExpenseIncomeRecord[];
+export declare const SEED_OPEN_BILLS: OpenBillRecord[];
+export declare const SEED_BANK_STATEMENTS: BankStatementLine[];
