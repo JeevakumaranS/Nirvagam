@@ -253,12 +253,12 @@ export const REPORT_REGISTRY: ReportDefinition[] = [
   },
   {
     id: 'location-stock',
-    title: 'Warehouse / Location Stock',
+    title: 'Branch Stock',
     group: 'inventory',
-    description: 'Branch and warehouse stock matrix side by side with row and column totals.',
+    description: 'Branch stock matrix with row and column totals.',
     iconName: 'MapPin',
     decision: 'Kept',
-    decisionNote: 'Displays branch/warehouse stock distribution matrix.',
+    decisionNote: 'Displays stock distribution across available branches.',
   },
   {
     id: 'dead-stock',

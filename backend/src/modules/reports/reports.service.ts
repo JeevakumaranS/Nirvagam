@@ -40,7 +40,11 @@ const GST_REPORT_DOCUMENT_TYPES = [
   InvoiceType.SALES_RETURN,
 ];
 
-const POSTED_PURCHASE_EXCLUDED_STATUSES = ['DRAFT', 'PENDING_APPROVAL', 'CANCELLED'];
+const POSTED_PURCHASE_EXCLUDED_STATUSES: Array<'DRAFT' | 'PENDING_APPROVAL' | 'CANCELLED'> = [
+  'DRAFT',
+  'PENDING_APPROVAL',
+  'CANCELLED',
+];
 
 export interface DashboardQueryOptions {
   period?: string;
@@ -86,6 +90,350 @@ function mapDatedItemsToBuckets(
 export class ReportsService {
   constructor(private prisma: PrismaService) {}
 
+  async getReportDataset(businessId: string, branchId?: string) {
+    const branchWhere = branchId ? { branchId } : { branch: { businessId } };
+    const branchScope = branchId ? { id: branchId, businessId } : { businessId };
+
+    const [
+      branches,
+      customers,
+      suppliers,
+      products,
+      salesInvoices,
+      purchaseInvoices,
+      purchaseReturns,
+      stockMovements,
+      expenses,
+      accounts,
+      journalEntries,
+      payments,
+    ] = await Promise.all([
+      this.prisma.branch.findMany({
+        where: branchScope,
+        select: { id: true, name: true, code: true },
+      }),
+      this.prisma.customer.findMany({
+        where: { businessId },
+        select: { id: true, name: true, phone: true, openingBalance: true },
+      }),
+      this.prisma.supplier.findMany({
+        where: { businessId },
+        select: { id: true, name: true, phone: true, gstin: true, openingBalance: true },
+      }),
+      this.prisma.product.findMany({
+        where: { businessId },
+        include: {
+          category: { select: { name: true } },
+          unit: { select: { symbol: true } },
+          variants: {
+            include: {
+              taxRate: { select: { rate: true } },
+              stockBalances: {
+                where: branchId ? { branchId } : { branch: { businessId } },
+                select: { branchId: true, quantity: true, averageCost: true },
+              },
+            },
+          },
+        },
+      }),
+      this.prisma.salesInvoice.findMany({
+        where: {
+          ...branchWhere,
+          status: { notIn: [InvoiceStatus.CANCELLED, InvoiceStatus.DRAFT] },
+          invoiceType: { in: SALES_REPORT_DOCUMENT_TYPES },
+        },
+        include: {
+          customer: { select: { name: true } },
+          items: {
+            include: {
+              variant: {
+                include: {
+                  product: { select: { id: true, name: true } },
+                },
+              },
+            },
+          },
+        },
+        orderBy: { invoiceDate: 'asc' },
+      }),
+      this.prisma.purchaseInvoice.findMany({
+        where: {
+          ...branchWhere,
+          isDeleted: false,
+          status: { notIn: POSTED_PURCHASE_EXCLUDED_STATUSES },
+        },
+        include: {
+          supplier: { select: { name: true } },
+          items: {
+            include: {
+              variant: {
+                include: {
+                  product: { select: { id: true, name: true } },
+                },
+              },
+            },
+          },
+        },
+        orderBy: { invoiceDate: 'asc' },
+      }),
+      this.prisma.purchaseReturn.findMany({
+        where: {
+          ...branchWhere,
+          isDeleted: false,
+          status: { in: ['POSTED', 'APPROVED'] },
+        },
+        include: {
+          supplier: { select: { name: true } },
+          items: {
+            include: {
+              variant: {
+                include: {
+                  product: { select: { id: true, name: true } },
+                },
+              },
+            },
+          },
+        },
+        orderBy: { returnDate: 'asc' },
+      }),
+      this.prisma.stockMovement.findMany({
+        where: branchWhere,
+        include: {
+          variant: { include: { product: { select: { id: true } } } },
+        },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.prisma.expense.findMany({
+        where: branchWhere,
+        orderBy: { expenseDate: 'asc' },
+      }),
+      this.prisma.chartOfAccount.findMany({
+        where: { businessId, isActive: true },
+        select: { id: true, code: true, name: true, group: true, subGroup: true },
+        orderBy: { code: 'asc' },
+      }),
+      this.prisma.journalEntry.findMany({
+        where: { businessId, isPosted: true },
+        include: {
+          lines: { select: { accountId: true, debit: true, credit: true } },
+          salesInvoices: { select: { branchId: true }, take: 1 },
+          purchaseInvoices: { select: { branchId: true }, take: 1 },
+        },
+        orderBy: { date: 'asc' },
+      }),
+      this.prisma.payment.findMany({
+        where: branchWhere,
+        orderBy: { paymentDate: 'asc' },
+        select: {
+          id: true,
+          branchId: true,
+          type: true,
+          mode: true,
+          amount: true,
+          paymentDate: true,
+        },
+      }),
+    ]);
+
+    const productRows = products.flatMap((product) =>
+      product.variants.map((variant) => {
+        const branchStock: Record<string, number> = {};
+        let weightedCost = 0;
+        let totalStock = 0;
+        for (const balance of variant.stockBalances) {
+          const quantity = Number(balance.quantity || 0);
+          const averageCost = Number(balance.averageCost || 0);
+          branchStock[balance.branchId] = quantity;
+          weightedCost += quantity * averageCost;
+          totalStock += quantity;
+        }
+
+        return {
+          id: variant.id,
+          name: product.hasVariants ? `${product.name} - ${variant.name}` : product.name,
+          sku: variant.sku || product.sku,
+          category: product.category?.name || '',
+          unit: product.unit.symbol,
+          salePrice: Number(variant.retailPrice ?? product.retailPrice ?? variant.mrp),
+          avgCost: totalStock ? weightedCost / totalStock : Number(variant.purchasePrice || 0),
+          latestCost: Number(variant.purchasePrice || 0),
+          taxRate: Number(variant.taxRate.rate || 0),
+          reorderLevel: Number(variant.minStockLevel ?? product.minStockLevel ?? 0),
+          trackExpiry: false,
+          branchStock,
+          batches: [],
+        };
+      }),
+    );
+
+    const salesRows = salesInvoices.map((invoice) => ({
+      id: invoice.id,
+      billNumber: invoice.invoiceNumber,
+      date: invoice.invoiceDate.toISOString(),
+      branchId: invoice.branchId,
+      cashierName: 'Not recorded',
+      shiftId: '',
+      customerId: invoice.customerId,
+      grandTotal: Number(invoice.grandTotal || 0),
+      taxableAmount: Number(invoice.taxableAmount || 0),
+      discountAmount: Number(invoice.discountAmount || 0),
+      taxAmount: Number(invoice.totalTax || 0),
+      paidAmount: Number(invoice.paidAmount || 0),
+      additionalCharges: Number(invoice.additionalCharges || 0),
+      items: invoice.items.map((item) => ({
+        productId: item.variantId,
+        qty: Number(item.quantity || 0),
+        rate: Number(item.unitPrice || 0),
+        discount: Number(item.discountAmount || 0),
+        taxRate: Number(item.gstRate || 0),
+      })),
+      payments: [],
+      isReturn: SALES_CREDIT_DOCUMENT_TYPES.has(invoice.invoiceType),
+      originalBillNumber: undefined,
+      refundReason: undefined,
+    }));
+
+    const purchaseRows = purchaseInvoices.map((invoice) => ({
+      id: invoice.id,
+      billNumber: invoice.invoiceNumber,
+      date: invoice.invoiceDate.toISOString(),
+      dueDate: invoice.dueDate.toISOString().slice(0, 10),
+      branchId: invoice.branchId,
+      supplierId: invoice.supplierId,
+      grandTotal: Number(invoice.grandTotal || 0),
+      taxableAmount: Number(invoice.taxableAmount || 0),
+      taxAmount: Number(invoice.totalTax || 0),
+      balanceAmount: Number(invoice.balanceAmount || 0),
+      items: invoice.items.map((item) => ({
+        productId: item.variantId || item.itemName || '',
+        qty: Number(item.quantity || 0),
+        cost: Number(item.unitRate || 0),
+        taxRate: Number(item.taxRate || 0),
+      })),
+      paidAmount: Number(invoice.paidAmount || 0),
+    }));
+    const purchaseNumberById = new Map(purchaseInvoices.map((invoice) => [invoice.id, invoice.invoiceNumber]));
+    const purchaseReturnRows = purchaseReturns.map((purchaseReturn) => ({
+      id: purchaseReturn.id,
+      billNumber: purchaseReturn.returnNumber,
+      date: purchaseReturn.returnDate.toISOString(),
+      dueDate: purchaseReturn.returnDate.toISOString().slice(0, 10),
+      branchId: purchaseReturn.branchId,
+      supplierId: purchaseReturn.supplierId,
+      grandTotal: Number(purchaseReturn.grandTotal || 0),
+      taxableAmount: Number(purchaseReturn.taxableAmount || 0),
+      taxAmount: Number(purchaseReturn.totalTax || 0),
+      balanceAmount: 0,
+      items: purchaseReturn.items.map((item) => ({
+        productId: item.variantId || item.itemName || '',
+        qty: Number(item.quantity || 0),
+        cost: Number(item.unitRate || 0),
+        taxRate: Number(item.taxRate || 0),
+      })),
+      paidAmount: 0,
+      isReturn: true,
+      originalBillNumber: purchaseNumberById.get(purchaseReturn.purchaseInvoiceId),
+      returnReason: purchaseReturn.reason || undefined,
+    }));
+    const sourceDocumentById = new Map([
+      ...salesInvoices.map((invoice) => [invoice.id, invoice.invoiceNumber] as const),
+      ...purchaseInvoices.map((invoice) => [invoice.id, invoice.invoiceNumber] as const),
+      ...purchaseReturns.map((purchaseReturn) => [purchaseReturn.id, purchaseReturn.returnNumber] as const),
+    ]);
+
+    const movementTypes: Record<string, { type: string; direction: number; sourceType: string }> = {
+      MANUAL_IN: { type: 'ADJUSTMENT', direction: 1, sourceType: 'ADJUSTMENT' },
+      MANUAL_OUT: { type: 'ADJUSTMENT', direction: -1, sourceType: 'ADJUSTMENT' },
+      IN_PURCHASE: { type: 'PURCHASE', direction: 1, sourceType: 'PURCHASE' },
+      OUT_SALE: { type: 'SALE', direction: -1, sourceType: 'SALE' },
+      IN_TRANSFER: { type: 'TRANSFER_IN', direction: 1, sourceType: 'TRANSFER' },
+      OUT_TRANSFER: { type: 'TRANSFER_OUT', direction: -1, sourceType: 'TRANSFER' },
+      ADJUSTMENT_ADD: { type: 'ADJUSTMENT', direction: 1, sourceType: 'ADJUSTMENT' },
+      ADJUSTMENT_SUB: { type: 'ADJUSTMENT', direction: -1, sourceType: 'ADJUSTMENT' },
+      RETURN_IN_CREDIT_NOTE: { type: 'RETURN_IN', direction: 1, sourceType: 'RETURN' },
+      RETURN_OUT_DEBIT_NOTE: { type: 'RETURN_OUT', direction: -1, sourceType: 'RETURN' },
+    };
+
+    return {
+      branches: branches.map((branch) => ({
+        id: branch.id,
+        name: branch.name,
+        code: branch.code,
+        warehouseName: '',
+      })),
+      products: productRows,
+      customers: customers.map((customer) => ({
+        id: customer.id,
+        name: customer.name,
+        phone: customer.phone,
+        openingBalance: Number(customer.openingBalance || 0),
+      })),
+      suppliers: suppliers.map((supplier) => ({
+        id: supplier.id,
+        name: supplier.name,
+        phone: supplier.phone,
+        gstin: supplier.gstin || '',
+        openingBalance: Number(supplier.openingBalance || 0),
+      })),
+      accounts: accounts.map((account) => ({
+        id: account.id,
+        code: account.code,
+        name: account.name,
+        group: account.group,
+        subGroup: account.subGroup || '',
+        isCash: `${account.subGroup || ''} ${account.name}`.toLowerCase().includes('cash'),
+        isBank: `${account.subGroup || ''} ${account.name}`.toLowerCase().includes('bank'),
+        openingBalance: 0,
+      })),
+      salesBills: salesRows,
+      payments: payments.map((payment) => ({
+        id: payment.id,
+        branchId: payment.branchId,
+        type: payment.type,
+        date: payment.paymentDate.toISOString(),
+        mode: payment.mode,
+        amount: Number(payment.amount || 0),
+      })),
+      purchaseBills: [...purchaseRows, ...purchaseReturnRows],
+      stockMovements: stockMovements.map((movement) => {
+        const mapped = movementTypes[movement.type];
+        return {
+          id: movement.id,
+          date: movement.createdAt.toISOString(),
+          branchId: movement.branchId,
+          productId: movement.variantId,
+          type: mapped.type,
+          qtyDelta: Number(movement.quantity || 0) * mapped.direction,
+          sourceDoc: sourceDocumentById.get(movement.referenceId || '') || movement.referenceId || movement.id,
+          sourceType: mapped.sourceType,
+        };
+      }),
+      expenses: expenses.map((expense) => ({
+        id: expense.id,
+        voucherNo: expense.id,
+        date: expense.expenseDate.toISOString().slice(0, 10),
+        branchId: expense.branchId,
+        category: expense.category,
+        amount: Number(expense.amount || 0),
+        mode: expense.paymentMode,
+        notes: expense.notes || '',
+      })),
+      journalEntries: journalEntries.map((entry) => ({
+        id: entry.id,
+        voucherNo: entry.entryNumber,
+        date: entry.date.toISOString().slice(0, 10),
+        branchId: entry.salesInvoices[0]?.branchId || entry.purchaseInvoices[0]?.branchId || '',
+        narration: entry.narration,
+        lines: entry.lines.map((line) => ({
+          accountId: line.accountId,
+          debit: Number(line.debit || 0),
+          credit: Number(line.credit || 0),
+        })),
+      })),
+      shifts: [],
+    };
+  }
+
   async getDashboardKpis(
     businessId: string,
     branchId?: string,
@@ -114,7 +462,7 @@ export class ReportsService {
     const purchaseWhere = {
       ...branchWhere,
       isDeleted: false,
-      status: { notIn: POSTED_PURCHASE_EXCLUDED_STATUSES as any },
+      status: { notIn: POSTED_PURCHASE_EXCLUDED_STATUSES },
     };
 
     const [

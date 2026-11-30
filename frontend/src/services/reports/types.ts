@@ -61,6 +61,7 @@ export interface CustomerRecord {
   name: string;
   phone: string;
   isWalkIn?: boolean;
+  openingBalance?: number;
 }
 
 export interface SupplierRecord {
@@ -68,9 +69,10 @@ export interface SupplierRecord {
   name: string;
   phone: string;
   gstin: string;
+  openingBalance?: number;
 }
 
-export type PaymentMode = 'CASH' | 'UPI' | 'CARD';
+export type PaymentMode = 'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE' | 'CREDIT';
 
 export interface SaleBillRecord {
   id: string;
@@ -80,6 +82,12 @@ export interface SaleBillRecord {
   cashierName: string;
   shiftId: string;
   customerId: string;
+  grandTotal?: number;
+  taxableAmount?: number;
+  discountAmount?: number;
+  taxAmount?: number;
+  paidAmount?: number;
+  additionalCharges?: number;
   items: Array<{
     productId: string;
     qty: number;
@@ -100,6 +108,10 @@ export interface PurchaseBillRecord {
   dueDate: string; // YYYY-MM-DD
   branchId: string;
   supplierId: string;
+  grandTotal?: number;
+  taxableAmount?: number;
+  taxAmount?: number;
+  balanceAmount?: number;
   items: Array<{
     productId: string;
     qty: number;

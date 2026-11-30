@@ -261,4 +261,42 @@ describe('ReportsService', () => {
     expect(result.liquidCashAndBank).toBe(2800);
     expect(result.stockValuation).toBe(300);
   });
+
+  it('scopes report data queries to the authenticated business and branch', async () => {
+    const emptyQuery = () => ({ findMany: jest.fn().mockResolvedValue([]) });
+    const prisma = {
+      branch: emptyQuery(),
+      customer: emptyQuery(),
+      supplier: emptyQuery(),
+      product: emptyQuery(),
+      salesInvoice: emptyQuery(),
+      purchaseInvoice: emptyQuery(),
+      purchaseReturn: emptyQuery(),
+      stockMovement: emptyQuery(),
+      expense: emptyQuery(),
+      chartOfAccount: emptyQuery(),
+      journalEntry: emptyQuery(),
+      payment: emptyQuery(),
+    };
+
+    const service = new ReportsService(prisma as unknown as PrismaService);
+    const result = await service.getReportDataset('business-id', 'branch-id');
+
+    expect(prisma.branch.findMany).toHaveBeenCalledWith({
+      where: { id: 'branch-id', businessId: 'business-id' },
+      select: { id: true, name: true, code: true },
+    });
+    expect(prisma.salesInvoice.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ branchId: 'branch-id' }) }),
+    );
+    expect(prisma.purchaseInvoice.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ branchId: 'branch-id' }) }),
+    );
+    expect(prisma.payment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ branchId: 'branch-id' }) }),
+    );
+    expect(result.salesBills).toEqual([]);
+    expect(result.purchaseBills).toEqual([]);
+    expect(result.payments).toEqual([]);
+  });
 });
