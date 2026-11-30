@@ -1,272 +1,716 @@
-'use client';
+"use client";
 
-import { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
+  ArrowDownLeft,
+  ArrowUpRight,
   Building,
-  Clock,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
   CreditCard,
+  Globe,
+  Landmark,
   Package,
   Plus,
+  RefreshCw,
+  ShoppingBag,
+  TrendingDown,
   TrendingUp,
   Users,
   Wallet,
-} from 'lucide-react';
-import { useAuth } from '@/lib/auth-context';
-import { apiFetch } from '@/lib/api';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
+} from "lucide-react";
+import { useAuth } from "@/lib/auth-context";
+import { apiFetch } from "@/lib/api";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableEmptyState,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+  SUPPORTED_LOCALES,
+  SupportedLocale,
+  useDashboardI18n,
+} from "@/lib/i18n";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { KpiCard } from "@/components/dashboard/kpi-card";
+import {
+  ExpenseCategoryBreakdown,
+  TrendChart,
+} from "@/components/dashboard/trend-chart";
+import {
+  LowStockAlertsSection,
+  PendingPaymentsSection,
+  RecentInvoicesSection,
+  RecentTransactionsSection,
+  TopSellingProductsSection,
+} from "@/components/dashboard/dashboard-sections";
+import { FinancialDashboardResponse } from "@/components/dashboard/types";
 
-interface DashboardInvoice {
-  id: string;
-  invoiceNumber: string;
-  invoiceDate: string;
-  grandTotal: number;
-  status: string;
-  customerName: string;
+type PeriodViewMode = "day" | "week" | "month" | "custom";
+
+function toUtcDateString(date: Date): string {
+  return date.toISOString().slice(0, 10);
 }
 
-interface DashboardData {
-  salesMtd: number;
-  totalReceivables: number;
-  liquidCashAndBank: number;
-  stockValuation: number;
-  invoicesCount: number;
-  purchaseCount: number;
-  customerCount: number;
-  supplierCount: number;
-  recentInvoices: DashboardInvoice[];
+function getTodayUtc(): Date {
+  const now = new Date();
+  return new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+  );
 }
 
-const currencyFormatter = new Intl.NumberFormat('en-IN', {
-  style: 'currency',
-  currency: 'INR',
-  minimumFractionDigits: 2,
-});
-
-function formatCurrency(value: number) {
-  return currencyFormatter.format(Number(value) || 0);
+function addUtcDays(date: Date, days: number): Date {
+  const next = new Date(date.getTime());
+  next.setUTCDate(next.getUTCDate() + days);
+  return next;
 }
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }).format(new Date(value));
+function addUtcMonths(date: Date, months: number): Date {
+  return new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, 1),
+  );
 }
 
-function statusVariant(status: string): 'success' | 'warning' | 'danger' | 'neutral' {
-  if (status === 'PAID') return 'success';
-  if (status === 'UNPAID' || status === 'PARTIALLY_PAID') return 'warning';
-  if (status === 'OVERDUE' || status === 'CANCELLED') return 'danger';
-  return 'neutral';
+function getPeriodRange(
+  mode: PeriodViewMode,
+  anchor: Date,
+): { start: Date; end: Date } {
+  if (mode === "day") {
+    return { start: anchor, end: anchor };
+  }
+  if (mode === "week") {
+    const dayOfWeek = anchor.getUTCDay(); // 0=Sun..6=Sat
+    const diffToMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+    const start = addUtcDays(anchor, -diffToMonday);
+    const end = addUtcDays(start, 6);
+    return { start, end };
+  }
+  // month
+  const start = new Date(
+    Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), 1),
+  );
+  const end = new Date(
+    Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() + 1, 0),
+  );
+  return { start, end };
 }
 
 export default function DashboardPage() {
   const { user, tenant, activeBusiness } = useAuth();
-  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const { locale, setLocale, t, formatCurrency, formatDate } =
+    useDashboardI18n();
+
+  const [viewMode, setViewMode] = useState<PeriodViewMode>("month");
+  const [anchorDate, setAnchorDate] = useState<Date>(() => getTodayUtc());
+  const [customStart, setCustomStart] = useState<string>(() => {
+    const today = getTodayUtc();
+    return toUtcDateString(
+      new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1)),
+    );
+  });
+  const [customEnd, setCustomEnd] = useState<string>(() =>
+    toUtcDateString(getTodayUtc()),
+  );
+
+  const [dashboard, setDashboard] = useState<FinancialDashboardResponse | null>(
+    null,
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const activeRange = useMemo(() => {
+    if (viewMode === "custom") {
+      const fallback = getTodayUtc();
+      const parsedS = customStart ? new Date(`${customStart}T00:00:00.000Z`) : fallback;
+      const parsedE = customEnd ? new Date(`${customEnd}T00:00:00.000Z`) : fallback;
+      const s = Number.isNaN(parsedS.getTime()) ? fallback : parsedS;
+      const e = Number.isNaN(parsedE.getTime()) ? fallback : parsedE;
+      const start = s.getTime() <= e.getTime() ? s : e;
+      const end = s.getTime() <= e.getTime() ? e : s;
+      return {
+        startDate: toUtcDateString(start),
+        endDate: toUtcDateString(end),
+        start,
+        end,
+      };
+    }
+    const { start, end } = getPeriodRange(viewMode, anchorDate);
+    return {
+      startDate: toUtcDateString(start),
+      endDate: toUtcDateString(end),
+      start,
+      end,
+    };
+  }, [viewMode, anchorDate, customStart, customEnd]);
+
+  const canGoNext = useMemo(() => {
+    const today = getTodayUtc();
+    const { end } = getPeriodRange(viewMode, anchorDate);
+    return end.getTime() < today.getTime();
+  }, [viewMode, anchorDate]);
+
+  const handleStepPeriod = useCallback(
+    (direction: -1 | 1) => {
+      setAnchorDate((prev) => {
+        if (viewMode === "day") return addUtcDays(prev, direction);
+        if (viewMode === "week") return addUtcDays(prev, direction * 7);
+        return addUtcMonths(prev, direction);
+      });
+    },
+    [viewMode],
+  );
+
+  const handleModeChange = useCallback((nextMode: PeriodViewMode) => {
+    setViewMode(nextMode);
+    setAnchorDate(getTodayUtc());
+  }, []);
+
+  const periodDisplayLabel = useMemo(() => {
+    const intlLocale = locale === "ta" ? "ta-IN" : "en-IN";
+    if (viewMode === "day") {
+      return new Intl.DateTimeFormat(intlLocale, {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      }).format(activeRange.start);
+    }
+    if (viewMode === "week") {
+      const startStr = new Intl.DateTimeFormat(intlLocale, {
+        day: "2-digit",
+        month: "short",
+        timeZone: "UTC",
+      }).format(activeRange.start);
+      const endStr = new Intl.DateTimeFormat(intlLocale, {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      }).format(activeRange.end);
+      return `${startStr} – ${endStr}`;
+    }
+    return new Intl.DateTimeFormat(intlLocale, {
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(activeRange.start);
+  }, [viewMode, activeRange, locale]);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await apiFetch<DashboardData>('/reports/dashboard');
+      const params = new URLSearchParams();
+      params.set("period", "custom");
+      params.set("startDate", activeRange.startDate);
+      params.set("endDate", activeRange.endDate);
+      if (viewMode !== "custom") {
+        params.set("granularity", "daily");
+      }
+      const data = await apiFetch<FinancialDashboardResponse>(
+        `/reports/dashboard?${params.toString()}`,
+      );
       setDashboard(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load tenant dashboard data.');
+      setError(
+        err instanceof Error ? err.message : "Could not load dashboard data.",
+      );
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeRange.startDate, activeRange.endDate, viewMode]);
 
   useEffect(() => {
     void loadDashboard();
   }, [loadDashboard]);
 
-  const kpis = dashboard
-    ? [
-        {
-          title: 'TOTAL SALES (MTD)',
-          value: formatCurrency(dashboard.salesMtd),
-          detail: 'Current calendar month',
-          icon: TrendingUp,
-        },
-        {
-          title: 'ACCOUNTS RECEIVABLE',
-          value: formatCurrency(dashboard.totalReceivables),
-          detail: `${dashboard.customerCount} customers`,
-          icon: CreditCard,
-        },
-        {
-          title: 'CASH & BANK BALANCE',
-          value: formatCurrency(dashboard.liquidCashAndBank),
-          detail: 'From this workspace ledger',
-          icon: Wallet,
-        },
-        {
-          title: 'INVENTORY VALUATION',
-          value: formatCurrency(dashboard.stockValuation),
-          detail: 'Current branch stock',
-          icon: Package,
-        },
-      ]
-    : [];
+  const primaryKpis = useMemo(() => {
+    if (!dashboard?.kpis) return [];
+    const k = dashboard.kpis;
+    const asOfLabel = `${t("asOfDate")} ${formatDate(dashboard.period.endDate)}`;
+    return [
+      {
+        key: "totalSales",
+        title: t("kpi_totalSales"),
+        value: formatCurrency(k.totalSales.value),
+        tooltip: t("kpi_totalSales_tip"),
+        changePercent: k.totalSales.changePercent,
+        comparisonLabel: t("vsPreviousPeriod"),
+        icon: TrendingUp,
+        invertPolarity: false,
+        tone: "default" as const,
+      },
+      {
+        key: "totalPurchases",
+        title: t("kpi_totalPurchases"),
+        value: formatCurrency(k.totalPurchases.value),
+        tooltip: t("kpi_totalPurchases_tip"),
+        changePercent: k.totalPurchases.changePercent,
+        comparisonLabel: t("vsPreviousPeriod"),
+        icon: ShoppingBag,
+        invertPolarity: true,
+        tone: "default" as const,
+      },
+      {
+        key: "totalRevenue",
+        title: t("kpi_totalRevenue"),
+        value: formatCurrency(k.totalRevenue.value),
+        tooltip: t("kpi_totalRevenue_tip"),
+        changePercent: k.totalRevenue.changePercent,
+        comparisonLabel: t("vsPreviousPeriod"),
+        icon: ArrowUpRight,
+        invertPolarity: false,
+        tone: "default" as const,
+      },
+      {
+        key: "totalExpenses",
+        title: t("kpi_totalExpenses"),
+        value: formatCurrency(k.totalExpenses.value),
+        tooltip: t("kpi_totalExpenses_tip"),
+        changePercent: k.totalExpenses.changePercent,
+        comparisonLabel: t("vsPreviousPeriod"),
+        icon: TrendingDown,
+        invertPolarity: true,
+        tone: "default" as const,
+      },
+      {
+        key: "netProfit",
+        title: t("kpi_netProfit"),
+        value: formatCurrency(k.netProfit.value),
+        tooltip: t("kpi_netProfit_tip"),
+        changePercent: k.netProfit.changePercent,
+        comparisonLabel: t("vsPreviousPeriod"),
+        icon: TrendingUp,
+        invertPolarity: false,
+        tone: (k.netProfit.value >= 0 ? "positive" : "negative") as
+          | "positive"
+          | "negative",
+      },
+      {
+        key: "cashBalance",
+        title: t("kpi_cashBalance"),
+        value: formatCurrency(k.cashBalance.value),
+        tooltip: t("kpi_cashBalance_tip"),
+        changePercent: k.cashBalance.changePercent,
+        comparisonLabel: asOfLabel,
+        detail: asOfLabel,
+        icon: Wallet,
+        invertPolarity: false,
+        tone: "default" as const,
+      },
+      {
+        key: "bankBalance",
+        title: t("kpi_bankBalance"),
+        value: formatCurrency(k.bankBalance.value),
+        tooltip: t("kpi_bankBalance_tip"),
+        changePercent: k.bankBalance.changePercent,
+        comparisonLabel: asOfLabel,
+        detail: asOfLabel,
+        icon: Landmark,
+        invertPolarity: false,
+        tone: "default" as const,
+      },
+      {
+        key: "customerOutstanding",
+        title: t("kpi_customerOutstanding"),
+        value: formatCurrency(k.customerOutstanding.value),
+        tooltip: t("kpi_customerOutstanding_tip"),
+        detail: `${dashboard.customerCount} ${t("customer").toLowerCase()}s`,
+        icon: ArrowDownLeft,
+        invertPolarity: false,
+        tone: "default" as const,
+      },
+      {
+        key: "supplierOutstanding",
+        title: t("kpi_supplierOutstanding"),
+        value: formatCurrency(k.supplierOutstanding.value),
+        tooltip: t("kpi_supplierOutstanding_tip"),
+        detail: `${dashboard.supplierCount} ${t("supplier").toLowerCase()}s`,
+        icon: CreditCard,
+        invertPolarity: true,
+        tone: "default" as const,
+      },
+      {
+        key: "inventoryValue",
+        title: t("kpi_inventoryValue"),
+        value: formatCurrency(k.inventoryValue.value),
+        tooltip: t("kpi_inventoryValue_tip"),
+        detail: asOfLabel,
+        icon: Package,
+        invertPolarity: false,
+        tone: "default" as const,
+      },
+    ];
+  }, [dashboard, t, formatCurrency, formatDate]);
+
+  const grossMarginPct = useMemo(() => {
+    if (!dashboard?.kpis) return 0;
+    const base =
+      dashboard.kpis.totalRevenue.value || dashboard.kpis.totalSales.value;
+    if (base <= 0) return 0;
+    return Number(((dashboard.kpis.grossProfit.value / base) * 100).toFixed(1));
+  }, [dashboard]);
+
+  const netMarginPct = useMemo(() => {
+    if (!dashboard?.kpis) return 0;
+    const base =
+      dashboard.kpis.totalRevenue.value || dashboard.kpis.totalSales.value;
+    if (base <= 0) return 0;
+    return Number(((dashboard.kpis.netProfit.value / base) * 100).toFixed(1));
+  }, [dashboard]);
 
   return (
     <div className="space-y-5">
+      {/* Workspace Header & Quick Actions */}
       <div className="flex flex-col justify-between gap-3 rounded-lg border border-border bg-surface-secondary p-4 shadow-subtle sm:flex-row sm:items-center">
         <div>
           <h2 className="text-base font-semibold text-text-primary">
-            Welcome, {user?.firstName} {user?.lastName}
+            {t("welcomeBack")}, {user?.firstName} {user?.lastName}
           </h2>
           <p className="mt-0.5 text-xs text-text-secondary">
-            Business: <span className="font-medium text-text-primary">
-              {activeBusiness?.legalName || tenant?.name || 'Your workspace'}
+            {t("businessLabel")}:{" "}
+            <span className="font-medium text-text-primary">
+              {activeBusiness?.legalName || tenant?.name || "Your workspace"}
             </span>
-            {' · '}Branch: <span className="font-mono text-text-secondary">
-              {activeBusiness?.branchName || 'No branch assigned'}
+            {" · "}
+            {t("branchLabel")}:{" "}
+            <span className="font-mono text-text-secondary">
+              {activeBusiness?.branchName || t("noBranchAssigned")}
             </span>
           </p>
         </div>
-        <div className="flex items-center gap-2">
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1 rounded-sm border border-border bg-surface px-2 py-1 text-xs">
+            <Globe className="h-3.5 w-3.5 text-text-tertiary" />
+            <select
+              aria-label={t("language")}
+              value={locale}
+              onChange={(e) => setLocale(e.target.value as SupportedLocale)}
+              className="cursor-pointer bg-transparent text-xs font-medium text-text-primary focus:outline-none"
+            >
+              {SUPPORTED_LOCALES.map((loc) => (
+                <option key={loc.code} value={loc.code}>
+                  {loc.nativeLabel}
+                </option>
+              ))}
+            </select>
+          </div>
           <Link href="/settings/users">
-            <Button size="sm" variant="secondary" icon={<Users className="h-3.5 w-3.5" />}>
-              Team Members
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<Users className="h-3.5 w-3.5" />}
+            >
+              {t("teamMembers")}
             </Button>
           </Link>
           <Link href="/settings/business">
-            <Button size="sm" variant="secondary" icon={<Building className="h-3.5 w-3.5" />}>
-              Configure Entity
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<Building className="h-3.5 w-3.5" />}
+            >
+              {t("configureEntity")}
             </Button>
           </Link>
           <Link href="/sales">
-            <Button size="sm" variant="primary" icon={<Plus className="h-3.5 w-3.5" />}>
-              New Tax Invoice
+            <Button
+              size="sm"
+              variant="primary"
+              icon={<Plus className="h-3.5 w-3.5" />}
+            >
+              {t("newTaxInvoice")}
             </Button>
           </Link>
         </div>
       </div>
 
-      {error ? (
-        <div className="flex flex-col items-start justify-between gap-3 rounded-lg border border-danger/30 bg-danger/5 p-4 sm:flex-row sm:items-center">
-          <p className="text-sm text-text-primary">{error}</p>
-          <Button size="sm" variant="secondary" onClick={() => void loadDashboard()}>
-            Retry
+      {/* Dashboard Title & Reporting Period Filter */}
+      <div className="flex flex-col justify-between gap-3 rounded-lg border border-border bg-surface p-3.5 shadow-subtle lg:flex-row lg:items-center">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
+            {t("financialDashboard")}
+          </h1>
+          {dashboard?.period && (
+            <Badge size="sm" variant="accent">
+              <Calendar className="mr-1 h-3 w-3" />
+              {formatDate(dashboard.period.startDate)} —{" "}
+              {formatDate(dashboard.period.endDate)}
+            </Badge>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Segmented Day / Week / Month / Custom Selector */}
+          <div
+            role="group"
+            aria-label={t("reportingPeriod")}
+            className="inline-flex h-8 items-center rounded-sm border border-border bg-surface-secondary p-0.5 text-xs"
+          >
+            {(["day", "week", "month", "custom"] as PeriodViewMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => handleModeChange(mode)}
+                className={`h-7 rounded-[4px] px-2.5 font-medium transition-colors ${
+                  viewMode === mode
+                    ? "bg-surface text-text-primary shadow-subtle"
+                    : "text-text-secondary hover:text-text-primary"
+                }`}
+              >
+                {t(`viewMode_${mode}`)}
+              </button>
+            ))}
+          </div>
+
+          {viewMode === "custom" ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                type="date"
+                aria-label={t("fromDate")}
+                value={customStart}
+                max={toUtcDateString(getTodayUtc())}
+                onChange={(e) => {
+                  if (e.target.value) setCustomStart(e.target.value);
+                }}
+                className="h-8 rounded-sm border border-border bg-surface px-2 font-mono text-[11px] text-text-primary focus:border-accent focus:outline-none"
+              />
+              <span className="text-xs text-text-tertiary">–</span>
+              <input
+                type="date"
+                aria-label={t("toDate")}
+                value={customEnd}
+                max={toUtcDateString(getTodayUtc())}
+                onChange={(e) => {
+                  if (e.target.value) setCustomEnd(e.target.value);
+                }}
+                className="h-8 rounded-sm border border-border bg-surface px-2 font-mono text-[11px] text-text-primary focus:border-accent focus:outline-none"
+              />
+            </div>
+          ) : (
+            /* Previous / Next Date Navigation */
+            <div className="inline-flex h-8 items-center rounded-sm border border-border bg-surface text-xs">
+              <button
+                type="button"
+                onClick={() => handleStepPeriod(-1)}
+                aria-label={t("previousPeriodNav")}
+                title={t("previousPeriodNav")}
+                className="flex h-full w-7 items-center justify-center border-r border-border text-text-secondary transition-colors hover:bg-surface-secondary hover:text-text-primary"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <span className="min-w-[130px] px-2.5 text-center font-mono text-[11px] font-medium text-text-primary">
+                {periodDisplayLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleStepPeriod(1)}
+                disabled={!canGoNext}
+                aria-label={t("nextPeriodNav")}
+                title={t("nextPeriodNav")}
+                className="flex h-full w-7 items-center justify-center border-l border-border text-text-secondary transition-colors hover:bg-surface-secondary hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void loadDashboard()}
+            loading={loading}
+            icon={<RefreshCw className="h-3.5 w-3.5" />}
+          >
+            {t("refresh")}
           </Button>
         </div>
-      ) : loading && !dashboard ? (
-        <div className="rounded-lg border border-border bg-surface p-5 text-sm text-text-secondary">
-          Loading workspace dashboard…
+      </div>
+
+      {/* Error State */}
+      {error && (
+        <div className="flex flex-col items-start justify-between gap-3 rounded-lg border border-danger/30 bg-danger/5 p-4 sm:flex-row sm:items-center">
+          <p className="text-sm text-text-primary">{error}</p>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void loadDashboard()}
+          >
+            {t("retry")}
+          </Button>
         </div>
-      ) : dashboard && (
-        <>
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-            {kpis.map((kpi) => {
-              const Icon = kpi.icon;
-              return (
-                <div
-                  key={kpi.title}
-                  className="rounded-lg border border-border bg-background p-3.5 shadow-subtle transition-colors hover:border-text-tertiary/40"
-                >
-                  <div className="flex items-center justify-between text-text-tertiary">
-                    <span className="font-mono text-[10px] font-semibold tracking-wider">{kpi.title}</span>
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <p className="mt-2 font-mono text-lg font-semibold tracking-tight text-text-primary">
-                    {kpi.value}
+      )}
+
+      {/* Loading Skeleton */}
+      {loading && !dashboard ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
+            {Array.from({ length: 10 }).map((_, idx) => (
+              <Skeleton key={idx} className="h-24 w-full rounded-lg" />
+            ))}
+          </div>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Skeleton className="h-60 w-full rounded-lg" />
+            <Skeleton className="h-60 w-full rounded-lg" />
+          </div>
+        </div>
+      ) : (
+        dashboard && (
+          <>
+            {/* Main 10 Financial KPI Cards */}
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
+              {primaryKpis.map((kpi) => (
+                <KpiCard
+                  key={kpi.key}
+                  title={kpi.title}
+                  value={kpi.value}
+                  tooltip={kpi.tooltip}
+                  detail={kpi.detail}
+                  icon={kpi.icon}
+                  changePercent={kpi.changePercent}
+                  comparisonLabel={kpi.comparisonLabel}
+                  invertPolarity={kpi.invertPolarity}
+                  tone={kpi.tone}
+                />
+              ))}
+            </div>
+
+            {/* Secondary Gross Profit & Margin Snapshot */}
+            <div className="grid grid-cols-1 gap-3.5 rounded-lg border border-border bg-surface-secondary p-3.5 sm:grid-cols-3">
+              <div className="flex items-center justify-between sm:border-r sm:border-border sm:pr-4">
+                <div>
+                  <span
+                    title={t("kpi_grossProfit_tip")}
+                    className="font-mono text-[10px] font-semibold uppercase tracking-wider text-text-secondary"
+                  >
+                    {t("kpi_grossProfit")}
+                  </span>
+                  <p
+                    className={`mt-1 font-mono text-base font-semibold ${
+                      dashboard.kpis.grossProfit.value >= 0
+                        ? "text-success"
+                        : "text-danger"
+                    }`}
+                  >
+                    {formatCurrency(dashboard.kpis.grossProfit.value)}
                   </p>
-                  <p className="mt-1 text-[11px] text-text-tertiary">{kpi.detail}</p>
                 </div>
-              );
-            })}
-          </div>
+                {dashboard.kpis.grossProfit.changePercent !== null && (
+                  <Badge
+                    size="sm"
+                    variant={
+                      dashboard.kpis.grossProfit.changePercent >= 0
+                        ? "success"
+                        : "danger"
+                    }
+                  >
+                    {dashboard.kpis.grossProfit.changePercent > 0
+                      ? `+${dashboard.kpis.grossProfit.changePercent}%`
+                      : `${dashboard.kpis.grossProfit.changePercent}%`}
+                  </Badge>
+                )}
+              </div>
 
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-            <div className="space-y-2.5 lg:col-span-2">
+              <div className="flex items-center justify-between sm:border-r sm:border-border sm:pr-4">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
+                  {t("grossMargin")}
+                </span>
+                <span className="font-mono text-sm font-semibold text-text-primary">
+                  {grossMarginPct}%
+                </span>
+              </div>
+
               <div className="flex items-center justify-between">
-                <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
-                  Recent Sales Invoices
-                </h3>
-                <Link href="/sales" className="text-xs text-accent hover:underline">
-                  View invoices
-                </Link>
-              </div>
-
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Invoice #</TableHead>
-                    <TableHead>Customer</TableHead>
-                    <TableHead>Date</TableHead>
-                    <TableHead className="text-right">Grand Total</TableHead>
-                    <TableHead className="text-center">Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {dashboard.recentInvoices.length === 0 ? (
-                    <TableEmptyState message="No sales invoices in this workspace yet." />
-                  ) : dashboard.recentInvoices.map((invoice) => (
-                    <TableRow key={invoice.id}>
-                      <TableCell className="font-mono font-medium text-accent">
-                        {invoice.invoiceNumber}
-                      </TableCell>
-                      <TableCell className="font-medium">{invoice.customerName}</TableCell>
-                      <TableCell className="text-text-secondary">{formatDate(invoice.invoiceDate)}</TableCell>
-                      <TableCell className="text-right font-mono font-medium">
-                        {formatCurrency(invoice.grandTotal)}
-                      </TableCell>
-                      <TableCell className="text-center">
-                        <Badge size="sm" variant={statusVariant(invoice.status)}>
-                          {invoice.status.replaceAll('_', ' ')}
-                        </Badge>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-
-            <div className="space-y-2.5">
-              <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
-                Workspace Activity
-              </h3>
-              <div className="space-y-3 rounded-lg border border-border bg-surface-secondary p-4 text-xs">
-                <div className="flex items-center justify-between border-b border-border pb-2">
-                  <span className="text-text-secondary">Sales invoices</span>
-                  <span className="font-mono font-semibold text-text-primary">{dashboard.invoicesCount}</span>
-                </div>
-                <div className="flex items-center justify-between border-b border-border pb-2">
-                  <span className="text-text-secondary">Purchase bills</span>
-                  <span className="font-mono font-semibold text-text-primary">{dashboard.purchaseCount}</span>
-                </div>
-                <div className="flex items-center justify-between border-b border-border pb-2">
-                  <span className="text-text-secondary">Customers</span>
-                  <span className="font-mono font-semibold text-text-primary">{dashboard.customerCount}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-text-secondary">Suppliers</span>
-                  <span className="font-mono font-semibold text-text-primary">{dashboard.supplierCount}</span>
-                </div>
-                <div className="flex items-center gap-2 border-t border-border pt-3 text-text-tertiary">
-                  <Clock className="h-3.5 w-3.5" />
-                  Values are read from this tenant’s business records.
-                </div>
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
+                  {t("netMargin")}
+                </span>
+                <span className="font-mono text-sm font-semibold text-text-primary">
+                  {netMarginPct}%
+                </span>
               </div>
             </div>
-          </div>
-        </>
+
+            {/* Dashboard Charts: Sales, Purchase, Expense & Expense Categories */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <TrendChart
+                title={t("salesTrendTitle")}
+                data={dashboard.charts.salesTrend}
+                accentColor="accent"
+                currentLabel={t("currentPeriod")}
+                previousLabel={t("previousPeriod")}
+                emptyMessage={t("noChartData")}
+                formatCurrency={formatCurrency}
+              />
+              <TrendChart
+                title={t("purchaseTrendTitle")}
+                data={dashboard.charts.purchaseTrend}
+                accentColor="warning"
+                currentLabel={t("currentPeriod")}
+                previousLabel={t("previousPeriod")}
+                emptyMessage={t("noChartData")}
+                formatCurrency={formatCurrency}
+              />
+              <TrendChart
+                title={t("expenseTrendTitle")}
+                data={dashboard.charts.expenseTrend}
+                accentColor="danger"
+                currentLabel={t("currentPeriod")}
+                previousLabel={t("previousPeriod")}
+                emptyMessage={t("noChartData")}
+                formatCurrency={formatCurrency}
+              />
+              <ExpenseCategoryBreakdown
+                title={t("expenseCategories")}
+                categories={dashboard.charts.expenseByCategory}
+                emptyMessage={t("noChartData")}
+                formatCurrency={formatCurrency}
+              />
+            </div>
+
+            {/* Top-Selling Products & Pending Payments */}
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+              <TopSellingProductsSection
+                items={dashboard.topSellingProducts}
+                t={t}
+                formatCurrency={formatCurrency}
+              />
+              <PendingPaymentsSection
+                receivables={dashboard.pendingPayments.receivables}
+                payables={dashboard.pendingPayments.payables}
+                t={t}
+                formatCurrency={formatCurrency}
+                formatDate={formatDate}
+              />
+            </div>
+
+            {/* Recent Invoices */}
+            <RecentInvoicesSection
+              items={dashboard.recentInvoices}
+              t={t}
+              formatCurrency={formatCurrency}
+              formatDate={formatDate}
+            />
+
+            {/* Recent Transactions & Low-Stock Alerts */}
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+              <div className="lg:col-span-2">
+                <RecentTransactionsSection
+                  items={dashboard.recentTransactions}
+                  t={t}
+                  formatCurrency={formatCurrency}
+                  formatDate={formatDate}
+                />
+              </div>
+              <div>
+                <LowStockAlertsSection
+                  items={dashboard.lowStockAlerts.items}
+                  totalCount={dashboard.lowStockAlerts.totalCount}
+                  t={t}
+                />
+              </div>
+            </div>
+          </>
+        )
       )}
     </div>
   );
