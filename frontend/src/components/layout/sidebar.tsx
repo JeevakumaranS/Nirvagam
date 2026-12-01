@@ -19,8 +19,7 @@ import {
   Store,
   SlidersHorizontal,
   ScrollText,
-  TrendingDown,
-  TrendingUp,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { useI18n } from '@/lib/i18n';
@@ -60,8 +59,7 @@ export function Sidebar({
         { label: t('nav_inventory'), href: '/inventory', icon: Layers },
         { label: t('nav_partners'), href: '/partners', icon: Users2 },
         { label: t('nav_accounting'), href: '/accounting', icon: BookOpen },
-        { label: 'Expense', href: '/accounting?menu=expense-vouchers', icon: TrendingDown },
-        { label: 'Income', href: '/accounting?menu=income-management', icon: TrendingUp },
+        { label: 'Income & Expense', href: '/expense-income', icon: ArrowLeftRight },
         { label: t('nav_reports'), href: '/reports', icon: PieChart },
       ],
     },
@@ -145,6 +143,7 @@ export function Sidebar({
                 const Icon = item.icon;
                 const isActive =
                   pathname === item.href ||
+                  (item.href === '/expense-income' && pathname.startsWith('/expense-management')) ||
                   (item.href !== '/dashboard' && pathname.startsWith(item.href));
                 return (
                   <Link
