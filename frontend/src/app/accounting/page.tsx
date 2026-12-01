@@ -38,8 +38,6 @@ import {
   Scale,
   Settings,
   ShieldCheck,
-  TrendingDown,
-  TrendingUp,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -94,13 +92,6 @@ const MENU_GROUPS: MenuGroup[] = [
     ],
   },
   {
-    label: 'Expenses & Income',
-    items: [
-      { id: 'expense-vouchers', label: 'Expense Vouchers', icon: TrendingDown },
-      { id: 'income-management', label: 'Income Management', icon: TrendingUp },
-    ],
-  },
-  {
     label: 'Parties & Ageing',
     items: [
       { id: 'accounts-receivable', label: 'Accounts Receivable', icon: Coins },
@@ -150,7 +141,23 @@ export default function AccountingPage() {
 
   useEffect(() => {
     refresh();
+    const menu = new URLSearchParams(window.location.search).get('menu') as AccountingMenuId | null;
+    const validMenuIds: AccountingMenuId[] = [
+      ...MENU_GROUPS.flatMap((group) => group.items.map((item) => item.id)),
+      'expense-vouchers',
+      'income-management',
+    ];
+    if (menu && validMenuIds.includes(menu)) {
+      setActiveMenu(menu);
+    }
   }, []);
+
+  const selectMenu = (menu: AccountingMenuId) => {
+    setActiveMenu(menu);
+    const url = new URL(window.location.href);
+    url.searchParams.set('menu', menu);
+    window.history.replaceState({}, '', `${url.pathname}${url.search}`);
+  };
 
   if (!state) {
     return (
@@ -239,7 +246,7 @@ export default function AccountingPage() {
                         <button
                           key={item.id}
                           type="button"
-                          onClick={() => setActiveMenu(item.id)}
+                          onClick={() => selectMenu(item.id)}
                           className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
                             active
                               ? 'bg-accent text-white'

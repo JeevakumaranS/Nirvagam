@@ -19,6 +19,8 @@ import {
   Store,
   SlidersHorizontal,
   ScrollText,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { useI18n } from '@/lib/i18n';
@@ -58,6 +60,8 @@ export function Sidebar({
         { label: t('nav_inventory'), href: '/inventory', icon: Layers },
         { label: t('nav_partners'), href: '/partners', icon: Users2 },
         { label: t('nav_accounting'), href: '/accounting', icon: BookOpen },
+        { label: 'Expense', href: '/accounting?menu=expense-vouchers', icon: TrendingDown },
+        { label: 'Income', href: '/accounting?menu=income-management', icon: TrendingUp },
         { label: t('nav_reports'), href: '/reports', icon: PieChart },
       ],
     },
@@ -65,7 +69,7 @@ export function Sidebar({
       title: t('navGroup_organization'),
       items: [
         { label: t('nav_business'), href: '/settings/business', icon: Building2 },
-        { label: t('nav_users'), href: '/settings/users', icon: Users2 },
+        { label: t('nav_users'), href: '/team/users', icon: Users2 },
         { label: t('nav_roles'), href: '/settings/roles', icon: ShieldCheck },
         { label: t('nav_settings'), href: '/settings/customization', icon: SlidersHorizontal },
       ],

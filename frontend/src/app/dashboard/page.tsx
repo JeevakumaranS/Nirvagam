@@ -380,7 +380,7 @@ export default function DashboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Link href="/settings/users">
+          <Link href="/team/users">
             <Button
               size="sm"
               variant="secondary"

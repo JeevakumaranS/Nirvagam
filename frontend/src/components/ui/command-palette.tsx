@@ -53,7 +53,7 @@ export function CommandPalette() {
     { name: 'Double-Entry Accounting & Ledger', icon: BookOpen, href: '/accounting', section: 'Operations' },
     { name: 'Financial Statements & GST Reports', icon: PieChart, href: '/reports', section: 'Operations' },
     { name: 'Business Organization Profile', icon: Building2, href: '/settings/business', section: 'Organization' },
-    { name: 'Team Members & Staff Access', icon: Users, href: '/settings/users', section: 'Organization' },
+    { name: 'Team Members & Staff Access', icon: Users, href: '/team/users', section: 'Organization' },
     { name: 'Roles & Permission Matrix', icon: ShieldCheck, href: '/settings/roles', section: 'Organization' },
     {
       name: `Switch to ${theme === 'light' ? 'Dark' : 'Light'} Appearance`,

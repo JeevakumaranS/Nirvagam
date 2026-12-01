@@ -9,6 +9,7 @@ import { Select } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Drawer } from "@/components/ui/drawer";
 import { Modal } from "@/components/ui/modal";
+import { EmployeeProfileTabs } from "@/components/hr/EmployeeProfileTabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import {
@@ -1210,11 +1211,15 @@ export default function UsersSettingsPage() {
         isOpen={Boolean(selectedMember)}
         onClose={() => setSelectedMember(null)}
         title="Team Member Profile"
-        description="Comprehensive personnel record, reporting lines, and branch credentials."
-        width="md"
+        description="Attendance, leave, salary, compliance, sales commission, performance, activity log & branch assignment."
+        width="xl"
       >
         {selectedMember && (
-          <div className="space-y-6">
+          <EmployeeProfileTabs
+            member={selectedMember}
+            availableBranches={branches.map((b) => b.name)}
+            overviewContent={
+              <div className="space-y-6">
             {/* Header / Avatar Profile */}
             <div className="flex items-start gap-4 p-4 rounded-xl bg-surface-secondary/50 border border-border/80">
               <div
@@ -1427,7 +1432,9 @@ export default function UsersSettingsPage() {
                 </Button>
               </div>
             )}
-          </div>
+              </div>
+            }
+          />
         )}
       </Drawer>
 

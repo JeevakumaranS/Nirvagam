@@ -29,7 +29,7 @@
 | **Operations** | **Double-Entry Ledger** | `/accounting` | Chart of Accounts, balanced Journal Vouchers ($\sum\text{Dr}=\sum\text{Cr}$), Trial Balance |
 | **Operations** | **Reports & Analytics** | `/reports` | Profit & Loss Statement, GSTR-1 & GSTR-3B tax data breakdown |
 | **Organization** | **Business Profile** | `/settings/business` | Legal name, PAN, CIN, GSTINs, branch outlets, active FY |
-| **Organization** | **Team Members** | `/settings/users` | Staff directory, role permissions, branch assignments, onboarding |
+| **Organization** | **Team Members** | `/team/users` | Staff directory, role permissions, branch assignments, onboarding |
 | **Organization** | **Roles & Access** | `/settings/roles` | Granular permission matrix inspection (view, create, edit, delete, etc.) |
 
 ### Roles & RBAC
