@@ -29,7 +29,7 @@ export class RolesService {
       return await this.tenantDb.withTenant(tenantCtx, async (tx) => {
         // Query tenant roles (SUPER_ADMIN lives exclusively in platform schema and is never listed)
         const roles = await tx.query<any>(
-          `SELECT id, name, description, is_system as "isSystem", created_at as "createdAt"
+          `SELECT id, business_id as "businessId", name, description, is_system as "isSystem", created_at as "createdAt"
            FROM roles
            WHERE name != 'SUPER_ADMIN'
            ORDER BY is_system DESC, name ASC;`

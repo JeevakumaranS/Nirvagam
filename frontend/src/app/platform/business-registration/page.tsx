@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useMemo } from "react";
+import Link from "next/link";
 import { createPortal } from "react-dom";
 import { BusinessType, IndustryType } from "@nirvagam/shared";
 import { apiFetch } from "@/lib/api";
@@ -1066,16 +1067,19 @@ export default function PlatformBusinessRegistrationPage() {
               {filteredTenants.map((tenant) => (
                 <div
                   key={tenant.id}
-                  className="flex items-center justify-between gap-4 py-3"
+                  className="flex items-center justify-between gap-4 py-3 hover:bg-surface-secondary/40 rounded-lg px-2 -mx-2 transition"
                 >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-text-primary">
+                  <Link
+                    href={`/platform/tenants/${tenant.id}`}
+                    className="min-w-0 flex-1 group"
+                  >
+                    <p className="truncate text-sm font-medium text-text-primary group-hover:text-accent transition-colors">
                       {tenant.displayName}
                     </p>
                     <p className="mt-1 truncate font-mono text-[11px] text-text-tertiary">
-                      {tenant.slug}
+                      {tenant.slug} · View &amp; configure →
                     </p>
-                  </div>
+                  </Link>
                   <div className="flex shrink-0 items-center gap-2">
                     <Badge
                       size="sm"

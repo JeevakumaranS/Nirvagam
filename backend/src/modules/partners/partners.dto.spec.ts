@@ -24,16 +24,28 @@ describe('partner create DTOs', () => {
     );
   });
 
-  it('limits customer name to 50 characters and city to 30', () => {
+  it('limits customer name to 30 and billing address to 50 characters', () => {
     const dto = Object.assign(new CreateCustomerDto(), {
-      name: 'C'.repeat(51),
+      name: 'C'.repeat(31),
       phone: '9876543210',
-      billingCity: 'C'.repeat(31),
+      billingStreet: 'A'.repeat(51),
     });
 
     expect(validateSync(dto).map(({ property }) => property)).toEqual(
-      expect.arrayContaining(['name', 'billingCity']),
+      expect.arrayContaining(['name', 'billingStreet']),
     );
+  });
+
+  it('limits each customer billing address to 50 characters', () => {
+    const dto = Object.assign(new CreateCustomerDto(), {
+      name: 'Customer',
+      phone: '9876543210',
+      billingAddresses: [
+        { address: 'A'.repeat(51), state: 'Tamil Nadu', stateCode: '33' },
+      ],
+    });
+
+    expect(validateSync(dto).length).toBeGreaterThan(0);
   });
 
   it('accepts a supplier without address or GSTIN when the phone has 10 digits', () => {

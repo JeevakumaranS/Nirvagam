@@ -66,6 +66,12 @@ export function Sidebar({
       ],
     },
     {
+      title: t('navGroup_gst'),
+      items: [
+        { label: t('nav_gst'), href: '/gst', icon: ShieldCheck },
+      ],
+    },
+    {
       title: t('navGroup_organization'),
       items: [
         { label: t('nav_business'), href: '/settings/business', icon: Building2 },

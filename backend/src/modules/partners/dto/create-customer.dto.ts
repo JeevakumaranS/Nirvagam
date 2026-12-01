@@ -1,11 +1,30 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsNumber, IsOptional, IsString, Length, Matches, MaxLength, ValidateIf } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsArray, IsNotEmpty, IsNumber, IsOptional, IsString, Length, Matches, MaxLength, ValidateIf, ValidateNested } from 'class-validator';
+
+class CustomerBillingAddressDto {
+  @ApiProperty({ maxLength: 50 })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(50)
+  address!: string;
+
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  state!: string;
+
+  @ApiProperty({ example: '33' })
+  @IsString()
+  @Matches(/^\d{2}$/)
+  stateCode!: string;
+}
 
 export class CreateCustomerDto {
   @ApiProperty({ example: 'Kavitha Silks & Textiles' })
   @IsString()
   @IsNotEmpty()
-  @MaxLength(50)
+  @MaxLength(30)
   name!: string;
 
   @ApiProperty({ example: 'Kavitha Silks Pvt Ltd', required: false })
@@ -40,6 +59,7 @@ export class CreateCustomerDto {
   @ApiProperty({ example: 'Cross Cut Road', required: false })
   @IsString()
   @IsOptional()
+  @MaxLength(50)
   billingStreet?: string;
 
   @ApiProperty({ example: 'Coimbatore', required: false })
@@ -62,6 +82,16 @@ export class CreateCustomerDto {
   @IsString()
   @IsOptional()
   billingPincode?: string;
+
+  @ApiProperty({
+    required: false,
+    example: [{ address: 'Cross Cut Road', state: 'Tamil Nadu', stateCode: '33' }],
+  })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CustomerBillingAddressDto)
+  @IsOptional()
+  billingAddresses?: CustomerBillingAddressDto[];
 
   @ApiProperty({ example: 100000.0, required: false })
   @IsNumber()

@@ -44,9 +44,7 @@ export class SalesController {
     return this.salesService.create(
       user.businessId,
       user.branchId || '',
-      dto,
-      user.permissions.includes('sales_invoice:manual_number') ||
-        user.roles.some((role) => ['BUSINESS_OWNER', 'BUSINESS_ADMIN'].includes(role))
+      dto
     );
   }
 

@@ -49,4 +49,38 @@ describe('sales GST calculation', () => {
       netTotal: 1087,
     });
   });
+
+  it('computes 10 x 100 with 10% discount and 18% GST as taxable 900, tax 162, total 1062', () => {
+    const result = calculateGstInvoice('33', '33', [
+      { id: 'v1', name: 'Widget', quantity: 10, unitPrice: 100, discountAmount: 100, gstRate: 18 },
+    ]);
+
+    expect(result).toMatchObject({
+      isInterState: false,
+      totalTaxable: 900,
+      totalCgst: 81,
+      totalSgst: 81,
+      totalTax: 162,
+      netTotal: 1062,
+    });
+  });
+
+  it('forces 0% tax and 0.00 tax amounts for Bill of Supply (taxMode: NONE)', () => {
+    const result = calculateGstInvoice(
+      '33',
+      '29',
+      [{ id: 'v1', name: 'Exempt Rice', quantity: 10, unitPrice: 100, discountAmount: 100, gstRate: 18 }],
+      0,
+      { taxMode: 'NONE' },
+    );
+
+    expect(result).toMatchObject({
+      totalTaxable: 900,
+      totalCgst: 0,
+      totalSgst: 0,
+      totalIgst: 0,
+      totalTax: 0,
+      netTotal: 900,
+    });
+  });
 });

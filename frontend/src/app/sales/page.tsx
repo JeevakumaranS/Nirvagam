@@ -18,6 +18,7 @@ import {
   CheckCircle,
   Copy,
   CreditCard,
+  FileText,
   Plus,
   Repeat,
   Search,
@@ -27,6 +28,12 @@ import {
 } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/lib/auth-context';
+import {
+  INDIAN_STATES,
+  amountInWordsINR,
+  validateCustomerGstin,
+} from '@/lib/indian-states';
+import { TaxInvoicePdfModal } from '@/components/sales/TaxInvoicePdfModal';
 
 const invoiceTypeOptions = [
   { value: InvoiceType.TAX_INVOICE, label: 'Tax Invoice' },
@@ -119,15 +126,31 @@ export default function SalesPage() {
   const [paymentMode, setPaymentMode] = useState<PaymentMode>(PaymentMode.CASH);
   const [paymentSubmitting, setPaymentSubmitting] = useState(false);
   const [barcodeInput, setBarcodeInput] = useState('');
-  const [taxContext, setTaxContext] = useState<{ stateCode: string; registered: boolean }>({
+  const [taxContext, setTaxContext] = useState<{
+    stateCode: string;
+    registered: boolean;
+    businessName?: string;
+    gstin?: string;
+    address?: string;
+  }>({
     stateCode: '',
     registered: false,
   });
+  const [pdfInvoice, setPdfInvoice] = useState<any | null>(null);
+  const [dueDate, setDueDate] = useState(today());
+  const [placeOfSupplyCode, setPlaceOfSupplyCode] = useState('');
+  const [sameAsBilling, setSameAsBilling] = useState(true);
+  const [shippingAddress, setShippingAddress] = useState('');
+  const [sendEmail, setSendEmail] = useState(false);
+  const [sendWhatsapp, setSendWhatsapp] = useState(false);
+  const [sellerRegistrationType, setSellerRegistrationType] = useState<
+    'REGULAR' | 'COMPOSITION' | 'UNREGISTERED'
+  >('REGULAR');
+  const [blockedTaxablePrompt, setBlockedTaxablePrompt] = useState(false);
 
   // Form State
   const [customerId, setCustomerId] = useState('');
   const [invoiceType, setInvoiceType] = useState<InvoiceType>(InvoiceType.TAX_INVOICE);
-  const [invoiceNumber, setInvoiceNumber] = useState('');
   const [invoiceTaxRate, setInvoiceTaxRate] = useState('');
   const [relatedInvoiceId, setRelatedInvoiceId] = useState('');
   const [recurrenceFrequency, setRecurrenceFrequency] = useState<RecurrenceFrequency>(
@@ -250,6 +273,22 @@ export default function SalesPage() {
     const variant = selectedVariant;
     if (!variant) return;
 
+    const variantGst = Number(variant.taxRate?.rate ?? 18);
+    if (
+      invoiceType === InvoiceType.BILL_OF_SUPPLY &&
+      sellerRegistrationType === 'REGULAR' &&
+      variantGst > 0
+    ) {
+      setBlockedTaxablePrompt(true);
+      toast({
+        type: 'warning',
+        title: 'Taxable Item Blocked',
+        message: 'Taxable item not allowed on Bill of Supply. Use Tax Invoice.',
+      });
+      return;
+    }
+    setBlockedTaxablePrompt(false);
+
     const existingIdx = items.findIndex((i) => i.variantId === variant.id);
     if (existingIdx >= 0) {
       const copy = [...items];
@@ -290,6 +329,14 @@ export default function SalesPage() {
     setCustomerId(customer.id);
     setCustomerSearch('');
     setCustomerMenuOpen(false);
+    const creditDays = Number(customer.creditPeriodDays ?? 30);
+    const baseDate = new Date(invoiceDate || today());
+    baseDate.setDate(baseDate.getDate() + creditDays);
+    setDueDate(baseDate.toISOString().slice(0, 10));
+    setPlaceOfSupplyCode(
+      customer.shippingStateCode || customer.billingStateCode || taxContext.stateCode || '33',
+    );
+    setShippingAddress(customer.shippingAddress || customer.billingAddress || '');
   };
 
   const selectProduct = (product: any) => {
@@ -470,7 +517,10 @@ export default function SalesPage() {
   const appliedInvoiceDiscount = Math.min(invoiceDiscountableBase, Math.max(0, invoiceDiscount));
   const gstCalculation = calculateGstInvoice(
     taxContext.stateCode || selectedCustomer?.billingStateCode || '',
-    selectedCustomer?.shippingStateCode || selectedCustomer?.billingStateCode || '',
+    (invoiceType === InvoiceType.TAX_INVOICE && placeOfSupplyCode) ||
+      selectedCustomer?.shippingStateCode ||
+      selectedCustomer?.billingStateCode ||
+      '',
     items.map((item) => ({
       id: item.variantId,
       name: item.name,
@@ -481,9 +531,10 @@ export default function SalesPage() {
     })),
     appliedInvoiceDiscount,
     {
-      pricesIncludeTax,
+      pricesIncludeTax: invoiceType === InvoiceType.BILL_OF_SUPPLY ? false : pricesIncludeTax,
       sellerRegisteredForGst: previewSellerRegistered,
       otherCharges: additionalCharges,
+      taxMode: invoiceType === InvoiceType.BILL_OF_SUPPLY ? 'NONE' : 'GST',
     }
   );
   const { totalTaxable, totalTax, totalCgst, totalSgst, totalIgst, roundOffAmount, netTotal: grandTotal } =
@@ -584,6 +635,10 @@ export default function SalesPage() {
 
   const handleCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
+    await submitSalesDocument(false);
+  };
+
+  const submitSalesDocument = async (saveAsDraft = false) => {
     if (!customerId) {
       toast({ type: 'warning', title: 'Customer Required', message: 'Please select a customer.' });
       return;
@@ -591,6 +646,24 @@ export default function SalesPage() {
     if (items.length === 0) {
       toast({ type: 'warning', title: 'Cart Empty', message: 'Add at least one item to the invoice.' });
       return;
+    }
+    if (invoiceType === InvoiceType.TAX_INVOICE) {
+      if (dueDate && invoiceDate && dueDate < invoiceDate) {
+        toast({
+          type: 'warning',
+          title: 'Invalid Due Date',
+          message: 'Due Date cannot be earlier than Issue Date.',
+        });
+        return;
+      }
+      const gstinCheck = validateCustomerGstin(
+        selectedCustomer?.gstin || '',
+        placeOfSupplyCode || selectedCustomer?.billingStateCode,
+      );
+      if (!gstinCheck.valid) {
+        toast({ type: 'warning', title: 'Invalid Customer GSTIN', message: gstinCheck.error });
+        return;
+      }
     }
     if (items.some((item) => !Number.isFinite(item.quantity) || item.quantity <= 0)) {
       toast({
@@ -620,14 +693,25 @@ export default function SalesPage() {
         body: JSON.stringify({
           customerId,
           invoiceType,
-          invoiceNumber: invoiceNumber.trim() || undefined,
           relatedInvoiceId: relatedInvoiceId || undefined,
           recurrenceFrequency:
             invoiceType === InvoiceType.RECURRING_INVOICE ? recurrenceFrequency : undefined,
           invoiceDate,
-          pricesIncludeTax,
+          dueDate:
+            invoiceType === InvoiceType.TAX_INVOICE || invoiceType === InvoiceType.BILL_OF_SUPPLY
+              ? dueDate
+              : undefined,
+          saveAsDraft:
+            invoiceType === InvoiceType.TAX_INVOICE || invoiceType === InvoiceType.BILL_OF_SUPPLY
+              ? saveAsDraft
+              : undefined,
+          sellerRegistrationType:
+            invoiceType === InvoiceType.BILL_OF_SUPPLY ? sellerRegistrationType : undefined,
+          pricesIncludeTax: invoiceType === InvoiceType.BILL_OF_SUPPLY ? false : pricesIncludeTax,
           placeOfSupplyCode:
-            selectedCustomer?.shippingStateCode || selectedCustomer?.billingStateCode,
+            (invoiceType === InvoiceType.TAX_INVOICE && placeOfSupplyCode) ||
+            selectedCustomer?.shippingStateCode ||
+            selectedCustomer?.billingStateCode,
           discountAmount: appliedInvoiceDiscount,
           additionalCharges,
           payments: paymentDocumentTypes.has(invoiceType)
@@ -648,10 +732,14 @@ export default function SalesPage() {
 
       toast({
         type: 'success',
-        title: draftDocumentTypes.has(invoiceType) ? 'Document Saved' : 'Invoice Issued',
-        message: draftDocumentTypes.has(invoiceType)
-          ? 'Draft document saved without posting accounting entries or changing stock.'
-          : 'Invoice generated with ledger entry, payment allocation, and inventory update.',
+        title:
+          draftDocumentTypes.has(invoiceType) || saveAsDraft
+            ? 'Document Saved'
+            : 'Invoice Issued',
+        message:
+          draftDocumentTypes.has(invoiceType) || saveAsDraft
+            ? 'Draft document saved without posting accounting entries or changing stock.'
+            : 'Invoice generated with ledger entry, payment allocation, and inventory update.',
       });
       setIsDrawerOpen(false);
       setItems([]);
@@ -662,7 +750,6 @@ export default function SalesPage() {
       setCustomerMenuOpen(false);
       setProductSearch('');
       setProductMenuOpen(false);
-      setInvoiceNumber('');
       loadData();
     } catch (err: any) {
       const missingSalesAccounts =
@@ -756,7 +843,6 @@ export default function SalesPage() {
           ? originalInvoice.id
           : ''
       );
-      setInvoiceNumber('');
       setInvoiceTaxRate('');
       setInvoiceDate(today());
       setPricesIncludeTax(Boolean(originalInvoice.pricesIncludeTax));
@@ -823,11 +909,6 @@ export default function SalesPage() {
     }
   };
 
-  const canSetManualNumber = Boolean(
-    user?.permissions.includes('sales_invoice:manual_number') ||
-      user?.roles.some((role) => ['BUSINESS_OWNER', 'BUSINESS_ADMIN'].includes(role))
-  );
-
   const openNewInvoice = () => {
     setCustomerId('');
     setCustomerSearch('');
@@ -835,7 +916,6 @@ export default function SalesPage() {
     setProductSearch('');
     setProductMenuOpen(false);
     setInvoiceType(InvoiceType.TAX_INVOICE);
-    setInvoiceNumber('');
     setInvoiceTaxRate('');
     setRelatedInvoiceId('');
     setRecurrenceFrequency(RecurrenceFrequency.MONTHLY);
@@ -955,6 +1035,24 @@ export default function SalesPage() {
                   </TableCell>
                   <TableCell className="text-center">
                     <div className="inline-flex items-center gap-1">
+                      {(inv.invoiceType === InvoiceType.TAX_INVOICE ||
+                        inv.invoiceType === InvoiceType.BILL_OF_SUPPLY) && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={async () => {
+                            try {
+                              const res = await apiFetch(`/sales/invoices/${inv.id}`);
+                              setPdfInvoice(res?.data || res);
+                            } catch {
+                              setPdfInvoice(inv);
+                            }
+                          }}
+                          title="View / Download PDF"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-accent" />
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"
@@ -1034,9 +1132,56 @@ export default function SalesPage() {
           <Select
             label="Document Type *"
             value={invoiceType}
-            onChange={(e) => setInvoiceType(e.target.value as InvoiceType)}
+            onChange={(e) => {
+              setInvoiceType(e.target.value as InvoiceType);
+              setBlockedTaxablePrompt(false);
+            }}
             options={invoiceTypeOptions}
           />
+
+          {invoiceType === InvoiceType.BILL_OF_SUPPLY && (
+            <div className="rounded-lg border border-border bg-surface-secondary/40 p-3 text-xs space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold text-text-primary">BILL OF SUPPLY</div>
+                <select
+                  value={sellerRegistrationType}
+                  onChange={(e) => {
+                    setSellerRegistrationType(
+                      e.target.value as 'REGULAR' | 'COMPOSITION' | 'UNREGISTERED',
+                    );
+                    setBlockedTaxablePrompt(false);
+                  }}
+                  className="rounded border border-border bg-surface px-2 py-1 text-xs"
+                >
+                  <option value="REGULAR">GST Reg: Regular</option>
+                  <option value="COMPOSITION">GST Reg: Composition</option>
+                  <option value="UNREGISTERED">GST Reg: Unregistered</option>
+                </select>
+              </div>
+              <div className="text-[11px] text-text-secondary italic">
+                Declaration:{' '}
+                {sellerRegistrationType === 'COMPOSITION'
+                  ? 'Composition taxable person, not eligible to collect tax on supplies'
+                  : 'Supply of exempted/nil-rated goods or services. No GST charged.'}
+              </div>
+              {blockedTaxablePrompt && (
+                <div className="flex items-center justify-between gap-2 rounded bg-amber-500/10 px-2.5 py-1.5 text-amber-700 dark:text-amber-300">
+                  <span>Taxable item not allowed on Bill of Supply. Use Tax Invoice.</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    onClick={() => {
+                      setInvoiceType(InvoiceType.TAX_INVOICE);
+                      setBlockedTaxablePrompt(false);
+                    }}
+                  >
+                    Switch to Tax Invoice
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
 
           {adjustmentDocumentTypes.has(invoiceType) && (
             <Select
@@ -1074,22 +1219,25 @@ export default function SalesPage() {
             />
           )}
 
-          {canSetManualNumber && (
+          <div className={invoiceType === InvoiceType.TAX_INVOICE ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : ''}>
             <Input
-              label="Manual Document Number (optional)"
-              value={invoiceNumber}
-              onChange={(e) => setInvoiceNumber(e.target.value)}
-              placeholder="Leave blank to number automatically"
+              label={invoiceType === InvoiceType.TAX_INVOICE ? 'Issue Date *' : 'Document Date'}
+              type="date"
+              value={invoiceDate}
+              onChange={(e) => setInvoiceDate(e.target.value)}
+              required
             />
-          )}
-
-          <Input
-            label="Document Date"
-            type="date"
-            value={invoiceDate}
-            onChange={(e) => setInvoiceDate(e.target.value)}
-            required
-          />
+            {invoiceType === InvoiceType.TAX_INVOICE && (
+              <Input
+                label="Due Date *"
+                type="date"
+                min={invoiceDate}
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                required
+              />
+            )}
+          </div>
 
           <div className="relative">
             <Input
@@ -1478,6 +1626,7 @@ export default function SalesPage() {
               <span>Tax (GST CGST+SGST):</span>
               <span>₹ {totalTax.toFixed(2)}</span>
             </div>
+            {invoiceType !== InvoiceType.BILL_OF_SUPPLY && (
             <details open className="space-y-1">
               <summary className="flex cursor-pointer list-none items-center gap-1 text-text-secondary">
                 <ChevronDown className="h-3 w-3" />
@@ -1511,6 +1660,7 @@ export default function SalesPage() {
                 ))}
               </div>
             </details>
+            )}
             <div className="flex justify-between text-text-secondary">
               <span>Other Charges:</span>
               <span>₹ {additionalCharges.toFixed(2)}</span>
@@ -1586,13 +1736,97 @@ export default function SalesPage() {
           <Input label="Invoice Notes / Terms" value={notes} onChange={(e) => setNotes(e.target.value)} />
           <Input label="Terms and Conditions" value={terms} onChange={(e) => setTerms(e.target.value)} />
 
+          {invoiceType === InvoiceType.TAX_INVOICE && selectedCustomer && (
+            <div className="rounded-lg border border-border bg-surface-secondary/30 p-3 text-xs space-y-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <span className="text-text-tertiary block">Customer GSTIN &amp; Billing Address</span>
+                  <span className="font-mono font-medium text-text-primary">
+                    {selectedCustomer.gstin || 'Unregistered (B2C)'}
+                  </span>
+                  <div className="text-text-secondary">{selectedCustomer.billingAddress || 'No billing address'}</div>
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-text-secondary">
+                    Place of Supply (State)
+                  </label>
+                  <select
+                    value={placeOfSupplyCode || selectedCustomer.billingStateCode || '33'}
+                    onChange={(e) => setPlaceOfSupplyCode(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-text-primary"
+                  >
+                    {INDIAN_STATES.map((st) => (
+                      <option key={st.code} value={st.code}>
+                        {st.code} — {st.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+                <label className="flex items-center gap-1.5 text-text-secondary">
+                  <input
+                    type="checkbox"
+                    checked={sameAsBilling}
+                    onChange={(e) => {
+                      setSameAsBilling(e.target.checked);
+                      if (e.target.checked) setShippingAddress(selectedCustomer.billingAddress || '');
+                    }}
+                  />
+                  Shipping address same as billing
+                </label>
+                <span className="font-medium text-text-primary">
+                  In Words: {amountInWordsINR(grandTotal)}
+                </span>
+              </div>
+              {!sameAsBilling && (
+                <Input
+                  label="Shipping Address"
+                  value={shippingAddress}
+                  onChange={(e) => setShippingAddress(e.target.value)}
+                />
+              )}
+              {grandTotal > 50000 && (
+                <div className="rounded bg-amber-500/10 px-2.5 py-1.5 text-amber-700 dark:text-amber-300">
+                  E-Way Bill threshold exceeded (&gt; ₹50,000): capture transporter / vehicle details in Notes or GST Management.
+                </div>
+              )}
+              <div className="flex flex-wrap gap-4 pt-1 text-text-secondary">
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
+                  Send PDF via Email
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={sendWhatsapp} onChange={(e) => setSendWhatsapp(e.target.checked)} />
+                  Send PDF via WhatsApp
+                </label>
+              </div>
+            </div>
+          )}
+
           <div className="pt-2 flex justify-end gap-2">
             <Button type="button" variant="secondary" onClick={() => setIsDrawerOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" loading={submitting}>
-              {draftDocumentTypes.has(invoiceType) ? 'Save Draft Document' : 'Issue & Post Document'}
-            </Button>
+            {invoiceType === InvoiceType.TAX_INVOICE || invoiceType === InvoiceType.BILL_OF_SUPPLY ? (
+              <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  loading={submitting}
+                  onClick={() => submitSalesDocument(true)}
+                >
+                  Save as Draft
+                </Button>
+                <Button type="submit" variant="primary" loading={submitting}>
+                  Finalize &amp; Post
+                </Button>
+              </>
+            ) : (
+              <Button type="submit" variant="primary" loading={submitting}>
+                {draftDocumentTypes.has(invoiceType) ? 'Save Draft Document' : 'Issue & Post Document'}
+              </Button>
+            )}
           </div>
         </form>
       </Modal>
@@ -1638,6 +1872,23 @@ export default function SalesPage() {
           </div>
         </form>
       </Drawer>
+      <TaxInvoicePdfModal
+        isOpen={Boolean(pdfInvoice)}
+        onClose={() => setPdfInvoice(null)}
+        invoice={pdfInvoice}
+        seller={{
+          name: taxContext.businessName,
+          gstin: taxContext.gstin,
+          address: taxContext.address,
+          stateCode: taxContext.stateCode,
+          declaration:
+            pdfInvoice?.invoiceType === InvoiceType.BILL_OF_SUPPLY
+              ? sellerRegistrationType === 'COMPOSITION'
+                ? 'Composition taxable person, not eligible to collect tax on supplies'
+                : 'Supply of exempted/nil-rated goods or services. No GST charged.'
+              : undefined,
+        }}
+      />
     </div>
   );
 }

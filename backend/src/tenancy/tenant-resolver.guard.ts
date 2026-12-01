@@ -11,6 +11,9 @@ import { TenantDatabaseService } from './tenant-database.service';
 import { TenantCacheService } from './tenant-cache.service';
 import { TenantContextStorage } from './tenant-context.storage';
 import { TenantContext, TenantRecord } from './tenancy.types';
+import { mergeTenantConfig } from './tenant-config.types';
+
+const tenantRateBuckets = new Map<string, { windowStart: number; count: number }>();
 
 @Injectable()
 export class TenantResolverGuard implements CanActivate {
@@ -28,6 +31,7 @@ export class TenantResolverGuard implements CanActivate {
     const path = req.path.replace(/^\/api\/v\d+(?=\/)/, '');
     if (
       path.startsWith('/platform') ||
+      path.startsWith('/tenants') ||
       path.startsWith('/auth/login') ||
       path.startsWith('/auth/register') ||
       path.startsWith('/health') ||
@@ -95,13 +99,25 @@ export class TenantResolverGuard implements CanActivate {
       );
     }
 
-    // 3. Status checks (active, suspended, provisioning, etc.)
-    if (tenant.status === 'suspended') {
+    // 3. Status checks (active, suspended, disabled, provisioning, etc.)
+    const tenantStatus = tenant.status as string;
+    if (tenantStatus === 'suspended') {
       throw new HttpException(
         {
           statusCode: HttpStatus.FORBIDDEN,
           error: 'TENANT_SUSPENDED',
-          message: 'This business workspace has been suspended. Please contact platform administration.',
+          message: 'Your account is suspended. Contact support.',
+        },
+        HttpStatus.FORBIDDEN
+      );
+    }
+
+    if (tenantStatus === 'disabled') {
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.FORBIDDEN,
+          error: 'TENANT_DISABLED',
+          message: 'Your account is disabled. Contact support.',
         },
         HttpStatus.FORBIDDEN
       );
@@ -127,6 +143,66 @@ export class TenantResolverGuard implements CanActivate {
         },
         HttpStatus.FORBIDDEN
       );
+    }
+
+    // 3b. Enforce Super Admin Tenant Config (Access Validity, Feature Toggles, IP Allowlist, Rate Limit)
+    const tenantConfig = mergeTenantConfig((tenant.metadata as any)?.config);
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (
+      (tenantConfig.accessValidity.startDate && todayIso < tenantConfig.accessValidity.startDate) ||
+      (tenantConfig.accessValidity.expiryDate && todayIso > tenantConfig.accessValidity.expiryDate)
+    ) {
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.FORBIDDEN,
+          error: 'TENANT_ACCESS_EXPIRED',
+          message: 'Your organization access window has expired or is not yet active. Contact support.',
+        },
+        HttpStatus.FORBIDDEN
+      );
+    }
+
+    if (tenantConfig.ipAllowlist.length > 0) {
+      const clientIp = (req.ip || req.socket?.remoteAddress || '').replace('::ffff:', '');
+      if (clientIp && !tenantConfig.ipAllowlist.includes(clientIp)) {
+        throw new HttpException(
+          'Access denied from this IP address. Contact your administrator.',
+          HttpStatus.FORBIDDEN
+        );
+      }
+    }
+
+    const moduleRouteMap: Array<{ prefix: string; flag: keyof typeof tenantConfig.featureToggles }> = [
+      { prefix: '/pos', flag: 'pos' },
+      { prefix: '/sales', flag: 'sales' },
+      { prefix: '/purchases', flag: 'purchases' },
+      { prefix: '/inventory', flag: 'inventory' },
+      { prefix: '/accounting', flag: 'accounting' },
+      { prefix: '/gst', flag: 'gst' },
+      { prefix: '/reports', flag: 'reports' },
+    ];
+    const matchedModule = moduleRouteMap.find(
+      (m) => path === m.prefix || path.startsWith(`${m.prefix}/`)
+    );
+    if (matchedModule && !tenantConfig.featureToggles[matchedModule.flag]) {
+      throw new HttpException(
+        `The ${matchedModule.flag.toUpperCase()} module is disabled for your organization. Contact support.`,
+        HttpStatus.FORBIDDEN
+      );
+    }
+
+    const nowMs = Date.now();
+    const bucket = tenantRateBuckets.get(tenant.id);
+    if (!bucket || nowMs - bucket.windowStart > 60_000) {
+      tenantRateBuckets.set(tenant.id, { windowStart: nowMs, count: 1 });
+    } else {
+      bucket.count += 1;
+      if (bucket.count > tenantConfig.limits.apiRateLimitPerMin) {
+        throw new HttpException(
+          'API rate limit exceeded for your organization.',
+          HttpStatus.TOO_MANY_REQUESTS
+        );
+      }
     }
 
     const tenantUser = await this.tenantDb.withTenant({

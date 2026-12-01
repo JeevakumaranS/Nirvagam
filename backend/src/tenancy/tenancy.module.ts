@@ -9,6 +9,7 @@ import { TenantStorageService } from './tenant-storage.service';
 import { TenantJobService } from './tenant-job.service';
 import { TenantLoggerInterceptor } from './tenant-logger.interceptor';
 import { PlatformController } from './platform.controller';
+import { TenantsController } from './tenants.controller';
 import { PlatformBusinessRegistrationController } from './platform-business-registration.controller';
 import { PlatformBusinessRegistrationService } from './platform-business-registration.service';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
@@ -17,7 +18,7 @@ import { PlatformSuperAdminGuard } from '../common/guards/platform-super-admin.g
 
 @Global()
 @Module({
-  controllers: [PlatformController, PlatformBusinessRegistrationController],
+  controllers: [PlatformController, TenantsController, PlatformBusinessRegistrationController],
   providers: [
     TenantDatabaseService,
     TenantCacheService,

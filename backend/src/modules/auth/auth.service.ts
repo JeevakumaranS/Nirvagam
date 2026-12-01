@@ -121,6 +121,12 @@ export class AuthService {
     if (!tenantRecord) {
       throw new UnauthorizedException('Invalid email or password');
     }
+    if (tenantRecord.status === 'suspended') {
+      throw new UnauthorizedException('Your account is suspended. Contact support.');
+    }
+    if (tenantRecord.status === 'disabled') {
+      throw new UnauthorizedException('Your account is disabled. Contact support.');
+    }
     if (tenantRecord.status !== 'active') {
       throw new UnauthorizedException('This organization is not active. Please contact platform support.');
     }
@@ -274,7 +280,13 @@ export class AuthService {
           [decoded.tenantId]
         )
       );
-      if (!tenantRecord || tenantRecord.status !== 'active') {
+      if (!tenantRecord || tenantRecord.status === 'suspended') {
+        throw new UnauthorizedException('Your account is suspended. Contact support.');
+      }
+      if (tenantRecord.status === 'disabled') {
+        throw new UnauthorizedException('Your account is disabled. Contact support.');
+      }
+      if (tenantRecord.status !== 'active') {
         throw new UnauthorizedException('Tenant account is no longer active');
       }
 

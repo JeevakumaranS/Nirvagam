@@ -30,14 +30,16 @@ export default function RolesSettingsPage() {
   const { user } = useAuth();
   const { toast } = useToast();
   const canManageRoles = Boolean(
-    user?.roles?.some((role) => role === 'BUSINESS_OWNER' || role === 'BUSINESS_ADMIN')
+    user?.roles?.some((role) => {
+      const normalized = String(role).trim().toUpperCase().replace(/\s+/g, '_');
+      return normalized === 'BUSINESS_OWNER' || normalized === 'BUSINESS_ADMIN';
+    })
   );
   const canEditRole = (role: any) =>
     Boolean(
       canManageRoles &&
-        (role?.isSystem
-          ? role?.businessId === null
-          : role?.businessId)
+        role &&
+        (!role.isSystem || role.businessId == null)
     );
   const canEditSelectedRole = canEditRole(selectedRole);
   const rolePermissionIds = new Set(editedPermissionIds);

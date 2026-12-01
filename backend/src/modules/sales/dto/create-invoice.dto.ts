@@ -75,6 +75,11 @@ export class CreateInvoiceItemDto {
   @IsNumber()
   @Min(0)
   gstRate!: number;
+
+  @ApiProperty({ enum: ['EXEMPT', 'NIL_RATED', 'NON_GST'], required: false })
+  @IsIn(['EXEMPT', 'NIL_RATED', 'NON_GST'])
+  @IsOptional()
+  supplyType?: 'EXEMPT' | 'NIL_RATED' | 'NON_GST';
 }
 
 export class CreateInvoiceDto {
@@ -87,12 +92,6 @@ export class CreateInvoiceDto {
   @IsEnum(InvoiceType)
   @IsOptional()
   invoiceType?: InvoiceType;
-
-  @ApiProperty({ required: false, description: 'Manual invoice number; requires manual-number permission.' })
-  @IsString()
-  @IsNotEmpty()
-  @IsOptional()
-  invoiceNumber?: string;
 
   @ApiProperty({ required: false, description: 'Original invoice for a credit note, debit note, or sales return.' })
   @IsString()
@@ -158,4 +157,14 @@ export class CreateInvoiceDto {
   @IsString()
   @IsOptional()
   terms?: string;
+
+  @ApiProperty({ required: false, default: false })
+  @IsBoolean()
+  @IsOptional()
+  saveAsDraft?: boolean;
+
+  @ApiProperty({ enum: ['REGULAR', 'COMPOSITION', 'UNREGISTERED'], required: false })
+  @IsIn(['REGULAR', 'COMPOSITION', 'UNREGISTERED'])
+  @IsOptional()
+  sellerRegistrationType?: 'REGULAR' | 'COMPOSITION' | 'UNREGISTERED';
 }

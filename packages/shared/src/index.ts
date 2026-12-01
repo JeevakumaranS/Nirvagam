@@ -123,6 +123,7 @@ export interface GstCalculationOptions {
   pricesIncludeTax?: boolean;
   sellerRegisteredForGst?: boolean;
   otherCharges?: number;
+  taxMode?: "GST" | "NONE";
 }
 
 export interface ApiResponse<T> {
@@ -238,10 +239,10 @@ export function calculateGstInvoice(
     customerStateCode.trim().toUpperCase();
   const roundMoney = (value: number) =>
     Math.round((value + Number.EPSILON) * 100) / 100;
-  const sellerRegistered = options.sellerRegisteredForGst !== false;
+  const sellerRegistered = options.sellerRegisteredForGst !== false && options.taxMode !== "NONE";
   const lines = items.map((item) => {
     const discount = Math.max(0, item.discountAmount || 0);
-    const rate = sellerRegistered ? Math.max(0, item.gstRate) : 0;
+    const rate = options.taxMode === "NONE" ? 0 : sellerRegistered ? Math.max(0, item.gstRate) : 0;
     const discountedPrice = Math.max(
       0,
       item.quantity * item.unitPrice - discount,
@@ -742,3 +743,4 @@ export function calculatePurchaseDocument(
     },
   };
 }
+

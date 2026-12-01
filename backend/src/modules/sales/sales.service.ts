@@ -52,7 +52,7 @@ export class SalesService {
   async getTaxContext(businessId: string, branchId?: string) {
     const branch = await this.prisma.branch.findFirst({
       where: { businessId, ...(branchId ? { id: branchId } : {}) },
-      include: { business: { select: { gstRegistrations: { select: { id: true } } } } },
+      include: { business: { select: { legalName: true, gstRegistrations: { select: { id: true, gstin: true } } } } },
       orderBy: { isHeadOffice: 'desc' },
     });
     if (!branch) {
@@ -62,6 +62,9 @@ export class SalesService {
     return {
       stateCode: branch.stateCode,
       registered: Boolean(branch.gstin || branch.business.gstRegistrations.length),
+      businessName: branch.business.legalName || branch.name,
+      gstin: branch.gstin || branch.business.gstRegistrations[0]?.gstin || '',
+      address: branch.addressLine1 || '',
     };
   }
 
@@ -165,8 +168,7 @@ export class SalesService {
   async create(
     businessId: string,
     branchId: string,
-    dto: CreateInvoiceDto,
-    canUseManualInvoiceNumber = false
+    dto: CreateInvoiceDto
   ) {
     if (!dto.items || dto.items.length === 0) {
       throw new BadRequestException('Invoice must contain at least one item');
@@ -196,10 +198,13 @@ export class SalesService {
     }
 
     const invoiceType = dto.invoiceType || InvoiceType.TAX_INVOICE;
-    const isDraftDocument = DRAFT_DOCUMENT_TYPES.has(invoiceType);
+    const isDraftDocument =
+      DRAFT_DOCUMENT_TYPES.has(invoiceType) ||
+      ((invoiceType === InvoiceType.TAX_INVOICE || invoiceType === InvoiceType.BILL_OF_SUPPLY) &&
+        Boolean(dto.saveAsDraft));
     const isCreditDocument =
       invoiceType === InvoiceType.CREDIT_NOTE || invoiceType === InvoiceType.SALES_RETURN;
-    const shouldPostAccounting = ACCOUNTING_DOCUMENT_TYPES.has(invoiceType);
+    const shouldPostAccounting = !isDraftDocument && ACCOUNTING_DOCUMENT_TYPES.has(invoiceType);
     if (
       [InvoiceType.CREDIT_NOTE, InvoiceType.DEBIT_NOTE, InvoiceType.SALES_RETURN].includes(invoiceType) &&
       !dto.relatedInvoiceId
@@ -246,8 +251,32 @@ export class SalesService {
       [InvoiceType.TAX_INVOICE, InvoiceType.BILL_OF_SUPPLY, InvoiceType.NON_GST].includes(invoiceType) &&
       relatedInvoice?.invoiceType === InvoiceType.DELIVERY_CHALLAN;
     const shouldUpdateStock =
+      !isDraftDocument &&
       !billedFromDeliveryChallan &&
       (STOCK_OUT_DOCUMENT_TYPES.has(invoiceType) || STOCK_IN_DOCUMENT_TYPES.has(invoiceType));
+
+    if (invoiceType === InvoiceType.BILL_OF_SUPPLY) {
+      if (dto.invoiceDate && dto.dueDate && new Date(dto.dueDate) < new Date(dto.invoiceDate)) {
+        throw new BadRequestException('Due Date cannot be earlier than Issue Date');
+      }
+      for (const item of dto.items) {
+        if (Number(item.gstRate) !== 0) {
+          throw new BadRequestException('Non-zero GST rate is not allowed on Bill of Supply');
+        }
+      }
+    }
+
+    if (invoiceType === InvoiceType.TAX_INVOICE) {
+      if (dto.invoiceDate && dto.dueDate && new Date(dto.dueDate) < new Date(dto.invoiceDate)) {
+        throw new BadRequestException('Due Date cannot be earlier than Issue Date');
+      }
+      const allowedRates = new Set([0, 0.1, 0.25, 3, 5, 12, 18, 28]);
+      for (const item of dto.items) {
+        if (!allowedRates.has(Number(item.gstRate))) {
+          throw new BadRequestException(`Invalid GST rate ${item.gstRate}%. Allowed rates: 0, 0.1, 0.25, 3, 5, 12, 18, 28`);
+        }
+      }
+    }
 
     if (isCreditDocument && relatedInvoice) {
       const [sourceItems, previousReturns] = await Promise.all([
@@ -288,24 +317,6 @@ export class SalesService {
           (returnedQuantities.get(item.variantId) || 0) + item.quantity
         );
       }
-    }
-
-    if (dto.invoiceNumber && !canUseManualInvoiceNumber) {
-      throw new BadRequestException('Manual invoice numbering permission is required');
-    }
-
-    const requestedInvoiceNumber = dto.invoiceNumber?.trim();
-    if (dto.invoiceNumber && !requestedInvoiceNumber) {
-      throw new BadRequestException('Manual invoice number cannot be empty');
-    }
-    if (
-      requestedInvoiceNumber &&
-      (await this.prisma.salesInvoice.findFirst({
-        where: { branchId, invoiceNumber: requestedInvoiceNumber },
-        select: { id: true },
-      }))
-    ) {
-      throw new BadRequestException('Invoice number already exists for this branch');
     }
 
     const isGstDocument =
@@ -351,9 +362,10 @@ export class SalesService {
       })),
       dto.discountAmount || 0,
       {
-        pricesIncludeTax: dto.pricesIncludeTax || false,
+        pricesIncludeTax: invoiceType === InvoiceType.BILL_OF_SUPPLY ? false : dto.pricesIncludeTax || false,
         sellerRegisteredForGst,
         otherCharges: additionalCharges,
+        taxMode: invoiceType === InvoiceType.BILL_OF_SUPPLY ? 'NONE' : 'GST',
       }
     );
     if (gstCalculation.netTotal <= 0) {
@@ -451,9 +463,7 @@ export class SalesService {
         }
       }
 
-      const sequence = requestedInvoiceNumber
-        ? null
-        : await tx.documentSequence.upsert({
+      const sequence = await tx.documentSequence.upsert({
             where: {
               businessId_branchId_documentType: { businessId, branchId, documentType: invoiceType },
             },
@@ -461,12 +471,15 @@ export class SalesService {
               businessId,
               branchId,
               documentType: invoiceType,
-              prefix: `${invoiceType.replace(/_/g, '')}-`,
+              prefix:
+                invoiceType === InvoiceType.BILL_OF_SUPPLY
+                  ? 'BOS-'
+                  : `${invoiceType.replace(/_/g, '')}-`,
               nextNumber: 1002,
             },
             update: { nextNumber: { increment: 1 } },
           });
-      let invoiceNumber = requestedInvoiceNumber || '';
+      let invoiceNumber = '';
       if (sequence) {
         let nextNumber = sequence.nextNumber - 1;
         const makeNumber = (number: number) =>
@@ -515,12 +528,34 @@ export class SalesService {
           throw new BadRequestException('Accounts receivable and sales revenue accounts must be configured');
         }
 
+        let targetSalesAccountId = salesAcc.id;
+        if (invoiceType === InvoiceType.BILL_OF_SUPPLY) {
+          let exemptSalesAcc = await tx.chartOfAccount.findFirst({
+            where: { businessId, code: '4020' },
+          });
+          if (!exemptSalesAcc) {
+            exemptSalesAcc = await tx.chartOfAccount.create({
+              data: {
+                businessId,
+                code: '4020',
+                name: 'Sales - Exempted Sales',
+                group: salesAcc.group,
+                isSystem: false,
+              },
+            });
+          }
+          targetSalesAccountId = exemptSalesAcc.id;
+        }
+
         const journal = await tx.journalEntry.create({
           data: {
             businessId,
             entryNumber: `JRN-${invoiceNumber}`,
             date: dto.invoiceDate ? new Date(dto.invoiceDate) : new Date(),
-            narration: `Sales Invoice ${invoiceNumber} issued to ${customer.name}`,
+            narration:
+              invoiceType === InvoiceType.BILL_OF_SUPPLY
+                ? `Bill of Supply ${invoiceNumber} issued to ${customer.name}`
+                : `Sales Invoice ${invoiceNumber} issued to ${customer.name}`,
             reference: invoiceNumber,
             isPosted: true,
           },
@@ -539,7 +574,7 @@ export class SalesService {
                 },
                 {
                   journalEntryId: journal.id,
-                  accountId: salesAcc.id,
+                  accountId: targetSalesAccountId,
                   debit: gstCalculation.totalTaxable + additionalCharges,
                   credit: 0,
                   notes: 'Sales reversal and other charges',
@@ -555,10 +590,13 @@ export class SalesService {
                 },
                 {
                   journalEntryId: journal.id,
-                  accountId: salesAcc.id,
+                  accountId: targetSalesAccountId,
                   debit: 0,
                   credit: gstCalculation.totalTaxable + additionalCharges,
-                  notes: 'Operating Sales Revenue and Other Charges',
+                  notes:
+                    invoiceType === InvoiceType.BILL_OF_SUPPLY
+                      ? 'Sales - Exempted Sales and Other Charges'
+                      : 'Operating Sales Revenue and Other Charges',
                 },
               ],
         });

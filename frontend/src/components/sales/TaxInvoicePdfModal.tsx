@@ -1,0 +1,250 @@
+'use client';
+
+import React from 'react';
+import { Modal } from '@/components/ui/modal';
+import { Button } from '@/components/ui/button';
+import { amountInWordsINR, INDIAN_STATES } from '@/lib/indian-states';
+import { Printer, Download, QrCode } from 'lucide-react';
+
+interface TaxInvoicePdfModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  invoice: any | null;
+  seller?: {
+    name?: string;
+    gstin?: string;
+    address?: string;
+    stateCode?: string;
+    bankDetails?: string;
+    declaration?: string;
+  };
+}
+
+export function TaxInvoicePdfModal({
+  isOpen,
+  onClose,
+  invoice,
+  seller,
+}: TaxInvoicePdfModalProps) {
+  if (!invoice) return null;
+
+  const isBillOfSupply = invoice.invoiceType === 'BILL_OF_SUPPLY';
+  const docTitle = isBillOfSupply ? 'BILL OF SUPPLY' : 'TAX INVOICE';
+  const items: any[] = invoice.items || [];
+  const isInterState = Number(invoice.igstAmount || 0) > 0;
+  const posCode = invoice.customer?.shippingStateCode || invoice.customer?.billingStateCode || seller?.stateCode || '33';
+  const posName = INDIAN_STATES.find((s) => s.code === posCode)?.name || posCode;
+
+  // Group HSN + GST rate summary
+  const hsnMap = new Map<
+    string,
+    { hsn: string; rate: number; taxable: number; cgst: number; sgst: number; igst: number }
+  >();
+  for (const item of items) {
+    const hsn = item.variant?.product?.hsnCode || item.hsnCode || '—';
+    const rate = Number(item.gstRate || 0);
+    const key = `${hsn}::${rate}`;
+    const prev = hsnMap.get(key) || { hsn, rate, taxable: 0, cgst: 0, sgst: 0, igst: 0 };
+    prev.taxable += Number(item.taxableValue || 0);
+    prev.cgst += Number(item.cgstAmount || 0);
+    prev.sgst += Number(item.sgstAmount || 0);
+    prev.igst += Number(item.igstAmount || 0);
+    hsnMap.set(key, prev);
+  }
+  const hsnSummary = Array.from(hsnMap.values());
+
+  const handlePrint = () => {
+    window.print();
+  };
+
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} title={`${docTitle} — ${invoice.invoiceNumber}`} maxWidth="3xl">
+      <div className="space-y-4">
+        <div className="flex items-center justify-end gap-2 print:hidden">
+          <Button size="sm" variant="secondary" onClick={handlePrint} icon={<Printer className="h-3.5 w-3.5" />}>
+            Print
+          </Button>
+          <Button size="sm" variant="primary" onClick={handlePrint} icon={<Download className="h-3.5 w-3.5" />}>
+            Save as PDF
+          </Button>
+        </div>
+
+        <div className="rounded-xl border border-border bg-white p-6 text-slate-900 text-xs space-y-4 print:border-0 print:p-0">
+          {/* Header */}
+          <div className="flex items-start justify-between border-b border-slate-300 pb-3">
+            <div>
+              <div className="text-lg font-extrabold tracking-tight text-slate-900">{docTitle}</div>
+              <div className="mt-1 font-bold text-sm">{seller?.name || invoice.branch?.name || 'Nirvagam Business'}</div>
+              <div className="text-slate-600">{seller?.address || invoice.branch?.address || 'Registered Business Address'}</div>
+              <div className="mt-0.5 font-mono">
+                GSTIN: <strong>{seller?.gstin || invoice.branch?.gstin || 'Configured in Business Profile'}</strong> • State: {seller?.stateCode || invoice.branch?.stateCode || '33'}
+              </div>
+            </div>
+            <div className="text-right space-y-1">
+              {!isBillOfSupply && (
+                <div className="inline-flex h-16 w-16 flex-col items-center justify-center rounded border border-dashed border-slate-400 text-[9px] text-slate-500">
+                  <QrCode className="h-7 w-7 text-slate-400" />
+                  <span>IRN QR</span>
+                </div>
+              )}
+              <div className="font-mono text-[11px]">
+                <div>Invoice #: <strong>{invoice.invoiceNumber}</strong></div>
+                <div>Date: {String(invoice.invoiceDate).slice(0, 10)}</div>
+                <div>Due: {String(invoice.dueDate).slice(0, 10)}</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Buyer & Place of Supply */}
+          <div className="grid grid-cols-2 gap-4 border-b border-slate-300 pb-3">
+            <div>
+              <div className="text-[10px] font-bold uppercase text-slate-500">Bill To</div>
+              <div className="font-bold text-slate-900">{invoice.customer?.name}</div>
+              <div className="text-slate-600">{invoice.customer?.billingAddress || '—'}</div>
+              <div className="font-mono mt-0.5">GSTIN: {invoice.customer?.gstin || 'Unregistered (B2C)'}</div>
+            </div>
+            <div>
+              <div className="text-[10px] font-bold uppercase text-slate-500">Place of Supply</div>
+              <div className="font-semibold text-slate-900">{posName} ({posCode})</div>
+              <div className="text-slate-600">Supply Type: {isInterState ? 'Inter-State (IGST)' : 'Intra-State (CGST + SGST)'}</div>
+              <div className="text-slate-600">Status: <strong>{invoice.status}</strong></div>
+            </div>
+          </div>
+
+          {/* Line Items */}
+          <table className="w-full border-collapse text-left text-[11px]">
+            <thead>
+              <tr className="border-b border-slate-300 bg-slate-100 font-semibold">
+                <th className="p-2">#</th>
+                <th className="p-2">Item</th>
+                <th className="p-2">HSN</th>
+                <th className="p-2 text-right">Qty</th>
+                <th className="p-2 text-right">Rate</th>
+                <th className="p-2 text-right">Disc</th>
+                {!isBillOfSupply && <th className="p-2 text-right">Taxable</th>}
+                {!isBillOfSupply && <th className="p-2 text-right">GST %</th>}
+                {!isBillOfSupply && <th className="p-2 text-right">Tax</th>}
+                <th className="p-2 text-right">Total</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {items.map((item, idx) => {
+                const taxAmt = Number(item.cgstAmount || 0) + Number(item.sgstAmount || 0) + Number(item.igstAmount || 0);
+                return (
+                  <tr key={item.id || idx}>
+                    <td className="p-2">{idx + 1}</td>
+                    <td className="p-2 font-medium">{item.variant?.product?.name || item.variant?.name || 'Item'}</td>
+                    <td className="p-2 font-mono">{item.variant?.product?.hsnCode || '—'}</td>
+                    <td className="p-2 text-right font-mono">{Number(item.quantity)} {item.unitName || ''}</td>
+                    <td className="p-2 text-right font-mono">₹{Number(item.unitPrice).toFixed(2)}</td>
+                    <td className="p-2 text-right font-mono">₹{Number(item.discountAmount || 0).toFixed(2)}</td>
+                    {!isBillOfSupply && <td className="p-2 text-right font-mono">₹{Number(item.taxableValue).toFixed(2)}</td>}
+                    {!isBillOfSupply && <td className="p-2 text-right font-mono">{Number(item.gstRate)}%</td>}
+                    {!isBillOfSupply && <td className="p-2 text-right font-mono">₹{taxAmt.toFixed(2)}</td>}
+                    <td className="p-2 text-right font-mono font-semibold">₹{Number(item.totalAmount).toFixed(2)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+
+          {/* HSN Tax Summary */}
+          {!isBillOfSupply && hsnSummary.length > 0 && (
+            <div>
+              <div className="mb-1 text-[10px] font-bold uppercase text-slate-500">HSN / Tax Summary</div>
+              <table className="w-full border border-slate-200 text-[11px]">
+                <thead className="bg-slate-100">
+                  <tr>
+                    <th className="p-1.5 text-left">HSN</th>
+                    <th className="p-1.5 text-right">Rate</th>
+                    <th className="p-1.5 text-right">Taxable</th>
+                    <th className="p-1.5 text-right">CGST</th>
+                    <th className="p-1.5 text-right">SGST</th>
+                    <th className="p-1.5 text-right">IGST</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {hsnSummary.map((h, i) => (
+                    <tr key={i}>
+                      <td className="p-1.5 font-mono">{h.hsn}</td>
+                      <td className="p-1.5 text-right font-mono">{h.rate}%</td>
+                      <td className="p-1.5 text-right font-mono">₹{h.taxable.toFixed(2)}</td>
+                      <td className="p-1.5 text-right font-mono">₹{h.cgst.toFixed(2)}</td>
+                      <td className="p-1.5 text-right font-mono">₹{h.sgst.toFixed(2)}</td>
+                      <td className="p-1.5 text-right font-mono">₹{h.igst.toFixed(2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Totals & Amount in Words */}
+          <div className="grid grid-cols-2 gap-4 border-t border-slate-300 pt-3">
+            <div className="space-y-2">
+              <div>
+                <div className="text-[10px] font-bold uppercase text-slate-500">Amount in Words</div>
+                <div className="font-semibold text-slate-900">{amountInWordsINR(Number(invoice.grandTotal))}</div>
+              </div>
+              {seller?.bankDetails && (
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Bank Details</div>
+                  <div className="text-slate-600">{seller.bankDetails}</div>
+                </div>
+              )}
+              {invoice.notes && (
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Notes / Declaration</div>
+                  <div className="text-slate-600">{invoice.notes}</div>
+                </div>
+              )}
+            </div>
+            <div className="space-y-1 font-mono text-right">
+              <div className="flex justify-between">
+                <span>{isBillOfSupply ? 'Subtotal:' : 'Taxable Value:'}</span>
+                <span>₹{Number(invoice.taxableAmount).toFixed(2)}</span>
+              </div>
+              {!isBillOfSupply && Number(invoice.cgstAmount) > 0 && (
+                <div className="flex justify-between"><span>CGST:</span><span>₹{Number(invoice.cgstAmount).toFixed(2)}</span></div>
+              )}
+              {!isBillOfSupply && Number(invoice.sgstAmount) > 0 && (
+                <div className="flex justify-between"><span>SGST:</span><span>₹{Number(invoice.sgstAmount).toFixed(2)}</span></div>
+              )}
+              {!isBillOfSupply && Number(invoice.igstAmount) > 0 && (
+                <div className="flex justify-between"><span>IGST:</span><span>₹{Number(invoice.igstAmount).toFixed(2)}</span></div>
+              )}
+              {Number(invoice.additionalCharges) > 0 && (
+                <div className="flex justify-between"><span>Freight / Charges:</span><span>₹{Number(invoice.additionalCharges).toFixed(2)}</span></div>
+              )}
+              {Number(invoice.roundOff) !== 0 && (
+                <div className="flex justify-between"><span>Round-Off:</span><span>₹{Number(invoice.roundOff).toFixed(2)}</span></div>
+              )}
+              <div className="flex justify-between border-t border-slate-300 pt-1 text-sm font-bold">
+                <span>Grand Total:</span>
+                <span>₹{Number(invoice.grandTotal).toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Paid:</span>
+                <span>₹{Number(invoice.paidAmount || 0).toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between font-bold text-slate-900">
+                <span>Balance Due:</span>
+                <span>₹{Math.max(0, Number(invoice.grandTotal) - Number(invoice.paidAmount || 0)).toFixed(2)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-end justify-between border-t border-slate-300 pt-4 text-[10px] text-slate-500">
+            <span>
+              {seller?.declaration ||
+                (isBillOfSupply
+                  ? 'Supply of exempted/nil-rated goods or services. No GST charged.'
+                  : 'Declaration: We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.')}
+            </span>
+            <span className="font-semibold text-slate-800">Authorised Signatory</span>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}

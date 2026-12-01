@@ -32,6 +32,7 @@ model Tenant {
   name        String
   status      TenantStatus @default(TRIALING)
   trialEndsAt DateTime?    @map("trial_ends_at")
+  config      Json?        @default("{}")
   createdAt   DateTime     @default(now()) @map("created_at")
   updatedAt   DateTime     @updatedAt @map("updated_at")
 
@@ -532,6 +533,7 @@ model Customer {
   billingState      String   @map("billing_state")
   billingStateCode  String   @map("billing_state_code")
   billingPincode    String   @map("billing_pincode")
+  billingAddresses  Json     @default("[]") @map("billing_addresses")
   shippingStreet    String?  @map("shipping_street")
   shippingCity      String?  @map("shipping_city")
   shippingState     String?  @map("shipping_state")

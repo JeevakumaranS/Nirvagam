@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetch } from "@/lib/api";
+import { gstService } from "@/services/gst/gst.service";
 import {
   SUPPORTED_LOCALES,
   SupportedLocale,
@@ -694,6 +695,51 @@ export default function DashboardPage() {
                 />
               </div>
             </div>
+
+            {/* Separate Module 6: GST Management Section */}
+            <section className="rounded-xl border border-border bg-surface p-4 shadow-card">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-text-primary">
+                    Module 6: GST Management &amp; E-Compliance
+                  </h3>
+                  <p className="text-xs text-text-secondary mt-0.5">
+                    Multi-GSTIN tax determination, versioned rules, GSTR-2B ITC reconciliation, GSTR-1/3B prep &amp; E-Invoice/E-Way Bill.
+                  </p>
+                </div>
+                <Link href="/gst">
+                  <Button size="sm" variant="primary">
+                    Open GST Management
+                  </Button>
+                </Link>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {(() => {
+                  const gstSummary = gstService.getLiabilitySummary('ALL', '2026-11');
+                  const gstCount = gstService.getState().gstins.length;
+                  return (
+                    <>
+                      <div className="rounded-lg border border-border/70 bg-surface-secondary/40 p-2.5">
+                        <div className="text-[11px] text-text-secondary">Registered GSTINs</div>
+                        <div className="mt-0.5 font-mono text-sm font-bold text-text-primary">{gstCount} Active</div>
+                      </div>
+                      <div className="rounded-lg border border-border/70 bg-surface-secondary/40 p-2.5">
+                        <div className="text-[11px] text-text-secondary">Output Tax</div>
+                        <div className="mt-0.5 font-mono text-sm font-bold text-text-primary">{formatCurrency(gstSummary.totalOutput)}</div>
+                      </div>
+                      <div className="rounded-lg border border-border/70 bg-surface-secondary/40 p-2.5">
+                        <div className="text-[11px] text-text-secondary">Eligible ITC</div>
+                        <div className="mt-0.5 font-mono text-sm font-bold text-emerald-600">{formatCurrency(gstSummary.totalItc)}</div>
+                      </div>
+                      <div className="rounded-lg border border-border/70 bg-surface-secondary/40 p-2.5">
+                        <div className="text-[11px] text-text-secondary">Net GST Payable</div>
+                        <div className="mt-0.5 font-mono text-sm font-bold text-accent">{formatCurrency(gstSummary.netPayable)}</div>
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
+            </section>
           </>
         )
       )}
