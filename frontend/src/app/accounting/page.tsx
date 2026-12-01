@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { AccountingRole, Voucher, VoucherType } from '@/services/accounting/types';
 import {
   AccountingState,
@@ -10,7 +11,6 @@ import {
 import { CoaView } from '@/components/accounting/views/CoaView';
 import { LedgersView } from '@/components/accounting/views/LedgersView';
 import { VouchersView } from '@/components/accounting/views/VouchersView';
-import { ExpenseIncomeView } from '@/components/accounting/views/ExpenseIncomeView';
 import { ReceivablesPayablesView } from '@/components/accounting/views/ReceivablesPayablesView';
 import { FinancialStatementsView } from '@/components/accounting/views/FinancialStatementsView';
 import { BankReconciliationView } from '@/components/accounting/views/BankReconciliationView';
@@ -51,8 +51,6 @@ type AccountingMenuId =
   | 'payment-vouchers'
   | 'receipt-vouchers'
   | 'contra-vouchers'
-  | 'expense-vouchers'
-  | 'income-management'
   | 'accounts-receivable'
   | 'accounts-payable'
   | 'customer-ledger'
@@ -123,6 +121,7 @@ const MENU_GROUPS: MenuGroup[] = [
 
 export default function AccountingPage() {
   const { t } = useI18n();
+  const router = useRouter();
   const [state, setState] = useState<AccountingState | null>(null);
   const [activeMenu, setActiveMenu] = useState<AccountingMenuId>('coa');
   const [branchId, setBranchId] = useState('ALL');
@@ -141,16 +140,21 @@ export default function AccountingPage() {
 
   useEffect(() => {
     refresh();
-    const menu = new URLSearchParams(window.location.search).get('menu') as AccountingMenuId | null;
-    const validMenuIds: AccountingMenuId[] = [
-      ...MENU_GROUPS.flatMap((group) => group.items.map((item) => item.id)),
-      'expense-vouchers',
-      'income-management',
-    ];
+    const requestedMenu = new URLSearchParams(window.location.search).get('menu');
+    if (requestedMenu === 'expense-vouchers' || requestedMenu === 'income-management') {
+      const type = requestedMenu === 'income-management' ? 'income' : 'expense';
+      router.replace(`/expense-income?type=${type}`);
+      return;
+    }
+
+    const menu = requestedMenu as AccountingMenuId | null;
+    const validMenuIds: AccountingMenuId[] = MENU_GROUPS.flatMap((group) =>
+      group.items.map((item) => item.id),
+    );
     if (menu && validMenuIds.includes(menu)) {
       setActiveMenu(menu);
     }
-  }, []);
+  }, [router]);
 
   const selectMenu = (menu: AccountingMenuId) => {
     setActiveMenu(menu);
@@ -381,29 +385,6 @@ export default function AccountingPage() {
                   setVoucherFormOpen(true);
                 }}
                 onViewVoucher={setViewingVoucher}
-                onRefresh={refresh}
-              />
-            )}
-
-            {activeMenu === 'expense-vouchers' && (
-              <ExpenseIncomeView
-                kind="EXPENSE"
-                state={state}
-                branchId={branchId}
-                actor={actor}
-                canApprove={canPerform(role, 'APPROVE_EXPENSE')}
-                canPost={canPerform(role, 'POST_VOUCHER')}
-                onRefresh={refresh}
-              />
-            )}
-            {activeMenu === 'income-management' && (
-              <ExpenseIncomeView
-                kind="INCOME"
-                state={state}
-                branchId={branchId}
-                actor={actor}
-                canApprove={canPerform(role, 'APPROVE_EXPENSE')}
-                canPost={canPerform(role, 'POST_VOUCHER')}
                 onRefresh={refresh}
               />
             )}
