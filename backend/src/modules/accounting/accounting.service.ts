@@ -94,7 +94,6 @@ export class AccountingService {
       next += 1;
     }
 
-    let next: number;
     let activeSeries = series;
     if (!activeSeries) {
       const firstNumber = `${prefix}${String(1).padStart(6, '0')}`;
