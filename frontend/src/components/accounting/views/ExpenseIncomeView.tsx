@@ -133,7 +133,7 @@ export function ExpenseIncomeView({
           </h2>
           <p className="text-xs text-text-secondary">
             {kind === 'EXPENSE'
-              ? '13 seeded categories, GST/ITC split, duplicate check, approvals & recurring.'
+              ? 'Configured categories, GST/ITC split, duplicate check, approvals & recurring.'
               : 'Track non-POS / non-invoice miscellaneous income with GST & ledger posting.'}
           </p>
         </div>

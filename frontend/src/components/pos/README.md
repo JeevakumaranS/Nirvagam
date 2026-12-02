@@ -9,10 +9,10 @@ frontend/src/
 ├── app/pos/page.tsx                  # Main single-screen POS terminal & state orchestration
 ├── services/pos/
 │   ├── types.ts                      # Domain models (Product, Customer, CartItem, Bill, Shift, Settings)
-│   ├── mock-data.ts                  # 42 mock products across 6 categories, 10 customers, 3 sample bills
+│   ├── default-settings.ts           # Empty, user-configurable receipt defaults
 │   ├── calculations.ts               # Line/bill discount, GST tax, and nearest-rupee round-off math
 │   ├── hardware.ts                   # Web Audio beep + thermal printer & cash drawer integration stubs
-│   └── pos.service.ts                # Data/service layer (localStorage-backed mock, ready for API swap)
+│   └── pos.service.ts                # Backend-backed products, customers, checkout and returns; local UI-only shift/settings state
 └── components/pos/
     ├── SearchBar.tsx                 # Always-focused barcode/SKU/text search with shake feedback
     ├── CategoryChips.tsx             # Touch-friendly category filter chips
@@ -40,12 +40,14 @@ npm run dev:frontend
 
 Open `http://localhost:3000/pos` in Chrome or Edge.
 
-## Connecting the Real Billing API
+## Billing and accounting persistence
 
-All data operations go through `PosService` in [pos.service.ts](file:///e:/Projects/Nirvagam/frontend/src/services/pos/pos.service.ts). To switch from mock data to your backend:
-
-1. Replace `PosService.getProducts()`, `getCustomers()`, `createCustomer()`, `findBills()`, `completeBill()`, `processReturn()`, `openShift()`, and `closeShift()` with `apiFetch('/pos/...')` calls.
-2. Keep the same return types from [types.ts](file:///e:/Projects/Nirvagam/frontend/src/services/pos/types.ts) so zero UI components need to change.
+`PosService` loads products and customers from the backend. Checkout posts to
+`POST /sales/pos-checkout`, which uses the existing Sales transaction to persist
+the POS receipt, stock movement, actual inventory COGS, customer receipt and
+Double-Entry journal. Returns post `SALES_RETURN` documents against the original
+POS receipt. Held bills, cashier shifts and receipt preferences remain local UI
+state until durable POS shift/hold tables are added.
 
 ## Connecting Thermal Printer & Cash Drawer Hardware
 

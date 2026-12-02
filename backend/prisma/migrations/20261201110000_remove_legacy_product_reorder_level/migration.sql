@@ -1,0 +1,2 @@
+-- Legacy reorder-level removal is handled by the tenant migration sequence.
+-- This historical marker is intentionally non-destructive and contains no SQL operations.

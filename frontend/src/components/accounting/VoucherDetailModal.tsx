@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Account, Voucher } from '@/services/accounting/types';
-import { accountingService } from '@/services/accounting/accounting.service';
+import { apiFetch } from '@/lib/api';
 import { Modal } from '@/components/ui/modal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { AuditLogPanel } from './AuditLogPanel';
 import { formatINR } from './format';
 import { useToast } from '@/components/ui/toast';
+import { loadAuditHistory } from '@/services/accounting/accounting-api';
 import { RotateCcw, PlusCircle } from 'lucide-react';
 
 interface VoucherDetailModalProps {
@@ -40,6 +41,27 @@ export function VoucherDetailModal({
   const { toast } = useToast();
   const [reversing, setReversing] = useState(false);
   const [reason, setReason] = useState('');
+  const [auditLog, setAuditLog] = useState(voucher?.auditLog || []);
+
+  useEffect(() => {
+    if (!voucher) {
+      setAuditLog([]);
+      return;
+    }
+    let cancelled = false;
+    setAuditLog(voucher.auditLog || []);
+    void loadAuditHistory('JournalEntry', voucher.id).then((entries) => {
+      if (cancelled) return;
+      setAuditLog(entries.map((entry: any) => ({
+        id: entry.id,
+        action: entry.action,
+        actor: entry.user ? `${entry.user.firstName} ${entry.user.lastName}`.trim() || entry.user.email : 'System',
+        timestamp: entry.createdAt,
+        details: entry.diff ? JSON.stringify(entry.diff) : undefined,
+      })));
+    }).catch(() => { /* The voucher remains usable if audit history is unavailable. */ });
+    return () => { cancelled = true; };
+  }, [voucher]);
 
   if (!voucher) return null;
 
@@ -56,13 +78,16 @@ export function VoucherDetailModal({
       : undefined;
   const linkedCorrection = allVouchers.find((v) => v.correctionOfVoucherId === voucher.id);
 
-  const handleReverse = () => {
+  const handleReverse = async () => {
     if (!reason.trim()) {
       toast({ title: 'Please enter a reversal reason', type: 'error' });
       return;
     }
     try {
-      accountingService.reverseVoucher(voucher.id, actor, reason.trim());
+      await apiFetch(`/accounting/journals/${voucher.id}/reverse`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
       toast({ title: 'Reversal voucher posted', type: 'success' });
       setReversing(false);
       setReason('');
@@ -179,7 +204,7 @@ export function VoucherDetailModal({
           </table>
         </div>
 
-        <AuditLogPanel entries={voucher.auditLog} />
+        <AuditLogPanel entries={auditLog} />
 
         {reversing && (
           <div className="space-y-2 rounded-lg border border-rose-500/30 bg-rose-500/5 p-3">

@@ -1,16 +1,22 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { AccountingService } from '../../accounting/accounting.service';
 
 export interface JournalLineInput {
   accountId: string;
   debit: number;
   credit: number;
   notes?: string;
+  partyType?: string;
+  partyId?: string;
 }
 
 @Injectable()
 export class PurchaseCoreService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly accounting?: AccountingService,
+  ) {}
 
   requireBranch(user: any): string {
     if (!user?.branchId) {
@@ -135,26 +141,27 @@ export class PurchaseCoreService {
     });
     const byId = new Map<string, any>(accounts.map((a: any) => [a.id, a]));
     const byCode = new Map<string, any>(accounts.map((a: any) => [a.code, a]));
+    const bySystemKey = new Map<string, any>(accounts.map((a: any) => [a.systemKey, a]));
 
-    const pick = (configuredId: string | null | undefined, fallbackCode: string) =>
-      (configuredId && byId.get(configuredId)) || byCode.get(fallbackCode) || null;
+    const pick = (configuredId: string | null | undefined, systemKey: string, fallbackCode: string) =>
+      (configuredId && byId.get(configuredId)) || bySystemKey.get(systemKey) || byCode.get(fallbackCode) || null;
 
     return {
-      ap: pick(settings.accountsPayableAccountId, '2010'),
-      purchase: pick(settings.purchaseAccountId, '5020'),
-      inventory: pick(settings.inventoryAccountId, '1020') || pick(settings.purchaseAccountId, '5020'),
-      grnClearing: pick(settings.grnClearingAccountId, '2015'),
-      priceVariance: pick(settings.priceVarianceAccountId, '5025') || pick(settings.purchaseAccountId, '5020'),
-      discountReceived: pick(settings.discountReceivedAccountId, '5030'),
-      freight: pick(settings.freightAccountId, '5040') || pick(settings.inventoryAccountId, '1020'),
-      otherCharges: pick(settings.otherChargesAccountId, '5045') || pick(settings.inventoryAccountId, '1020'),
-      cgst: pick(settings.inputCgstAccountId, '1051'),
-      sgst: pick(settings.inputSgstAccountId, '1052'),
-      igst: pick(settings.inputIgstAccountId, '1053'),
-      vat: pick(settings.inputVatAccountId, '1054') || pick(settings.inputIgstAccountId, '1053'),
-      advance: pick(settings.supplierAdvanceAccountId, '2020'),
-      bank: pick(settings.defaultBankAccountId, '1000'),
-      cash: pick(settings.defaultCashAccountId, '1010'),
+      ap: pick(settings.accountsPayableAccountId, 'AP_CONTROL', '2010'),
+      purchase: pick(settings.purchaseAccountId, 'PURCHASES', '5020'),
+      inventory: pick(settings.inventoryAccountId, 'INVENTORY', '1020') || pick(settings.purchaseAccountId, 'PURCHASES', '5020'),
+      grnClearing: pick(settings.grnClearingAccountId, 'GRN_CLEARING', '2015'),
+      priceVariance: pick(settings.priceVarianceAccountId, 'PURCHASE_VARIANCE', '5025') || pick(settings.purchaseAccountId, 'PURCHASES', '5020'),
+      discountReceived: pick(settings.discountReceivedAccountId, 'DISCOUNT_RECEIVED', '5030'),
+      freight: pick(settings.freightAccountId, 'FREIGHT_INWARD', '5040') || pick(settings.inventoryAccountId, 'INVENTORY', '1020'),
+      otherCharges: pick(settings.otherChargesAccountId, 'PURCHASE_CHARGES', '5045') || pick(settings.inventoryAccountId, 'INVENTORY', '1020'),
+      cgst: pick(settings.inputCgstAccountId, 'INPUT_CGST', '1051'),
+      sgst: pick(settings.inputSgstAccountId, 'INPUT_SGST', '1052'),
+      igst: pick(settings.inputIgstAccountId, 'INPUT_IGST', '1053'),
+      vat: pick(settings.inputVatAccountId, 'INPUT_VAT', '1054') || pick(settings.inputIgstAccountId, 'INPUT_IGST', '1053'),
+      advance: pick(settings.supplierAdvanceAccountId, 'SUPPLIER_ADVANCE', '2020'),
+      bank: pick(settings.defaultBankAccountId, 'BANK_DEFAULT', '1000'),
+      cash: pick(settings.defaultCashAccountId, 'CASH_DEFAULT', '1010'),
     };
   }
 
@@ -186,9 +193,16 @@ export class PurchaseCoreService {
       date: Date;
       narration: string;
       reference: string;
+      branchId?: string;
+      sourceType?: string;
+      sourceId?: string;
+      idempotencyKey?: string;
       lines: JournalLineInput[];
     },
   ) {
+    if (this.accounting) {
+      return this.accounting.createBalancedJournal(tx, params);
+    }
     await this.assertOpenFiscalPeriod(tx, params.businessId, params.date);
 
     const nonZeroLines = params.lines.filter((l) => Math.abs(l.debit) > 0.004 || Math.abs(l.credit) > 0.004);
@@ -220,6 +234,8 @@ export class PurchaseCoreService {
           debit: Number(line.debit).toFixed(2),
           credit: Number(line.credit).toFixed(2),
           notes: line.notes,
+          partyType: line.partyType,
+          partyId: line.partyId,
         },
       });
     }
@@ -243,6 +259,8 @@ export class PurchaseCoreService {
       date: new Date(),
       narration: `Reversal of ${original.entryNumber}: ${reason}`,
       reference: reversalNumber,
+      sourceType: 'REVERSAL',
+      sourceId: originalJournalId,
       lines: original.lines.map((l: any) => ({
         accountId: l.accountId,
         debit: Number(l.credit),

@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import { AccountingState, accountingService } from '@/services/accounting/accounting.service';
+import React, { useEffect, useState } from 'react';
+import { AccountingState } from '@/services/accounting/accounting.service';
+import { loadLedger } from '@/services/accounting/accounting-api';
 import { AccountSelect } from '../AccountSelect';
 import { LedgerTable } from '../LedgerTable';
 import { Input } from '@/components/ui/input';
@@ -24,14 +25,17 @@ export function LedgersView({
   onSelectVoucherId,
 }: LedgersViewProps) {
   const bankAccounts = state.accounts.filter((a) => a.isBank);
+  const cashAccounts = state.accounts.filter((a) => a.isCash);
   const [accountId, setAccountId] = useState(
-    initialAccountId || (mode === 'BANK_BOOK' ? bankAccounts[0]?.id || 'acc-1010' : 'acc-1000'),
+    initialAccountId || (mode === 'BANK_BOOK' ? bankAccounts[0]?.id || '' : ''),
   );
   const [partyId, setPartyId] = useState(
     mode === 'CUSTOMER' ? state.customers[0]?.id || '' : state.suppliers[0]?.id || '',
   );
-  const [fromDate, setFromDate] = useState('2026-04-01');
+  const [fromDate, setFromDate] = useState(state.financialYears.find((year) => year.isActive)?.startDate?.slice(0, 10) || new Date(new Date().getFullYear(), 3, 1).toISOString().slice(0, 10));
   const [toDate, setToDate] = useState(new Date().toISOString().slice(0, 10));
+  const [result, setResult] = useState<{ openingBalance: number; closingBalance: number; entries: any[] }>({ openingBalance: 0, closingBalance: 0, entries: [] });
+  const [loading, setLoading] = useState(false);
 
   const titleMap: Record<LedgerMode, string> = {
     GENERAL: 'General Ledger',
@@ -41,33 +45,17 @@ export function LedgersView({
     SUPPLIER: 'Supplier Ledger',
   };
 
-  const result = useMemo(() => {
-    if (mode === 'CASH_BOOK') {
-      return accountingService.getGeneralLedger('acc-1000', fromDate, toDate, branchId);
-    }
-    if (mode === 'BANK_BOOK') {
-      return accountingService.getGeneralLedger(
-        accountId || bankAccounts[0]?.id || 'acc-1010',
-        fromDate,
-        toDate,
-        branchId,
-      );
-    }
-    if (mode === 'GENERAL') {
-      return accountingService.getGeneralLedger(accountId, fromDate, toDate, branchId);
-    }
-    const partyRes = accountingService.getPartyLedger(
-      mode === 'CUSTOMER' ? 'CUSTOMER' : 'SUPPLIER',
-      partyId,
-      fromDate,
-      toDate,
-      branchId,
-    );
-    return {
-      openingBalance: 0,
-      entries: partyRes.entries,
-      closingBalance: partyRes.closingBalance,
-    };
+  useEffect(() => {
+    let cancelled = false;
+    const selectedAccount = mode === 'BANK_BOOK' ? accountId || bankAccounts[0]?.id : accountId;
+    if ((mode === 'GENERAL' || mode === 'BANK_BOOK') && !selectedAccount && mode === 'GENERAL') return;
+    if ((mode === 'CUSTOMER' || mode === 'SUPPLIER') && !partyId) return;
+    setLoading(true);
+    void loadLedger(mode, { accountId: selectedAccount, partyId, from: fromDate, to: toDate, branchId })
+      .then((next) => { if (!cancelled) setResult(next); })
+      .catch(() => { if (!cancelled) setResult({ openingBalance: 0, closingBalance: 0, entries: [] }); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, [mode, accountId, partyId, fromDate, toDate, branchId, bankAccounts]);
 
   return (
@@ -111,7 +99,7 @@ export function LedgersView({
         )}
         {mode === 'CASH_BOOK' && (
           <div className="sm:col-span-2 flex items-end pb-1 text-sm font-medium text-text-primary">
-            Account: 1000 — Cash-in-Hand
+            Accounts: {cashAccounts.map((account) => `${account.code} — ${account.name}`).join(', ') || 'Configured cash accounts'}
           </div>
         )}
         {(mode === 'CUSTOMER' || mode === 'SUPPLIER') && (
@@ -142,13 +130,13 @@ export function LedgersView({
         </div>
       </div>
 
-      <LedgerTable
-        title={titleMap[mode]}
-        openingBalance={result.openingBalance}
-        closingBalance={result.closingBalance}
-        entries={result.entries}
-        onSelectVoucherId={onSelectVoucherId}
-      />
+      {loading ? <div className="rounded-xl border border-border bg-surface p-6 text-sm text-text-secondary">Loading ledger transactions…</div> : <LedgerTable
+          title={titleMap[mode]}
+          openingBalance={result.openingBalance}
+          closingBalance={result.closingBalance}
+          entries={result.entries}
+          onSelectVoucherId={onSelectVoucherId}
+        />}
     </div>
   );
 }

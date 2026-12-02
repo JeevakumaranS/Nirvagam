@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { BankStatementLine } from '@/services/accounting/types';
 import { LedgerEntryRow } from '@/services/accounting/accounting.service';
 import { Badge } from '@/components/ui/badge';
@@ -28,6 +28,22 @@ export function ReconciliationMatcher({
   const matchedVoucherIds = new Set(
     statements.filter((s) => s.matchedVoucherId).map((s) => s.matchedVoucherId!),
   );
+  const selectedStatement = statements.find((line) => line.id === selectedStatementId);
+  const suggestedVoucherIds = useMemo(() => {
+    if (!selectedStatement) return new Set<string>();
+    const statementAmount = selectedStatement.deposit > 0 ? selectedStatement.deposit : -selectedStatement.withdrawal;
+    const statementDate = new Date(selectedStatement.date).getTime();
+    const ranked = bookEntries.map((entry) => {
+      const entryAmount = entry.debit > 0 ? entry.debit : -entry.credit;
+      const days = Math.abs(new Date(entry.date).getTime() - statementDate) / 86400000;
+      const amountScore = Math.abs(entryAmount - statementAmount) < 0.005 ? 100 : 0;
+      const dateScore = days <= 3 ? 20 : days <= 7 ? 10 : 0;
+      const text = `${entry.voucherNumber} ${entry.narration}`.toLowerCase();
+      const referenceScore = selectedStatement.reference && text.includes(selectedStatement.reference.toLowerCase()) ? 25 : 0;
+      return { id: entry.voucherId, score: amountScore + dateScore + referenceScore };
+    }).filter((entry) => entry.score >= 100).sort((a, b) => b.score - a.score).slice(0, 3);
+    return new Set(ranked.map((entry) => entry.id));
+  }, [bookEntries, selectedStatement]);
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -127,6 +143,8 @@ export function ReconciliationMatcher({
                   ) : (
                     selectedStatementId &&
                     canReconcile && (
+                      <>
+                      {suggestedVoucherIds.has(entry.voucherId) && <Badge variant="outline">Suggested</Badge>}
                       <Button
                         type="button"
                         size="sm"
@@ -138,6 +156,7 @@ export function ReconciliationMatcher({
                       >
                         <Link2 className="mr-1 h-3.5 w-3.5" /> Match
                       </Button>
+                      </>
                     )
                   )}
                 </div>

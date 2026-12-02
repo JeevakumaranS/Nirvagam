@@ -20,23 +20,6 @@ import {
   VoucherType,
 } from './types';
 import {
-  SEED_ACCOUNT_GROUPS,
-  SEED_ACCOUNTS,
-  SEED_APPROVAL_RULES,
-  SEED_BANK_STATEMENTS,
-  ACCOUNTING_BRANCHES,
-  SEED_CUSTOMERS,
-  SEED_DEPARTMENTS,
-  SEED_EXPENSE_CATEGORIES,
-  SEED_EXPENSE_INCOME,
-  SEED_FINANCIAL_YEARS,
-  SEED_OPEN_BILLS,
-  SEED_PERIODS,
-  SEED_RECURRING_RULES,
-  SEED_SUPPLIERS,
-  SEED_VOUCHERS,
-} from './seed-data';
-import {
   buildExpensePostingLines,
   buildIncomePostingLines,
   buildSalePostingLines,
@@ -47,7 +30,7 @@ import {
   validateVoucherLines,
 } from './posting-engine';
 
-const STORAGE_KEY = 'nirvagam_accounting_state_v1';
+const STORAGE_KEY = 'nirvagam_accounting_state_v2';
 
 export interface AccountingState {
   accountGroups: AccountGroup[];
@@ -136,26 +119,31 @@ const DEFAULT_SETTINGS: AccountingSettings = {
   gstEnabled: true,
   defaultIntraState: true,
   openingBalancesFinalised: false,
-  openingBalancesDate: '2026-04-01',
+  openingBalancesDate: currentFiscalYearStart(),
 };
+
+function currentFiscalYearStart(date = new Date()) {
+  const year = date.getUTCMonth() >= 3 ? date.getUTCFullYear() : date.getUTCFullYear() - 1;
+  return `${year}-04-01`;
+}
 
 function createInitialState(): AccountingState {
   return {
-    accountGroups: JSON.parse(JSON.stringify(SEED_ACCOUNT_GROUPS)),
-    accounts: JSON.parse(JSON.stringify(SEED_ACCOUNTS)),
-    vouchers: JSON.parse(JSON.stringify(SEED_VOUCHERS)),
-    financialYears: JSON.parse(JSON.stringify(SEED_FINANCIAL_YEARS)),
-    periods: JSON.parse(JSON.stringify(SEED_PERIODS)),
-    departments: JSON.parse(JSON.stringify(SEED_DEPARTMENTS)),
-    expenseCategories: JSON.parse(JSON.stringify(SEED_EXPENSE_CATEGORIES)),
-    expenseIncomeRecords: JSON.parse(JSON.stringify(SEED_EXPENSE_INCOME)),
-    recurringRules: JSON.parse(JSON.stringify(SEED_RECURRING_RULES)),
-    approvalRules: JSON.parse(JSON.stringify(SEED_APPROVAL_RULES)),
-    bankStatements: JSON.parse(JSON.stringify(SEED_BANK_STATEMENTS)),
-    openBills: JSON.parse(JSON.stringify(SEED_OPEN_BILLS)),
-    customers: JSON.parse(JSON.stringify(SEED_CUSTOMERS)),
-    suppliers: JSON.parse(JSON.stringify(SEED_SUPPLIERS)),
-    branches: JSON.parse(JSON.stringify(ACCOUNTING_BRANCHES)),
+    accountGroups: [],
+    accounts: [],
+    vouchers: [],
+    financialYears: [],
+    periods: [],
+    departments: [],
+    expenseCategories: [],
+    expenseIncomeRecords: [],
+    recurringRules: [],
+    approvalRules: [],
+    bankStatements: [],
+    openBills: [],
+    customers: [],
+    suppliers: [],
+    branches: [],
     settings: { ...DEFAULT_SETTINGS },
   };
 }
@@ -233,13 +221,18 @@ export function canPerform(role: AccountingRole, action: RolePermissionAction): 
 }
 
 class AccountingService {
-  getState(): AccountingState {
-    return loadState();
+  replaceState(state: AccountingState): AccountingState {
+    // Double-entry ledger snapshots come from the backend and must not be
+    // persisted as a second accounting store in browser localStorage. The
+    // legacy local service remains available to the standalone Income and
+    // Expense modules, but the ledger page only keeps its current snapshot in
+    // memory until the next backend load.
+    inMemoryState = state;
+    return state;
   }
 
-  resetToSeed(): AccountingState {
-    const init = createInitialState();
-    return saveState(init);
+  getState(): AccountingState {
+    return loadState();
   }
 
   /* ------------------------------------------------------------------------ */
@@ -1533,13 +1526,14 @@ class AccountingService {
     const today = new Date().toISOString().slice(0, 10);
     const tb = this.getTrialBalance(today);
     const bs = this.getBalanceSheet(today);
-    const cashGl = this.getGeneralLedger('acc-1000', '2026-04-01', today).closingBalance;
+    const fiscalYearStart = currentFiscalYearStart(new Date());
+    const cashGl = this.getGeneralLedger('acc-1000', fiscalYearStart, today).closingBalance;
     const bankGl = round2(
-      this.getGeneralLedger('acc-1010', '2026-04-01', today).closingBalance +
-        this.getGeneralLedger('acc-1015', '2026-04-01', today).closingBalance,
+      this.getGeneralLedger('acc-1010', fiscalYearStart, today).closingBalance +
+        this.getGeneralLedger('acc-1015', fiscalYearStart, today).closingBalance,
     );
-    const arGl = this.getGeneralLedger('acc-1020', '2026-04-01', today).closingBalance;
-    const apGl = this.getGeneralLedger('acc-2010', '2026-04-01', today).closingBalance;
+    const arGl = this.getGeneralLedger('acc-1020', fiscalYearStart, today).closingBalance;
+    const apGl = this.getGeneralLedger('acc-2010', fiscalYearStart, today).closingBalance;
     const arSub = round2(
       this.getPartyAgeing('CUSTOMER').ageingRows.reduce((s, r) => s + r.total, 0),
     );

@@ -2,7 +2,9 @@
 
 import React, { useMemo, useState } from 'react';
 import { Voucher, VoucherStatus, VoucherType } from '@/services/accounting/types';
-import { AccountingState, accountingService } from '@/services/accounting/accounting.service';
+import { AccountingState } from '@/services/accounting/accounting.service';
+import { apiFetch } from '@/lib/api';
+import { approveJournal } from '@/services/accounting/accounting-api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,6 +19,7 @@ interface VouchersViewProps {
   state: AccountingState;
   branchId: string;
   canCreate: boolean;
+  canApprove: boolean;
   onNewVoucher: (type: VoucherType) => void;
   onEditDraft: (v: Voucher) => void;
   onViewVoucher: (v: Voucher) => void;
@@ -30,6 +33,7 @@ export function VouchersView({
   state,
   branchId,
   canCreate,
+  canApprove,
   onNewVoucher,
   onEditDraft,
   onViewVoucher,
@@ -62,10 +66,10 @@ export function VouchersView({
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
 
-  const handleDeleteDraft = (id: string) => {
+  const handleDeleteDraft = async (id: string) => {
     if (!window.confirm('Delete this draft voucher?')) return;
     try {
-      accountingService.deleteDraftVoucher(id);
+      await apiFetch(`/accounting/journals/${id}`, { method: 'DELETE' });
       toast({ title: 'Draft deleted', type: 'success' });
       onRefresh();
     } catch (err) {
@@ -74,6 +78,16 @@ export function VouchersView({
         message: err instanceof Error ? err.message : 'Unable to delete draft',
         type: 'error',
       });
+    }
+  };
+
+  const handleApprove = async (id: string) => {
+    try {
+      await approveJournal(id);
+      toast({ title: 'Voucher posted to ledger', type: 'success' });
+      onRefresh();
+    } catch (err) {
+      toast({ title: 'Approval failed', message: err instanceof Error ? err.message : 'Unable to approve voucher', type: 'error' });
     }
   };
 
@@ -141,6 +155,7 @@ export function VouchersView({
           <option value="ALL">All Statuses</option>
           <option value="POSTED">Posted</option>
           <option value="DRAFT">Draft</option>
+          <option value="PENDING_APPROVAL">Pending approval</option>
           <option value="REVERSED">Reversed</option>
         </select>
       </div>
@@ -231,6 +246,11 @@ export function VouchersView({
                               <Trash2 className="h-4 w-4 text-rose-500" />
                             </Button>
                           </>
+                        )}
+                        {v.status === 'PENDING_APPROVAL' && canApprove && (
+                          <Button type="button" variant="outline" size="sm" onClick={() => handleApprove(v.id)}>
+                            Approve & Post
+                          </Button>
                         )}
                       </div>
                     </td>

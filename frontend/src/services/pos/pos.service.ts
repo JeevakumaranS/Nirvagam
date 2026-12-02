@@ -1,6 +1,6 @@
 import { apiFetch } from '@/lib/api';
-import { DEFAULT_POS_SETTINGS } from './mock-data';
-import { round2 } from './calculations';
+import { DEFAULT_POS_SETTINGS } from './default-settings';
+import { computeLineDiscount, round2 } from './calculations';
 import {
   PosBill,
   PosBillItem,
@@ -29,6 +29,42 @@ const WALK_IN_CUSTOMER: PosCustomer = {
   isWalkIn: true,
   balanceDue: 0,
 };
+
+function mapSalesInvoiceToPosBill(invoice: any): PosBill {
+  const customer = invoice.customer || {};
+  const grandTotal = Number(invoice.grandTotal || 0);
+  const paid = Number(invoice.paidAmount || 0);
+  return {
+    id: invoice.id,
+    billNumber: invoice.invoiceNumber,
+    createdAt: invoice.createdAt || invoice.invoiceDate,
+    cashierName: invoice.createdBy?.firstName || 'Cashier',
+    customerId: invoice.customerId,
+    customerName: customer.name || 'Walk-in Customer',
+    customerPhone: customer.phone || undefined,
+    items: (invoice.items || []).map((item: any) => ({
+      productId: item.variantId,
+      name: item.variant?.product?.name || item.variant?.name || 'Item',
+      sku: item.variant?.sku || item.variant?.product?.sku || '',
+      qty: Number(item.quantity || 0),
+      unit: item.unitName || item.variant?.product?.unit?.symbol || 'PCS',
+      rate: Number(item.unitPrice || 0),
+      taxRate: Number(item.gstRate || 0),
+      discountAmount: Number(item.discountAmount || 0),
+      lineTotal: Number(item.totalAmount || 0),
+      returnedQty: 0,
+    })),
+    subtotal: Number(invoice.taxableAmount || 0) + Number(invoice.discountAmount || 0),
+    discountTotal: Number(invoice.discountAmount || 0),
+    taxTotal: Number(invoice.totalTax || 0),
+    roundOff: Number(invoice.roundOff || 0),
+    grandTotal,
+    payments: [],
+    totalPaid: paid,
+    changeReturned: 0,
+    balanceDue: Math.max(0, grandTotal - paid),
+  };
+}
 
 function readStorage<T>(key: string, fallback: T): T {
   if (typeof window === 'undefined') return fallback;
@@ -142,7 +178,29 @@ export const PosService = {
   },
 
   async getBills(): Promise<PosBill[]> {
-    return readStorage<PosBill[]>(STORAGE_KEYS.bills, []);
+    const response = await apiFetch<{ data?: any[] }>('/sales/invoices?limit=200');
+    const invoices = response?.data || [];
+    const returnedByInvoice = new Map<string, Map<string, number>>();
+    invoices
+      .filter((invoice: any) => invoice.invoiceType === 'SALES_RETURN' && invoice.relatedInvoiceId)
+      .forEach((invoice: any) => {
+        const returnedItems = returnedByInvoice.get(invoice.relatedInvoiceId) || new Map<string, number>();
+        (invoice.items || []).forEach((item: any) => {
+          returnedItems.set(item.variantId, round2((returnedItems.get(item.variantId) || 0) + Number(item.quantity || 0)));
+        });
+        returnedByInvoice.set(invoice.relatedInvoiceId, returnedItems);
+      });
+    return invoices
+      .filter((invoice: any) => invoice.invoiceType === 'POS_RECEIPT')
+      .map(mapSalesInvoiceToPosBill)
+      .map((bill) => {
+        const returnedItems = returnedByInvoice.get(bill.id);
+        if (!returnedItems) return bill;
+        return {
+          ...bill,
+          items: bill.items.map((item) => ({ ...item, returnedQty: returnedItems.get(item.productId) || 0 })),
+        };
+      });
   },
 
   async completeBill(payload: {
@@ -155,71 +213,47 @@ export const PosService = {
     discountTotal: number;
     taxTotal: number;
     roundOff: number;
+    billDiscountAmount: number;
     grandTotal: number;
     payments: PosPaymentLine[];
     totalPaid: number;
     changeReturned: number;
     balanceDue: number;
   }): Promise<{ bill: PosBill; products: PosProduct[]; customers: PosCustomer[] }> {
-    const bills = await this.getBills();
-    const nextNumber = 1001 + bills.length;
-    const bill: PosBill = {
-      id: `bill-${Date.now()}`,
-      billNumber: `INV-${nextNumber}`,
-      createdAt: new Date().toISOString(),
-      cashierName: payload.cashierName,
-      customerId: payload.customer.id,
-      customerName: payload.customer.name,
-      customerPhone: payload.customer.phone || undefined,
-      items: payload.items.map((item) => {
-        const gross = round2(item.qty * item.price);
-        const disc =
-          item.discountType === 'PERCENT'
-            ? round2((gross * Math.min(100, Math.max(0, item.discountValue))) / 100)
-            : round2(Math.min(gross, Math.max(0, item.discountValue)));
-        return {
-          productId: item.productId,
-          name: item.name,
-          sku: item.sku,
-          qty: item.qty,
-          unit: item.unit,
-          rate: item.price,
-          taxRate: item.taxRate,
-          discountAmount: disc,
-          lineTotal: round2(Math.max(0, gross - disc)),
-          returnedQty: 0,
-        };
+    let remainingToApply = payload.grandTotal;
+    const payments = payload.payments.map((payment) => {
+      const applied = round2(Math.min(payment.amount, Math.max(0, remainingToApply)));
+      remainingToApply = round2(remainingToApply - applied);
+      return {
+        amount: applied,
+        mode: payment.mode === 'CASH' ? 'CASH' : payment.mode === 'UPI' ? 'UPI' : 'CARD',
+        reference: payment.referenceId,
+      };
+    }).filter((payment) => payment.amount > 0);
+    const invoice = await apiFetch<any>('/sales/pos-checkout', {
+      method: 'POST',
+      body: JSON.stringify({
+        customerId: payload.customer.isWalkIn ? undefined : payload.customer.id,
+        invoiceType: 'POS_RECEIPT',
+        items: payload.items.map((item) => ({
+          variantId: item.productId,
+          quantity: item.qty,
+          unitPrice: item.price,
+          discountAmount: computeLineDiscount(item),
+          gstRate: item.taxRate,
+          unitName: item.unit,
+        })),
+        discountAmount: payload.billDiscountAmount,
+        pricesIncludeTax: false,
+        payments,
       }),
-      subtotal: payload.subtotal,
-      discountTotal: payload.discountTotal,
-      taxTotal: payload.taxTotal,
-      roundOff: payload.roundOff,
-      grandTotal: payload.grandTotal,
-      payments: payload.payments,
-      totalPaid: payload.totalPaid,
-      changeReturned: payload.changeReturned,
-      balanceDue: payload.balanceDue,
-    };
-
-    const updatedProducts = payload.products.map((p) => {
-      const soldQty = payload.items
-        .filter((i) => i.productId === p.id)
-        .reduce((s, i) => s + i.qty, 0);
-      if (soldQty <= 0) return p;
-      return { ...p, stock: Math.max(0, round2(p.stock - soldQty)) };
     });
-
-    const updatedCustomers =
-      payload.balanceDue > 0
-        ? payload.customers.map((c) =>
-            c.id === payload.customer.id
-              ? { ...c, balanceDue: round2((c.balanceDue || 0) + payload.balanceDue) }
-              : c,
-          )
-        : payload.customers;
-
-    writeStorage(STORAGE_KEYS.bills, [bill, ...bills]);
-    return { bill, products: updatedProducts, customers: updatedCustomers };
+    const bill = mapSalesInvoiceToPosBill({ ...invoice, customer: payload.customer, paidAmount: payload.totalPaid });
+    bill.payments = payload.payments;
+    bill.totalPaid = payload.totalPaid;
+    bill.changeReturned = payload.changeReturned;
+    bill.balanceDue = payload.balanceDue;
+    return { bill, products: await this.getProducts(), customers: await this.getCustomers() };
   },
 
   async processReturn(payload: {
@@ -268,14 +302,28 @@ export const PosService = {
       throw new Error('Select at least one item to return.');
     }
 
-    const rawRefund = round2(subtotal + taxTotal);
-    const grandTotal = Math.round(rawRefund);
-    const roundOff = round2(grandTotal - rawRefund);
-
+    const invoice = await apiFetch<any>('/sales/invoices', {
+      method: 'POST',
+      body: JSON.stringify({
+        customerId: targetBill.customerId,
+        invoiceType: 'SALES_RETURN',
+        relatedInvoiceId: targetBill.id,
+        notes: payload.reason?.trim() || undefined,
+        items: refundLines.map((line) => ({
+          variantId: line.productId,
+          quantity: line.qty,
+          unitPrice: line.rate,
+          discountAmount: line.discountAmount,
+          gstRate: line.taxRate,
+          unitName: line.unit,
+        })),
+      }),
+    });
+    const refundTotal = Math.abs(Number(invoice.grandTotal || 0));
     const refundBill: PosBill = {
-      id: `refund-${Date.now()}`,
-      billNumber: `RET-${1001 + bills.length}`,
-      createdAt: new Date().toISOString(),
+      id: invoice.id,
+      billNumber: invoice.invoiceNumber,
+      createdAt: invoice.createdAt || new Date().toISOString(),
       cashierName: payload.cashierName,
       customerId: targetBill.customerId,
       customerName: targetBill.customerName,
@@ -284,38 +332,18 @@ export const PosService = {
       subtotal,
       discountTotal: 0,
       taxTotal,
-      roundOff,
-      grandTotal,
-      payments: [{ id: `refpay-${Date.now()}`, mode: payload.refundMode, amount: grandTotal }],
-      totalPaid: grandTotal,
+      roundOff: round2(refundTotal - subtotal - taxTotal),
+      grandTotal: refundTotal,
+      payments: [{ id: `refpay-${invoice.id}`, mode: payload.refundMode, amount: refundTotal }],
+      totalPaid: refundTotal,
       changeReturned: 0,
       balanceDue: 0,
       isRefund: true,
       originalBillNumber: targetBill.billNumber,
       refundReason: payload.reason?.trim() || undefined,
     };
-
-    const updatedBills = bills.map((b) => {
-      if (b.id !== targetBill.id) return b;
-      return {
-        ...b,
-        items: b.items.map((item) => {
-          const ret = payload.returnItems.find((r) => r.productId === item.productId);
-          return ret ? { ...item, returnedQty: round2((item.returnedQty || 0) + ret.qty) } : item;
-        }),
-      };
-    });
-    const allBills = [refundBill, ...updatedBills];
-
-    const updatedProducts = payload.products.map((p) => {
-      const retQty = payload.returnItems
-        .filter((r) => r.productId === p.id)
-        .reduce((s, r) => s + r.qty, 0);
-      return retQty > 0 ? { ...p, stock: round2(p.stock + retQty) } : p;
-    });
-
-    writeStorage(STORAGE_KEYS.bills, allBills);
-    return { refundBill, products: updatedProducts, bills: allBills };
+    const allBills = [refundBill, ...(await this.getBills())];
+    return { refundBill, products: await this.getProducts(), bills: allBills };
   },
 
   getHeldBills(): PosHeldBill[] {

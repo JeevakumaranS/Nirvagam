@@ -590,6 +590,7 @@ export default function PosBillingPage() {
       discountTotal: totals.discountTotal,
       taxTotal: totals.taxTotal,
       roundOff: totals.roundOff,
+      billDiscountAmount: totals.billDiscountAmount,
       grandTotal: totals.grandTotal,
       payments,
       totalPaid,

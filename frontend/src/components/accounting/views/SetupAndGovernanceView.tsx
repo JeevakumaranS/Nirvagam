@@ -1,19 +1,41 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import { AccountingState, accountingService } from '@/services/accounting/accounting.service';
+import React, { useEffect, useState } from 'react';
+import { AccountingState } from '@/services/accounting/accounting.service';
+import { apiFetch } from '@/lib/api';
+import { createOpeningBalance, loadReconciliationHealth, updateAccountingSettings } from '@/services/accounting/accounting-api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { formatINR } from '../format';
-import { Lock, Unlock, RefreshCw, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Lock, Unlock, CheckCircle2, AlertTriangle } from 'lucide-react';
 
 export type GovernanceMode = 'OPENING_BALANCES' | 'PERIOD_LOCK' | 'RECON_HEALTH' | 'SETTINGS';
+
+const SYSTEM_ACCOUNT_MAPPINGS = [
+  ['AR_CONTROL', 'Accounts Receivable'],
+  ['AP_CONTROL', 'Accounts Payable'],
+  ['INVENTORY', 'Inventory'],
+  ['CASH_DEFAULT', 'Default Cash'],
+  ['BANK_DEFAULT', 'Default Bank'],
+  ['SALES_REVENUE', 'Sales Revenue'],
+  ['SERVICE_INCOME', 'Service Income'],
+  ['COGS', 'Cost of Goods Sold'],
+  ['PURCHASES', 'Purchases'],
+  ['INPUT_CGST', 'Input CGST'],
+  ['INPUT_SGST', 'Input SGST'],
+  ['INPUT_IGST', 'Input IGST'],
+  ['OUTPUT_CGST', 'Output CGST'],
+  ['OUTPUT_SGST', 'Output SGST'],
+  ['OUTPUT_IGST', 'Output IGST'],
+  ['RETAINED_EARNINGS', 'Retained Earnings'],
+] as const;
 
 interface SetupAndGovernanceViewProps {
   mode: GovernanceMode;
   state: AccountingState;
+  branchId: string;
   actor: string;
   canManageOpening: boolean;
   canLockPeriod: boolean;
@@ -24,6 +46,7 @@ interface SetupAndGovernanceViewProps {
 export function SetupAndGovernanceView({
   mode,
   state,
+  branchId,
   actor,
   canManageOpening,
   canLockPeriod,
@@ -43,21 +66,25 @@ export function SetupAndGovernanceView({
   const [fyStart, setFyStart] = useState('2027-04-01');
   const [fyEnd, setFyEnd] = useState('2028-03-31');
 
-  const healthItems = useMemo(() => accountingService.getReconciliationHealth(), [state]);
+  const [healthItems, setHealthItems] = useState<any[]>([]);
+  useEffect(() => {
+    if (mode !== 'RECON_HEALTH') return;
+    void loadReconciliationHealth({}).then(setHealthItems).catch(() => setHealthItems([]));
+  }, [mode, state]);
 
   const handleSaveOpening = (finalise: boolean) => {
     try {
-      const updates = Object.entries(openingEdits).map(([accountId, val]) => ({
-        accountId,
-        openingBalance: Number(val || 0),
-      }));
-      const res = accountingService.saveOpeningBalances(updates, openingDate, finalise);
-      toast({
-        title: finalise ? 'Opening balances finalised' : 'Opening balances saved',
-        message: `Offset in Opening Balance Equity: ${formatINR(res.equityOffset)}`,
-        type: 'success',
-      });
-      onRefresh();
+      const postingBranchId = branchId === 'ALL' ? state.branches[0]?.id : branchId;
+      if (!postingBranchId) throw new Error('Select a branch before entering opening balances');
+      const lines = Object.entries(openingEdits).map(([accountId, val]) => {
+        const amount = Number(val || 0);
+        const account = state.accounts.find((item) => item.id === accountId);
+        const debitNormal = account?.normalBalance === 'DEBIT';
+        return { accountId, debit: amount > 0 && debitNormal ? amount : 0, credit: amount > 0 && !debitNormal ? amount : 0 };
+      }).filter((line) => line.debit > 0 || line.credit > 0);
+      void createOpeningBalance({ branchId: postingBranchId, openingDate, finalize: finalise, lines })
+        .then(() => { toast({ title: finalise ? 'Opening balances finalised' : 'Opening balance draft saved', type: 'success' }); onRefresh(); })
+        .catch((err) => toast({ title: 'Opening balance rejected', message: err instanceof Error ? err.message : 'The batch must balance exactly', type: 'error' }));
     } catch (err) {
       toast({
         title: 'Error',
@@ -74,7 +101,7 @@ export function SetupAndGovernanceView({
           <div>
             <h2 className="text-lg font-bold text-text-primary">Opening Balance Management</h2>
             <p className="text-xs text-text-secondary">
-              Any difference is automatically balanced against Opening Balance Equity (3020).
+              Opening balances must be reviewed as a balanced, traceable batch; no automatic offset is created.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -118,14 +145,9 @@ export function SetupAndGovernanceView({
                       type="number"
                       disabled={
                         !canManageOpening ||
-                        state.settings.openingBalancesFinalised ||
-                        acc.id === 'acc-3300'
+                        state.settings.openingBalancesFinalised
                       }
-                      value={
-                        acc.id === 'acc-3300'
-                          ? String(acc.openingBalance)
-                          : openingEdits[acc.id] ?? '0'
-                      }
+                      value={openingEdits[acc.id] ?? '0'}
                       onChange={(e) =>
                         setOpeningEdits((prev) => ({ ...prev, [acc.id]: e.target.value }))
                       }
@@ -178,9 +200,15 @@ export function SetupAndGovernanceView({
                       variant="outline"
                       onClick={() => {
                         if (!window.confirm(`Close ${fy.name}? This locks all periods.`)) return;
-                        accountingService.closeFinancialYear(fy.id);
-                        toast({ title: `${fy.name} closed`, type: 'success' });
-                        onRefresh();
+                        const yearPeriod = state.periods.find((period) => period.financialYearId === fy.id && period.name === fy.name)
+                          || state.periods.find((period) => period.financialYearId === fy.id);
+                        if (!yearPeriod) {
+                          toast({ title: 'Unable to close financial year', message: 'The financial year period could not be found.', type: 'error' });
+                          return;
+                        }
+                        void apiFetch(`/accounting/fiscal-periods/${yearPeriod.id}/close`, { method: 'POST' })
+                          .then(() => { toast({ title: `${fy.name} closed`, type: 'success' }); onRefresh(); })
+                          .catch((err) => toast({ title: 'Unable to close financial year', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
                       }}
                     >
                       Close FY
@@ -198,9 +226,9 @@ export function SetupAndGovernanceView({
                   type="button"
                   size="sm"
                   onClick={() => {
-                    accountingService.createFinancialYear(fyName, fyStart, fyEnd);
-                    toast({ title: 'Financial year created', type: 'success' });
-                    onRefresh();
+                    void apiFetch('/accounting/fiscal-periods', { method: 'POST', body: JSON.stringify({ name: fyName, startDate: fyStart, endDate: fyEnd }) })
+                      .then(() => { toast({ title: 'Financial year period created', type: 'success' }); onRefresh(); })
+                      .catch((err) => toast({ title: 'Unable to create period', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
                   }}
                 >
                   Add FY
@@ -232,12 +260,9 @@ export function SetupAndGovernanceView({
                       size="sm"
                       variant="ghost"
                       onClick={() => {
-                        accountingService.togglePeriodLock(p.id);
-                        toast({
-                          title: p.isLocked ? `${p.name} reopened` : `${p.name} locked`,
-                          type: 'info',
-                        });
-                        onRefresh();
+                        void apiFetch(`/accounting/fiscal-periods/${p.id}/${p.isLocked ? 'reopen' : 'lock'}`, { method: 'POST' })
+                          .then(() => { toast({ title: p.isLocked ? `${p.name} reopened` : `${p.name} locked`, type: 'info' }); onRefresh(); })
+                          .catch((err) => toast({ title: 'Unable to update period', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
                       }}
                     >
                       {p.isLocked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
@@ -308,11 +333,9 @@ export function SetupAndGovernanceView({
             disabled={!canEditSettings}
             value={state.settings.inventoryMethod}
             onChange={(e) => {
-              accountingService.updateSettings({
-                inventoryMethod: e.target.value as 'PERPETUAL' | 'PERIODIC',
-              });
-              toast({ title: 'Inventory method updated', type: 'success' });
-              onRefresh();
+              void updateAccountingSettings({ inventoryMethod: e.target.value as 'PERPETUAL' | 'PERIODIC' })
+                .then(() => { toast({ title: 'Inventory method updated', type: 'success' }); onRefresh(); })
+                .catch((err) => toast({ title: 'Unable to update settings', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
             }}
             className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
           >
@@ -321,54 +344,130 @@ export function SetupAndGovernanceView({
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-          <div>
-            <div className="font-semibold text-text-primary">Sync POS Bills to Ledger</div>
-            <div className="text-xs text-text-secondary">
-              Reads completed POS bills from shared storage and posts unposted sales vouchers.
-            </div>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              const count = accountingService.syncPosBills(actor);
-              toast({
-                title: `POS Sync Complete`,
-                message: `${count} new POS bills posted to the ledger.`,
-                type: 'success',
-              });
-              onRefresh();
-            }}
-          >
-            <RefreshCw className="mr-1.5 h-4 w-4" /> Sync POS Bills
-          </Button>
+        <div className="grid gap-3 md:grid-cols-2">
+          <label className="flex items-start gap-3 rounded-lg border border-border bg-surface p-4">
+            <input
+              type="checkbox"
+              disabled={!canEditSettings}
+              checked={Boolean(state.settings.approvalRequired)}
+              onChange={(e) => {
+                void updateAccountingSettings({ approvalRequired: e.target.checked })
+                  .then(() => { toast({ title: 'Approval workflow updated', type: 'success' }); onRefresh(); })
+                  .catch((err) => toast({ title: 'Unable to update settings', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
+              }}
+            />
+            <span>
+              <span className="block font-semibold text-text-primary">Require journal approval</span>
+              <span className="block text-xs text-text-secondary">New journals submitted by non-approvers remain pending until approved.</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3 rounded-lg border border-border bg-surface p-4">
+            <input
+              type="checkbox"
+              disabled={!canEditSettings}
+              checked={Boolean(state.settings.allowBackdatedPosting)}
+              onChange={(e) => {
+                void updateAccountingSettings({ allowBackdatedPosting: e.target.checked })
+                  .then(() => { toast({ title: 'Backdated posting setting updated', type: 'success' }); onRefresh(); })
+                  .catch((err) => toast({ title: 'Unable to update settings', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
+              }}
+            />
+            <span>
+              <span className="block font-semibold text-text-primary">Allow backdated posting</span>
+              <span className="block text-xs text-text-secondary">Controls whether authorized workflows may use dates before today.</span>
+            </span>
+          </label>
         </div>
 
-        {canEditSettings && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-            <div>
-              <div className="font-semibold text-rose-500">Reset Demo Accounting Data</div>
-              <div className="text-xs text-text-secondary">
-                Restores the 6-month seeded chart of accounts, vouchers, and bank statements.
-              </div>
-            </div>
-            <Button
-              type="button"
-              variant="danger"
-              size="sm"
-              onClick={() => {
-                if (!window.confirm('Reset all accounting data to initial seeded state?')) return;
-                accountingService.resetToSeed();
-                toast({ title: 'Accounting data reset', type: 'info' });
-                onRefresh();
-              }}
+        <div className="grid gap-3 md:grid-cols-2">
+          <label className="space-y-1 rounded-lg border border-border bg-surface p-4">
+            <span className="block font-semibold text-text-primary">Default cash account</span>
+            <select
+              disabled={!canEditSettings}
+              value={state.settings.defaultCashAccountId || ''}
+              onChange={(e) => void updateAccountingSettings({ defaultCashAccountId: e.target.value || null }).then(() => { toast({ title: 'Default cash account updated', type: 'success' }); onRefresh(); }).catch((err) => toast({ title: 'Unable to update settings', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }))}
+              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
             >
-              Reset Seed Data
-            </Button>
+              <option value="">Not configured</option>
+              {state.accounts.filter((account) => account.isCash).map((account) => <option key={account.id} value={account.id}>{account.code} — {account.name}</option>)}
+            </select>
+          </label>
+          <label className="space-y-1 rounded-lg border border-border bg-surface p-4">
+            <span className="block font-semibold text-text-primary">Default bank account</span>
+            <select
+              disabled={!canEditSettings}
+              value={state.settings.defaultBankAccountId || ''}
+              onChange={(e) => void updateAccountingSettings({ defaultBankAccountId: e.target.value || null }).then(() => { toast({ title: 'Default bank account updated', type: 'success' }); onRefresh(); }).catch((err) => toast({ title: 'Unable to update settings', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }))}
+              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
+            >
+              <option value="">Not configured</option>
+              {state.accounts.filter((account) => account.isBank).map((account) => <option key={account.id} value={account.id}>{account.code} — {account.name}</option>)}
+            </select>
+          </label>
+        </div>
+
+        <div className="space-y-2 rounded-lg border border-border bg-surface p-4">
+          <div>
+            <div className="font-semibold text-text-primary">Default account mappings</div>
+            <div className="text-xs text-text-secondary">Choose the business accounts used by integrated posting workflows.</div>
           </div>
-        )}
+          <div className="grid gap-2 md:grid-cols-2">
+            {SYSTEM_ACCOUNT_MAPPINGS.map(([key, label]) => (
+              <label key={key} className="flex items-center justify-between gap-2 rounded border border-border px-3 py-2 text-xs">
+                <span className="text-text-primary">{label}</span>
+                <select
+                  disabled={!canEditSettings}
+                  value={state.settings.accountMappings?.[key] || ''}
+                  onChange={(e) => {
+                    const next = { ...(state.settings.accountMappings || {}) };
+                    if (e.target.value) next[key] = e.target.value;
+                    else delete next[key];
+                    void updateAccountingSettings({ accountMappings: next })
+                      .then(() => { toast({ title: `${label} mapping updated`, type: 'success' }); onRefresh(); })
+                      .catch((err) => toast({ title: 'Unable to update mapping', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
+                  }}
+                  className="max-w-[60%] rounded border border-border bg-surface px-2 py-1 text-xs text-text-primary"
+                >
+                  <option value="">Use system default</option>
+                  {state.accounts.filter((account) => account.isActive).map((account) => <option key={account.id} value={account.id}>{account.code} — {account.name}</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-2 rounded-lg border border-border bg-surface p-4">
+          <div>
+            <div className="font-semibold text-text-primary">Cash-flow classifications</div>
+            <div className="text-xs text-text-secondary">Override the default statement classification for non-cash accounts.</div>
+          </div>
+          <div className="grid gap-2 md:grid-cols-2">
+            {state.accounts.filter((account) => !account.isCash && !account.isBank).map((account) => {
+              const current = state.settings.cashFlowClassifications?.[account.id] || '';
+              return <label key={account.id} className="flex items-center justify-between gap-2 rounded border border-border px-3 py-2 text-xs">
+                <span className="text-text-primary">{account.code} — {account.name}</span>
+                <select
+                  disabled={!canEditSettings}
+                  value={current}
+                  onChange={(e) => {
+                    const next = { ...(state.settings.cashFlowClassifications || {}) };
+                    if (e.target.value) next[account.id] = e.target.value;
+                    else delete next[account.id];
+                    void updateAccountingSettings({ cashFlowClassifications: next }).then(() => { toast({ title: 'Cash-flow classification updated', type: 'success' }); onRefresh(); }).catch((err) => toast({ title: 'Unable to update classification', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
+                  }}
+                  className="rounded border border-border bg-surface px-2 py-1 text-xs text-text-primary"
+                >
+                  <option value="">Default</option>
+                  <option value="OPERATING">Operating</option>
+                  <option value="INVESTING">Investing</option>
+                  <option value="FINANCING">Financing</option>
+                  <option value="NON_CASH">Non-cash</option>
+                </select>
+              </label>;
+            })}
+          </div>
+        </div>
+
       </div>
     </div>
   );

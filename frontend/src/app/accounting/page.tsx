@@ -2,15 +2,11 @@
 
 import React, { useEffect, useState } from 'react';
 import { AccountingRole, Voucher, VoucherType } from '@/services/accounting/types';
-import {
-  AccountingState,
-  accountingService,
-  canPerform,
-} from '@/services/accounting/accounting.service';
+import { AccountingState, canPerform } from '@/services/accounting/accounting.service';
+import { loadAccountingSnapshot } from '@/services/accounting/accounting-api';
 import { CoaView } from '@/components/accounting/views/CoaView';
 import { LedgersView } from '@/components/accounting/views/LedgersView';
 import { VouchersView } from '@/components/accounting/views/VouchersView';
-import { ExpenseIncomeView } from '@/components/accounting/views/ExpenseIncomeView';
 import { ReceivablesPayablesView } from '@/components/accounting/views/ReceivablesPayablesView';
 import { FinancialStatementsView } from '@/components/accounting/views/FinancialStatementsView';
 import { BankReconciliationView } from '@/components/accounting/views/BankReconciliationView';
@@ -20,6 +16,7 @@ import { VoucherDetailModal } from '@/components/accounting/VoucherDetailModal';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { useI18n } from '@/lib/i18n';
+import { useAuth } from '@/lib/auth-context';
 import {
   BookOpen,
   Building2,
@@ -51,8 +48,6 @@ type AccountingMenuId =
   | 'payment-vouchers'
   | 'receipt-vouchers'
   | 'contra-vouchers'
-  | 'expense-vouchers'
-  | 'income-management'
   | 'accounts-receivable'
   | 'accounts-payable'
   | 'customer-ledger'
@@ -123,10 +118,11 @@ const MENU_GROUPS: MenuGroup[] = [
 
 export default function AccountingPage() {
   const { t } = useI18n();
+  const { user } = useAuth();
   const [state, setState] = useState<AccountingState | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [activeMenu, setActiveMenu] = useState<AccountingMenuId>('coa');
   const [branchId, setBranchId] = useState('ALL');
-  const [role, setRole] = useState<AccountingRole>('ADMIN');
   const [ledgerAccountId, setLedgerAccountId] = useState<string | undefined>(undefined);
 
   const [voucherFormOpen, setVoucherFormOpen] = useState(false);
@@ -135,17 +131,22 @@ export default function AccountingPage() {
   const [correctionOfId, setCorrectionOfId] = useState<string | undefined>(undefined);
   const [viewingVoucher, setViewingVoucher] = useState<Voucher | null>(null);
 
-  const refresh = () => {
-    setState(accountingService.getState());
+  const loadBackendState = async () => {
+    try {
+      const snapshot = await loadAccountingSnapshot();
+      setState(snapshot);
+      setLoadError(null);
+    } catch (error) {
+      setState(null);
+      setLoadError(error instanceof Error ? error.message : 'Unable to load accounting data from the server.');
+    }
   };
 
   useEffect(() => {
-    refresh();
+    void loadBackendState();
     const menu = new URLSearchParams(window.location.search).get('menu') as AccountingMenuId | null;
     const validMenuIds: AccountingMenuId[] = [
       ...MENU_GROUPS.flatMap((group) => group.items.map((item) => item.id)),
-      'expense-vouchers',
-      'income-management',
     ];
     if (menu && validMenuIds.includes(menu)) {
       setActiveMenu(menu);
@@ -160,6 +161,23 @@ export default function AccountingPage() {
   };
 
   if (!state) {
+    if (loadError) {
+      return (
+        <div className="flex min-h-[60vh] items-center justify-center p-6">
+          <div className="max-w-lg space-y-4 rounded-xl border border-border bg-surface p-6 text-center">
+            <h1 className="text-lg font-bold text-text-primary">Accounting data unavailable</h1>
+            <p className="text-sm text-text-secondary">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => { void loadBackendState(); }}
+              className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="space-y-4 p-6">
         <Skeleton className="h-10 w-64" />
@@ -168,7 +186,14 @@ export default function AccountingPage() {
     );
   }
 
-  const actor = `${role} User`;
+  const role: AccountingRole = (() => {
+    const roles = user?.roles || [];
+    if (roles.some((value) => ['SUPER_ADMIN', 'BUSINESS_OWNER', 'BUSINESS_ADMIN'].includes(value))) return 'ADMIN';
+    if (roles.includes('ACCOUNTANT')) return 'ACCOUNTANT';
+    if (roles.includes('MANAGER')) return 'MANAGER';
+    return 'CASHIER';
+  })();
+  const actor = user ? `${user.firstName} ${user.lastName}`.trim() || user.email : 'Authenticated User';
 
   const openNewVoucher = (type: VoucherType) => {
     setEditingDraft(null);
@@ -216,17 +241,9 @@ export default function AccountingPage() {
               ))}
             </select>
 
-            <select
-              value={role}
-              onChange={(e) => setRole(e.target.value as AccountingRole)}
-              className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text-primary"
-              aria-label="Simulated Role"
-            >
-              <option value="ADMIN">Role: Admin</option>
-              <option value="ACCOUNTANT">Role: Accountant</option>
-              <option value="MANAGER">Role: Manager</option>
-              <option value="CASHIER">Role: Cashier</option>
-            </select>
+            <span className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text-secondary">
+              {user?.roles?.[0] || 'Authenticated user'}
+            </span>
           </div>
         </header>
 
@@ -270,7 +287,7 @@ export default function AccountingPage() {
                 state={state}
                 branchId={branchId}
                 canManage={canPerform(role, 'MANAGE_COA')}
-                onRefresh={refresh}
+                onRefresh={() => { void loadBackendState(); }}
                 onOpenLedger={openLedgerForAccount}
               />
             )}
@@ -324,13 +341,14 @@ export default function AccountingPage() {
                 state={state}
                 branchId={branchId}
                 canCreate={canPerform(role, 'CREATE_DRAFT')}
+                canApprove={canPerform(role, 'POST_VOUCHER')}
                 onNewVoucher={openNewVoucher}
                 onEditDraft={(v) => {
                   setEditingDraft(v);
                   setVoucherFormOpen(true);
                 }}
                 onViewVoucher={setViewingVoucher}
-                onRefresh={refresh}
+                onRefresh={() => { void loadBackendState(); }}
               />
             )}
             {activeMenu === 'payment-vouchers' && (
@@ -341,13 +359,14 @@ export default function AccountingPage() {
                 state={state}
                 branchId={branchId}
                 canCreate={canPerform(role, 'CREATE_DRAFT')}
+                canApprove={canPerform(role, 'POST_VOUCHER')}
                 onNewVoucher={openNewVoucher}
                 onEditDraft={(v) => {
                   setEditingDraft(v);
                   setVoucherFormOpen(true);
                 }}
                 onViewVoucher={setViewingVoucher}
-                onRefresh={refresh}
+                onRefresh={() => { void loadBackendState(); }}
               />
             )}
             {activeMenu === 'receipt-vouchers' && (
@@ -358,13 +377,14 @@ export default function AccountingPage() {
                 state={state}
                 branchId={branchId}
                 canCreate={canPerform(role, 'CREATE_DRAFT')}
+                canApprove={canPerform(role, 'POST_VOUCHER')}
                 onNewVoucher={openNewVoucher}
                 onEditDraft={(v) => {
                   setEditingDraft(v);
                   setVoucherFormOpen(true);
                 }}
                 onViewVoucher={setViewingVoucher}
-                onRefresh={refresh}
+                onRefresh={() => { void loadBackendState(); }}
               />
             )}
             {activeMenu === 'contra-vouchers' && (
@@ -375,36 +395,14 @@ export default function AccountingPage() {
                 state={state}
                 branchId={branchId}
                 canCreate={canPerform(role, 'CREATE_DRAFT')}
+                canApprove={canPerform(role, 'POST_VOUCHER')}
                 onNewVoucher={openNewVoucher}
                 onEditDraft={(v) => {
                   setEditingDraft(v);
                   setVoucherFormOpen(true);
                 }}
                 onViewVoucher={setViewingVoucher}
-                onRefresh={refresh}
-              />
-            )}
-
-            {activeMenu === 'expense-vouchers' && (
-              <ExpenseIncomeView
-                kind="EXPENSE"
-                state={state}
-                branchId={branchId}
-                actor={actor}
-                canApprove={canPerform(role, 'APPROVE_EXPENSE')}
-                canPost={canPerform(role, 'POST_VOUCHER')}
-                onRefresh={refresh}
-              />
-            )}
-            {activeMenu === 'income-management' && (
-              <ExpenseIncomeView
-                kind="INCOME"
-                state={state}
-                branchId={branchId}
-                actor={actor}
-                canApprove={canPerform(role, 'APPROVE_EXPENSE')}
-                canPost={canPerform(role, 'POST_VOUCHER')}
-                onRefresh={refresh}
+                onRefresh={() => { void loadBackendState(); }}
               />
             )}
 
@@ -415,7 +413,7 @@ export default function AccountingPage() {
                 branchId={branchId}
                 actor={actor}
                 canPost={canPerform(role, 'POST_VOUCHER')}
-                onRefresh={refresh}
+                onRefresh={() => { void loadBackendState(); }}
               />
             )}
             {activeMenu === 'accounts-payable' && (
@@ -425,7 +423,7 @@ export default function AccountingPage() {
                 branchId={branchId}
                 actor={actor}
                 canPost={canPerform(role, 'POST_VOUCHER')}
-                onRefresh={refresh}
+                onRefresh={() => { void loadBackendState(); }}
               />
             )}
 
@@ -467,7 +465,8 @@ export default function AccountingPage() {
                 state={state}
                 branchId={branchId}
                 canReconcile={canPerform(role, 'BANK_RECONCILE')}
-                onRefresh={refresh}
+                canApprove={Boolean(user?.permissions.includes('accounting:approve') || user?.roles.some((value) => ['SUPER_ADMIN', 'BUSINESS_OWNER', 'BUSINESS_ADMIN'].includes(value)))}
+                onRefresh={() => { void loadBackendState(); }}
               />
             )}
 
@@ -475,44 +474,48 @@ export default function AccountingPage() {
               <SetupAndGovernanceView
                 mode="OPENING_BALANCES"
                 state={state}
+                branchId={branchId}
                 actor={actor}
                 canManageOpening={canPerform(role, 'MANAGE_OPENING')}
                 canLockPeriod={canPerform(role, 'LOCK_PERIOD')}
                 canEditSettings={canPerform(role, 'EDIT_SETTINGS')}
-                onRefresh={refresh}
+                onRefresh={() => { void loadBackendState(); }}
               />
             )}
             {activeMenu === 'period-locking' && (
               <SetupAndGovernanceView
                 mode="PERIOD_LOCK"
                 state={state}
+                branchId={branchId}
                 actor={actor}
                 canManageOpening={canPerform(role, 'MANAGE_OPENING')}
                 canLockPeriod={canPerform(role, 'LOCK_PERIOD')}
                 canEditSettings={canPerform(role, 'EDIT_SETTINGS')}
-                onRefresh={refresh}
+                onRefresh={() => { void loadBackendState(); }}
               />
             )}
             {activeMenu === 'recon-health' && (
               <SetupAndGovernanceView
                 mode="RECON_HEALTH"
                 state={state}
+                branchId={branchId}
                 actor={actor}
                 canManageOpening={canPerform(role, 'MANAGE_OPENING')}
                 canLockPeriod={canPerform(role, 'LOCK_PERIOD')}
                 canEditSettings={canPerform(role, 'EDIT_SETTINGS')}
-                onRefresh={refresh}
+                onRefresh={() => { void loadBackendState(); }}
               />
             )}
             {activeMenu === 'settings' && (
               <SetupAndGovernanceView
                 mode="SETTINGS"
                 state={state}
+                branchId={branchId}
                 actor={actor}
                 canManageOpening={canPerform(role, 'MANAGE_OPENING')}
                 canLockPeriod={canPerform(role, 'LOCK_PERIOD')}
                 canEditSettings={canPerform(role, 'EDIT_SETTINGS')}
-                onRefresh={refresh}
+                onRefresh={() => { void loadBackendState(); }}
               />
             )}
           </main>
@@ -523,7 +526,7 @@ export default function AccountingPage() {
         <VoucherForm
           open={voucherFormOpen}
           onClose={() => setVoucherFormOpen(false)}
-          onSaved={refresh}
+          onSaved={() => { void loadBackendState(); }}
           defaultType={voucherFormType}
           editingDraft={editingDraft}
           correctionOfVoucherId={correctionOfId}
@@ -546,7 +549,7 @@ export default function AccountingPage() {
         canReverse={canPerform(role, 'REVERSE_VOUCHER')}
         actor={actor}
         onClose={() => setViewingVoucher(null)}
-        onChanged={refresh}
+        onChanged={() => { void loadBackendState(); }}
         onSelectVoucher={(v) => setViewingVoucher(v)}
         onCreateCorrection={(reversed) => {
           setEditingDraft(null);

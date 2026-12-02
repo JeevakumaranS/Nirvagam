@@ -1,7 +1,13 @@
-import { Controller, Get, Post, Body, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Query, UseGuards, Param, Patch, Delete, UploadedFile, UseInterceptors, BadRequestException } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { AccountingService } from './accounting.service';
 import { CreateJournalDto } from './dto/create-journal.dto';
+import { CreateAccountDto, UpdateAccountDto } from './dto/account.dto';
+import { CreateFiscalPeriodDto } from './dto/fiscal-period.dto';
+import { ImportBankStatementDto } from './dto/bank-reconciliation.dto';
+import { UpdateAccountingSettingsDto } from './dto/accounting-settings.dto';
+import { CreateOpeningBalanceDto } from './dto/opening-balance.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -19,8 +25,38 @@ export class AccountingController {
   @Get('chart-of-accounts')
   @RequirePermissions('accounting:view')
   @ApiOperation({ summary: 'Get Chart of Accounts with real-time net balances' })
-  async getChartOfAccounts(@CurrentUser() user: AuthUser) {
-    return this.accountingService.getChartOfAccounts(user.businessId);
+  async getChartOfAccounts(@CurrentUser() user: AuthUser, @Query() query: any) {
+    return this.accountingService.getChartOfAccounts(user.businessId, query);
+  }
+
+  @Post('chart-of-accounts')
+  @RequirePermissions('accounting:edit')
+  async createAccount(@CurrentUser() user: AuthUser, @Body() dto: CreateAccountDto) {
+    return this.accountingService.createAccount(user.businessId, dto, user.id);
+  }
+
+  @Patch('chart-of-accounts/:id')
+  @RequirePermissions('accounting:edit')
+  async updateAccount(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateAccountDto) {
+    return this.accountingService.updateAccount(user.businessId, id, dto, user.id);
+  }
+
+  @Delete('chart-of-accounts/:id')
+  @RequirePermissions('accounting:edit')
+  async deleteAccount(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.deleteAccount(user.businessId, id, user.id);
+  }
+
+  @Post('chart-of-accounts/:id/deactivate')
+  @RequirePermissions('accounting:edit')
+  async deactivateAccount(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.setAccountActive(user.businessId, id, false, user.id);
+  }
+
+  @Post('chart-of-accounts/:id/activate')
+  @RequirePermissions('accounting:edit')
+  async activateAccount(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.setAccountActive(user.businessId, id, true, user.id);
   }
 
   @Get('journals')
@@ -30,24 +66,237 @@ export class AccountingController {
     return this.accountingService.getJournals(user.businessId, query);
   }
 
+  @Get('journals/:id')
+  @RequirePermissions('accounting:view')
+  async getJournal(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.getJournal(user.businessId, id);
+  }
+
+  @Get('audit-history')
+  @RequirePermissions('accounting:view')
+  async getAuditHistory(@CurrentUser() user: AuthUser, @Query() query: { entityType?: string; entityId?: string; page?: string; limit?: string }) {
+    return this.accountingService.getAuditHistory(user.businessId, query);
+  }
+
+  @Patch('journals/:id')
+  @RequirePermissions('accounting:edit')
+  async updateDraftJournal(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: CreateJournalDto) {
+    const requestedStatus = dto.status || 'DRAFT';
+    const canApprove = user.permissions.includes('accounting:approve') || user.roles.includes('SUPER_ADMIN');
+    const settings = await this.accountingService.getAccountingSettings(user.businessId);
+    const effectiveDto = requestedStatus === 'POSTED' && settings.approvalRequired && !canApprove
+      ? { ...dto, status: 'PENDING_APPROVAL' as const }
+      : dto;
+    return this.accountingService.updateDraftJournal(user.businessId, id, effectiveDto, user.id);
+  }
+
+  @Delete('journals/:id')
+  @RequirePermissions('accounting:edit')
+  async deleteDraftJournal(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.deleteDraftJournal(user.businessId, id, user.id);
+  }
+
   @Post('journals')
-  @RequirePermissions('accounting:create', 'accounting:approve')
+  @RequirePermissions('accounting:create')
   @ApiOperation({ summary: 'Post manual double-entry journal (enforces Sum(Dr) == Sum(Cr))' })
   async createJournal(@CurrentUser() user: AuthUser, @Body() dto: CreateJournalDto) {
-    return this.accountingService.createJournal(user.businessId, dto);
+    const requestedStatus = dto.status || 'POSTED';
+    const canApprove = user.permissions.includes('accounting:approve') || user.roles.includes('SUPER_ADMIN');
+    const settings = await this.accountingService.getAccountingSettings(user.businessId);
+    const effectiveDto = requestedStatus === 'POSTED' && settings.approvalRequired && !canApprove
+      ? { ...dto, status: 'PENDING_APPROVAL' as const }
+      : dto;
+    return this.accountingService.createJournal(user.businessId, effectiveDto, user.id);
+  }
+
+  @Post('journals/:id/approve')
+  @RequirePermissions('accounting:approve')
+  async approveJournal(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.approveJournal(user.businessId, id, user.id);
+  }
+
+  @Post('journals/:id/reverse')
+  @RequirePermissions('accounting:approve')
+  async reverseJournal(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: { reason: string }) {
+    return this.accountingService.reverseJournalById(user.businessId, id, body?.reason || 'Authorized correction', user.id);
   }
 
   @Get('trial-balance')
   @RequirePermissions('report:view', 'report:access_reports')
   @ApiOperation({ summary: 'Compute Trial Balance with balanced check' })
-  async getTrialBalance(@CurrentUser() user: AuthUser) {
-    return this.accountingService.getTrialBalance(user.businessId);
+  async getTrialBalance(@CurrentUser() user: AuthUser, @Query() query: any) {
+    return this.accountingService.getTrialBalance(user.businessId, query);
   }
 
   @Get('profit-loss')
   @RequirePermissions('report:view', 'report:access_reports')
   @ApiOperation({ summary: 'Compute Profit & Loss statement' })
-  async getProfitLoss(@CurrentUser() user: AuthUser) {
-    return this.accountingService.getProfitLoss(user.businessId);
+  async getProfitLoss(@CurrentUser() user: AuthUser, @Query() query: any) {
+    return this.accountingService.getProfitLoss(user.businessId, query);
+  }
+
+  @Get('general-ledger')
+  @RequirePermissions('accounting:view')
+  @ApiOperation({ summary: 'Get posted account ledger with running balance' })
+  async getGeneralLedger(@CurrentUser() user: AuthUser, @Query() query: any) {
+    return this.accountingService.getGeneralLedger(user.businessId, query);
+  }
+
+  @Get('cash-book')
+  @RequirePermissions('accounting:view')
+  async getCashBook(@CurrentUser() user: AuthUser, @Query() query: any) {
+    return this.accountingService.getCashBook(user.businessId, query);
+  }
+
+  @Get('bank-book')
+  @RequirePermissions('accounting:view')
+  async getBankBook(@CurrentUser() user: AuthUser, @Query() query: any) {
+    return this.accountingService.getBankBook(user.businessId, query);
+  }
+
+  @Get('receivables')
+  @RequirePermissions('accounting:view')
+  async getReceivables(@CurrentUser() user: AuthUser, @Query() query: any) {
+    return this.accountingService.getReceivables(user.businessId, query);
+  }
+
+  @Get('payables')
+  @RequirePermissions('accounting:view')
+  async getPayables(@CurrentUser() user: AuthUser, @Query() query: any) {
+    return this.accountingService.getPayables(user.businessId, query);
+  }
+
+  @Get('party-ledger')
+  @RequirePermissions('accounting:view')
+  async getPartyLedger(@CurrentUser() user: AuthUser, @Query() query: any) {
+    return this.accountingService.getPartyLedger(user.businessId, query);
+  }
+
+  @Get('balance-sheet')
+  @RequirePermissions('report:view', 'report:access_reports')
+  async getBalanceSheet(@CurrentUser() user: AuthUser, @Query() query: any) {
+    return this.accountingService.getBalanceSheet(user.businessId, query);
+  }
+
+  @Get('cash-flow')
+  @RequirePermissions('report:view', 'report:access_reports')
+  async getCashFlow(@CurrentUser() user: AuthUser, @Query() query: any) {
+    return this.accountingService.getCashFlow(user.businessId, query);
+  }
+
+  @Get('bank-reconciliation')
+  @RequirePermissions('accounting:view')
+  async getBankReconciliation(@CurrentUser() user: AuthUser, @Query() query: any) {
+    return this.accountingService.getBankReconciliation(user.businessId, query);
+  }
+
+  @Get('reconciliation-health')
+  @RequirePermissions('report:view', 'report:access_reports')
+  async getReconciliationHealth(@CurrentUser() user: AuthUser, @Query() query: any) {
+    return this.accountingService.getReconciliationHealth(user.businessId, query);
+  }
+
+  @Post('bank-statements')
+  @RequirePermissions('accounting:edit')
+  async importBankStatement(@CurrentUser() user: AuthUser, @Body() dto: ImportBankStatementDto) {
+    return this.accountingService.importBankStatement(user.businessId, dto, user.id);
+  }
+
+  @Post('bank-statements/import-file')
+  @RequirePermissions('accounting:edit')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
+  async importBankStatementFile(@CurrentUser() user: AuthUser, @UploadedFile() file: { originalname: string; size: number; buffer: Buffer }, @Body() body: { branchId: string; bankAccountId: string; openingBalance: string; closingBalance: string; mapping?: string; statementStart?: string; statementEnd?: string }) {
+    if (!file) throw new BadRequestException('An Excel bank statement file is required');
+    return this.accountingService.importBankStatementFile(user.businessId, file, body, user.id);
+  }
+
+  @Post('bank-statement-lines/:id/match')
+  @RequirePermissions('accounting:edit')
+  async matchBankStatementLine(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: { journalEntryId: string }) {
+    return this.accountingService.matchBankStatementLine(user.businessId, id, body.journalEntryId, user.id);
+  }
+
+  @Post('bank-statement-lines/:id/unmatch')
+  @RequirePermissions('accounting:edit')
+  async unmatchBankStatementLine(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.unmatchBankStatementLine(user.businessId, id, user.id);
+  }
+
+  @Post('bank-statements/:id/finalize')
+  @RequirePermissions('accounting:approve')
+  async finalizeBankStatement(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.setBankStatementStatus(user.businessId, id, 'FINALIZED', user.id);
+  }
+
+  @Post('bank-statements/:id/reopen')
+  @RequirePermissions('accounting:approve')
+  async reopenBankStatement(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.setBankStatementStatus(user.businessId, id, 'REOPENED', user.id);
+  }
+
+  @Get('fiscal-periods')
+  @RequirePermissions('accounting:view')
+  async getFiscalPeriods(@CurrentUser() user: AuthUser) {
+    return this.accountingService.getFiscalPeriods(user.businessId);
+  }
+
+  @Get('context')
+  @RequirePermissions('accounting:view')
+  async getAccountingContext(@CurrentUser() user: AuthUser) {
+    return this.accountingService.getAccountingContext(user.businessId);
+  }
+
+  @Get('settings')
+  @RequirePermissions('accounting:view')
+  async getAccountingSettings(@CurrentUser() user: AuthUser) {
+    return this.accountingService.getAccountingSettings(user.businessId);
+  }
+
+  @Patch('settings')
+  @RequirePermissions('accounting:edit')
+  async updateAccountingSettings(@CurrentUser() user: AuthUser, @Body() dto: UpdateAccountingSettingsDto) {
+    return this.accountingService.updateAccountingSettings(user.businessId, dto, user.id);
+  }
+
+  @Post('fiscal-periods')
+  @RequirePermissions('accounting:edit')
+  async createFiscalPeriod(@CurrentUser() user: AuthUser, @Body() dto: CreateFiscalPeriodDto) {
+    return this.accountingService.createFiscalPeriod(user.businessId, dto, user.id);
+  }
+
+  @Post('fiscal-periods/:id/lock')
+  @RequirePermissions('accounting:edit')
+  async lockFiscalPeriod(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.setFiscalPeriodLock(user.businessId, id, true, user.id);
+  }
+
+  @Post('fiscal-periods/:id/close')
+  @RequirePermissions('accounting:edit')
+  async closeFiscalYear(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.closeFiscalYear(user.businessId, id, user.id);
+  }
+
+  @Post('fiscal-periods/:id/reopen')
+  @RequirePermissions('accounting:edit')
+  async reopenFiscalPeriod(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.setFiscalPeriodLock(user.businessId, id, false, user.id);
+  }
+
+  @Get('opening-balances')
+  @RequirePermissions('accounting:view')
+  async getOpeningBalances(@CurrentUser() user: AuthUser) {
+    return this.accountingService.getOpeningBalanceBatches(user.businessId);
+  }
+
+  @Post('opening-balances')
+  @RequirePermissions('accounting:edit')
+  async createOpeningBalance(@CurrentUser() user: AuthUser, @Body() dto: CreateOpeningBalanceDto) {
+    return this.accountingService.createOpeningBalance(user.businessId, dto, user.id);
+  }
+
+  @Post('opening-balances/:id/finalize')
+  @RequirePermissions('accounting:approve')
+  async finalizeOpeningBalance(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.finalizeOpeningBalance(user.businessId, id, user.id);
   }
 }

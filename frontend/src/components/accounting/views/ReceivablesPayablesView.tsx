@@ -2,7 +2,8 @@
 
 import React, { useMemo, useState } from 'react';
 import { OpenBillRecord, PaymentMethod } from '@/services/accounting/types';
-import { AccountingState, accountingService } from '@/services/accounting/accounting.service';
+import { AccountingState } from '@/services/accounting/accounting.service';
+import { settleBill } from '@/services/accounting/accounting-api';
 import { AgeingTable } from '@/components/reports/AgeingTable';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -31,31 +32,37 @@ export function ReceivablesPayablesView({
   const [settlingBill, setSettlingBill] = useState<OpenBillRecord | null>(null);
   const [settleAmount, setSettleAmount] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('BANK');
-  const [bankAccountId, setBankAccountId] = useState('acc-1010');
+  const [bankAccountId, setBankAccountId] = useState('');
 
   const partyType = mode === 'AR' ? 'CUSTOMER' : 'SUPPLIER';
   const parties = mode === 'AR' ? state.customers : state.suppliers;
   const bankAccounts = state.accounts.filter((a) => a.isBank);
 
-  const { ageingRows, openBills } = useMemo(
-    () => accountingService.getPartyAgeing(partyType, branchId),
-    [partyType, branchId, state],
-  );
+  const { ageingRows, openBills } = useMemo(() => {
+    const bills = state.openBills.filter((bill) => bill.partyType === partyType && bill.total > bill.paid && (branchId === 'ALL' || bill.branchId === branchId));
+    const buckets = new Map<string, { id: string; name: string; total: number; current: number; d31_60: number; d61_90: number; d90Plus: number }>();
+    const today = Date.now();
+    for (const bill of bills) {
+      const outstanding = bill.total - bill.paid;
+      const party = parties.find((item) => item.id === bill.partyId);
+      const overdue = Math.max(0, Math.floor((today - new Date(bill.dueDate).getTime()) / 86400000));
+      const row = buckets.get(bill.partyId) || { id: bill.partyId, name: party?.name || bill.partyId, total: 0, current: 0, d31_60: 0, d61_90: 0, d90Plus: 0 };
+      row.total += outstanding;
+      if (overdue <= 30) row.current += outstanding; else if (overdue <= 60) row.d31_60 += outstanding; else if (overdue <= 90) row.d61_90 += outstanding; else row.d90Plus += outstanding;
+      buckets.set(bill.partyId, row);
+    }
+    return { ageingRows: [...buckets.values()], openBills: bills };
+  }, [partyType, branchId, state, parties]);
 
   const totalOutstanding = openBills.reduce((s, b) => s + (b.total - b.paid), 0);
 
-  const handleSettle = () => {
+  const handleSettle = async () => {
     if (!settlingBill) return;
     try {
-      accountingService.recordBillSettlement({
-        billId: settlingBill.id,
-        amount: Number(settleAmount || 0),
-        method,
-        bankAccountId,
-        date: new Date().toISOString().slice(0, 10),
-        branchId: settlingBill.branchId,
-        actor,
-      });
+      const amount = Number(settleAmount || 0);
+      const outstanding = settlingBill.total - settlingBill.paid;
+      if (!Number.isFinite(amount) || amount <= 0 || amount > outstanding) throw new Error('Settlement amount exceeds the outstanding balance');
+      await settleBill({ billId: settlingBill.id, partyType: settlingBill.partyType, amount, method, date: new Date().toISOString().slice(0, 10) });
       toast({
         title: mode === 'AR' ? 'Receipt posted to ledger' : 'Payment posted to ledger',
         type: 'success',

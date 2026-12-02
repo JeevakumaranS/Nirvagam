@@ -16,7 +16,7 @@ export type VoucherType =
   | 'REVERSAL'
   | 'ADJUSTMENT';
 
-export type VoucherStatus = 'DRAFT' | 'POSTED' | 'REVERSED';
+export type VoucherStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'POSTED' | 'REVERSED';
 export type PaymentMethod = 'CASH' | 'BANK' | 'UPI' | 'CARD' | 'CHEQUE' | 'CREDIT';
 export type InventoryAccountingMethod = 'PERPETUAL' | 'PERIODIC';
 export type AccountingRole = 'ADMIN' | 'ACCOUNTANT' | 'MANAGER' | 'CASHIER';
@@ -38,6 +38,7 @@ export interface Account {
   parentAccountId?: string;
   normalBalance: NormalBalance;
   openingBalance: number; // positive = in normal balance direction
+  balance?: number; // current posted balance supplied by the backend
   isActive: boolean;
   isSystem: boolean;
   isBank?: boolean;
@@ -59,7 +60,7 @@ export interface JournalLine {
 
 export interface VoucherAuditEntry {
   id: string;
-  action: 'CREATED' | 'EDITED' | 'POSTED' | 'REVERSED' | 'PERIOD_REOPENED';
+  action: string;
   actor: string;
   timestamp: string;
   details?: string;
@@ -238,4 +239,12 @@ export interface AccountingSettings {
   defaultIntraState: boolean;
   openingBalancesFinalised: boolean;
   openingBalancesDate: string;
+  approvalRequired?: boolean;
+  allowBackdatedPosting?: boolean;
+  currencyCode?: string;
+  timezone?: string;
+  defaultCashAccountId?: string | null;
+  defaultBankAccountId?: string | null;
+  accountMappings?: Record<string, string | null>;
+  cashFlowClassifications?: Record<string, string>;
 }

@@ -1,5 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AccountingService } from '../accounting/accounting.service';
 import { CreateInvoiceDto, CreateInvoicePaymentDto } from './dto/create-invoice.dto';
 import {
   PaginationParams,
@@ -47,7 +49,10 @@ const isPastDue = (dueDate: Date, now = new Date()) =>
 
 @Injectable()
 export class SalesService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private readonly accounting: AccountingService,
+  ) {}
 
   async getTaxContext(businessId: string, branchId?: string) {
     const branch = await this.prisma.branch.findFirst({
@@ -170,6 +175,9 @@ export class SalesService {
   ) {
     if (!dto.items || dto.items.length === 0) {
       throw new BadRequestException('Invoice must contain at least one item');
+    }
+    if (!dto.customerId) {
+      throw new BadRequestException('Customer is required for a sales invoice');
     }
 
     const [branch, customer] = await Promise.all([
@@ -504,115 +512,98 @@ export class SalesService {
       let journalEntryId: string | null = null;
       if (shouldPostAccounting) {
         const [arAcc, salesAcc, cgstAcc, sgstAcc, igstAcc, roundAcc] = await Promise.all([
-          tx.chartOfAccount.findFirst({ where: { businessId, code: '1030' } }),
-          tx.chartOfAccount.findFirst({ where: { businessId, code: '4010' } }),
-          tx.chartOfAccount.findFirst({ where: { businessId, code: '2021' } }),
-          tx.chartOfAccount.findFirst({ where: { businessId, code: '2022' } }),
-          tx.chartOfAccount.findFirst({ where: { businessId, code: '2023' } }),
-          tx.chartOfAccount.findFirst({ where: { businessId, code: '5090' } }),
+          this.accounting.resolveSystemAccount(tx, businessId, 'AR_CONTROL', '1030'),
+          this.accounting.resolveSystemAccount(tx, businessId, 'SALES_REVENUE', '4010'),
+          this.accounting.findSystemAccount(tx, businessId, 'OUTPUT_CGST', '2021'),
+          this.accounting.findSystemAccount(tx, businessId, 'OUTPUT_SGST', '2022'),
+          this.accounting.findSystemAccount(tx, businessId, 'OUTPUT_IGST', '2023'),
+          this.accounting.findSystemAccount(tx, businessId, 'ROUNDING', '5090'),
         ]);
         if (!arAcc || !salesAcc) {
           throw new BadRequestException('Accounts receivable and sales revenue accounts must be configured');
         }
 
-        const journal = await tx.journalEntry.create({
-          data: {
-            businessId,
-            entryNumber: `JRN-${invoiceNumber}`,
-            date: dto.invoiceDate ? new Date(dto.invoiceDate) : new Date(),
-            narration: `Sales Invoice ${invoiceNumber} issued to ${customer.name}`,
-            reference: invoiceNumber,
-            isPosted: true,
-          },
+        if (gstCalculation.isInterState && gstCalculation.totalIgst > 0 && !igstAcc) {
+          throw new BadRequestException('Output IGST account must be configured for inter-state sales');
+        }
+        if (!gstCalculation.isInterState && gstCalculation.totalCgst > 0 && !cgstAcc) {
+          throw new BadRequestException('Output CGST account must be configured for sales');
+        }
+        if (!gstCalculation.isInterState && gstCalculation.totalSgst > 0 && !sgstAcc) {
+          throw new BadRequestException('Output SGST account must be configured for sales');
+        }
+        if (gstCalculation.roundOffAmount !== 0 && !roundAcc) {
+          throw new BadRequestException('Round-off account must be configured for sales');
+        }
+
+        const journalLines: Array<{ accountId: string; debit: number; credit: number; notes: string; partyType?: string; partyId?: string }> = isCreditDocument
+          ? [
+              { accountId: arAcc.id, debit: 0, credit: gstCalculation.netTotal, partyType: 'CUSTOMER', partyId: customer.id, notes: `Credit due to ${customer.name}` },
+              { accountId: salesAcc.id, debit: gstCalculation.totalTaxable + additionalCharges, credit: 0, notes: 'Sales reversal and other charges' },
+            ]
+          : [
+              { accountId: arAcc.id, debit: gstCalculation.netTotal, credit: 0, partyType: 'CUSTOMER', partyId: customer.id, notes: `Receivable from ${customer.name}` },
+              { accountId: salesAcc.id, debit: 0, credit: gstCalculation.totalTaxable + additionalCharges, notes: 'Operating Sales Revenue and Other Charges' },
+            ];
+        if (gstCalculation.isInterState && igstAcc && gstCalculation.totalIgst > 0) {
+          journalLines.push({ accountId: igstAcc.id, debit: isCreditDocument ? gstCalculation.totalIgst : 0, credit: isCreditDocument ? 0 : gstCalculation.totalIgst, notes: 'Output IGST Payable' });
+        } else {
+          if (cgstAcc && gstCalculation.totalCgst > 0) journalLines.push({ accountId: cgstAcc.id, debit: isCreditDocument ? gstCalculation.totalCgst : 0, credit: isCreditDocument ? 0 : gstCalculation.totalCgst, notes: 'Output CGST Payable' });
+          if (sgstAcc && gstCalculation.totalSgst > 0) journalLines.push({ accountId: sgstAcc.id, debit: isCreditDocument ? gstCalculation.totalSgst : 0, credit: isCreditDocument ? 0 : gstCalculation.totalSgst, notes: 'Output SGST Payable' });
+        }
+        if (roundAcc && gstCalculation.roundOffAmount !== 0) {
+          journalLines.push({
+            accountId: roundAcc.id,
+            debit: isCreditDocument ? Math.max(0, gstCalculation.roundOffAmount) : Math.max(0, -gstCalculation.roundOffAmount),
+            credit: isCreditDocument ? Math.max(0, -gstCalculation.roundOffAmount) : Math.max(0, gstCalculation.roundOffAmount),
+            notes: 'Invoice Round-off Adjustment',
+          });
+        }
+
+        // Perpetual inventory COGS is derived from the branch stock valuation,
+        // never from a percentage or a client-provided estimate.
+        if (shouldUpdateStock && tx.accountingSettings?.findUnique) {
+          const settings = await tx.accountingSettings.findUnique({ where: { businessId } });
+          if (!settings || settings.inventoryMethod === 'PERPETUAL') {
+            const [cogsAcc, inventoryAcc] = await Promise.all([
+              this.accounting.resolveSystemAccount(tx, businessId, 'COGS', '5010'),
+              this.accounting.resolveSystemAccount(tx, businessId, 'INVENTORY', '1020'),
+            ]);
+            let totalCogs = new Prisma.Decimal(0);
+            for (const item of gstCalculation.items) {
+              const stock = await tx.stockBalance.findUnique({ where: { branchId_variantId: { branchId: branch.id, variantId: item.id } }, select: { averageCost: true } });
+              const averageCost = new Prisma.Decimal(stock?.averageCost || 0);
+              if (averageCost.lte(0)) throw new BadRequestException(`Inventory valuation is unavailable for ${item.id}; sale posting was blocked`);
+              totalCogs = totalCogs.add(averageCost.mul(new Prisma.Decimal(item.quantity)));
+            }
+            if (totalCogs.gt(0)) {
+              const cogsAmount = Number(totalCogs.toFixed(2));
+              journalLines.push(
+                isCreditDocument
+                  ? { accountId: inventoryAcc.id, debit: cogsAmount, credit: 0, notes: 'Inventory returned at actual valuation' }
+                  : { accountId: cogsAcc.id, debit: cogsAmount, credit: 0, notes: 'COGS at actual inventory valuation' },
+              );
+              journalLines.push(
+                isCreditDocument
+                  ? { accountId: cogsAcc.id, debit: 0, credit: cogsAmount, notes: 'COGS reversed for return' }
+                  : { accountId: inventoryAcc.id, debit: 0, credit: cogsAmount, notes: 'Inventory reduced at actual valuation' },
+              );
+            }
+          }
+        }
+        const journal = await this.accounting.createBalancedJournal(tx, {
+          businessId,
+          entryNumber: `JRN-${invoiceNumber}`,
+          date: dto.invoiceDate ? new Date(dto.invoiceDate) : new Date(),
+          branchId,
+          narration: `Sales Invoice ${invoiceNumber} issued to ${customer.name}`,
+          reference: invoiceNumber,
+          sourceType: 'SALES_INVOICE',
+          sourceId: undefined,
+          idempotencyKey: `sales-invoice:${branchId}:${invoiceNumber}`,
+          lines: journalLines,
         });
         journalEntryId = journal.id;
-
-        await tx.journalLine.createMany({
-          data: isCreditDocument
-            ? [
-                {
-                  journalEntryId: journal.id,
-                  accountId: arAcc.id,
-                  debit: 0,
-                  credit: gstCalculation.netTotal,
-                  notes: `Credit due to ${customer.name}`,
-                },
-                {
-                  journalEntryId: journal.id,
-                  accountId: salesAcc.id,
-                  debit: gstCalculation.totalTaxable + additionalCharges,
-                  credit: 0,
-                  notes: 'Sales reversal and other charges',
-                },
-              ]
-            : [
-                {
-                  journalEntryId: journal.id,
-                  accountId: arAcc.id,
-                  debit: gstCalculation.netTotal,
-                  credit: 0,
-                  notes: `Receivable from ${customer.name}`,
-                },
-                {
-                  journalEntryId: journal.id,
-                  accountId: salesAcc.id,
-                  debit: 0,
-                  credit: gstCalculation.totalTaxable + additionalCharges,
-                  notes: 'Operating Sales Revenue and Other Charges',
-                },
-              ],
-        });
-
-        if (gstCalculation.isInterState && igstAcc && gstCalculation.totalIgst > 0) {
-          await tx.journalLine.create({
-            data: {
-              journalEntryId: journal.id,
-              accountId: igstAcc.id,
-              debit: isCreditDocument ? gstCalculation.totalIgst : 0,
-              credit: isCreditDocument ? 0 : gstCalculation.totalIgst,
-              notes: 'Output IGST Payable',
-            },
-          });
-        } else {
-          if (cgstAcc && gstCalculation.totalCgst > 0) {
-            await tx.journalLine.create({
-              data: {
-                journalEntryId: journal.id,
-                accountId: cgstAcc.id,
-                debit: isCreditDocument ? gstCalculation.totalCgst : 0,
-                credit: isCreditDocument ? 0 : gstCalculation.totalCgst,
-                notes: 'Output CGST Payable',
-              },
-            });
-          }
-          if (sgstAcc && gstCalculation.totalSgst > 0) {
-            await tx.journalLine.create({
-              data: {
-                journalEntryId: journal.id,
-                accountId: sgstAcc.id,
-                debit: isCreditDocument ? gstCalculation.totalSgst : 0,
-                credit: isCreditDocument ? 0 : gstCalculation.totalSgst,
-                notes: 'Output SGST Payable',
-              },
-            });
-          }
-        }
-
-        if (roundAcc && gstCalculation.roundOffAmount !== 0) {
-          await tx.journalLine.create({
-            data: {
-              journalEntryId: journal.id,
-              accountId: roundAcc.id,
-              debit: isCreditDocument
-                ? Math.max(0, gstCalculation.roundOffAmount)
-                : Math.max(0, -gstCalculation.roundOffAmount),
-              credit: isCreditDocument
-                ? Math.max(0, -gstCalculation.roundOffAmount)
-                : Math.max(0, gstCalculation.roundOffAmount),
-              notes: 'Invoice Round-off Adjustment',
-            },
-          });
-        }
       }
 
       // 4. Create Sales Invoice Header
@@ -654,9 +645,9 @@ export class SalesService {
 
       if (dto.payments?.length) {
         const [cashAccount, bankAccount, receivableAccount] = await Promise.all([
-          tx.chartOfAccount.findFirst({ where: { businessId, code: '1010' } }),
-          tx.chartOfAccount.findFirst({ where: { businessId, code: '1020' } }),
-          tx.chartOfAccount.findFirst({ where: { businessId, code: '1030' } }),
+          this.accounting.findSystemAccount(tx, businessId, 'CASH_DEFAULT', '1010'),
+          this.accounting.findSystemAccount(tx, businessId, 'BANK_DEFAULT', '1000'),
+          this.accounting.findSystemAccount(tx, businessId, 'AR_CONTROL', '1030'),
         ]);
         if (!cashAccount || !bankAccount || !receivableAccount) {
           throw new BadRequestException('Cash, bank, and accounts receivable accounts must be configured');
@@ -678,34 +669,20 @@ export class SalesService {
             data: { paymentId: payment.id, salesInvoiceId: invoice.id, amount: paymentInput.amount },
           });
 
-          const paymentJournal = await tx.journalEntry.create({
-            data: {
-              businessId,
-              entryNumber: `JRN-${invoiceNumber}-PAY-${index + 1}`,
-              date: payment.paymentDate,
-              narration: `Payment received for ${invoiceNumber}`,
-              reference: payment.reference || invoiceNumber,
-              isPosted: true,
-            },
-          });
           const paymentAccount =
             paymentInput.mode === PaymentMode.CASH ? cashAccount : bankAccount;
-          await tx.journalLine.createMany({
-            data: [
-              {
-                journalEntryId: paymentJournal.id,
-                accountId: paymentAccount.id,
-                debit: paymentInput.amount,
-                credit: 0,
-                notes: `Received by ${paymentInput.mode}`,
-              },
-              {
-                journalEntryId: paymentJournal.id,
-                accountId: receivableAccount.id,
-                debit: 0,
-                credit: paymentInput.amount,
-                notes: `Invoice ${invoiceNumber} payment`,
-              },
+          await this.accounting.createBalancedJournal(tx, {
+            businessId,
+            entryNumber: `JRN-${invoiceNumber}-PAY-${index + 1}`,
+            date: payment.paymentDate,
+            branchId,
+            narration: `Payment received for ${invoiceNumber}`,
+            reference: payment.reference || invoiceNumber,
+            sourceType: 'CUSTOMER_RECEIPT',
+            idempotencyKey: `sales-payment:${payment.id}`,
+            lines: [
+              { accountId: paymentAccount.id, debit: paymentInput.amount, credit: 0, notes: `Received by ${paymentInput.mode}` },
+              { accountId: receivableAccount.id, debit: 0, credit: paymentInput.amount, partyType: 'CUSTOMER', partyId: customer.id, notes: `Invoice ${invoiceNumber} payment` },
             ],
           });
         }
@@ -794,6 +771,41 @@ export class SalesService {
     });
   }
 
+  async ensureWalkInCustomer(businessId: string) {
+    const existing = await this.prisma.customer.findFirst({
+      where: { businessId, name: 'Walk-in Customer', phone: '0000000000', isActive: true },
+    });
+    if (existing) return existing.id;
+    const created = await this.prisma.customer.create({
+      data: {
+        businessId,
+        name: 'Walk-in Customer',
+        phone: '0000000000',
+        billingStreet: '',
+        billingCity: '',
+        billingState: '',
+        billingStateCode: '',
+        billingPincode: '',
+      },
+    });
+    return created.id;
+  }
+
+  async createPosCheckout(
+    businessId: string,
+    branchId: string,
+    dto: CreateInvoiceDto,
+    canUseManualInvoiceNumber = false,
+  ) {
+    const customerId = dto.customerId || await this.ensureWalkInCustomer(businessId);
+    return this.create(
+      businessId,
+      branchId,
+      { ...dto, customerId, invoiceType: InvoiceType.POS_RECEIPT },
+      canUseManualInvoiceNumber,
+    );
+  }
+
   async recordPayment(
     businessId: string,
     branchId: string | undefined,
@@ -801,6 +813,15 @@ export class SalesService {
     dto: CreateInvoicePaymentDto
   ) {
     return this.prisma.$transaction(async (tx) => {
+      if (dto.idempotencyKey) {
+        const existing = await tx.payment.findFirst({
+          where: { idempotencyKey: dto.idempotencyKey, branch: { businessId, ...(branchId ? { id: branchId } : {}) } },
+          include: { allocations: true },
+        });
+        if (existing?.allocations[0]?.salesInvoiceId) {
+          return tx.salesInvoice.findUniqueOrThrow({ where: { id: existing.allocations[0].salesInvoiceId } });
+        }
+      }
       const invoice = await tx.salesInvoice.findFirst({
         where: {
           id: invoiceId,
@@ -832,9 +853,9 @@ export class SalesService {
       }
 
       const [cashAccount, bankAccount, receivableAccount] = await Promise.all([
-        tx.chartOfAccount.findFirst({ where: { businessId, code: '1010' } }),
-        tx.chartOfAccount.findFirst({ where: { businessId, code: '1020' } }),
-        tx.chartOfAccount.findFirst({ where: { businessId, code: '1030' } }),
+        this.accounting.resolveSystemAccount(tx, businessId, 'CASH_DEFAULT', '1010'),
+        this.accounting.resolveSystemAccount(tx, businessId, 'BANK_DEFAULT', '1000'),
+        this.accounting.resolveSystemAccount(tx, businessId, 'AR_CONTROL', '1030'),
       ]);
       if (!cashAccount || !bankAccount || !receivableAccount) {
         throw new BadRequestException('Cash, bank, and accounts receivable accounts must be configured');
@@ -849,39 +870,26 @@ export class SalesService {
           amount: dto.amount,
           paymentDate: dto.paymentDate ? new Date(dto.paymentDate) : new Date(),
           reference: dto.reference,
+          idempotencyKey: dto.idempotencyKey || null,
         },
       });
       await tx.paymentAllocation.createMany({
         data: { paymentId: payment.id, salesInvoiceId: invoice.id, amount: dto.amount },
       });
 
-      const paymentJournal = await tx.journalEntry.create({
-        data: {
-          businessId,
-          entryNumber: `JRN-${invoice.invoiceNumber}-PAY-${payment.id}`,
-          date: payment.paymentDate,
-          narration: `Payment received for ${invoice.invoiceNumber}`,
-          reference: payment.reference || invoice.invoiceNumber,
-          isPosted: true,
-        },
-      });
       const paymentAccount = dto.mode === PaymentMode.CASH ? cashAccount : bankAccount;
-      await tx.journalLine.createMany({
-        data: [
-          {
-            journalEntryId: paymentJournal.id,
-            accountId: paymentAccount.id,
-            debit: dto.amount,
-            credit: 0,
-            notes: `Received by ${dto.mode}`,
-          },
-          {
-            journalEntryId: paymentJournal.id,
-            accountId: receivableAccount.id,
-            debit: 0,
-            credit: dto.amount,
-            notes: `Invoice ${invoice.invoiceNumber} payment`,
-          },
+      await this.accounting.createBalancedJournal(tx, {
+        businessId,
+        entryNumber: `JRN-${invoice.invoiceNumber}-PAY-${payment.id}`,
+        date: payment.paymentDate,
+        branchId: invoice.branchId,
+        narration: `Payment received for ${invoice.invoiceNumber}`,
+        reference: payment.reference || invoice.invoiceNumber,
+        sourceType: 'CUSTOMER_RECEIPT',
+        idempotencyKey: `sales-payment:${payment.id}`,
+        lines: [
+          { accountId: paymentAccount.id, debit: dto.amount, credit: 0, notes: `Received by ${dto.mode}` },
+          { accountId: receivableAccount.id, debit: 0, credit: dto.amount, partyType: 'CUSTOMER', partyId: invoice.customerId, notes: `Invoice ${invoice.invoiceNumber} payment` },
         ],
       });
 
@@ -996,33 +1004,14 @@ export class SalesService {
       });
 
       if (invoice.journalEntryId) {
-        const originalJournal = await tx.journalEntry.findUnique({
-          where: { id: invoice.journalEntryId },
-          include: { lines: true },
-        });
-        if (originalJournal) {
-          const reversal = await tx.journalEntry.create({
-            data: {
-              businessId: invoice.branch.businessId,
-              entryNumber: `JRN-CANCEL-${invoice.invoiceNumber}`,
-              date: new Date(),
-              narration: `Cancellation reversal for ${invoice.invoiceNumber}`,
-              reference: invoice.invoiceNumber,
-              isPosted: true,
-            },
-          });
-          if (originalJournal.lines.length) {
-            await tx.journalLine.createMany({
-              data: originalJournal.lines.map((line) => ({
-                journalEntryId: reversal.id,
-                accountId: line.accountId,
-                debit: line.credit,
-                credit: line.debit,
-                notes: `Reversal: ${line.notes || invoice.invoiceNumber}`,
-              })),
-            });
-          }
-        }
+        await this.accounting.reverseJournal(
+          tx,
+          invoice.branch.businessId,
+          invoice.journalEntryId,
+          `JRN-CANCEL-${invoice.invoiceNumber}`,
+          `Cancellation reversal for ${invoice.invoiceNumber}`,
+          invoice.branchId,
+        );
       }
 
       if (

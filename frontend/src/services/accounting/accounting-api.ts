@@ -1,0 +1,237 @@
+import { apiFetch } from '@/lib/api';
+import { AccountingState } from './accounting.service';
+import { AccountType, FinancialYear, VoucherType, VoucherStatus } from './types';
+
+type BackendAccount = {
+  id: string; code: string; name: string; group: AccountType; subGroup?: string | null;
+  parentId?: string | null; isSystem?: boolean; isActive?: boolean; isCash?: boolean; isBank?: boolean; netBalance?: string;
+};
+
+type BackendParty = { id: string; name: string; phone?: string; gstin?: string | null };
+type BackendBill = {
+  id: string; billNumber: string; date: string; dueDate: string; partyId: string;
+  branchId: string; total: string; paid: string; party: BackendParty;
+};
+type AccountingContext = { branches: Array<{ id: string; name: string }>; fiscalPeriods: Array<{ id: string; name: string; startDate: string; endDate: string; isLocked: boolean }> };
+type Paged<T> = { data: T[]; meta?: unknown };
+
+function emptyState(): AccountingState {
+  return {
+    accountGroups: [], accounts: [], vouchers: [], financialYears: [], periods: [], departments: [],
+    expenseCategories: [], expenseIncomeRecords: [], recurringRules: [], approvalRules: [],
+    bankStatements: [], openBills: [], customers: [], suppliers: [], branches: [],
+    settings: { inventoryMethod: 'PERPETUAL', gstEnabled: true, defaultIntraState: true,
+      openingBalancesFinalised: false, openingBalancesDate: new Date().toISOString().slice(0, 10),
+      approvalRequired: false, allowBackdatedPosting: false, currencyCode: 'INR', timezone: 'Asia/Kolkata' },
+  };
+}
+
+export async function loadAccountingSnapshot(): Promise<AccountingState> {
+  const [accounts, journals] = await Promise.all([
+    apiFetch<BackendAccount[]>('/accounting/chart-of-accounts'),
+    apiFetch<{ data: any[] }>('/accounting/journals', { params: { page: 1, limit: 500, status: 'ALL' } }),
+  ]);
+  const optional = await Promise.allSettled([
+    apiFetch<Paged<BackendParty>>('/customers', { params: { page: 1, limit: 500 } }),
+    apiFetch<Paged<BackendParty>>('/suppliers', { params: { page: 1, limit: 500 } }),
+    apiFetch<BackendBill[]>('/accounting/receivables'),
+    apiFetch<BackendBill[]>('/accounting/payables'),
+    apiFetch<AccountingContext>('/accounting/context'),
+    apiFetch<any>('/accounting/settings'),
+  ]);
+  const state = emptyState();
+  const customers = optional[0].status === 'fulfilled' ? optional[0].value.data || [] : [];
+  const suppliers = optional[1].status === 'fulfilled' ? optional[1].value.data || [] : [];
+  const receivables = optional[2].status === 'fulfilled' ? optional[2].value : [];
+  const payables = optional[3].status === 'fulfilled' ? optional[3].value : [];
+  const context = optional[4].status === 'fulfilled' ? optional[4].value : { branches: [], fiscalPeriods: [] };
+  const settings = optional[5].status === 'fulfilled' ? optional[5].value : null;
+  if (settings?.inventoryMethod === 'PERIODIC' || settings?.inventoryMethod === 'PERPETUAL') state.settings.inventoryMethod = settings.inventoryMethod;
+  if (settings) {
+    state.settings.approvalRequired = Boolean(settings.approvalRequired);
+    state.settings.allowBackdatedPosting = Boolean(settings.allowBackdatedPosting);
+    state.settings.currencyCode = settings.currencyCode || 'INR';
+    state.settings.timezone = settings.timezone || 'Asia/Kolkata';
+    state.settings.defaultCashAccountId = settings.defaultCashAccountId || null;
+    state.settings.defaultBankAccountId = settings.defaultBankAccountId || null;
+    state.settings.accountMappings = settings.accountMappings || {};
+    state.settings.cashFlowClassifications = settings.cashFlowClassifications || {};
+  }
+  state.branches = context.branches;
+  const years = new Map<string, FinancialYear>();
+  context.fiscalPeriods.forEach((period) => {
+    const start = new Date(period.startDate);
+    const end = new Date(period.endDate);
+    const yearKey = `${start.getUTCFullYear()}-${end.getUTCFullYear()}`;
+    if (!years.has(yearKey)) years.set(yearKey, {
+      id: `fy-${yearKey}`, name: period.name, startDate: period.startDate, endDate: period.endDate,
+      isClosed: period.isLocked, isActive: !period.isLocked,
+    });
+    state.periods.push({ id: period.id, financialYearId: `fy-${yearKey}`, name: period.name, startDate: period.startDate, endDate: period.endDate, isLocked: period.isLocked });
+  });
+  state.financialYears = [...years.values()];
+  state.customers = customers.map((party) => ({ id: party.id, name: party.name, phone: party.phone || '', gstin: party.gstin || undefined }));
+  state.suppliers = suppliers.map((party) => ({ id: party.id, name: party.name, phone: party.phone || '', gstin: party.gstin || undefined }));
+  state.openBills = [...receivables, ...payables]
+    .filter((bill) => Number(bill.total) - Number(bill.paid) > 0)
+    .map((bill) => ({
+      id: bill.id, billNumber: bill.billNumber,
+      date: new Date(bill.date).toISOString().slice(0, 10),
+      dueDate: new Date(bill.dueDate).toISOString().slice(0, 10),
+      partyId: bill.partyId,
+      partyType: receivables.includes(bill) ? 'CUSTOMER' : 'SUPPLIER',
+      branchId: bill.branchId, total: Number(bill.total), paid: Number(bill.paid),
+    }));
+  const groups = [...new Set(accounts.map((account) => account.group))];
+  state.accountGroups = groups.map((type) => ({ id: `db-group-${type}`, name: type, type, isSystem: true }));
+  state.accounts = accounts.map((account) => ({
+    id: account.id, code: account.code, name: account.name, groupId: `db-group-${account.group}`,
+    groupName: account.subGroup || account.group, type: account.group, parentAccountId: account.parentId || undefined,
+    normalBalance: account.group === 'ASSET' || account.group === 'EXPENSE' ? 'DEBIT' : 'CREDIT',
+    openingBalance: 0, balance: Number(account.netBalance || 0), isActive: account.isActive !== false, isSystem: Boolean(account.isSystem),
+    isCash: Boolean(account.isCash), isBank: Boolean(account.isBank),
+  }));
+  state.vouchers = (journals?.data || []).map((journal) => ({
+    id: journal.id, voucherNumber: journal.entryNumber,
+    voucherType: (journal.sourceType === 'CUSTOMER_RECEIPT' || journal.sourceType === 'MANUAL_RECEIPT' ? 'RECEIPT' : journal.sourceType === 'SUPPLIER_PAYMENT' || journal.sourceType === 'MANUAL_PAYMENT' ? 'PAYMENT' : journal.sourceType === 'MANUAL_CONTRA' ? 'CONTRA' : journal.sourceType === 'OPENING_BALANCE' ? 'OPENING' : journal.sourceType === 'REVERSAL' ? 'REVERSAL' : journal.sourceType === 'MANUAL_ADJUSTMENT' ? 'ADJUSTMENT' : 'JOURNAL') as VoucherType,
+    date: new Date(journal.date).toISOString().slice(0, 10), financialYearId: '', branchId: journal.branchId || 'ALL',
+    narration: journal.narration, sourceDocType: journal.sourceType || undefined, sourceDocNumber: journal.reference || undefined,
+    status: (journal.status === 'REVERSED' ? 'REVERSED' : journal.status === 'DRAFT' ? 'DRAFT' : journal.status === 'PENDING_APPROVAL' ? 'PENDING_APPROVAL' : 'POSTED') as VoucherStatus,
+    lines: (journal.lines || []).map((line: any) => ({ id: line.id, accountId: line.accountId, debit: Number(line.debit || 0), credit: Number(line.credit || 0), partyType: line.partyType, partyId: line.partyId, narration: line.notes })),
+    auditLog: [], createdBy: journal.createdById || '', createdAt: journal.createdAt,
+    postedAt: journal.status === 'POSTED' ? journal.createdAt : undefined,
+    reversesVoucherId: journal.reversalOfId || undefined,
+    reversedByVoucherId: journal.reversedById || undefined,
+  }));
+  return state;
+}
+
+export async function approveJournal(journalId: string) {
+  return apiFetch(`/accounting/journals/${journalId}/approve`, { method: 'POST' });
+}
+
+export async function loadAuditHistory(entityType: string, entityId: string) {
+  return apiFetch<any[]>('/accounting/audit-history', { params: { entityType, entityId, page: 1, limit: 100 } });
+}
+
+export async function loadLedger(
+  mode: 'GENERAL' | 'CASH_BOOK' | 'BANK_BOOK' | 'CUSTOMER' | 'SUPPLIER',
+  params: { accountId?: string; partyId?: string; from?: string; to?: string; branchId?: string },
+) {
+  const query = { ...params, ...(params.branchId === 'ALL' ? { branchId: undefined } : {}) };
+  let payload: any;
+  if (mode === 'CUSTOMER' || mode === 'SUPPLIER') {
+    payload = await apiFetch<any>('/accounting/party-ledger', { params: { ...query, partyType: mode === 'CUSTOMER' ? 'CUSTOMER' : 'SUPPLIER' } });
+  } else if (mode === 'CASH_BOOK' || mode === 'BANK_BOOK') {
+    payload = await apiFetch<any>(mode === 'CASH_BOOK' ? '/accounting/cash-book' : '/accounting/bank-book', { params: query });
+    const books = (payload?.accounts || []).filter(Boolean);
+    return books.reduce((acc: any, book: any) => ({
+      openingBalance: acc.openingBalance + Number(book.openingBalance || 0),
+      closingBalance: acc.closingBalance + Number(book.closingBalance || 0),
+      entries: [...acc.entries, ...(book.entries || [])],
+    }), { openingBalance: 0, closingBalance: 0, entries: [] });
+  } else {
+    payload = await apiFetch<any>('/accounting/general-ledger', { params: query });
+  }
+  return {
+    openingBalance: Number(payload?.openingBalance || 0),
+    closingBalance: Number(payload?.closingBalance || 0),
+    entries: (payload?.entries || []).map((entry: any) => ({
+      id: entry.id,
+      voucherId: entry.voucherId,
+      voucherNumber: entry.voucherNumber,
+      voucherType: 'JOURNAL',
+      date: new Date(entry.date).toISOString().slice(0, 10),
+      branchId: params.branchId || 'ALL',
+      narration: entry.narration,
+      sourceDocNumber: entry.reference || undefined,
+      debit: Number(entry.debit || 0),
+      credit: Number(entry.credit || 0),
+      runningBalance: Number(entry.runningBalance || 0),
+      status: 'POSTED',
+    })),
+  };
+}
+
+export async function loadFinancialStatement(mode: 'TRIAL_BALANCE' | 'PROFIT_LOSS' | 'BALANCE_SHEET' | 'CASH_FLOW', params: { from?: string; to?: string; branchId?: string }) {
+  const query = { ...params, ...(params.branchId === 'ALL' ? { branchId: undefined } : {}) };
+  if (mode === 'TRIAL_BALANCE') {
+    const payload = await apiFetch<any>('/accounting/trial-balance', { params: query });
+    return {
+      kind: mode,
+      rows: (payload.accounts || []).map((row: any) => ({ accountId: row.id, code: row.code, name: row.name, groupName: row.group, type: row.group, openingDebit: Number(row.openingDebit || 0), openingCredit: Number(row.openingCredit || 0), periodDebit: Number(row.periodDebit || 0), periodCredit: Number(row.periodCredit || 0), closingDebit: Number(row.closingDebit || 0), closingCredit: Number(row.closingCredit || 0) })),
+      totalDebit: Number(payload.totalDebit || 0), totalCredit: Number(payload.totalCredit || 0), isBalanced: Boolean(payload.isBalanced),
+    };
+  }
+  if (mode === 'PROFIT_LOSS') {
+    const payload = await apiFetch<any>('/accounting/profit-loss', { params: query });
+    const incomeRows = (payload.incomeAccounts || []).map((row: any) => ({ id: row.id, code: row.code, name: row.name, groupName: row.subGroup || row.group, amount: Number(row.netBalance || 0) }));
+    const expenseRows = (payload.expenseAccounts || []).map((row: any) => ({ id: row.id, code: row.code, name: row.name, groupName: row.subGroup || row.group, amount: Number(row.netBalance || 0) }));
+    const cogs = expenseRows.filter((row: any) => row.groupName.toLowerCase().includes('cog')).reduce((sum: number, row: any) => sum + row.amount, 0);
+    return { kind: mode, incomeRows, expenseRows, totalIncome: Number(payload.totalRevenue || 0), cogs, grossProfit: Number(payload.totalRevenue || 0) - cogs, operatingExpenses: Number(payload.totalExpenses || 0) - cogs, netProfit: Number(payload.netProfit || 0) };
+  }
+  if (mode === 'BALANCE_SHEET') {
+    const payload = await apiFetch<any>('/accounting/balance-sheet', { params: query });
+    const rows = payload.rows || [];
+    const mapRow = (row: any) => ({ id: row.id, code: row.code, name: row.name, amount: Number(row.balance || 0) });
+    return { kind: mode, assets: rows.filter((row: any) => row.group === 'ASSET').map(mapRow), liabilities: rows.filter((row: any) => row.group === 'LIABILITY').map(mapRow), equity: rows.filter((row: any) => row.group === 'EQUITY').map(mapRow), currentYearEarnings: Number(payload.totals?.equity || 0) - rows.filter((row: any) => row.group === 'EQUITY').reduce((sum: number, row: any) => sum + Number(row.balance || 0), 0), totalAssets: Number(payload.totals?.assets || 0), totalLiabilities: Number(payload.totals?.liabilities || 0), totalEquity: Number(payload.totals?.equity || 0), totalLiabilitiesAndEquity: Number(payload.totals?.liabilitiesAndEquity || 0), isMatched: Boolean(payload.isBalanced) };
+  }
+  const payload = await apiFetch<any>('/accounting/cash-flow', { params: query });
+  return { kind: mode, openingCash: Number(payload.openingCash || 0), operatingInflow: Number(payload.operatingInflow || 0), operatingOutflow: Number(payload.operatingOutflow || 0), netOperating: Number(payload.netOperating || 0), investingFlow: Number(payload.investing || 0), financingFlow: Number(payload.financing || 0), closingCash: Number(payload.closingCash || 0) };
+}
+
+export async function settleBill(params: { billId: string; partyType: 'CUSTOMER' | 'SUPPLIER'; amount: number; method: string; date: string }) {
+  const mode = params.method === 'CASH' ? 'CASH' : params.method === 'UPI' ? 'UPI' : params.method === 'CHEQUE' ? 'CHEQUE' : 'BANK_TRANSFER';
+  const endpoint = params.partyType === 'CUSTOMER' ? `/sales/invoices/${params.billId}/payments` : `/purchases/invoices/${params.billId}/payments`;
+  return apiFetch(endpoint, { method: 'POST', body: JSON.stringify({ amount: params.amount, mode, paymentDate: params.date }) });
+}
+
+export async function loadBankReconciliation(params: { bankAccountId?: string; branchId?: string }) {
+  const payload = await loadBankStatements(params);
+  return (payload || []).flatMap((statement: any) => (statement.lines || []).map((line: any) => ({
+    id: line.id, bankAccountId: statement.bankAccountId, date: new Date(line.transactionDate).toISOString().slice(0, 10), description: line.description, reference: line.reference || '', withdrawal: Number(line.debit || 0), deposit: Number(line.credit || 0), matchedVoucherId: line.matchedJournalEntryId || undefined, isCleared: Boolean(line.isMatched), isLocked: Boolean(line.isLocked),
+  })));
+}
+
+export async function loadBankStatements(params: { bankAccountId?: string; branchId?: string }) {
+  return apiFetch<any[]>('/accounting/bank-reconciliation', { params: { ...params, ...(params.branchId === 'ALL' ? { branchId: undefined } : {}) } });
+}
+
+export async function matchBankStatementLine(lineId: string, journalEntryId: string) {
+  return apiFetch(`/accounting/bank-statement-lines/${lineId}/match`, { method: 'POST', body: JSON.stringify({ journalEntryId }) });
+}
+
+export async function unmatchBankStatementLine(lineId: string) {
+  return apiFetch(`/accounting/bank-statement-lines/${lineId}/unmatch`, { method: 'POST' });
+}
+
+export async function finalizeBankStatement(statementId: string) {
+  return apiFetch(`/accounting/bank-statements/${statementId}/finalize`, { method: 'POST' });
+}
+
+export async function reopenBankStatement(statementId: string) {
+  return apiFetch(`/accounting/bank-statements/${statementId}/reopen`, { method: 'POST' });
+}
+
+export async function importBankStatementFile(params: { file: File; branchId: string; bankAccountId: string; openingBalance: number; closingBalance: number; mapping?: Record<string, string> }) {
+  const form = new FormData();
+  form.append('file', params.file);
+  form.append('branchId', params.branchId);
+  form.append('bankAccountId', params.bankAccountId);
+  form.append('openingBalance', String(params.openingBalance));
+  form.append('closingBalance', String(params.closingBalance));
+  if (params.mapping) form.append('mapping', JSON.stringify(params.mapping));
+  return apiFetch('/accounting/bank-statements/import-file', { method: 'POST', body: form });
+}
+
+export async function loadReconciliationHealth(params: { branchId?: string; to?: string }) {
+  return apiFetch<any[]>('/accounting/reconciliation-health', { params: { ...params, ...(params.branchId === 'ALL' ? { branchId: undefined } : {}) } });
+}
+
+export async function updateAccountingSettings(settings: { inventoryMethod?: 'PERPETUAL' | 'PERIODIC'; approvalRequired?: boolean; allowBackdatedPosting?: boolean; currencyCode?: string; timezone?: string; defaultCashAccountId?: string | null; defaultBankAccountId?: string | null; accountMappings?: Record<string, string | null>; cashFlowClassifications?: Record<string, string> }) {
+  return apiFetch('/accounting/settings', { method: 'PATCH', body: JSON.stringify(settings) });
+}
+
+export async function createOpeningBalance(payload: { branchId: string; openingDate: string; finalize: boolean; lines: Array<{ accountId: string; debit: number; credit: number; notes?: string }> }) {
+  return apiFetch('/accounting/opening-balances', { method: 'POST', body: JSON.stringify(payload) });
+}

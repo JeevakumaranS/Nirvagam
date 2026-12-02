@@ -50,6 +50,19 @@ export class SalesController {
     );
   }
 
+  @Post('pos-checkout')
+  @RequirePermissions('sales_invoice:create')
+  @ApiOperation({ summary: 'Persist POS checkout through Sales, Inventory and Accounting transaction' })
+  async posCheckout(@CurrentUser() user: AuthUser, @Body() dto: CreateInvoiceDto) {
+    return this.salesService.createPosCheckout(
+      user.businessId,
+      user.branchId || '',
+      dto,
+      user.permissions.includes('sales_invoice:manual_number') ||
+        user.roles.some((role) => ['BUSINESS_OWNER', 'BUSINESS_ADMIN'].includes(role)),
+    );
+  }
+
   @Post('invoices/:id/payments')
   @RequirePermissions('sales_invoice:create')
   @ApiOperation({ summary: 'Record a customer payment against a sales invoice' })
