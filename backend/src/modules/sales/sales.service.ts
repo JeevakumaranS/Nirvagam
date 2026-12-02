@@ -204,7 +204,12 @@ export class SalesService {
     };
   }
 
-  async create(businessId: string, branchId: string, dto: CreateInvoiceDto) {
+  async create(
+    businessId: string,
+    branchId: string,
+    dto: CreateInvoiceDto,
+    _canUseManualInvoiceNumber = false,
+  ) {
     if (!dto.items || dto.items.length === 0) {
       throw new BadRequestException("Invoice must contain at least one item");
     }

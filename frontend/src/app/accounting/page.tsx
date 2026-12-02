@@ -24,6 +24,7 @@ import { VoucherDetailModal } from "@/components/accounting/VoucherDetailModal";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { useI18n } from "@/lib/i18n";
+import { useAuth } from "@/lib/auth-context";
 import {
   BookOpen,
   Building2,
@@ -353,6 +354,7 @@ export default function AccountingPage() {
                 state={state}
                 branchId={branchId}
                 canCreate={canPerform(role, "CREATE_DRAFT")}
+                canApprove={canPerform(role, "POST_VOUCHER")}
                 onNewVoucher={openNewVoucher}
                 onEditDraft={(v) => {
                   setEditingDraft(v);
@@ -370,6 +372,7 @@ export default function AccountingPage() {
                 state={state}
                 branchId={branchId}
                 canCreate={canPerform(role, "CREATE_DRAFT")}
+                canApprove={canPerform(role, "POST_VOUCHER")}
                 onNewVoucher={openNewVoucher}
                 onEditDraft={(v) => {
                   setEditingDraft(v);
@@ -387,6 +390,7 @@ export default function AccountingPage() {
                 state={state}
                 branchId={branchId}
                 canCreate={canPerform(role, "CREATE_DRAFT")}
+                canApprove={canPerform(role, "POST_VOUCHER")}
                 onNewVoucher={openNewVoucher}
                 onEditDraft={(v) => {
                   setEditingDraft(v);
@@ -404,6 +408,7 @@ export default function AccountingPage() {
                 state={state}
                 branchId={branchId}
                 canCreate={canPerform(role, "CREATE_DRAFT")}
+                canApprove={canPerform(role, "POST_VOUCHER")}
                 onNewVoucher={openNewVoucher}
                 onEditDraft={(v) => {
                   setEditingDraft(v);
@@ -473,6 +478,7 @@ export default function AccountingPage() {
                 state={state}
                 branchId={branchId}
                 canReconcile={canPerform(role, "BANK_RECONCILE")}
+                canApprove={canPerform(role, "POST_VOUCHER")}
                 onRefresh={refresh}
               />
             )}
