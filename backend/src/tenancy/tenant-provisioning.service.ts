@@ -248,6 +248,26 @@ export class TenantProvisioningService {
       );
 
       await client.query(
+        `INSERT INTO accounting_settings (business_id, account_mappings, created_at, updated_at)
+         SELECT $1::uuid,
+                COALESCE(jsonb_object_agg(d.system_key, coa.id::text) FILTER (WHERE d.system_key IN (
+                  'AR_CONTROL', 'AP_CONTROL', 'INVENTORY', 'SALES_REVENUE', 'SERVICE_INCOME',
+                  'COGS', 'PURCHASES', 'INPUT_CGST', 'INPUT_SGST', 'INPUT_IGST',
+                  'OUTPUT_CGST', 'OUTPUT_SGST', 'OUTPUT_IGST', 'RETAINED_EARNINGS'
+                )), '{}'::jsonb),
+                NOW(), NOW()
+         FROM chart_of_accounts coa
+         JOIN (VALUES
+           ('AR_CONTROL'), ('AP_CONTROL'), ('INVENTORY'), ('SALES_REVENUE'), ('SERVICE_INCOME'),
+           ('COGS'), ('PURCHASES'), ('INPUT_CGST'), ('INPUT_SGST'), ('INPUT_IGST'),
+           ('OUTPUT_CGST'), ('OUTPUT_SGST'), ('OUTPUT_IGST'), ('RETAINED_EARNINGS')
+         ) AS d(system_key) ON d.system_key = coa.system_key
+         WHERE coa.business_id = $1::uuid AND coa.is_active = TRUE
+         ON CONFLICT (business_id) DO NOTHING;`,
+        [businessId]
+      );
+
+      await client.query(
         `INSERT INTO fiscal_periods (business_id, name, start_date, end_date, is_locked, is_active, created_at, updated_at)
          VALUES ($1::uuid, $2, $3::timestamp, $4::timestamp, FALSE, TRUE, NOW(), NOW())
          ON CONFLICT (business_id, name) DO NOTHING;`,

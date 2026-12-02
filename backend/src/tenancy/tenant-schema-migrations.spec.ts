@@ -75,6 +75,22 @@ describe("tenant schema migrations", () => {
     );
   });
 
+  it("repairs the purchase invoice reference on payment allocations", () => {
+    const migration = getTenantSchemaMigrations().find(
+      (item) =>
+        item.name ===
+        "20261202110000_repair_payment_allocation_purchase_invoice_id",
+    );
+
+    expect(migration?.sql).toContain(
+      'ADD COLUMN IF NOT EXISTS "purchase_invoice_id" UUID',
+    );
+    expect(migration?.sql).toContain(
+      'FOREIGN KEY ("purchase_invoice_id")',
+    );
+    expect(migration?.sql).toContain('REFERENCES "purchase_invoices"("id")');
+  });
+
   it("removes per-item discounts from purchase document tables", () => {
     const migrations = getTenantSchemaMigrations();
     const statusMigrationIndex = migrations.findIndex(

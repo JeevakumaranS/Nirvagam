@@ -861,6 +861,7 @@ model BankStatementLine {
   reference             String?
   debit                 Decimal  @default(0) @db.Decimal(15, 2)
   credit                Decimal  @default(0) @db.Decimal(15, 2)
+  runningBalance        Decimal? @map("running_balance") @db.Decimal(15, 2)
   lineHash              String   @map("line_hash")
   matchedJournalEntryId String?  @map("matched_journal_entry_id") @db.Uuid
   isMatched             Boolean  @default(false) @map("is_matched")

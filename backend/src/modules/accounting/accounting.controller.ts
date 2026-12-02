@@ -1,5 +1,6 @@
-import { Controller, Get, Post, Body, Query, UseGuards, Param, Patch, Delete, UploadedFile, UseInterceptors, BadRequestException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Query, UseGuards, Param, Patch, Delete, UploadedFile, UseInterceptors, BadRequestException, Res } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Response } from 'express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { AccountingService } from './accounting.service';
 import { CreateJournalDto } from './dto/create-journal.dto';
@@ -230,6 +231,23 @@ export class AccountingController {
   @RequirePermissions('accounting:edit')
   async importBankStatement(@CurrentUser() user: AuthUser, @Body() dto: ImportBankStatementDto) {
     return this.accountingService.importBankStatement(user.businessId, dto, user.id);
+  }
+
+  @Get('bank-statements/template')
+  @RequirePermissions('accounting:view')
+  async bankStatementTemplate(@Res() response: Response) {
+    const file = await this.accountingService.downloadBankStatementTemplate();
+    response.setHeader('Content-Type', file.contentType);
+    response.setHeader('Content-Disposition', `attachment; filename="${file.fileName}"`);
+    return response.send(file.body);
+  }
+
+  @Post('bank-statements/validate-file')
+  @RequirePermissions('accounting:edit')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
+  async validateBankStatementFile(@CurrentUser() user: AuthUser, @UploadedFile() file: { originalname: string; size: number; buffer: Buffer }, @Body() body: { branchId: string; bankAccountId: string; openingBalance: string; closingBalance: string; statementStart: string; statementEnd: string }) {
+    if (!file) throw new BadRequestException('An .xlsx bank statement file is required');
+    return this.accountingService.validateBankStatementFile(user.businessId, file, body);
   }
 
   @Post('bank-statements/import-file')

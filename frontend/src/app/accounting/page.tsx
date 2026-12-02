@@ -9,9 +9,9 @@ import {
 } from "@/services/accounting/types";
 import {
   AccountingState,
-  accountingService,
   canPerform,
 } from "@/services/accounting/accounting.service";
+import { loadAccountingSnapshot } from "@/services/accounting/accounting-api";
 import { CoaView } from "@/components/accounting/views/CoaView";
 import { LedgersView } from "@/components/accounting/views/LedgersView";
 import { VouchersView } from "@/components/accounting/views/VouchersView";
@@ -153,12 +153,17 @@ export default function AccountingPage() {
   );
   const [viewingVoucher, setViewingVoucher] = useState<Voucher | null>(null);
 
-  const refresh = () => {
-    setState(accountingService.getState());
+  const refresh = async () => {
+    try {
+      setState(await loadAccountingSnapshot());
+    } catch (error) {
+      console.error("Unable to load accounting data", error);
+      setState(null);
+    }
   };
 
   useEffect(() => {
-    refresh();
+    void refresh();
     const requestedMenu = new URLSearchParams(window.location.search).get(
       "menu",
     );
@@ -216,12 +221,12 @@ export default function AccountingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background p-4 sm:p-6">
-      <div className="mx-auto max-w-[1440px] space-y-4">
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4">
-          <div>
+    <div className="accounting-shell min-h-screen bg-background px-3 py-4 sm:px-6 sm:py-6">
+      <div className="mx-auto max-w-[1600px] space-y-4">
+        <header className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4 shadow-subtle sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-text-primary">
+              <h1 className="truncate text-xl font-bold text-text-primary">
                 {t("page_accountingTitle")}
               </h1>
               <Badge variant="outline">{state.settings.inventoryMethod}</Badge>
@@ -231,11 +236,11 @@ export default function AccountingPage() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid w-full grid-cols-1 gap-2 sm:w-auto sm:grid-cols-2">
             <select
               value={branchId}
               onChange={(e) => setBranchId(e.target.value)}
-              className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text-primary"
+              className="accounting-native-select h-9 min-w-0 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-text-primary"
               aria-label="Filter Branch"
             >
               <option value="ALL">All Branches</option>
@@ -249,7 +254,7 @@ export default function AccountingPage() {
             <select
               value={role}
               onChange={(e) => setRole(e.target.value as AccountingRole)}
-              className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text-primary"
+              className="accounting-native-select h-9 min-w-0 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-text-primary"
               aria-label="Simulated Role"
             >
               <option value="ADMIN">Role: Admin</option>
@@ -260,9 +265,9 @@ export default function AccountingPage() {
           </div>
         </header>
 
-        <div className="flex flex-col gap-4 lg:flex-row">
-          <aside className="w-full shrink-0 lg:w-64">
-            <nav className="rounded-xl border border-border bg-surface p-3 space-y-4">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+          <aside className="w-full shrink-0 lg:sticky lg:top-4 lg:w-64">
+            <nav className="accounting-navigation grid grid-cols-1 gap-4 rounded-xl border border-border bg-surface p-3 shadow-subtle sm:grid-cols-2 lg:max-h-[calc(100vh-2rem)] lg:grid-cols-1 lg:overflow-y-auto">
               {MENU_GROUPS.map((grp) => (
                 <div key={grp.label}>
                   <div className="mb-1.5 px-2 text-[11px] font-bold uppercase tracking-wider text-text-tertiary">
@@ -277,14 +282,14 @@ export default function AccountingPage() {
                           key={item.id}
                           type="button"
                           onClick={() => selectMenu(item.id)}
-                          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
+                          className={`flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
                             active
                               ? "bg-accent text-white"
                               : "text-text-secondary hover:bg-surface-secondary hover:text-text-primary"
                           }`}
                         >
                           <Icon className="h-4 w-4 shrink-0" />
-                          <span className="truncate">{item.label}</span>
+                          <span className="min-w-0 truncate">{item.label}</span>
                         </button>
                       );
                     })}
@@ -294,7 +299,7 @@ export default function AccountingPage() {
             </nav>
           </aside>
 
-          <main className="min-w-0 flex-1 rounded-xl border border-border bg-surface p-4 sm:p-5">
+          <main className="accounting-content min-w-0 flex-1 rounded-xl border border-border bg-surface p-4 shadow-subtle sm:p-5">
             {activeMenu === "coa" && (
               <CoaView
                 state={state}

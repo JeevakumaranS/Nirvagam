@@ -105,7 +105,7 @@ export function FinancialStatementsView({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="accounting-action-bar justify-between">
         <div>
           <h2 className="text-lg font-bold text-text-primary">{titleMap[mode]}</h2>
           <p className="text-xs text-text-secondary">
