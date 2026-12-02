@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AccountingState } from '@/services/accounting/accounting.service';
 import { loadLedger } from '@/services/accounting/accounting-api';
 import { AccountSelect } from '../AccountSelect';
@@ -24,8 +24,8 @@ export function LedgersView({
   initialAccountId,
   onSelectVoucherId,
 }: LedgersViewProps) {
-  const bankAccounts = state.accounts.filter((a) => a.isBank);
-  const cashAccounts = state.accounts.filter((a) => a.isCash);
+  const bankAccounts = useMemo(() => state.accounts.filter((a) => a.isBank), [state.accounts]);
+  const cashAccounts = useMemo(() => state.accounts.filter((a) => a.isCash), [state.accounts]);
   const [accountId, setAccountId] = useState(
     initialAccountId || (mode === 'BANK_BOOK' ? bankAccounts[0]?.id || '' : ''),
   );
@@ -36,6 +36,7 @@ export function LedgersView({
   const [toDate, setToDate] = useState(new Date().toISOString().slice(0, 10));
   const [result, setResult] = useState<{ openingBalance: number; closingBalance: number; entries: any[] }>({ openingBalance: 0, closingBalance: 0, entries: [] });
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const titleMap: Record<LedgerMode, string> = {
     GENERAL: 'General Ledger',
@@ -51,25 +52,31 @@ export function LedgersView({
     if ((mode === 'GENERAL' || mode === 'BANK_BOOK') && !selectedAccount && mode === 'GENERAL') return;
     if ((mode === 'CUSTOMER' || mode === 'SUPPLIER') && !partyId) return;
     setLoading(true);
+    setError(null);
     void loadLedger(mode, { accountId: selectedAccount, partyId, from: fromDate, to: toDate, branchId })
       .then((next) => { if (!cancelled) setResult(next); })
-      .catch(() => { if (!cancelled) setResult({ openingBalance: 0, closingBalance: 0, entries: [] }); })
+      .catch((err) => {
+        if (!cancelled) {
+          setResult({ openingBalance: 0, closingBalance: 0, entries: [] });
+          setError(err instanceof Error ? err.message : 'Unable to load ledger transactions');
+        }
+      })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [mode, accountId, partyId, fromDate, toDate, branchId, bankAccounts]);
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-lg font-bold text-text-primary">{titleMap[mode]}</h2>
+    <div className="space-y-5">
+      <div className="accounting-action-bar border-b border-border pb-4">
+        <h2 className="text-lg font-bold leading-tight text-text-primary">{titleMap[mode]}</h2>
         <p className="text-xs text-text-secondary">
           Running balance ledger with drill-down to source vouchers and CSV export.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-surface p-3 sm:grid-cols-4">
+      <div className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border bg-surface-secondary/50 p-4 sm:grid-cols-2 lg:grid-cols-4">
         {mode === 'GENERAL' && (
-          <div className="sm:col-span-2">
+          <div className="min-w-0 sm:col-span-2">
             <label className="mb-1 block text-xs font-medium text-text-secondary">Account</label>
             <AccountSelect
               accounts={state.accounts}
@@ -80,37 +87,37 @@ export function LedgersView({
           </div>
         )}
         {mode === 'BANK_BOOK' && (
-          <div className="sm:col-span-2">
+          <div className="min-w-0 sm:col-span-2">
             <label className="mb-1 block text-xs font-medium text-text-secondary">
               Bank Account
             </label>
-            <select
+            <AccountSelect
+              accounts={state.accounts}
               value={accountId}
-              onChange={(e) => setAccountId(e.target.value)}
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
-            >
-              {bankAccounts.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.code} — {b.name}
-                </option>
-              ))}
-            </select>
+              includeInactive
+              accountPredicate={(account) => Boolean(account.isBank)}
+              onChange={setAccountId}
+              placeholder="Select bank account..."
+            />
           </div>
         )}
         {mode === 'CASH_BOOK' && (
-          <div className="sm:col-span-2 flex items-end pb-1 text-sm font-medium text-text-primary">
-            Accounts: {cashAccounts.map((account) => `${account.code} — ${account.name}`).join(', ') || 'Configured cash accounts'}
+          <div className="min-w-0 sm:col-span-2">
+            <div className="mb-1 text-xs font-medium text-text-secondary">Cash accounts</div>
+            <div className="flex min-h-8 items-center rounded-lg border border-border bg-surface px-3 text-xs font-medium text-text-primary">
+              <span className="truncate">{cashAccounts.map((account) => `${account.code} — ${account.name}`).join(', ') || 'Configured cash accounts'}</span>
+            </div>
           </div>
         )}
         {(mode === 'CUSTOMER' || mode === 'SUPPLIER') && (
-          <div className="sm:col-span-2">
+          <div className="min-w-0 sm:col-span-2">
             <label className="mb-1 block text-xs font-medium text-text-secondary">
               {mode === 'CUSTOMER' ? 'Customer' : 'Supplier'}
             </label>
             <select
               value={partyId}
               onChange={(e) => setPartyId(e.target.value)}
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
+              className="accounting-native-select h-8 w-full rounded-lg border border-border bg-surface px-3 text-xs text-text-primary"
             >
               {(mode === 'CUSTOMER' ? state.customers : state.suppliers).map((p) => (
                 <option key={p.id} value={p.id}>
@@ -130,7 +137,7 @@ export function LedgersView({
         </div>
       </div>
 
-      {loading ? <div className="rounded-xl border border-border bg-surface p-6 text-sm text-text-secondary">Loading ledger transactions…</div> : <LedgerTable
+      {loading ? <div className="rounded-xl border border-border bg-surface p-6 text-sm text-text-secondary">Loading ledger transactions…</div> : error ? <div className="rounded-xl border border-danger/30 bg-danger/5 p-6 text-sm text-danger">{error}</div> : <LedgerTable
           title={titleMap[mode]}
           openingBalance={result.openingBalance}
           closingBalance={result.closingBalance}

@@ -158,6 +158,7 @@ model Business {
   suppliers         Supplier[]
   chartOfAccounts   ChartOfAccount[]
   journalEntries    JournalEntry[]
+  recurringIncomes  RecurringIncome[]
   bankStatements    BankStatement[]
   openingBalanceBatches OpeningBalanceBatch[]
   accountingSettings AccountingSettings?
@@ -694,6 +695,7 @@ model ChartOfAccount {
   isActive    Boolean      @default(true) @map("is_active")
   isCash      Boolean      @default(false) @map("is_cash")
   isBank      Boolean      @default(false) @map("is_bank")
+  isExpenseCategory Boolean @default(false) @map("is_expense_category")
   createdAt   DateTime     @default(now()) @map("created_at")
   updatedAt   DateTime     @updatedAt @map("updated_at")
 
@@ -703,6 +705,9 @@ model ChartOfAccount {
   openingBalanceLines OpeningBalanceLine[]
   parent       ChartOfAccount?  @relation("AccountHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
   children     ChartOfAccount[] @relation("AccountHierarchy")
+  incomeInvoices SalesInvoice[] @relation("SalesInvoiceIncomeAccount")
+  recurringCategoryIncomes RecurringIncome[] @relation("RecurringIncomeCategory")
+  recurringPaymentIncomes  RecurringIncome[] @relation("RecurringIncomePaymentAccount")
 
   @@unique([businessId, code])
   @@unique([businessId, systemKey])
@@ -856,6 +861,7 @@ model BankStatementLine {
   reference             String?
   debit                 Decimal  @default(0) @db.Decimal(15, 2)
   credit                Decimal  @default(0) @db.Decimal(15, 2)
+  runningBalance        Decimal? @map("running_balance") @db.Decimal(15, 2)
   lineHash              String   @map("line_hash")
   matchedJournalEntryId String?  @map("matched_journal_entry_id") @db.Uuid
   isMatched             Boolean  @default(false) @map("is_matched")
@@ -912,6 +918,7 @@ model SalesInvoice {
   id             String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
   branchId       String        @map("branch_id") @db.Uuid
   customerId     String        @map("customer_id") @db.Uuid
+  incomeAccountId String?      @map("income_account_id") @db.Uuid
   journalEntryId String?       @map("journal_entry_id") @db.Uuid
   relatedInvoiceId String?     @map("related_invoice_id") @db.Uuid
   invoiceType    InvoiceType   @default(TAX_INVOICE) @map("invoice_type")
@@ -940,6 +947,7 @@ model SalesInvoice {
 
   branch       Branch              @relation(fields: [branchId], references: [id], onDelete: Cascade)
   customer     Customer            @relation(fields: [customerId], references: [id])
+  incomeAccount ChartOfAccount?    @relation("SalesInvoiceIncomeAccount", fields: [incomeAccountId], references: [id], onDelete: Restrict)
   journalEntry JournalEntry?       @relation(fields: [journalEntryId], references: [id])
   relatedInvoice SalesInvoice?     @relation("SalesInvoiceAdjustments", fields: [relatedInvoiceId], references: [id])
   adjustments SalesInvoice[]       @relation("SalesInvoiceAdjustments")
@@ -947,6 +955,7 @@ model SalesInvoice {
   allocations  PaymentAllocation[]
 
   @@index([relatedInvoiceId])
+  @@index([incomeAccountId])
   @@unique([branchId, invoiceNumber])
   @@map("sales_invoices")
 }
@@ -1688,6 +1697,32 @@ model Expense {
   branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
 
   @@map("expenses")
+}
+
+model RecurringIncome {
+  id               String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId       String    @map("business_id") @db.Uuid
+  title            String
+  categoryAccountId String   @map("category_account_id") @db.Uuid
+  paymentAccountId String    @map("payment_account_id") @db.Uuid
+  paymentMode      String    @default("BANK") @map("payment_mode")
+  amount           Decimal   @db.Decimal(15, 2)
+  frequency        String    @default("MONTHLY") // DAILY, WEEKLY, MONTHLY, YEARLY
+  startDate        DateTime  @map("start_date")
+  nextRunDate      DateTime  @map("next_run_date")
+  lastGeneratedAt  DateTime? @map("last_generated_at")
+  reference        String?
+  notes            String?
+  isActive         Boolean   @default(true) @map("is_active")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  business        Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  categoryAccount ChartOfAccount @relation("RecurringIncomeCategory", fields: [categoryAccountId], references: [id])
+  paymentAccount  ChartOfAccount @relation("RecurringIncomePaymentAccount", fields: [paymentAccountId], references: [id])
+
+  @@index([businessId, isActive])
+  @@map("recurring_incomes")
 }
 
 // ----------------------------------------------------

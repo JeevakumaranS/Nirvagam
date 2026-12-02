@@ -10,6 +10,8 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUUID,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -54,6 +56,12 @@ export class CreateInvoiceItemDto {
   @IsString()
   @IsNotEmpty()
   variantId!: string;
+
+  @ApiProperty({ required: false })
+  @IsString()
+  @IsOptional()
+  @MaxLength(250)
+  description?: string;
 
   @ApiProperty({ required: false })
   @IsString()
@@ -112,6 +120,11 @@ export class CreateInvoiceDto {
   @IsEnum(RecurrenceFrequency)
   @IsOptional()
   recurrenceFrequency?: RecurrenceFrequency;
+
+  @ApiProperty({ required: false, description: 'Income ledger for income module invoices; defaults to Sales Revenue.' })
+  @IsUUID()
+  @IsOptional()
+  incomeAccountId?: string;
 
   @ApiProperty({ example: '2026-11-20', required: false })
   @IsDateString()

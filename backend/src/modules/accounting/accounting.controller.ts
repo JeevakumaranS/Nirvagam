@@ -1,9 +1,10 @@
-import { Controller, Get, Post, Body, Query, UseGuards, Param, Patch, Delete, UploadedFile, UseInterceptors, BadRequestException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Query, UseGuards, Param, Patch, Delete, UploadedFile, UseInterceptors, BadRequestException, Res } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Response } from 'express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { AccountingService } from './accounting.service';
 import { CreateJournalDto } from './dto/create-journal.dto';
-import { CreateAccountDto, UpdateAccountDto } from './dto/account.dto';
+import { CreateAccountDto, CreateExpenseCategoryDto, CreateIncomeCategoryDto, UpdateAccountDto } from './dto/account.dto';
 import { CreateFiscalPeriodDto } from './dto/fiscal-period.dto';
 import { ImportBankStatementDto } from './dto/bank-reconciliation.dto';
 import { UpdateAccountingSettingsDto } from './dto/accounting-settings.dto';
@@ -29,10 +30,40 @@ export class AccountingController {
     return this.accountingService.getChartOfAccounts(user.businessId, query);
   }
 
+  @Get('income-categories')
+  @RequirePermissions('accounting:view')
+  async getIncomeCategories(@CurrentUser() user: AuthUser) {
+    return this.accountingService.getIncomeCategories(user.businessId);
+  }
+
+  @Post('income-categories/ensure-defaults')
+  @RequirePermissions('accounting:create')
+  async ensureDefaultIncomeCategories(@CurrentUser() user: AuthUser) {
+    return this.accountingService.ensureDefaultIncomeCategories(user.businessId, user.id);
+  }
+
+  @Post('income-categories')
+  @RequirePermissions('accounting:create')
+  async createIncomeCategory(@CurrentUser() user: AuthUser, @Body() dto: CreateIncomeCategoryDto) {
+    return this.accountingService.createIncomeCategory(user.businessId, dto.name, user.id, dto.description);
+  }
+
+  @Get('income-invoices/:id/payments')
+  @RequirePermissions('sales_invoice:view')
+  async getIncomeInvoicePayments(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.getIncomeInvoicePayments(user.businessId, id);
+  }
+
   @Post('chart-of-accounts')
   @RequirePermissions('accounting:edit')
   async createAccount(@CurrentUser() user: AuthUser, @Body() dto: CreateAccountDto) {
     return this.accountingService.createAccount(user.businessId, dto, user.id);
+  }
+
+  @Post('expense-categories')
+  @RequirePermissions('accounting:create')
+  async createExpenseCategory(@CurrentUser() user: AuthUser, @Body() dto: CreateExpenseCategoryDto) {
+    return this.accountingService.createExpenseCategory(user.businessId, dto.name, user.id, dto.description);
   }
 
   @Patch('chart-of-accounts/:id')
@@ -202,6 +233,23 @@ export class AccountingController {
     return this.accountingService.importBankStatement(user.businessId, dto, user.id);
   }
 
+  @Get('bank-statements/template')
+  @RequirePermissions('accounting:view')
+  async bankStatementTemplate(@Res() response: Response) {
+    const file = await this.accountingService.downloadBankStatementTemplate();
+    response.setHeader('Content-Type', file.contentType);
+    response.setHeader('Content-Disposition', `attachment; filename="${file.fileName}"`);
+    return response.send(file.body);
+  }
+
+  @Post('bank-statements/validate-file')
+  @RequirePermissions('accounting:edit')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
+  async validateBankStatementFile(@CurrentUser() user: AuthUser, @UploadedFile() file: { originalname: string; size: number; buffer: Buffer }, @Body() body: { branchId: string; bankAccountId: string; openingBalance: string; closingBalance: string; statementStart: string; statementEnd: string }) {
+    if (!file) throw new BadRequestException('An .xlsx bank statement file is required');
+    return this.accountingService.validateBankStatementFile(user.businessId, file, body);
+  }
+
   @Post('bank-statements/import-file')
   @RequirePermissions('accounting:edit')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
@@ -298,5 +346,61 @@ export class AccountingController {
   @RequirePermissions('accounting:approve')
   async finalizeOpeningBalance(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.accountingService.finalizeOpeningBalance(user.businessId, id, user.id);
+  }
+
+  @Patch('income-transactions/:id')
+  @RequirePermissions('accounting:edit')
+  async updateIncomeTransaction(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: CreateJournalDto,
+  ) {
+    return this.accountingService.updateIncomeTransaction(user.businessId, id, dto, user.id);
+  }
+
+  @Delete('income-transactions/:id')
+  @RequirePermissions('accounting:edit')
+  async deleteIncomeTransaction(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.deleteIncomeTransaction(user.businessId, id, user.id);
+  }
+
+  @Get('recurring-incomes')
+  @RequirePermissions('accounting:view')
+  async getRecurringIncomes(@CurrentUser() user: AuthUser) {
+    return this.accountingService.getRecurringIncomes(user.businessId);
+  }
+
+  @Post('recurring-incomes')
+  @RequirePermissions('accounting:create')
+  async createRecurringIncome(@CurrentUser() user: AuthUser, @Body() body: any) {
+    return this.accountingService.createRecurringIncome(user.businessId, body, user.id);
+  }
+
+  @Patch('recurring-incomes/:id')
+  @RequirePermissions('accounting:edit')
+  async updateRecurringIncome(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() body: any,
+  ) {
+    return this.accountingService.updateRecurringIncome(user.businessId, id, body, user.id);
+  }
+
+  @Post('recurring-incomes/:id/toggle')
+  @RequirePermissions('accounting:edit')
+  async toggleRecurringIncome(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.toggleRecurringIncome(user.businessId, id, user.id);
+  }
+
+  @Delete('recurring-incomes/:id')
+  @RequirePermissions('accounting:edit')
+  async deleteRecurringIncome(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.deleteRecurringIncome(user.businessId, id, user.id);
+  }
+
+  @Post('recurring-incomes/:id/generate')
+  @RequirePermissions('accounting:create')
+  async generateRecurringIncome(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.generateRecurringIncome(user.businessId, id, user.id);
   }
 }

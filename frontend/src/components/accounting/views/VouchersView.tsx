@@ -93,7 +93,7 @@ export function VouchersView({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="accounting-action-bar justify-between">
         <div>
           <h2 className="text-lg font-bold text-text-primary">{title}</h2>
           <p className="text-xs text-text-secondary">
@@ -123,10 +123,14 @@ export function VouchersView({
           >
             <Download className="mr-1.5 h-4 w-4" /> Export CSV
           </Button>
-          {canCreate && (
-            <Button type="button" size="sm" onClick={() => onNewVoucher(defaultType)}>
-              <Plus className="mr-1.5 h-4 w-4" /> New {defaultType}
+          {canCreate ? (
+            <Button type="button" size="sm" variant="primary" className="whitespace-nowrap" onClick={() => onNewVoucher(defaultType)}>
+              <Plus className="mr-1.5 h-4 w-4" /> Create {defaultType} Voucher
             </Button>
+          ) : (
+            <span className="rounded border border-border px-3 py-1.5 text-xs text-text-secondary">
+              View-only access: voucher creation is disabled
+            </span>
           )}
         </div>
       </div>
@@ -150,7 +154,7 @@ export function VouchersView({
             setStatusFilter(e.target.value as VoucherStatus | 'ALL');
             setPage(1);
           }}
-          className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
+          className="accounting-native-select rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
         >
           <option value="ALL">All Statuses</option>
           <option value="POSTED">Posted</option>

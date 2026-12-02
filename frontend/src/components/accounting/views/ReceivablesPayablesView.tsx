@@ -80,7 +80,7 @@ export function ReceivablesPayablesView({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="accounting-action-bar justify-between">
         <div>
           <h2 className="text-lg font-bold text-text-primary">
             {mode === 'AR' ? 'Accounts Receivable' : 'Accounts Payable'}
@@ -190,7 +190,7 @@ export function ReceivablesPayablesView({
             <select
               value={method}
               onChange={(e) => setMethod(e.target.value as PaymentMethod)}
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
+              className="accounting-native-select w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
             >
               <option value="CASH">Cash</option>
               <option value="BANK">Bank Transfer / NEFT</option>
@@ -207,7 +207,7 @@ export function ReceivablesPayablesView({
               <select
                 value={bankAccountId}
                 onChange={(e) => setBankAccountId(e.target.value)}
-                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
+                className="accounting-native-select w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
               >
                 {bankAccounts.map((b) => (
                   <option key={b.id} value={b.id}>

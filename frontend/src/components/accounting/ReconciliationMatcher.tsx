@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BankStatementLine } from '@/services/accounting/types';
 import { LedgerEntryRow } from '@/services/accounting/accounting.service';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { formatINR } from './format';
 import { Link2, Unlink, Lock } from 'lucide-react';
 
@@ -24,11 +25,24 @@ export function ReconciliationMatcher({
   onUnmatch,
 }: ReconciliationMatcherProps) {
   const [selectedStatementId, setSelectedStatementId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'MATCHED' | 'UNMATCHED'>('ALL');
+  const [page, setPage] = useState(1);
 
   const matchedVoucherIds = new Set(
     statements.filter((s) => s.matchedVoucherId).map((s) => s.matchedVoucherId!),
   );
   const selectedStatement = statements.find((line) => line.id === selectedStatementId);
+  const visibleStatements = statements.filter((line) => {
+    const haystack = `${line.date} ${line.reference} ${line.description}`.toLowerCase();
+    return (statusFilter === 'ALL' || (statusFilter === 'MATCHED' ? line.isCleared : !line.isCleared)) && haystack.includes(search.toLowerCase());
+  });
+  const visibleBookEntries = bookEntries.filter((entry) => `${entry.date} ${entry.voucherNumber} ${entry.narration}`.toLowerCase().includes(search.toLowerCase()));
+  const pageSize = 50;
+  const pageCount = Math.max(1, Math.ceil(Math.max(visibleStatements.length, visibleBookEntries.length) / pageSize));
+  const pagedStatements = visibleStatements.slice((page - 1) * pageSize, page * pageSize);
+  const pagedBookEntries = visibleBookEntries.slice((page - 1) * pageSize, page * pageSize);
+  useEffect(() => setPage(1), [search, statusFilter]);
   const suggestedVoucherIds = useMemo(() => {
     if (!selectedStatement) return new Set<string>();
     const statementAmount = selectedStatement.deposit > 0 ? selectedStatement.deposit : -selectedStatement.withdrawal;
@@ -48,11 +62,12 @@ export function ReconciliationMatcher({
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <div className="rounded-xl border border-border bg-surface">
-        <div className="border-b border-border bg-surface-secondary/60 px-4 py-2.5 text-sm font-semibold text-text-primary">
-          Bank Statement Lines ({statements.length})
+        <div className="border-b border-border bg-surface-secondary/60 px-4 py-2.5">
+          <div className="text-sm font-semibold text-text-primary">Bank Statement Lines ({visibleStatements.length}/{statements.length})</div>
+          <div className="mt-2 flex flex-wrap gap-2"><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search reference or description" className="h-8 min-w-48 text-xs" /><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)} className="accounting-native-select h-8 rounded-md border border-border bg-surface px-2 text-xs text-text-primary"><option value="ALL">All statuses</option><option value="MATCHED">Matched</option><option value="UNMATCHED">Unmatched</option></select></div>
         </div>
         <div className="divide-y divide-border max-h-[420px] overflow-y-auto">
-          {statements.map((line) => {
+          {pagedStatements.map((line) => {
             const isSelected = selectedStatementId === line.id;
             const amount = line.deposit > 0 ? line.deposit : -line.withdrawal;
             return (
@@ -115,10 +130,10 @@ export function ReconciliationMatcher({
 
       <div className="rounded-xl border border-border bg-surface">
         <div className="border-b border-border bg-surface-secondary/60 px-4 py-2.5 text-sm font-semibold text-text-primary">
-          Book Entries {selectedStatementId ? '— Click Match on a row' : ''}
+          Book Entries ({visibleBookEntries.length}) {selectedStatementId ? '— Click Match on a row' : ''}
         </div>
         <div className="divide-y divide-border max-h-[420px] overflow-y-auto">
-          {bookEntries.map((entry) => {
+          {pagedBookEntries.map((entry) => {
             const isMatched = matchedVoucherIds.has(entry.voucherId);
             const net = entry.debit > 0 ? entry.debit : -entry.credit;
             return (
@@ -164,6 +179,7 @@ export function ReconciliationMatcher({
             );
           })}
         </div>
+        {pageCount > 1 && <div className="flex items-center justify-between border-t border-border px-4 py-2 text-xs text-text-secondary"><span>Page {page} of {pageCount}</span><div className="flex gap-1"><Button type="button" size="sm" variant="ghost" disabled={page === 1} onClick={() => setPage((value) => value - 1)}>Previous</Button><Button type="button" size="sm" variant="ghost" disabled={page === pageCount} onClick={() => setPage((value) => value + 1)}>Next</Button></div></div>}
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -6,6 +6,7 @@ import { CreateJournalDto } from './dto/create-journal.dto';
 import { PaginationParams } from '@nirvagam/shared';
 import { ImportBankStatementDto } from './dto/bank-reconciliation.dto';
 import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
 
 export interface AccountingJournalLineInput {
   accountId: string;
@@ -32,6 +33,23 @@ export interface AccountingJournalInput {
   lines: AccountingJournalLineInput[];
 }
 
+const ESSENTIAL_SYSTEM_ACCOUNTS = [
+  { key: 'AR_CONTROL', code: '1030', name: 'Accounts Receivable', group: 'ASSET', subGroup: 'AR' },
+  { key: 'AP_CONTROL', code: '2010', name: 'Accounts Payable', group: 'LIABILITY', subGroup: 'AP' },
+  { key: 'INVENTORY', code: '1020', name: 'Inventory', group: 'ASSET', subGroup: 'Inventory' },
+  { key: 'SALES_REVENUE', code: '4010', name: 'Sales Revenue', group: 'INCOME', subGroup: 'Sales' },
+  { key: 'SERVICE_INCOME', code: '4020', name: 'Service Income', group: 'INCOME', subGroup: 'Service Income' },
+  { key: 'COGS', code: '5010', name: 'Cost of Goods Sold (COGS)', group: 'EXPENSE', subGroup: 'COGS' },
+  { key: 'PURCHASES', code: '5020', name: 'Purchase Expenses', group: 'EXPENSE', subGroup: 'Purchases' },
+  { key: 'INPUT_CGST', code: '1051', name: 'Input CGST', group: 'ASSET', subGroup: 'Input GST' },
+  { key: 'INPUT_SGST', code: '1052', name: 'Input SGST', group: 'ASSET', subGroup: 'Input GST' },
+  { key: 'INPUT_IGST', code: '1053', name: 'Input IGST', group: 'ASSET', subGroup: 'Input GST' },
+  { key: 'OUTPUT_CGST', code: '2021', name: 'Output CGST', group: 'LIABILITY', subGroup: 'GST Payable' },
+  { key: 'OUTPUT_SGST', code: '2022', name: 'Output SGST', group: 'LIABILITY', subGroup: 'GST Payable' },
+  { key: 'OUTPUT_IGST', code: '2023', name: 'Output IGST', group: 'LIABILITY', subGroup: 'GST Payable' },
+  { key: 'RETAINED_EARNINGS', code: '3020', name: 'Retained Earnings', group: 'EQUITY', subGroup: 'Retained Earnings' },
+] as const;
+
 @Injectable()
 export class AccountingService {
   constructor(private prisma: PrismaService) {}
@@ -45,40 +63,73 @@ export class AccountingService {
   }
 
   /**
-   * Allocate a journal number while the caller holds the business journal
-   * advisory lock. This uses the existing document series table so retries
-   * cannot derive numbers from row counts or race with another transaction.
+   * Serialize journal numbering across branches and skip values already used
+   * by legacy entries or another journal source.
    */
   private async nextJournalNumber(tx: any, businessId: string, branchId?: string, date = new Date(), prefix = 'JRN-MANUAL-') {
+    await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', `accounting-journal:${businessId}`);
     const documentType = prefix === 'JRN-MANUAL-' ? 'JRN' : 'JRN-REVERSAL';
     const currentYear = date.getUTCFullYear();
     const series = await tx.documentNumberSeries.findFirst({
       where: { businessId, branchId: branchId || null, documentType, isActive: true },
     });
+    const seriesPrefix = series?.prefix || prefix;
+    const padding = series?.padding || 6;
+    const suffix = series?.suffix || '';
+    let next = series && !(series.resetPeriod === 'YEAR' && series.resetYear !== currentYear)
+      ? series.currentNumber
+      : 1;
+    let entryNumber: string;
 
-    if (!series) {
+    while (true) {
+      const candidate = `${seriesPrefix}${String(next).padStart(padding, '0')}${suffix}`;
+      const existing = await tx.journalEntry.findFirst({
+        where: { businessId, entryNumber: candidate },
+        select: { id: true },
+      });
+      if (!existing) {
+        entryNumber = candidate;
+        break;
+      }
+      next += 1;
+    }
+
+    let next: number;
+    let activeSeries = series;
+    if (!activeSeries) {
+      const firstNumber = `${prefix}${String(1).padStart(6, '0')}`;
+      const firstUsed = await tx.journalEntry.findFirst({ where: { businessId, entryNumber: firstNumber }, select: { id: true } });
       const created = await tx.documentNumberSeries.create({
         data: {
           businessId,
           branchId: branchId || null,
           documentType,
           prefix,
-          currentNumber: 2,
-          padding: 6,
+          currentNumber: next + 1,
+          padding,
           resetPeriod: 'YEAR',
           resetYear: currentYear,
           isActive: true,
         },
       });
-      return `${created.prefix}${String(1).padStart(created.padding, '0')}`;
+      activeSeries = created;
+      next = firstUsed ? 2 : 1;
+    } else {
+      next = activeSeries.resetPeriod === 'YEAR' && activeSeries.resetYear !== currentYear ? 1 : activeSeries.currentNumber;
     }
 
-    const next = series.resetPeriod === 'YEAR' && series.resetYear !== currentYear ? 1 : series.currentNumber;
-    await tx.documentNumberSeries.update({
-      where: { id: series.id },
-      data: { currentNumber: next + 1, resetYear: currentYear },
-    });
-    return `${series.prefix}${String(next).padStart(series.padding, '0')}${series.suffix || ''}`;
+    let candidate = `${activeSeries.prefix}${String(next).padStart(activeSeries.padding, '0')}${activeSeries.suffix || ''}`;
+    while (await tx.journalEntry.findFirst({ where: { businessId, entryNumber: candidate }, select: { id: true } })) {
+      next += 1;
+      candidate = `${activeSeries.prefix}${String(next).padStart(activeSeries.padding, '0')}${activeSeries.suffix || ''}`;
+    }
+    if (tx.documentNumberSeries.update) {
+      await tx.documentNumberSeries.update({
+        where: { id: activeSeries.id },
+        data: { currentNumber: next + 1, resetYear: currentYear },
+      });
+    }
+    return candidate;
   }
 
   private async assertOpenFiscalPeriod(tx: any, businessId: string, date: Date) {
@@ -185,11 +236,21 @@ export class AccountingService {
 
   async createAccount(businessId: string, dto: any, actorId?: string) {
     return this.prisma.$transaction(async (tx) => {
+      const code = dto.code.trim();
+      const existingCode = await tx.chartOfAccount.findFirst({
+        where: { businessId, code },
+        select: { id: true, name: true, isActive: true },
+      });
+      if (existingCode) {
+        throw new BadRequestException(
+          `Account code ${code} is already used by ${existingCode.name}. Use a different code or edit the existing account.`,
+        );
+      }
       await this.assertAccountParent(tx, businessId, dto.parentId, dto.group);
       const account = await tx.chartOfAccount.create({
         data: {
           businessId,
-          code: dto.code.trim(),
+          code,
           name: dto.name.trim(),
           group: dto.group,
           subGroup: dto.subGroup?.trim() || null,
@@ -201,6 +262,287 @@ export class AccountingService {
         },
       });
       await this.recordAudit(tx, businessId, 'CREATE', account.id, actorId, { code: account.code, name: account.name, group: account.group }, 'ChartOfAccount');
+      return account;
+    });
+  }
+
+  async createExpenseCategory(businessId: string, name: string, actorId?: string, description?: string) {
+    const categoryName = name.trim();
+    if (!categoryName) throw new BadRequestException('Expense category name is required');
+    const categoryDescription = description?.trim() || null;
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(
+        'SELECT pg_advisory_xact_lock(hashtext($1))',
+        `accounting-expense-category:${businessId}`,
+      );
+      const existing = await tx.chartOfAccount.findFirst({
+        where: {
+          businessId,
+          group: 'EXPENSE',
+          isExpenseCategory: true,
+          isActive: true,
+          name: { equals: categoryName, mode: 'insensitive' },
+        },
+      });
+      if (existing) return existing;
+
+      const existingAccount = await tx.chartOfAccount.findFirst({
+        where: {
+          businessId,
+          group: 'EXPENSE',
+          isActive: true,
+          name: { equals: categoryName, mode: 'insensitive' },
+        },
+      });
+      if (existingAccount) {
+        const category = await tx.chartOfAccount.update({
+          where: { id: existingAccount.id },
+          data: {
+            isExpenseCategory: true,
+            ...(categoryDescription && !existingAccount.description ? { description: categoryDescription } : {}),
+          },
+        });
+        await this.recordAudit(
+          tx,
+          businessId,
+          'CREATE',
+          category.id,
+          actorId,
+          { code: category.code, name: category.name, group: category.group },
+          'ExpenseCategory',
+        );
+        return category;
+      }
+
+      const accounts = await tx.chartOfAccount.findMany({
+        where: { businessId },
+        select: { code: true },
+      });
+      const usedCodes = new Set<string>(accounts.map((account: { code: string }) => account.code));
+      const largestCode = accounts.reduce((largest: number, account: { code: string }) => {
+        const code = Number(account.code);
+        return Number.isSafeInteger(code) && code > largest ? code : largest;
+      }, 5000);
+      let nextCode = largestCode + 10;
+      while (usedCodes.has(String(nextCode))) nextCode += 10;
+
+      const account = await tx.chartOfAccount.create({
+        data: {
+          businessId,
+          code: String(nextCode),
+          name: categoryName,
+          description: categoryDescription,
+          group: 'EXPENSE',
+          isCash: false,
+          isBank: false,
+          isExpenseCategory: true,
+          isSystem: false,
+          isActive: true,
+        },
+      });
+      await this.recordAudit(
+        tx,
+        businessId,
+        'CREATE',
+        account.id,
+        actorId,
+        { code: account.code, name: account.name, group: account.group },
+        'ExpenseCategory',
+      );
+      return account;
+    });
+  }
+
+  async getIncomeCategories(businessId: string) {
+    const categories = await this.prisma.chartOfAccount.findMany({
+        where: { businessId, group: 'INCOME' },
+        orderBy: [{ code: 'asc' }, { name: 'asc' }],
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          description: true,
+          group: true,
+          isActive: true,
+          isSystem: true,
+        },
+      });
+    const categoryIds = categories.map((category) => category.id);
+    const [journalLines, invoiceUsage] = categoryIds.length
+      ? await Promise.all([
+          this.prisma.journalLine.findMany({
+          where: {
+            accountId: { in: categoryIds },
+            journalEntry: { businessId, status: 'POSTED' },
+          },
+          select: { accountId: true, journalEntryId: true },
+          distinct: ['accountId', 'journalEntryId'],
+          }),
+          this.prisma.salesInvoice.groupBy({
+            by: ['incomeAccountId'],
+            where: { incomeAccountId: { in: categoryIds } },
+            _count: { _all: true },
+          }),
+        ])
+      : [[], []];
+    const transactionCounts = new Map<string, number>();
+    journalLines.forEach((line) => {
+      transactionCounts.set(
+        line.accountId,
+        (transactionCounts.get(line.accountId) || 0) + 1,
+      );
+    });
+    const invoiceCounts = new Map(
+      invoiceUsage
+        .filter((usage) => usage.incomeAccountId)
+        .map((usage) => [usage.incomeAccountId!, usage._count._all]),
+    );
+
+    return categories.map((category) => ({
+      ...category,
+      transactionCount: transactionCounts.get(category.id) || 0,
+      invoiceCount: invoiceCounts.get(category.id) || 0,
+    }));
+  }
+
+  async getIncomeInvoicePayments(businessId: string, invoiceId: string) {
+    const invoice = await this.prisma.salesInvoice.findFirst({
+      where: { id: invoiceId, branch: { businessId } },
+      select: { id: true },
+    });
+    if (!invoice) throw new NotFoundException('Income invoice not found');
+
+    const allocations = await this.prisma.paymentAllocation.findMany({
+      where: {
+        salesInvoiceId: invoice.id,
+        payment: {
+          type: 'CUSTOMER_RECEIPT',
+          branch: { businessId },
+        },
+      },
+      include: {
+        payment: {
+          select: {
+            id: true,
+            mode: true,
+            amount: true,
+            paymentDate: true,
+            reference: true,
+          },
+        },
+      },
+      orderBy: { payment: { paymentDate: 'desc' } },
+    });
+
+    return allocations.map((allocation) => ({
+      id: allocation.payment.id,
+      mode: allocation.payment.mode,
+      amount: allocation.amount,
+      paymentDate: allocation.payment.paymentDate,
+      reference: allocation.payment.reference,
+    }));
+  }
+
+  async ensureDefaultIncomeCategories(businessId: string, actorId?: string) {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(
+        'SELECT pg_advisory_xact_lock(hashtext($1))',
+        `accounting-income-category:${businessId}`,
+      );
+      const existing = await tx.chartOfAccount.findMany({
+        where: { businessId, group: 'INCOME' },
+        select: { code: true, name: true },
+      });
+      const usedNames = new Set(existing.map((account) => account.name.toLowerCase()));
+      const usedCodes = new Set(
+        (await tx.chartOfAccount.findMany({
+          where: { businessId },
+          select: { code: true },
+        })).map((account) => account.code),
+      );
+      let nextCode = 4100;
+
+      for (const name of ['Sales Revenue', 'Service Income', 'Other Income']) {
+        if (usedNames.has(name.toLowerCase())) continue;
+        while (usedCodes.has(String(nextCode))) nextCode += 10;
+        const account = await tx.chartOfAccount.create({
+          data: {
+            businessId,
+            code: String(nextCode),
+            name,
+            group: 'INCOME',
+            isSystem: false,
+            isActive: true,
+          },
+        });
+        usedNames.add(name.toLowerCase());
+        usedCodes.add(account.code);
+        nextCode += 10;
+        await this.recordAudit(
+          tx,
+          businessId,
+          'CREATE',
+          account.id,
+          actorId,
+          { code: account.code, name: account.name, group: account.group },
+          'IncomeCategory',
+        );
+      }
+
+    });
+    return this.getIncomeCategories(businessId);
+  }
+
+  async createIncomeCategory(businessId: string, name: string, actorId?: string, description?: string) {
+    const categoryName = name.trim();
+    if (!categoryName) throw new BadRequestException('Income category name is required');
+    const categoryDescription = description?.trim() || null;
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(
+        'SELECT pg_advisory_xact_lock(hashtext($1))',
+        `accounting-income-category:${businessId}`,
+      );
+      const existing = await tx.chartOfAccount.findFirst({
+        where: {
+          businessId,
+          group: 'INCOME',
+          name: { equals: categoryName, mode: 'insensitive' },
+        },
+      });
+      if (existing) return existing;
+
+      const accounts = await tx.chartOfAccount.findMany({
+        where: { businessId },
+        select: { code: true },
+      });
+      const usedCodes = new Set(accounts.map((account) => account.code));
+      let nextCode = 4100;
+      while (usedCodes.has(String(nextCode))) nextCode += 10;
+
+      const account = await tx.chartOfAccount.create({
+        data: {
+          businessId,
+          code: String(nextCode),
+          name: categoryName,
+          description: categoryDescription,
+          group: 'INCOME',
+          isCash: false,
+          isBank: false,
+          isSystem: false,
+          isActive: true,
+        },
+      });
+      await this.recordAudit(
+        tx,
+        businessId,
+        'CREATE',
+        account.id,
+        actorId,
+        { code: account.code, name: account.name, group: account.group },
+        'IncomeCategory',
+      );
       return account;
     });
   }
@@ -225,6 +567,13 @@ export class AccountingService {
     return this.prisma.$transaction(async (tx) => {
       const account = await tx.chartOfAccount.findFirst({ where: { id, businessId } });
       if (!account) throw new BadRequestException('Account not found');
+      if (dto.code !== undefined) {
+        const duplicate = await tx.chartOfAccount.findFirst({
+          where: { businessId, code: dto.code.trim(), NOT: { id } },
+          select: { name: true },
+        });
+        if (duplicate) throw new BadRequestException(`Account code ${dto.code.trim()} is already used by ${duplicate.name}`);
+      }
       if (account.isSystem && (dto.code !== undefined || dto.group !== undefined)) {
         throw new BadRequestException('System account codes and groups cannot be changed');
       }
@@ -235,6 +584,7 @@ export class AccountingService {
         data: {
           ...(dto.code !== undefined ? { code: dto.code.trim() } : {}),
           ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(dto.description !== undefined ? { description: dto.description?.trim() || null } : {}),
           ...(dto.group !== undefined ? { group: dto.group } : {}),
           ...(dto.parentId !== undefined ? { parentId: dto.parentId } : {}),
           ...(dto.subGroup !== undefined ? { subGroup: dto.subGroup?.trim() || null } : {}),
@@ -252,12 +602,14 @@ export class AccountingService {
       const account = await tx.chartOfAccount.findFirst({ where: { id, businessId } });
       if (!account) throw new BadRequestException('Account not found');
       if (account.isSystem) throw new BadRequestException('System accounts cannot be deleted');
-      const [children, journalLines] = await Promise.all([
+      const [children, journalLines, salesInvoices] = await Promise.all([
         tx.chartOfAccount.count({ where: { businessId, parentId: id } }),
         tx.journalLine.count({ where: { accountId: id } }),
+        tx.salesInvoice.count({ where: { incomeAccountId: id } }),
       ]);
       if (children > 0) throw new BadRequestException('Move or delete child accounts before deleting this account');
       if (journalLines > 0) throw new BadRequestException('Accounts with transaction history cannot be deleted; deactivate them instead');
+      if (salesInvoices > 0) throw new BadRequestException('Accounts assigned to invoices cannot be deleted; deactivate them instead');
       await tx.chartOfAccount.delete({ where: { id } });
       await this.recordAudit(tx, businessId, 'DELETE', id, actorId, { code: account.code, name: account.name }, 'ChartOfAccount');
       return { deleted: true };
@@ -288,11 +640,88 @@ export class AccountingService {
   }
 
   async getAccountingSettings(businessId: string) {
-    return this.prisma.accountingSettings.upsert({ where: { businessId }, create: { businessId }, update: {} });
+    return this.prisma.$transaction(async (tx) => {
+      await this.ensureEssentialAccountsAndMappings(tx, businessId);
+      return tx.accountingSettings.findUniqueOrThrow({ where: { businessId } });
+    });
+  }
+
+  private async ensureEssentialAccountsAndMappings(tx: any, businessId: string) {
+    const accountsByKey = new Map<string, any>();
+    for (const definition of ESSENTIAL_SYSTEM_ACCOUNTS) {
+      let account = await tx.chartOfAccount.findFirst({ where: { businessId, systemKey: definition.key } });
+      if (account && !account.isActive) {
+        account = await tx.chartOfAccount.update({ where: { id: account.id }, data: { isActive: true, isSystem: true } });
+      }
+      if (!account) {
+        account = await tx.chartOfAccount.findFirst({ where: { businessId, code: definition.code } });
+        if (account && account.group === definition.group && !account.systemKey) {
+          account = await tx.chartOfAccount.update({ where: { id: account.id }, data: { systemKey: definition.key, isActive: true, isSystem: true } });
+        }
+      }
+      if (!account) {
+        account = await tx.chartOfAccount.create({
+          data: {
+            businessId,
+            code: definition.code,
+            name: definition.name,
+            group: definition.group,
+            subGroup: definition.subGroup,
+            systemKey: definition.key,
+            isSystem: true,
+            isActive: true,
+            description: 'System account provisioned for accounting mappings',
+          },
+        });
+      } else if (account.group !== definition.group) {
+        const safeCode = `SYS_${definition.key}`;
+        account = await tx.chartOfAccount.findFirst({ where: { businessId, systemKey: definition.key } })
+          || await tx.chartOfAccount.create({
+            data: {
+              businessId,
+              code: safeCode,
+              name: definition.name,
+              group: definition.group,
+              subGroup: definition.subGroup,
+              systemKey: definition.key,
+              isSystem: true,
+              isActive: true,
+              description: 'System account provisioned for accounting mappings',
+            },
+          });
+      }
+      accountsByKey.set(definition.key, account);
+    }
+
+    const existing = await tx.accountingSettings.findUnique({ where: { businessId } });
+    const current = (existing?.accountMappings || {}) as Record<string, unknown>;
+    const mappings: Record<string, string> = {};
+    for (const definition of ESSENTIAL_SYSTEM_ACCOUNTS) {
+      const configured = current[definition.key];
+      const configuredAccount = typeof configured === 'string'
+        ? await tx.chartOfAccount.findFirst({ where: { businessId, id: configured, isActive: true } })
+        : null;
+      if (configuredAccount) {
+        try {
+          this.validateSystemAccountMapping(definition.key, configuredAccount);
+          mappings[definition.key] = configuredAccount.id;
+        } catch {
+          mappings[definition.key] = accountsByKey.get(definition.key).id;
+        }
+      } else {
+        mappings[definition.key] = accountsByKey.get(definition.key).id;
+      }
+    }
+    const mergedMappings = { ...current, ...mappings };
+    if (!existing) {
+      return tx.accountingSettings.create({ data: { businessId, accountMappings: mergedMappings } });
+    }
+    return tx.accountingSettings.update({ where: { businessId }, data: { accountMappings: mergedMappings } });
   }
 
   async updateAccountingSettings(businessId: string, dto: any, actorId?: string) {
     return this.prisma.$transaction(async (tx) => {
+      await this.ensureEssentialAccountsAndMappings(tx, businessId);
       const accountIds = [dto.defaultCashAccountId, dto.defaultBankAccountId].filter(Boolean);
       if (accountIds.length) {
         const accounts = await tx.chartOfAccount.findMany({ where: { businessId, id: { in: accountIds }, isActive: true }, select: { id: true, isCash: true, isBank: true } });
@@ -616,12 +1045,16 @@ export class AccountingService {
         id: acc.id,
         code: acc.code,
         name: acc.name,
+        description: acc.description,
         group: acc.group,
         subGroup: acc.subGroup,
         systemKey: acc.systemKey,
+        isExpenseCategory: acc.isExpenseCategory,
         parentId: acc.parentId,
         isCash: acc.isCash,
         isBank: acc.isBank,
+        isActive: acc.isActive,
+        isSystem: acc.isSystem,
         totalDebit: this.money(totalDebit),
         totalCredit: this.money(totalCredit),
         netBalance: this.money(netBalance),
@@ -1073,19 +1506,43 @@ export class AccountingService {
   }
 
   async getBankReconciliation(businessId: string, query: any = {}) {
-    const where: any = { businessId, ...(query.bankAccountId ? { bankAccountId: query.bankAccountId } : {}), ...(query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {}) };
+    const from = query.from ? new Date(query.from) : undefined;
+    const to = query.to ? new Date(query.to) : undefined;
+    const where: any = {
+      businessId,
+      ...(query.bankAccountId ? { bankAccountId: query.bankAccountId } : {}),
+      ...(query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {}),
+      ...(from || to ? { statementEnd: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
+    };
     return this.prisma.bankStatement.findMany({ where, include: { lines: { orderBy: [{ transactionDate: 'asc' }, { id: 'asc' }] }, bankAccount: { select: { id: true, code: true, name: true } } }, orderBy: [{ statementEnd: 'desc' }, { createdAt: 'desc' }] });
   }
 
   async importBankStatement(businessId: string, dto: ImportBankStatementDto, createdById?: string) {
     const start = new Date(dto.statementStart);
     const end = new Date(dto.statementEnd);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) throw new BadRequestException('Statement start date and end date must be valid dates');
     if (end < start) throw new BadRequestException('Statement end must not precede statement start');
     if (!dto.lines?.length) throw new BadRequestException('At least one bank statement line is required');
+    if (dto.lines.some((line) => !line.description?.trim())) throw new BadRequestException('Every bank statement line requires a description');
     const openingBalance = this.decimal(dto.openingBalance);
     const closingBalance = this.decimal(dto.closingBalance);
-    const movement = dto.lines.reduce((sum, line) => sum.add(this.decimal(line.credit)).sub(this.decimal(line.debit)), this.decimal(0));
+    const orderedLines = [...dto.lines].sort((a, b) => new Date(a.transactionDate).getTime() - new Date(b.transactionDate).getTime());
+    const movement = orderedLines.reduce((sum, line) => sum.add(this.decimal(line.credit)).sub(this.decimal(line.debit)), this.decimal(0));
     if (!openingBalance.add(movement).eq(closingBalance)) throw new BadRequestException('Statement opening balance plus movements must equal closing balance');
+    let running = openingBalance;
+    for (const [index, line] of orderedLines.entries()) {
+      const debit = this.decimal(line.debit);
+      const credit = this.decimal(line.credit);
+      if (debit.lt(0) || credit.lt(0) || (debit.gt(0) && credit.gt(0)) || debit.add(credit).eq(0)) {
+        throw new BadRequestException(`Statement line ${index + 1} must contain exactly one positive debit or credit amount`);
+      }
+      running = running.add(credit).sub(debit);
+      if (line.runningBalance !== undefined && !running.eq(this.decimal(line.runningBalance))) {
+        throw new BadRequestException(`Running balance does not match on statement line ${index + 1}`);
+      }
+      const transactionDate = new Date(line.transactionDate);
+      if (transactionDate < start || transactionDate > end) throw new BadRequestException(`Statement line ${index + 1} is outside the statement period`);
+    }
     return this.prisma.$transaction(async (tx) => {
       const branch = await tx.branch.findFirst({ where: { id: dto.branchId, businessId, isActive: true } });
       if (!branch) throw new BadRequestException('Statement branch does not belong to this business');
@@ -1093,13 +1550,15 @@ export class AccountingService {
       if (!account) throw new BadRequestException('Statement account must be an active configured bank account');
       const duplicate = await tx.bankStatement.findFirst({ where: { businessId, bankAccountId: dto.bankAccountId, statementStart: start, statementEnd: end, importHash: dto.importHash } });
       if (duplicate) return duplicate;
+      const overlap = await tx.bankStatement.findFirst({ where: { businessId, bankAccountId: dto.bankAccountId, statementStart: { lte: end }, statementEnd: { gte: start } }, select: { id: true, statementStart: true, statementEnd: true } });
+      if (overlap) throw new BadRequestException(`Statement period overlaps ${overlap.statementStart.toISOString().slice(0, 10)} to ${overlap.statementEnd.toISOString().slice(0, 10)}`);
       const statement = await tx.bankStatement.create({ data: { businessId, branchId: dto.branchId, bankAccountId: dto.bankAccountId, statementStart: start, statementEnd: end, openingBalance: this.money(openingBalance), closingBalance: this.money(closingBalance), importHash: dto.importHash, createdById: createdById || null } });
       await tx.bankStatementLine.createMany({ data: dto.lines.map((line, index) => {
         const debit = this.decimal(line.debit);
         const credit = this.decimal(line.credit);
         if (debit.lt(0) || credit.lt(0) || (debit.gt(0) && credit.gt(0)) || debit.add(credit).eq(0)) throw new BadRequestException(`Statement line ${index + 1} must contain exactly one positive amount`);
-        const raw = `${line.transactionDate}|${line.description}|${line.reference || ''}|${debit.toFixed(2)}|${credit.toFixed(2)}`;
-        return { statementId: statement.id, transactionDate: new Date(line.transactionDate), description: line.description.trim(), reference: line.reference?.trim() || null, debit: this.money(debit), credit: this.money(credit), lineHash: createHash('sha256').update(raw).digest('hex') };
+        const raw = `${index}|${line.transactionDate}|${line.description}|${line.reference || ''}|${debit.toFixed(2)}|${credit.toFixed(2)}`;
+        return { statementId: statement.id, transactionDate: new Date(line.transactionDate), description: line.description.trim(), reference: line.reference?.trim() || null, debit: this.money(debit), credit: this.money(credit), runningBalance: line.runningBalance === undefined ? null : this.money(this.decimal(line.runningBalance)), lineHash: createHash('sha256').update(raw).digest('hex') };
       }) });
       await this.recordAudit(tx, businessId, 'IMPORT', statement.id, createdById, { lineCount: dto.lines.length }, 'BankStatement');
       return tx.bankStatement.findUnique({ where: { id: statement.id }, include: { lines: true, bankAccount: { select: { id: true, code: true, name: true } } } });
@@ -1112,63 +1571,13 @@ export class AccountingService {
     body: { branchId: string; bankAccountId: string; openingBalance: string | number; closingBalance: string | number; mapping?: string; statementStart?: string; statementEnd?: string },
     createdById?: string,
   ) {
-    if (!file || !file.buffer) throw new BadRequestException('An Excel bank statement file is required');
-    if (file.size > 10 * 1024 * 1024 || !/\.(xlsx|xls)$/i.test(file.originalname)) throw new BadRequestException('Only Excel files up to 10 MB are accepted');
-    let workbook: XLSX.WorkBook;
-    try { workbook = XLSX.read(file.buffer, { type: 'buffer', cellDates: true }); } catch { throw new BadRequestException('The uploaded Excel workbook could not be read'); }
-    const sheetName = workbook.SheetNames[0];
-    if (!sheetName) throw new BadRequestException('The workbook contains no worksheets');
-    const sheet = workbook.Sheets[sheetName];
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: null, raw: true }) as unknown[][];
-    if (rows.length < 2) throw new BadRequestException('The worksheet must contain a header row and at least one transaction row');
-    const headers = rows[0].map((header) => String(header ?? '').trim());
-    const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
-    let suppliedMapping: Record<string, string> = {};
-    if (body.mapping) {
-      try { suppliedMapping = JSON.parse(body.mapping) as Record<string, string>; } catch { throw new BadRequestException('Excel column mapping must be valid JSON'); }
-    }
-    const findHeader = (key: string, candidates: string[]) => {
-      const requested = suppliedMapping[key];
-      if (requested) {
-        const index = headers.findIndex((header) => header === requested || normalize(header) === normalize(requested));
-        if (index < 0) throw new BadRequestException(`Mapped Excel column not found: ${requested}`);
-        return index;
-      }
-      return headers.findIndex((header) => candidates.includes(normalize(header)));
-    };
-    const indexes = {
-      date: findHeader('date', ['date', 'transactiondate', 'valuedate', 'posteddate']),
-      description: findHeader('description', ['description', 'narration', 'details', 'particulars', 'remarks']),
-      reference: findHeader('reference', ['reference', 'ref', 'referenceno', 'chequeno', 'transactionreference']),
-      debit: findHeader('debit', ['debit', 'withdrawal', 'withdrawals', 'payment', 'paidout']),
-      credit: findHeader('credit', ['credit', 'deposit', 'deposits', 'receipt', 'paidin']),
-    };
-    if (indexes.date < 0 || indexes.description < 0 || indexes.debit < 0 || indexes.credit < 0) {
-      throw new BadRequestException('Excel mapping must identify date, description, debit/withdrawal and credit/deposit columns');
-    }
-    const parseAmount = (value: unknown) => {
-      if (value === null || value === undefined || value === '') return 0;
-      if (typeof value === 'number') return value;
-      const text = String(value).replace(/[₹,$\s]/g, '').replace(/^\((.*)\)$/, '-$1');
-      const amount = Number(text);
-      return Number.isFinite(amount) ? amount : NaN;
-    };
-    const parseDate = (value: unknown) => {
-      if (value instanceof Date) return value.toISOString().slice(0, 10);
-      if (typeof value === 'number') {
-        const parsed = XLSX.SSF.parse_date_code(value);
-        if (parsed) return `${parsed.y}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`;
-      }
-      const date = new Date(String(value ?? ''));
-      return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
-    };
-    const lines = rows.slice(1).filter((row) => row.some((value) => value !== null && value !== '')).map((row, rowIndex) => {
-      const transactionDate = parseDate(row[indexes.date]);
-      const debit = parseAmount(row[indexes.debit]);
-      const credit = parseAmount(row[indexes.credit]);
-      if (!transactionDate || !Number.isFinite(debit) || !Number.isFinite(credit)) throw new BadRequestException(`Invalid date or amount on Excel row ${rowIndex + 2}`);
-      return { transactionDate, description: String(row[indexes.description] ?? '').trim() || `Bank transaction row ${rowIndex + 2}`, reference: indexes.reference >= 0 ? String(row[indexes.reference] ?? '').trim() : undefined, debit, credit };
-    });
+    if (!body.branchId) throw new BadRequestException('Branch is required before importing a bank statement');
+    if (!body.bankAccountId) throw new BadRequestException('Bank account is required before importing a bank statement');
+    if (!body.statementStart || !body.statementEnd) throw new BadRequestException('Statement start date and end date are required before importing');
+    if (String(body.openingBalance ?? '').trim() === '' || String(body.closingBalance ?? '').trim() === '') throw new BadRequestException('Opening balance and closing balance are required before importing; enter 0 explicitly when applicable');
+    const parsed = this.parseBankStatementWorkbook(file);
+    if (parsed.errors.length) throw new BadRequestException(parsed.errors.map((error) => `Excel row ${error.row}: ${error.message}`).join('; '));
+    const lines = parsed.lines;
     if (!lines.length) throw new BadRequestException('The worksheet contains no bank statement rows');
     const dates = lines.map((line) => line.transactionDate).sort();
     const dto: ImportBankStatementDto = {
@@ -1176,13 +1585,156 @@ export class AccountingService {
       bankAccountId: body.bankAccountId,
       openingBalance: Number(body.openingBalance),
       closingBalance: Number(body.closingBalance),
-      statementStart: body.statementStart || dates[0],
-      statementEnd: body.statementEnd || dates[dates.length - 1],
+      statementStart: body.statementStart,
+      statementEnd: body.statementEnd,
       importHash: `sha256:${createHash('sha256').update(file.buffer).digest('hex')}`,
       lines,
     };
-    if (!Number.isFinite(dto.openingBalance) || !Number.isFinite(dto.closingBalance)) throw new BadRequestException('Opening and closing balances are required');
+    if (!Number.isFinite(dto.openingBalance) || !Number.isFinite(dto.closingBalance)) throw new BadRequestException('Opening and closing balances must be numeric');
     return this.importBankStatement(businessId, dto, createdById);
+  }
+
+  async validateBankStatementFile(
+    businessId: string,
+    file: { originalname: string; size: number; buffer: Buffer },
+    body: { branchId: string; bankAccountId: string; openingBalance: string | number; closingBalance: string | number; statementStart: string; statementEnd: string },
+  ) {
+    const parsed = this.parseBankStatementWorkbook(file);
+    const openingText = String(body.openingBalance ?? '').trim();
+    const closingText = String(body.closingBalance ?? '').trim();
+    const opening = openingText === '' ? NaN : Number(openingText);
+    const closing = closingText === '' ? NaN : Number(closingText);
+    const errors = [...parsed.errors];
+    if (!body.branchId) errors.push({ row: 0, message: 'Branch is required' });
+    if (!body.bankAccountId) errors.push({ row: 0, message: 'Bank account is required' });
+    if (!body.statementStart) errors.push({ row: 0, message: 'Statement start date is required' });
+    if (!body.statementEnd) errors.push({ row: 0, message: 'Statement end date is required' });
+    const start = body.statementStart ? new Date(body.statementStart) : null;
+    const end = body.statementEnd ? new Date(body.statementEnd) : null;
+    if (start && Number.isNaN(start.getTime())) errors.push({ row: 0, message: 'Statement start date is invalid' });
+    if (end && Number.isNaN(end.getTime())) errors.push({ row: 0, message: 'Statement end date is invalid' });
+    if (start && end && !Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime()) && end < start) errors.push({ row: 0, message: 'Statement end date must not precede the start date' });
+    if (!Number.isFinite(opening)) errors.push({ row: 0, message: 'Opening balance is required' });
+    if (!Number.isFinite(closing)) errors.push({ row: 0, message: 'Closing balance is required' });
+    const [branch, account] = await Promise.all([
+      body.branchId ? this.prisma.branch.findFirst({ where: { id: body.branchId, businessId, isActive: true }, select: { id: true } }) : null,
+      body.bankAccountId ? this.prisma.chartOfAccount.findFirst({ where: { id: body.bankAccountId, businessId, isActive: true, isBank: true }, select: { id: true } }) : null,
+    ]);
+    if (body.branchId && !branch) errors.push({ row: 0, message: 'Selected branch is not active or does not belong to this business' });
+    if (body.bankAccountId && !account) errors.push({ row: 0, message: 'Selected bank account is not active or eligible for reconciliation' });
+    if (start && end && !Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime())) {
+      parsed.lines.forEach((line, index) => { const date = new Date(line.transactionDate); if (date < start || date > end) errors.push({ row: index + 2, message: 'Transaction date is outside the statement period' }); });
+    }
+    if (Number.isFinite(opening) && Number.isFinite(closing) && parsed.lines.length) {
+      const movement = parsed.lines.reduce((sum, line) => sum + Number(line.credit) - Number(line.debit), 0);
+      if (Math.abs(opening + movement - closing) > 0.005) errors.push({ row: 0, message: `Opening balance plus movements must equal closing balance (${(opening + movement).toFixed(2)})` });
+      let running = opening;
+      [...parsed.lines].sort((a, b) => a.transactionDate.localeCompare(b.transactionDate)).forEach((line, index) => {
+        running += Number(line.credit) - Number(line.debit);
+        if (Number.isFinite(Number(line.runningBalance)) && Math.abs(running - Number(line.runningBalance)) > 0.005) errors.push({ row: index + 2, message: `Running balance should be ${running.toFixed(2)}` });
+      });
+    }
+    return { valid: errors.length === 0, errors, totalRows: parsed.lines.length, preview: parsed.lines.slice(0, 100), statementStart: body.statementStart, statementEnd: body.statementEnd, openingBalance: openingText, closingBalance: closingText };
+  }
+
+  async downloadBankStatementTemplate() {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'Nirvagam';
+    workbook.created = new Date();
+    const headerFill = { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FF0F766E' } };
+    const headerFont = { name: 'Aptos', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+    const border = { style: 'thin' as const, color: { argb: 'FFD1D5DB' } };
+    const styleHeader = (sheet: ExcelJS.Worksheet, rowNumber: number) => {
+      const row = sheet.getRow(rowNumber);
+      row.height = 28;
+      row.eachCell((cell) => { cell.fill = headerFill; cell.font = headerFont; cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }; cell.border = { top: border, bottom: border, left: border, right: border }; });
+    };
+
+    const instructions = workbook.addWorksheet('Instructions');
+    instructions.columns = [{ width: 25 }, { width: 105 }];
+    instructions.mergeCells('A1:B1');
+    instructions.getCell('A1').value = 'Nirvagam Bank Statement Import Template';
+    instructions.getCell('A1').font = { name: 'Aptos Display', size: 16, bold: true, color: { argb: 'FF0F766E' } };
+    instructions.getCell('A1').alignment = { vertical: 'middle' };
+    instructions.getRow(1).height = 30;
+    [['Step', 'Instructions'], ['1', 'Enter transactions only in the Bank Statement sheet.'], ['2', 'Do not copy the example row from the Examples sheet into Bank Statement.'], ['3', 'Required columns: Transaction Date, Reference Number, Description, Debit (Withdrawal), Credit (Deposit), Running Balance.'], ['4', 'Enter exactly one positive amount in Debit or Credit for each transaction.'], ['5', 'Running Balance = Opening Balance + Credits - Debits, in transaction-date order.'], ['6', 'Only .xlsx files are accepted. CSV and legacy .xls files are not supported.']].forEach((row) => instructions.addRow(row));
+    styleHeader(instructions, 2);
+    instructions.getColumn(1).alignment = { vertical: 'top', horizontal: 'center' };
+    instructions.getColumn(2).alignment = { vertical: 'top', wrapText: true };
+    instructions.eachRow((row, index) => { if (index > 2) row.height = 24; });
+
+    const headers = ['Transaction Date', 'Reference Number', 'Description', 'Debit (Withdrawal)', 'Credit (Deposit)', 'Running Balance'];
+    const statement = workbook.addWorksheet('Bank Statement');
+    statement.columns = [{ header: headers[0], key: 'date', width: 19 }, { header: headers[1], key: 'reference', width: 24 }, { header: headers[2], key: 'description', width: 46 }, { header: headers[3], key: 'debit', width: 22 }, { header: headers[4], key: 'credit', width: 20 }, { header: headers[5], key: 'balance', width: 20 }];
+    styleHeader(statement, 1);
+    statement.views = [{ state: 'frozen', ySplit: 1 }];
+    statement.autoFilter = { from: 'A1', to: 'F1' };
+    statement.getRow(2).height = 22;
+    statement.getCell('A2').note = 'Enter dates as YYYY-MM-DD.';
+    statement.getCell('D2').note = 'Enter a positive withdrawal amount, or leave blank.';
+    statement.getCell('E2').note = 'Enter a positive deposit amount, or leave blank.';
+    statement.getCell('F2').note = 'Enter the balance after this transaction.';
+    for (let row = 2; row <= 501; row++) {
+      statement.getCell(`A${row}`).numFmt = 'yyyy-mm-dd';
+      ['D', 'E', 'F'].forEach((column) => { statement.getCell(`${column}${row}`).numFmt = '₹#,##0.00;[Red]-₹#,##0.00'; statement.getCell(`${column}${row}`).alignment = { horizontal: 'right' }; });
+      statement.getCell(`A${row}`).alignment = { horizontal: 'center' };
+    }
+
+    const examples = workbook.addWorksheet('Examples');
+    examples.columns = [{ header: headers[0], key: 'date', width: 19 }, { header: headers[1], key: 'reference', width: 24 }, { header: headers[2], key: 'description', width: 46 }, { header: headers[3], key: 'debit', width: 22 }, { header: headers[4], key: 'credit', width: 20 }, { header: headers[5], key: 'balance', width: 20 }];
+    examples.addRow(['Transaction Date', 'Reference Number', 'Description', 'Debit (Withdrawal)', 'Credit (Deposit)', 'Running Balance']);
+    examples.addRow(['2026-04-01', 'EXAMPLE-001', 'Example deposit — remove this row', '', 1000, 101000]);
+    styleHeader(examples, 1);
+    examples.views = [{ state: 'frozen', ySplit: 1 }];
+    examples.autoFilter = { from: 'A1', to: 'F2' };
+    examples.getRow(2).font = { name: 'Aptos', italic: true, color: { argb: 'FF6B7280' } };
+    examples.getRow(2).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF7ED' } };
+    examples.getCell('A2').numFmt = 'yyyy-mm-dd';
+    examples.getCell('E2').numFmt = '₹#,##0.00';
+    examples.getCell('F2').numFmt = '₹#,##0.00';
+    return { fileName: 'nirvagam-bank-statement-template.xlsx', contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: Buffer.from(await workbook.xlsx.writeBuffer()) };
+  }
+
+  private parseBankStatementWorkbook(file: { originalname: string; size: number; buffer: Buffer }) {
+    if (!file || !file.buffer) throw new BadRequestException('An Excel bank statement file is required');
+    if (file.size > 10 * 1024 * 1024 || !/\.xlsx$/i.test(file.originalname)) throw new BadRequestException('Only .xlsx bank statement files up to 10 MB are accepted. CSV and .xls files are not supported.');
+    let workbook: XLSX.WorkBook;
+    try { workbook = XLSX.read(file.buffer, { type: 'buffer', cellDates: true }); } catch { throw new BadRequestException('The uploaded Excel workbook could not be read'); }
+    const sheetName = workbook.SheetNames.find((name) => !['instructions', 'examples', 'reference data'].includes(name.trim().toLowerCase()));
+    if (!sheetName) throw new BadRequestException('The workbook has no Bank Statement worksheet');
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[sheetName], { header: 1, defval: null, raw: true }) as unknown[][];
+    if (rows.length < 2) throw new BadRequestException('The Bank Statement worksheet must contain a header row and at least one transaction row');
+    const headers = rows[0].map((header) => String(header ?? '').trim().toLowerCase());
+    const normalize = (value: string) => value.replace(/[^a-z0-9]/g, '');
+    const required = ['transactiondate', 'referencenumber', 'description', 'debitwithdrawal', 'creditdeposit', 'runningbalance'];
+    const indexes = required.map((header) => headers.findIndex((value) => normalize(value) === header));
+    const missing = required.filter((_, index) => indexes[index] < 0);
+    if (missing.length) throw new BadRequestException(`Missing required Excel headers: ${missing.join(', ')}`);
+    const parseAmount = (value: unknown) => value === null || value === undefined || value === '' ? 0 : typeof value === 'number' ? value : Number(String(value).replace(/[₹,$\s]/g, '').replace(/^\((.*)\)$/, '-$1'));
+    const parseDate = (value: unknown) => {
+      if (value instanceof Date) return value.toISOString().slice(0, 10);
+      if (typeof value === 'number') { const parsed = XLSX.SSF.parse_date_code(value); if (parsed) return `${parsed.y}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`; }
+      const date = new Date(String(value ?? '')); return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
+    };
+    const errors: Array<{ row: number; message: string }> = [];
+    const lines: any[] = [];
+    rows.slice(1).forEach((row, index) => {
+      const rowNumber = index + 2;
+      if (!row.some((value) => value !== null && value !== '')) return;
+      const transactionDate = parseDate(row[indexes[0]]);
+      const debit = parseAmount(row[indexes[3]]);
+      const credit = parseAmount(row[indexes[4]]);
+      const runningBalance = parseAmount(row[indexes[5]]);
+      if (!transactionDate) errors.push({ row: rowNumber, message: 'Transaction Date is invalid' });
+      if (!Number.isFinite(debit) || !Number.isFinite(credit) || !Number.isFinite(runningBalance)) errors.push({ row: rowNumber, message: 'Debit, Credit and Running Balance must be numeric' });
+      if (debit < 0 || credit < 0 || (debit > 0 && credit > 0) || (debit <= 0 && credit <= 0)) errors.push({ row: rowNumber, message: 'Enter exactly one positive Debit or Credit amount' });
+      if (!String(row[indexes[2]] ?? '').trim()) errors.push({ row: rowNumber, message: 'Description is required' });
+      lines.push({ transactionDate, reference: String(row[indexes[1]] ?? '').trim() || undefined, description: String(row[indexes[2]] ?? '').trim(), debit, credit, runningBalance });
+    });
+    const ordered = [...lines].sort((a, b) => a.transactionDate.localeCompare(b.transactionDate));
+    const statementStart = ordered[0]?.transactionDate;
+    const statementEnd = ordered[ordered.length - 1]?.transactionDate;
+    return { lines, errors, statementStart, statementEnd };
   }
 
   async matchBankStatementLine(businessId: string, lineId: string, journalEntryId: string, actorId?: string) {
@@ -1190,11 +1742,15 @@ export class AccountingService {
       const line = await tx.bankStatementLine.findFirst({ where: { id: lineId, statement: { businessId } }, include: { statement: true } });
       if (!line) throw new BadRequestException('Bank statement line not found');
       if (line.isLocked) throw new BadRequestException('Locked statement lines cannot be changed');
+      if (line.isMatched) throw new BadRequestException('This statement line is already matched');
       const journal = await tx.journalEntry.findFirst({ where: { id: journalEntryId, businessId, status: 'POSTED' }, include: { lines: true } });
       if (!journal) throw new BadRequestException('Posted journal entry not found');
+      if (line.statement.branchId && journal.branchId && line.statement.branchId !== journal.branchId) throw new BadRequestException('Statement and journal branch do not match');
       const statementAmount = this.decimal(line.credit).sub(this.decimal(line.debit)).abs();
       const journalAmount = journal.lines.filter((item) => item.accountId === line.statement.bankAccountId).reduce((sum, item) => sum.add(this.decimal(item.debit).sub(this.decimal(item.credit))), this.decimal(0)).abs();
-      if (!statementAmount.eq(journalAmount)) throw new BadRequestException('Statement and journal amounts do not match');
+      const existingMatches = await tx.bankStatementLine.findMany({ where: { matchedJournalEntryId: journalEntryId, isMatched: true, id: { not: lineId }, statement: { businessId, bankAccountId: line.statement.bankAccountId } }, select: { debit: true, credit: true } });
+      const allocated = existingMatches.reduce((sum, item) => sum.add(this.decimal(item.credit).sub(this.decimal(item.debit)).abs()), this.decimal(0));
+      if (allocated.add(statementAmount).gt(journalAmount)) throw new BadRequestException('Matching this line would over-allocate the posted journal entry');
       const updated = await tx.bankStatementLine.update({ where: { id: lineId }, data: { matchedJournalEntryId: journalEntryId, isMatched: true } });
       await this.recordAudit(tx, businessId, 'MATCH', line.statementId, actorId, { lineId, journalEntryId }, 'BankStatementLine');
       return updated;
@@ -1214,8 +1770,14 @@ export class AccountingService {
 
   async setBankStatementStatus(businessId: string, statementId: string, status: 'FINALIZED' | 'REOPENED', actorId?: string) {
     return this.prisma.$transaction(async (tx) => {
-      const statement = await tx.bankStatement.findFirst({ where: { id: statementId, businessId } });
+      const statement = await tx.bankStatement.findFirst({ where: { id: statementId, businessId }, include: { lines: true } });
       if (!statement) throw new BadRequestException('Bank statement not found');
+      if (status === 'FINALIZED') {
+        if (statement.lines.some((line) => !line.isMatched)) throw new BadRequestException('All bank statement lines must be matched before finalization');
+        const bookLines = await tx.journalLine.findMany({ where: { accountId: statement.bankAccountId, journalEntry: { businessId, status: 'POSTED', branchId: statement.branchId, date: { lte: statement.statementEnd } } } });
+        const bookBalance = bookLines.reduce((sum, line) => sum.add(this.decimal(line.debit).sub(this.decimal(line.credit))), this.decimal(0));
+        if (!bookBalance.eq(this.decimal(statement.closingBalance))) throw new BadRequestException(`Statement cannot be finalized while the adjusted difference is ${this.money(this.decimal(statement.closingBalance).sub(bookBalance))}`);
+      }
       const updated = await tx.bankStatement.update({ where: { id: statementId }, data: { status } });
       await tx.bankStatementLine.updateMany({ where: { statementId }, data: { isLocked: status === 'FINALIZED' } });
       await this.recordAudit(tx, businessId, status === 'FINALIZED' ? 'FINALIZE' : 'REOPEN', statementId, actorId, { status }, 'BankStatement');
@@ -1327,5 +1889,247 @@ export class AccountingService {
       incomeAccounts,
       expenseAccounts,
     };
+  }
+
+  async updateIncomeTransaction(businessId: string, id: string, dto: CreateJournalDto, actorId?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.journalEntry.findFirst({
+        where: { id, businessId },
+        include: { salesInvoices: { select: { id: true } } },
+      });
+      if (!existing) throw new BadRequestException('Income transaction not found');
+      if (existing.salesInvoices && existing.salesInvoices.length > 0) {
+        throw new BadRequestException('Sales invoice entries cannot be edited here. Manage them from Sales & Billing.');
+      }
+      this.validateLines(dto.lines);
+      const date = dto.date ? new Date(dto.date) : existing.date;
+      if (Number.isNaN(date.getTime())) throw new BadRequestException('A valid date is required');
+      await this.assertOpenFiscalPeriod(tx, businessId, date);
+      await this.assertAccounts(tx, businessId, dto.lines);
+
+      await tx.journalEntry.update({
+        where: { id },
+        data: {
+          date,
+          narration: dto.narration.trim(),
+          reference: dto.reference?.trim() || null,
+        },
+      });
+      await tx.journalLine.deleteMany({ where: { journalEntryId: id } });
+      await tx.journalLine.createMany({
+        data: dto.lines.map((line) => ({
+          journalEntryId: id,
+          accountId: line.accountId,
+          debit: this.money(this.decimal(line.debit)),
+          credit: this.money(this.decimal(line.credit)),
+          notes: line.notes,
+        })),
+      });
+      await this.recordAudit(tx, businessId, 'EDIT_INCOME', id, actorId, { entryNumber: existing.entryNumber });
+      return tx.journalEntry.findUnique({ where: { id }, include: { lines: { include: { account: true } } } });
+    });
+  }
+
+  async deleteIncomeTransaction(businessId: string, id: string, actorId?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.journalEntry.findFirst({
+        where: { id, businessId },
+        include: { salesInvoices: { select: { id: true } } },
+      });
+      if (!existing) throw new BadRequestException('Income transaction not found');
+      if (existing.salesInvoices && existing.salesInvoices.length > 0) {
+        throw new BadRequestException('Sales invoice entries cannot be deleted here. Cancel the invoice from Sales & Billing.');
+      }
+      await this.assertOpenFiscalPeriod(tx, businessId, existing.date);
+      await tx.journalLine.deleteMany({ where: { journalEntryId: id } });
+      await tx.journalEntry.delete({ where: { id } });
+      await this.recordAudit(tx, businessId, 'DELETE_INCOME', id, actorId, { entryNumber: existing.entryNumber });
+      return { deleted: true };
+    });
+  }
+
+  private nextRecurringRunDate(current: Date, frequency: string): Date {
+    const next = new Date(current.getTime());
+    switch (frequency) {
+      case 'DAILY':
+        next.setUTCDate(next.getUTCDate() + 1);
+        return next;
+      case 'WEEKLY':
+        next.setUTCDate(next.getUTCDate() + 7);
+        return next;
+      case 'YEARLY':
+        next.setUTCFullYear(next.getUTCFullYear() + 1);
+        return next;
+      case 'MONTHLY':
+      default:
+        next.setUTCMonth(next.getUTCMonth() + 1);
+        return next;
+    }
+  }
+
+  async getRecurringIncomes(businessId: string) {
+    const rows = await this.prisma.$queryRaw<any[]>`
+      SELECT r.id, r.business_id AS "businessId", r.title,
+             r.category_account_id AS "categoryAccountId",
+             ca.name AS "categoryName", ca.code AS "categoryCode",
+             r.payment_account_id AS "paymentAccountId",
+             pa.name AS "paymentAccountName", pa.code AS "paymentAccountCode",
+             r.payment_mode AS "paymentMode",
+             r.amount, r.frequency,
+             r.start_date AS "startDate",
+             r.next_run_date AS "nextRunDate",
+             r.last_generated_at AS "lastGeneratedAt",
+             r.reference, r.notes,
+             r.is_active AS "isActive",
+             r.created_at AS "createdAt"
+      FROM recurring_incomes r
+      JOIN chart_of_accounts ca ON ca.id = r.category_account_id
+      JOIN chart_of_accounts pa ON pa.id = r.payment_account_id
+      WHERE r.business_id = ${businessId}::uuid
+      ORDER BY r.is_active DESC, r.next_run_date ASC, r.created_at DESC
+    `;
+    return rows.map((row) => ({ ...row, amount: Number(row.amount || 0) }));
+  }
+
+  async createRecurringIncome(businessId: string, body: any, actorId?: string) {
+    const title = String(body?.title || '').trim();
+    const amount = Number(body?.amount);
+    const frequency = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(String(body?.frequency || '').toUpperCase())
+      ? String(body.frequency).toUpperCase()
+      : 'MONTHLY';
+    if (!title) throw new BadRequestException('Title is required');
+    if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Amount must be greater than zero');
+    if (!body?.categoryAccountId || !body?.paymentAccountId) {
+      throw new BadRequestException('Category and payment account are required');
+    }
+
+    const startDate = body?.startDate ? new Date(`${String(body.startDate).slice(0, 10)}T00:00:00.000Z`) : new Date();
+    const nextRunDate = body?.nextRunDate
+      ? new Date(`${String(body.nextRunDate).slice(0, 10)}T00:00:00.000Z`)
+      : startDate;
+    const paymentMode = String(body?.paymentMode || 'BANK').toUpperCase();
+
+    const inserted = await this.prisma.$queryRaw<any[]>`
+      INSERT INTO recurring_incomes (
+        business_id, title, category_account_id, payment_account_id, payment_mode,
+        amount, frequency, start_date, next_run_date, reference, notes, is_active, created_at, updated_at
+      ) VALUES (
+        ${businessId}::uuid, ${title}, ${body.categoryAccountId}::uuid, ${body.paymentAccountId}::uuid, ${paymentMode},
+        ${amount}, ${frequency}, ${startDate}, ${nextRunDate}, ${body?.reference?.trim() || null}, ${body?.notes?.trim() || null},
+        ${body?.isActive !== false}, NOW(), NOW()
+      )
+      RETURNING id
+    `;
+    const id = inserted[0]?.id;
+    if (id) {
+      await this.recordAudit(this.prisma, businessId, 'CREATE_RECURRING_INCOME', id, actorId, { title, amount, frequency });
+    }
+    const all = await this.getRecurringIncomes(businessId);
+    return all.find((item) => item.id === id) || all[0];
+  }
+
+  async updateRecurringIncome(businessId: string, id: string, body: any, actorId?: string) {
+    const title = String(body?.title || '').trim();
+    const amount = Number(body?.amount);
+    const frequency = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(String(body?.frequency || '').toUpperCase())
+      ? String(body.frequency).toUpperCase()
+      : 'MONTHLY';
+    if (!title) throw new BadRequestException('Title is required');
+    if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Amount must be greater than zero');
+
+    const startDate = body?.startDate ? new Date(`${String(body.startDate).slice(0, 10)}T00:00:00.000Z`) : new Date();
+    const nextRunDate = body?.nextRunDate
+      ? new Date(`${String(body.nextRunDate).slice(0, 10)}T00:00:00.000Z`)
+      : startDate;
+    const paymentMode = String(body?.paymentMode || 'BANK').toUpperCase();
+
+    await this.prisma.$executeRaw`
+      UPDATE recurring_incomes
+      SET title = ${title},
+          category_account_id = ${body.categoryAccountId}::uuid,
+          payment_account_id = ${body.paymentAccountId}::uuid,
+          payment_mode = ${paymentMode},
+          amount = ${amount},
+          frequency = ${frequency},
+          start_date = ${startDate},
+          next_run_date = ${nextRunDate},
+          reference = ${body?.reference?.trim() || null},
+          notes = ${body?.notes?.trim() || null},
+          is_active = ${body?.isActive !== false},
+          updated_at = NOW()
+      WHERE id = ${id}::uuid AND business_id = ${businessId}::uuid
+    `;
+    await this.recordAudit(this.prisma, businessId, 'UPDATE_RECURRING_INCOME', id, actorId, { title, amount, frequency });
+    const all = await this.getRecurringIncomes(businessId);
+    return all.find((item) => item.id === id);
+  }
+
+  async toggleRecurringIncome(businessId: string, id: string, actorId?: string) {
+    await this.prisma.$executeRaw`
+      UPDATE recurring_incomes
+      SET is_active = NOT is_active, updated_at = NOW()
+      WHERE id = ${id}::uuid AND business_id = ${businessId}::uuid
+    `;
+    await this.recordAudit(this.prisma, businessId, 'TOGGLE_RECURRING_INCOME', id, actorId);
+    const all = await this.getRecurringIncomes(businessId);
+    return all.find((item) => item.id === id);
+  }
+
+  async deleteRecurringIncome(businessId: string, id: string, actorId?: string) {
+    await this.prisma.$executeRaw`
+      DELETE FROM recurring_incomes
+      WHERE id = ${id}::uuid AND business_id = ${businessId}::uuid
+    `;
+    await this.recordAudit(this.prisma, businessId, 'DELETE_RECURRING_INCOME', id, actorId);
+    return { deleted: true };
+  }
+
+  async generateRecurringIncome(businessId: string, id: string, actorId?: string) {
+    const rows = await this.prisma.$queryRaw<any[]>`
+      SELECT id, title, category_account_id AS "categoryAccountId",
+             payment_account_id AS "paymentAccountId", payment_mode AS "paymentMode",
+             amount, frequency, next_run_date AS "nextRunDate", reference, notes, is_active AS "isActive"
+      FROM recurring_incomes
+      WHERE id = ${id}::uuid AND business_id = ${businessId}::uuid
+      LIMIT 1
+    `;
+    const rec = rows[0];
+    if (!rec) throw new BadRequestException('Recurring income record not found');
+
+    const runDate = new Date();
+    const amountStr = Number(rec.amount).toFixed(2);
+    const entry = await this.createJournal(
+      businessId,
+      {
+        date: runDate.toISOString().slice(0, 10),
+        narration: `${rec.title}${rec.notes ? ` — ${rec.notes}` : ''} (Recurring ${rec.frequency})`,
+        reference: rec.reference || `REC-${rec.frequency}`,
+        status: 'POSTED',
+        sourceType: 'MANUAL_JOURNAL',
+        lines: [
+          {
+            accountId: rec.paymentAccountId,
+            debit: Number(amountStr),
+            credit: 0,
+            notes: `Recurring income received via ${rec.paymentMode}`,
+          },
+          {
+            accountId: rec.categoryAccountId,
+            debit: 0,
+            credit: Number(amountStr),
+            notes: rec.title,
+          },
+        ],
+      },
+      actorId,
+    );
+
+    const nextDate = this.nextRecurringRunDate(new Date(rec.nextRunDate || runDate), rec.frequency);
+    await this.prisma.$executeRaw`
+      UPDATE recurring_incomes
+      SET last_generated_at = NOW(), next_run_date = ${nextDate}, updated_at = NOW()
+      WHERE id = ${id}::uuid AND business_id = ${businessId}::uuid
+    `;
+    return { journal: entry, nextRunDate: nextDate };
   }
 }

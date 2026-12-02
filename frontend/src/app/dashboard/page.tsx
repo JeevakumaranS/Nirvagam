@@ -360,7 +360,7 @@ export default function DashboardPage() {
   }, [dashboard]);
 
   return (
-    <div className="space-y-5">
+    <div className="mx-auto max-w-[1440px] space-y-4">
       {/* Workspace Header & Quick Actions */}
       <div className="flex flex-col justify-between gap-3 rounded-lg border border-border bg-surface-secondary p-4 shadow-subtle sm:flex-row sm:items-center">
         <div>
@@ -544,7 +544,7 @@ export default function DashboardPage() {
         dashboard && (
           <>
             {/* Main 10 Financial KPI Cards */}
-            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
               {primaryKpis.map((kpi) => (
                 <KpiCard
                   key={kpi.key}
@@ -654,7 +654,7 @@ export default function DashboardPage() {
             </div>
 
             {/* Top-Selling Products & Pending Payments */}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
               <TopSellingProductsSection
                 items={dashboard.topSellingProducts}
                 t={t}
@@ -678,7 +678,7 @@ export default function DashboardPage() {
             />
 
             {/* Recent Transactions & Low-Stock Alerts */}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+            <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
               <div className="lg:col-span-2">
                 <RecentTransactionsSection
                   items={dashboard.recentTransactions}
@@ -697,13 +697,13 @@ export default function DashboardPage() {
             </div>
 
             {/* Separate Module 6: GST Management Section */}
-            <section className="rounded-xl border border-border bg-surface p-4 shadow-card">
+            <section className="rounded-lg border border-border bg-surface p-4 shadow-subtle">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-bold text-text-primary">
+                  <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
                     Module 6: GST Management &amp; E-Compliance
                   </h3>
-                  <p className="text-xs text-text-secondary mt-0.5">
+                  <p className="mt-0.5 text-xs text-text-secondary">
                     Multi-GSTIN tax determination, versioned rules, GSTR-2B ITC reconciliation, GSTR-1/3B prep &amp; E-Invoice/E-Way Bill.
                   </p>
                 </div>
@@ -719,21 +719,21 @@ export default function DashboardPage() {
                   const gstCount = gstService.getState().gstins.length;
                   return (
                     <>
-                      <div className="rounded-lg border border-border/70 bg-surface-secondary/40 p-2.5">
+                      <div className="rounded-md border border-border/70 bg-surface-secondary/50 p-3">
                         <div className="text-[11px] text-text-secondary">Registered GSTINs</div>
-                        <div className="mt-0.5 font-mono text-sm font-bold text-text-primary">{gstCount} Active</div>
+                        <div className="mt-1 font-mono text-sm font-semibold text-text-primary">{gstCount} Active</div>
                       </div>
-                      <div className="rounded-lg border border-border/70 bg-surface-secondary/40 p-2.5">
+                      <div className="rounded-md border border-border/70 bg-surface-secondary/50 p-3">
                         <div className="text-[11px] text-text-secondary">Output Tax</div>
-                        <div className="mt-0.5 font-mono text-sm font-bold text-text-primary">{formatCurrency(gstSummary.totalOutput)}</div>
+                        <div className="mt-1 font-mono text-sm font-semibold text-text-primary">{formatCurrency(gstSummary.totalOutput)}</div>
                       </div>
-                      <div className="rounded-lg border border-border/70 bg-surface-secondary/40 p-2.5">
+                      <div className="rounded-md border border-border/70 bg-surface-secondary/50 p-3">
                         <div className="text-[11px] text-text-secondary">Eligible ITC</div>
-                        <div className="mt-0.5 font-mono text-sm font-bold text-emerald-600">{formatCurrency(gstSummary.totalItc)}</div>
+                        <div className="mt-1 font-mono text-sm font-semibold text-success">{formatCurrency(gstSummary.totalItc)}</div>
                       </div>
-                      <div className="rounded-lg border border-border/70 bg-surface-secondary/40 p-2.5">
+                      <div className="rounded-md border border-border/70 bg-surface-secondary/50 p-3">
                         <div className="text-[11px] text-text-secondary">Net GST Payable</div>
-                        <div className="mt-0.5 font-mono text-sm font-bold text-accent">{formatCurrency(gstSummary.netPayable)}</div>
+                        <div className="mt-1 font-mono text-sm font-semibold text-accent">{formatCurrency(gstSummary.netPayable)}</div>
                       </div>
                     </>
                   );

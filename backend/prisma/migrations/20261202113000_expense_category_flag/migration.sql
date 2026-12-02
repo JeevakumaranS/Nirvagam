@@ -1,0 +1,2 @@
+ALTER TABLE "chart_of_accounts"
+ADD COLUMN IF NOT EXISTS "is_expense_category" BOOLEAN NOT NULL DEFAULT FALSE;

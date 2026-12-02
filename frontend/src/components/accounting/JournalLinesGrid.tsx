@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Account, Department, JournalLine, PartySummary } from '@/services/accounting/types';
+import { Account, Department, JournalLine, PartySummary, VoucherType } from '@/services/accounting/types';
 import { AccountSelect } from './AccountSelect';
 import { BalanceIndicator } from './BalanceIndicator';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,7 @@ interface JournalLinesGridProps {
   departments: Department[];
   onChange: (lines: JournalLine[]) => void;
   readOnly?: boolean;
+  voucherType?: VoucherType;
 }
 
 export function JournalLinesGrid({
@@ -25,6 +26,7 @@ export function JournalLinesGrid({
   departments,
   onChange,
   readOnly = false,
+  voucherType,
 }: JournalLinesGridProps) {
   const totalDebit = Math.round(lines.reduce((s, l) => s + Number(l.debit || 0), 0) * 100) / 100;
   const totalCredit = Math.round(lines.reduce((s, l) => s + Number(l.credit || 0), 0) * 100) / 100;
@@ -76,6 +78,19 @@ export function JournalLinesGrid({
           </thead>
           <tbody className="divide-y divide-border bg-surface">
             {lines.map((line, idx) => {
+              const lineSide = line.debit > 0 ? 'DEBIT' : line.credit > 0 ? 'CREDIT' : null;
+              const accountPredicate = (account: Account) => {
+                if (voucherType === 'CONTRA') return Boolean(account.isCash || account.isBank);
+                if (voucherType === 'PAYMENT' && !lineSide) return true;
+                if (voucherType === 'PAYMENT') return lineSide === 'CREDIT'
+                  ? Boolean(account.isCash || account.isBank)
+                  : !account.isCash && !account.isBank;
+                if (voucherType === 'RECEIPT' && !lineSide) return true;
+                if (voucherType === 'RECEIPT') return lineSide === 'DEBIT'
+                  ? Boolean(account.isCash || account.isBank)
+                  : !account.isCash && !account.isBank;
+                return true;
+              };
               const partyVal =
                 line.partyType && line.partyId ? `${line.partyType}:${line.partyId}` : '';
               return (
@@ -85,6 +100,7 @@ export function JournalLinesGrid({
                       accounts={accounts}
                       value={line.accountId}
                       disabled={readOnly}
+                      accountPredicate={accountPredicate}
                       onChange={(accountId) => updateLine(idx, { accountId })}
                     />
                   </td>
@@ -111,7 +127,7 @@ export function JournalLinesGrid({
                           });
                         }
                       }}
-                      className="w-full rounded-lg border border-border bg-surface px-2 py-2 text-xs text-text-primary focus:border-accent focus:outline-none disabled:opacity-50"
+                      className="accounting-native-select w-full rounded-lg border border-border bg-surface px-2 py-2 text-xs text-text-primary focus:border-accent focus:outline-none disabled:opacity-50"
                     >
                       <option value="">None</option>
                       <optgroup label="Customers">
@@ -137,7 +153,7 @@ export function JournalLinesGrid({
                       onChange={(e) =>
                         updateLine(idx, { departmentId: e.target.value || undefined })
                       }
-                      className="w-full rounded-lg border border-border bg-surface px-2 py-2 text-xs text-text-primary focus:border-accent focus:outline-none disabled:opacity-50"
+                      className="accounting-native-select w-full rounded-lg border border-border bg-surface px-2 py-2 text-xs text-text-primary focus:border-accent focus:outline-none disabled:opacity-50"
                     >
                       <option value="">—</option>
                       {departments.map((d) => (

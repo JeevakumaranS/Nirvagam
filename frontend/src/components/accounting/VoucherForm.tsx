@@ -51,6 +51,7 @@ export function VoucherForm({
   departments,
 }: VoucherFormProps) {
   const { toast } = useToast();
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const activeFy = financialYears.find((f) => f.isActive) || financialYears[0];
 
   const [voucherType, setVoucherType] = useState<VoucherType>(
@@ -73,6 +74,8 @@ export function VoucherForm({
   );
 
   const handleAction = async (mode: 'DRAFT' | 'POST') => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
     try {
       const payload = {
         id: editingDraft?.id,
@@ -108,6 +111,8 @@ export function VoucherForm({
         message: err instanceof Error ? err.message : 'Unable to save voucher',
         type: 'error',
       });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -133,7 +138,7 @@ export function VoucherForm({
             <select
               value={voucherType}
               onChange={(e) => setVoucherType(e.target.value as VoucherType)}
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
+              className="accounting-native-select w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
             >
               <option value="JOURNAL">Journal</option>
               <option value="PAYMENT">Payment</option>
@@ -154,7 +159,7 @@ export function VoucherForm({
             <select
               value={branchId}
               onChange={(e) => setBranchId(e.target.value)}
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
+              className="accounting-native-select w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
             >
               {branches.map((b) => (
                 <option key={b.id} value={b.id}>
@@ -170,7 +175,7 @@ export function VoucherForm({
             <select
               value={financialYearId}
               onChange={(e) => setFinancialYearId(e.target.value)}
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
+              className="accounting-native-select w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
             >
               {financialYears.map((f) => (
                 <option key={f.id} value={f.id}>
@@ -210,18 +215,19 @@ export function VoucherForm({
           customers={customers}
           suppliers={suppliers}
           departments={departments}
+          voucherType={voucherType}
           onChange={setLines}
         />
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
-          <Button type="button" variant="outline" onClick={onClose}>
+          <Button type="button" variant="outline" disabled={isSubmitting} onClick={onClose}>
             Cancel
           </Button>
-          <Button type="button" variant="outline" onClick={() => handleAction('DRAFT')}>
+          <Button type="button" variant="outline" loading={isSubmitting} onClick={() => handleAction('DRAFT')}>
             Save as Draft
           </Button>
           {canPost && (
-            <Button type="button" onClick={() => handleAction('POST')}>
+            <Button type="button" loading={isSubmitting} onClick={() => handleAction('POST')}>
               Post Voucher
             </Button>
           )}

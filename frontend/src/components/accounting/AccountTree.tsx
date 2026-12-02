@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { Account, AccountGroup, AccountType } from '@/services/accounting/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { ChevronDown, ChevronRight, Lock, Power, Trash2, BookOpen } from 'lucide-react';
+import { ChevronDown, ChevronRight, Lock, Power, Trash2, Pencil } from 'lucide-react';
 import { formatINR } from './format';
 
 interface AccountTreeProps {
@@ -17,6 +17,7 @@ interface AccountTreeProps {
   onToggleActive: (id: string) => void;
   onDelete: (id: string) => void;
   onViewLedger: (accountId: string) => void;
+  onEditAccount: (account: Account) => void;
 }
 
 const TYPE_ORDER: AccountType[] = ['ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENSE'];
@@ -31,8 +32,11 @@ export function AccountTree({
   onToggleActive,
   onDelete,
   onViewLedger,
+  onEditAccount,
 }: AccountTreeProps) {
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(groups.map((group) => [group.id, true])),
+  );
 
   const toggleGroup = (id: string) =>
     setCollapsed((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -72,7 +76,8 @@ export function AccountTree({
                       grp.name.toLowerCase().includes(q)),
                 );
                 if (q && grpAccounts.length === 0) return null;
-                const isClosed = !!collapsed[grp.id];
+                // Keep the compact default, but reveal matching accounts when searching.
+                const isClosed = !!collapsed[grp.id] && !q;
                 const grpSum = grpAccounts.reduce(
                   (s, a) => s + (balances.get(a.id) ?? a.openingBalance),
                   0,
@@ -113,21 +118,24 @@ export function AccountTree({
                             return (
                               <div
                                 key={acc.id}
-                                className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 pl-10 text-sm hover:bg-surface-secondary/40"
+                                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 pl-10 text-sm hover:bg-surface-secondary/40"
                               >
-                                <div className="flex items-center gap-2.5">
+                                <div className="flex min-w-0 items-center gap-2.5">
                                   <span className="rounded bg-surface-secondary px-1.5 py-0.5 font-mono text-xs text-text-secondary">
                                     {acc.code}
                                   </span>
-                                  <span
-                                    className={`font-medium ${
+                                  <button
+                                    type="button"
+                                    onClick={() => onViewLedger(acc.id)}
+                                    title={acc.name}
+                                    className={`min-w-0 truncate text-left font-medium hover:underline ${
                                       acc.isActive
-                                        ? 'text-text-primary'
+                                        ? 'text-accent'
                                         : 'text-text-tertiary line-through'
                                     }`}
                                   >
                                     {acc.name}
-                                  </span>
+                                  </button>
                                   {acc.isSystem && (
                                     <span title="System account (protected)">
                                       <Lock className="h-3.5 w-3.5 text-text-tertiary" />
@@ -135,21 +143,21 @@ export function AccountTree({
                                   )}
                                   {!acc.isActive && <Badge variant="warning">Inactive</Badge>}
                                 </div>
-                                <div className="flex items-center gap-3">
-                                  <span className="font-mono text-xs font-semibold text-text-primary">
+                                <div className="flex items-center gap-2">
+                                  <span className="whitespace-nowrap font-mono text-xs font-semibold tabular-nums text-text-primary">
                                     {formatINR(bal)} {acc.normalBalance === 'DEBIT' ? 'Dr' : 'Cr'}
                                   </span>
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => onViewLedger(acc.id)}
-                                    title="Open General Ledger"
-                                  >
-                                    <BookOpen className="h-3.5 w-3.5" />
-                                  </Button>
                                   {canManage && !acc.isSystem && (
                                     <>
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => onEditAccount(acc)}
+                                        title="Edit account"
+                                      >
+                                        <Pencil className="h-3.5 w-3.5" />
+                                      </Button>
                                       <Button
                                         type="button"
                                         variant="ghost"
