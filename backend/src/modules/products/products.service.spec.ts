@@ -28,17 +28,8 @@ describe('ProductsService branch inventory', () => {
       include: expect.objectContaining({
         variants: {
           include: {
-            stockBalances: {
-              select: {
-                id: true,
-                branchId: true,
-                variantId: true,
-                quantity: true,
-                averageCost: true,
-                updatedAt: true,
-                branch: true,
-              },
-            },
+            taxRate: true,
+            stockBalances: { include: { branch: true } },
           },
         },
       }),

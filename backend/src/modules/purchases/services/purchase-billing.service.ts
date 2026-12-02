@@ -533,10 +533,14 @@ export class PurchaseBillingService {
         businessId: user.businessId,
         entryNumber: `JRN-${paymentNumber}`,
         date: paymentDate,
+        branchId,
         narration: `Supplier invoice payment ${paymentNumber} to ${supplier?.name || 'Supplier'}`,
         reference: paymentNumber,
+        sourceType: 'SUPPLIER_PAYMENT',
+        sourceId: invoice.id,
+        idempotencyKey: `supplier-payment:${paymentNumber}`,
         lines: [
-          { accountId: accounts.ap.id, debit: amount, credit: 0, notes: `Payment for ${invoice.invoiceNumber}` },
+          { accountId: accounts.ap.id, debit: amount, credit: 0, partyType: 'SUPPLIER', partyId: invoice.supplierId, notes: `Payment for ${invoice.invoiceNumber}` },
           { accountId: cashAccount.id, debit: 0, credit: amount, notes: 'Payment outflow' },
         ],
       });
@@ -711,6 +715,8 @@ export class PurchaseBillingService {
       accountId: accounts.ap.id,
       debit: 0,
       credit: Number(invoice.grandTotal),
+      partyType: 'SUPPLIER',
+      partyId: invoice.supplierId,
       notes: `Payable to ${invoice.supplier?.name || 'Supplier'}`,
     });
 
@@ -718,8 +724,12 @@ export class PurchaseBillingService {
       businessId: invoice.businessId,
       entryNumber: `JRN-${invoice.invoiceNumber}`,
       date: invoice.invoiceDate,
+      branchId: invoice.branchId,
       narration: `Purchase invoice ${invoice.invoiceNumber} (${invoice.supplierBillNumber}) from ${invoice.supplier?.name || 'Supplier'}`,
       reference: invoice.invoiceNumber,
+      sourceType: 'PURCHASE_INVOICE',
+      sourceId: invoice.id,
+      idempotencyKey: `purchase-invoice:${invoice.id}`,
       lines: journalLines,
     });
 

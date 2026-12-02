@@ -42,6 +42,11 @@ export class CreateInvoicePaymentDto {
   @IsString()
   @IsOptional()
   reference?: string;
+
+  @ApiProperty({ required: false, description: 'Client-generated key for safe retries' })
+  @IsString()
+  @IsOptional()
+  idempotencyKey?: string;
 }
 
 export class CreateInvoiceItemDto {
@@ -85,7 +90,7 @@ export class CreateInvoiceItemDto {
 export class CreateInvoiceDto {
   @ApiProperty({ example: 'customer-id' })
   @IsString()
-  @IsNotEmpty()
+  @IsOptional()
   customerId!: string;
 
   @ApiProperty({ enum: InvoiceType, default: InvoiceType.TAX_INVOICE })

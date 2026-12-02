@@ -1,25 +1,29 @@
-'use client';
+"use client";
 
-import React, { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { AccountingRole, Voucher, VoucherType } from '@/services/accounting/types';
+import React, { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  AccountingRole,
+  Voucher,
+  VoucherType,
+} from "@/services/accounting/types";
 import {
   AccountingState,
   accountingService,
   canPerform,
-} from '@/services/accounting/accounting.service';
-import { CoaView } from '@/components/accounting/views/CoaView';
-import { LedgersView } from '@/components/accounting/views/LedgersView';
-import { VouchersView } from '@/components/accounting/views/VouchersView';
-import { ReceivablesPayablesView } from '@/components/accounting/views/ReceivablesPayablesView';
-import { FinancialStatementsView } from '@/components/accounting/views/FinancialStatementsView';
-import { BankReconciliationView } from '@/components/accounting/views/BankReconciliationView';
-import { SetupAndGovernanceView } from '@/components/accounting/views/SetupAndGovernanceView';
-import { VoucherForm } from '@/components/accounting/VoucherForm';
-import { VoucherDetailModal } from '@/components/accounting/VoucherDetailModal';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Badge } from '@/components/ui/badge';
-import { useI18n } from '@/lib/i18n';
+} from "@/services/accounting/accounting.service";
+import { CoaView } from "@/components/accounting/views/CoaView";
+import { LedgersView } from "@/components/accounting/views/LedgersView";
+import { VouchersView } from "@/components/accounting/views/VouchersView";
+import { ReceivablesPayablesView } from "@/components/accounting/views/ReceivablesPayablesView";
+import { FinancialStatementsView } from "@/components/accounting/views/FinancialStatementsView";
+import { BankReconciliationView } from "@/components/accounting/views/BankReconciliationView";
+import { SetupAndGovernanceView } from "@/components/accounting/views/SetupAndGovernanceView";
+import { VoucherForm } from "@/components/accounting/VoucherForm";
+import { VoucherDetailModal } from "@/components/accounting/VoucherDetailModal";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Badge } from "@/components/ui/badge";
+import { useI18n } from "@/lib/i18n";
 import {
   BookOpen,
   Building2,
@@ -40,98 +44,112 @@ import {
   ShieldCheck,
   Users,
   Wallet,
-} from 'lucide-react';
+} from "lucide-react";
 
 type AccountingMenuId =
-  | 'coa'
-  | 'general-ledger'
-  | 'cash-book'
-  | 'bank-book'
-  | 'journal-entries'
-  | 'payment-vouchers'
-  | 'receipt-vouchers'
-  | 'contra-vouchers'
-  | 'accounts-receivable'
-  | 'accounts-payable'
-  | 'customer-ledger'
-  | 'supplier-ledger'
-  | 'trial-balance'
-  | 'profit-loss'
-  | 'balance-sheet'
-  | 'cash-flow'
-  | 'bank-reconciliation'
-  | 'opening-balances'
-  | 'period-locking'
-  | 'recon-health'
-  | 'settings';
+  | "coa"
+  | "general-ledger"
+  | "cash-book"
+  | "bank-book"
+  | "journal-entries"
+  | "payment-vouchers"
+  | "receipt-vouchers"
+  | "contra-vouchers"
+  | "accounts-receivable"
+  | "accounts-payable"
+  | "customer-ledger"
+  | "supplier-ledger"
+  | "trial-balance"
+  | "profit-loss"
+  | "balance-sheet"
+  | "cash-flow"
+  | "bank-reconciliation"
+  | "opening-balances"
+  | "period-locking"
+  | "recon-health"
+  | "settings";
 
 interface MenuGroup {
   label: string;
-  items: Array<{ id: AccountingMenuId; label: string; icon: React.ComponentType<{ className?: string }> }>;
+  items: Array<{
+    id: AccountingMenuId;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }>;
 }
 
 const MENU_GROUPS: MenuGroup[] = [
   {
-    label: 'Ledgers & Books',
+    label: "Ledgers & Books",
     items: [
-      { id: 'coa', label: 'Chart of Accounts', icon: FolderTree },
-      { id: 'general-ledger', label: 'General Ledger', icon: BookOpen },
-      { id: 'cash-book', label: 'Cash Book', icon: Wallet },
-      { id: 'bank-book', label: 'Bank Book', icon: Landmark },
+      { id: "coa", label: "Chart of Accounts", icon: FolderTree },
+      { id: "general-ledger", label: "General Ledger", icon: BookOpen },
+      { id: "cash-book", label: "Cash Book", icon: Wallet },
+      { id: "bank-book", label: "Bank Book", icon: Landmark },
     ],
   },
   {
-    label: 'Vouchers',
+    label: "Vouchers",
     items: [
-      { id: 'journal-entries', label: 'Journal Entries', icon: FileText },
-      { id: 'payment-vouchers', label: 'Payment Vouchers', icon: CreditCard },
-      { id: 'receipt-vouchers', label: 'Receipt Vouchers', icon: Receipt },
-      { id: 'contra-vouchers', label: 'Contra Vouchers', icon: Repeat },
+      { id: "journal-entries", label: "Journal Entries", icon: FileText },
+      { id: "payment-vouchers", label: "Payment Vouchers", icon: CreditCard },
+      { id: "receipt-vouchers", label: "Receipt Vouchers", icon: Receipt },
+      { id: "contra-vouchers", label: "Contra Vouchers", icon: Repeat },
     ],
   },
   {
-    label: 'Parties & Ageing',
+    label: "Parties & Ageing",
     items: [
-      { id: 'accounts-receivable', label: 'Accounts Receivable', icon: Coins },
-      { id: 'accounts-payable', label: 'Accounts Payable', icon: Layers },
-      { id: 'customer-ledger', label: 'Customer Ledger', icon: Users },
-      { id: 'supplier-ledger', label: 'Supplier Ledger', icon: Building2 },
+      { id: "accounts-receivable", label: "Accounts Receivable", icon: Coins },
+      { id: "accounts-payable", label: "Accounts Payable", icon: Layers },
+      { id: "customer-ledger", label: "Customer Ledger", icon: Users },
+      { id: "supplier-ledger", label: "Supplier Ledger", icon: Building2 },
     ],
   },
   {
-    label: 'Financial Statements',
+    label: "Financial Statements",
     items: [
-      { id: 'trial-balance', label: 'Trial Balance', icon: Scale },
-      { id: 'profit-loss', label: 'Profit & Loss', icon: Calculator },
-      { id: 'balance-sheet', label: 'Balance Sheet', icon: FileSpreadsheet },
-      { id: 'cash-flow', label: 'Cash Flow Statement', icon: CheckSquare },
+      { id: "trial-balance", label: "Trial Balance", icon: Scale },
+      { id: "profit-loss", label: "Profit & Loss", icon: Calculator },
+      { id: "balance-sheet", label: "Balance Sheet", icon: FileSpreadsheet },
+      { id: "cash-flow", label: "Cash Flow Statement", icon: CheckSquare },
     ],
   },
   {
-    label: 'Control & Setup',
+    label: "Control & Setup",
     items: [
-      { id: 'bank-reconciliation', label: 'Bank Reconciliation', icon: Landmark },
-      { id: 'opening-balances', label: 'Opening Balances', icon: Scale },
-      { id: 'period-locking', label: 'FY & Period Locking', icon: Lock },
-      { id: 'recon-health', label: 'Reconciliation Health', icon: ShieldCheck },
-      { id: 'settings', label: 'Accounting Settings', icon: Settings },
+      {
+        id: "bank-reconciliation",
+        label: "Bank Reconciliation",
+        icon: Landmark,
+      },
+      { id: "opening-balances", label: "Opening Balances", icon: Scale },
+      { id: "period-locking", label: "FY & Period Locking", icon: Lock },
+      { id: "recon-health", label: "Reconciliation Health", icon: ShieldCheck },
+      { id: "settings", label: "Accounting Settings", icon: Settings },
     ],
   },
 ];
 
 export default function AccountingPage() {
   const { t } = useI18n();
+  const { user } = useAuth();
   const router = useRouter();
   const [state, setState] = useState<AccountingState | null>(null);
-  const [activeMenu, setActiveMenu] = useState<AccountingMenuId>('coa');
-  const [branchId, setBranchId] = useState('ALL');
-  const [role, setRole] = useState<AccountingRole>('ADMIN');
-  const [ledgerAccountId, setLedgerAccountId] = useState<string | undefined>(undefined);
+  const [activeMenu, setActiveMenu] = useState<AccountingMenuId>("coa");
+  const [branchId, setBranchId] = useState("ALL");
+  const [role, setRole] = useState<AccountingRole>("ADMIN");
+  const [ledgerAccountId, setLedgerAccountId] = useState<string | undefined>(
+    undefined,
+  );
 
   const [voucherFormOpen, setVoucherFormOpen] = useState(false);
-  const [voucherFormType, setVoucherFormType] = useState<VoucherType>('JOURNAL');
+  const [voucherFormType, setVoucherFormType] =
+    useState<VoucherType>("JOURNAL");
   const [editingDraft, setEditingDraft] = useState<Voucher | null>(null);
-  const [correctionOfId, setCorrectionOfId] = useState<string | undefined>(undefined);
+  const [correctionOfId, setCorrectionOfId] = useState<string | undefined>(
+    undefined,
+  );
   const [viewingVoucher, setViewingVoucher] = useState<Voucher | null>(null);
 
   const refresh = () => {
@@ -140,9 +158,14 @@ export default function AccountingPage() {
 
   useEffect(() => {
     refresh();
-    const requestedMenu = new URLSearchParams(window.location.search).get('menu');
-    if (requestedMenu === 'expense-vouchers' || requestedMenu === 'income-management') {
-      const type = requestedMenu === 'income-management' ? 'income' : 'expense';
+    const requestedMenu = new URLSearchParams(window.location.search).get(
+      "menu",
+    );
+    if (
+      requestedMenu === "expense-vouchers" ||
+      requestedMenu === "income-management"
+    ) {
+      const type = requestedMenu === "income-management" ? "income" : "expense";
       router.replace(`/expense-income?type=${type}`);
       return;
     }
@@ -159,8 +182,8 @@ export default function AccountingPage() {
   const selectMenu = (menu: AccountingMenuId) => {
     setActiveMenu(menu);
     const url = new URL(window.location.href);
-    url.searchParams.set('menu', menu);
-    window.history.replaceState({}, '', `${url.pathname}${url.search}`);
+    url.searchParams.set("menu", menu);
+    window.history.replaceState({}, "", `${url.pathname}${url.search}`);
   };
 
   if (!state) {
@@ -188,7 +211,7 @@ export default function AccountingPage() {
 
   const openLedgerForAccount = (accountId: string) => {
     setLedgerAccountId(accountId);
-    setActiveMenu('general-ledger');
+    setActiveMenu("general-ledger");
   };
 
   return (
@@ -197,11 +220,13 @@ export default function AccountingPage() {
         <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4">
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-text-primary">{t('page_accountingTitle')}</h1>
+              <h1 className="text-xl font-bold text-text-primary">
+                {t("page_accountingTitle")}
+              </h1>
               <Badge variant="outline">{state.settings.inventoryMethod}</Badge>
             </div>
             <p className="text-xs text-text-secondary">
-              {t('page_accountingSub')}
+              {t("page_accountingSub")}
             </p>
           </div>
 
@@ -253,8 +278,8 @@ export default function AccountingPage() {
                           onClick={() => selectMenu(item.id)}
                           className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
                             active
-                              ? 'bg-accent text-white'
-                              : 'text-text-secondary hover:bg-surface-secondary hover:text-text-primary'
+                              ? "bg-accent text-white"
+                              : "text-text-secondary hover:bg-surface-secondary hover:text-text-primary"
                           }`}
                         >
                           <Icon className="h-4 w-4 shrink-0" />
@@ -269,17 +294,17 @@ export default function AccountingPage() {
           </aside>
 
           <main className="min-w-0 flex-1 rounded-xl border border-border bg-surface p-4 sm:p-5">
-            {activeMenu === 'coa' && (
+            {activeMenu === "coa" && (
               <CoaView
                 state={state}
                 branchId={branchId}
-                canManage={canPerform(role, 'MANAGE_COA')}
+                canManage={canPerform(role, "MANAGE_COA")}
                 onRefresh={refresh}
                 onOpenLedger={openLedgerForAccount}
               />
             )}
 
-            {activeMenu === 'general-ledger' && (
+            {activeMenu === "general-ledger" && (
               <LedgersView
                 mode="GENERAL"
                 state={state}
@@ -288,7 +313,7 @@ export default function AccountingPage() {
                 onSelectVoucherId={openVoucherById}
               />
             )}
-            {activeMenu === 'cash-book' && (
+            {activeMenu === "cash-book" && (
               <LedgersView
                 mode="CASH_BOOK"
                 state={state}
@@ -296,7 +321,7 @@ export default function AccountingPage() {
                 onSelectVoucherId={openVoucherById}
               />
             )}
-            {activeMenu === 'bank-book' && (
+            {activeMenu === "bank-book" && (
               <LedgersView
                 mode="BANK_BOOK"
                 state={state}
@@ -304,7 +329,7 @@ export default function AccountingPage() {
                 onSelectVoucherId={openVoucherById}
               />
             )}
-            {activeMenu === 'customer-ledger' && (
+            {activeMenu === "customer-ledger" && (
               <LedgersView
                 mode="CUSTOMER"
                 state={state}
@@ -312,7 +337,7 @@ export default function AccountingPage() {
                 onSelectVoucherId={openVoucherById}
               />
             )}
-            {activeMenu === 'supplier-ledger' && (
+            {activeMenu === "supplier-ledger" && (
               <LedgersView
                 mode="SUPPLIER"
                 state={state}
@@ -321,13 +346,13 @@ export default function AccountingPage() {
               />
             )}
 
-            {activeMenu === 'journal-entries' && (
+            {activeMenu === "journal-entries" && (
               <VouchersView
                 title="Journal Entries"
                 defaultType="JOURNAL"
                 state={state}
                 branchId={branchId}
-                canCreate={canPerform(role, 'CREATE_DRAFT')}
+                canCreate={canPerform(role, "CREATE_DRAFT")}
                 onNewVoucher={openNewVoucher}
                 onEditDraft={(v) => {
                   setEditingDraft(v);
@@ -337,14 +362,14 @@ export default function AccountingPage() {
                 onRefresh={refresh}
               />
             )}
-            {activeMenu === 'payment-vouchers' && (
+            {activeMenu === "payment-vouchers" && (
               <VouchersView
                 title="Payment Vouchers"
                 defaultType="PAYMENT"
-                allowedTypes={['PAYMENT']}
+                allowedTypes={["PAYMENT"]}
                 state={state}
                 branchId={branchId}
-                canCreate={canPerform(role, 'CREATE_DRAFT')}
+                canCreate={canPerform(role, "CREATE_DRAFT")}
                 onNewVoucher={openNewVoucher}
                 onEditDraft={(v) => {
                   setEditingDraft(v);
@@ -354,14 +379,14 @@ export default function AccountingPage() {
                 onRefresh={refresh}
               />
             )}
-            {activeMenu === 'receipt-vouchers' && (
+            {activeMenu === "receipt-vouchers" && (
               <VouchersView
                 title="Receipt Vouchers"
                 defaultType="RECEIPT"
-                allowedTypes={['RECEIPT']}
+                allowedTypes={["RECEIPT"]}
                 state={state}
                 branchId={branchId}
-                canCreate={canPerform(role, 'CREATE_DRAFT')}
+                canCreate={canPerform(role, "CREATE_DRAFT")}
                 onNewVoucher={openNewVoucher}
                 onEditDraft={(v) => {
                   setEditingDraft(v);
@@ -371,14 +396,14 @@ export default function AccountingPage() {
                 onRefresh={refresh}
               />
             )}
-            {activeMenu === 'contra-vouchers' && (
+            {activeMenu === "contra-vouchers" && (
               <VouchersView
                 title="Contra Vouchers (Cash ↔ Bank)"
                 defaultType="CONTRA"
-                allowedTypes={['CONTRA']}
+                allowedTypes={["CONTRA"]}
                 state={state}
                 branchId={branchId}
-                canCreate={canPerform(role, 'CREATE_DRAFT')}
+                canCreate={canPerform(role, "CREATE_DRAFT")}
                 onNewVoucher={openNewVoucher}
                 onEditDraft={(v) => {
                   setEditingDraft(v);
@@ -389,28 +414,28 @@ export default function AccountingPage() {
               />
             )}
 
-            {activeMenu === 'accounts-receivable' && (
+            {activeMenu === "accounts-receivable" && (
               <ReceivablesPayablesView
                 mode="AR"
                 state={state}
                 branchId={branchId}
                 actor={actor}
-                canPost={canPerform(role, 'POST_VOUCHER')}
+                canPost={canPerform(role, "POST_VOUCHER")}
                 onRefresh={refresh}
               />
             )}
-            {activeMenu === 'accounts-payable' && (
+            {activeMenu === "accounts-payable" && (
               <ReceivablesPayablesView
                 mode="AP"
                 state={state}
                 branchId={branchId}
                 actor={actor}
-                canPost={canPerform(role, 'POST_VOUCHER')}
+                canPost={canPerform(role, "POST_VOUCHER")}
                 onRefresh={refresh}
               />
             )}
 
-            {activeMenu === 'trial-balance' && (
+            {activeMenu === "trial-balance" && (
               <FinancialStatementsView
                 mode="TRIAL_BALANCE"
                 state={state}
@@ -418,7 +443,7 @@ export default function AccountingPage() {
                 onOpenLedger={openLedgerForAccount}
               />
             )}
-            {activeMenu === 'profit-loss' && (
+            {activeMenu === "profit-loss" && (
               <FinancialStatementsView
                 mode="PROFIT_LOSS"
                 state={state}
@@ -426,7 +451,7 @@ export default function AccountingPage() {
                 onOpenLedger={openLedgerForAccount}
               />
             )}
-            {activeMenu === 'balance-sheet' && (
+            {activeMenu === "balance-sheet" && (
               <FinancialStatementsView
                 mode="BALANCE_SHEET"
                 state={state}
@@ -434,7 +459,7 @@ export default function AccountingPage() {
                 onOpenLedger={openLedgerForAccount}
               />
             )}
-            {activeMenu === 'cash-flow' && (
+            {activeMenu === "cash-flow" && (
               <FinancialStatementsView
                 mode="CASH_FLOW"
                 state={state}
@@ -443,56 +468,60 @@ export default function AccountingPage() {
               />
             )}
 
-            {activeMenu === 'bank-reconciliation' && (
+            {activeMenu === "bank-reconciliation" && (
               <BankReconciliationView
                 state={state}
                 branchId={branchId}
-                canReconcile={canPerform(role, 'BANK_RECONCILE')}
+                canReconcile={canPerform(role, "BANK_RECONCILE")}
                 onRefresh={refresh}
               />
             )}
 
-            {activeMenu === 'opening-balances' && (
+            {activeMenu === "opening-balances" && (
               <SetupAndGovernanceView
                 mode="OPENING_BALANCES"
                 state={state}
+                branchId={branchId}
                 actor={actor}
-                canManageOpening={canPerform(role, 'MANAGE_OPENING')}
-                canLockPeriod={canPerform(role, 'LOCK_PERIOD')}
-                canEditSettings={canPerform(role, 'EDIT_SETTINGS')}
+                canManageOpening={canPerform(role, "MANAGE_OPENING")}
+                canLockPeriod={canPerform(role, "LOCK_PERIOD")}
+                canEditSettings={canPerform(role, "EDIT_SETTINGS")}
                 onRefresh={refresh}
               />
             )}
-            {activeMenu === 'period-locking' && (
+            {activeMenu === "period-locking" && (
               <SetupAndGovernanceView
                 mode="PERIOD_LOCK"
                 state={state}
+                branchId={branchId}
                 actor={actor}
-                canManageOpening={canPerform(role, 'MANAGE_OPENING')}
-                canLockPeriod={canPerform(role, 'LOCK_PERIOD')}
-                canEditSettings={canPerform(role, 'EDIT_SETTINGS')}
+                canManageOpening={canPerform(role, "MANAGE_OPENING")}
+                canLockPeriod={canPerform(role, "LOCK_PERIOD")}
+                canEditSettings={canPerform(role, "EDIT_SETTINGS")}
                 onRefresh={refresh}
               />
             )}
-            {activeMenu === 'recon-health' && (
+            {activeMenu === "recon-health" && (
               <SetupAndGovernanceView
                 mode="RECON_HEALTH"
                 state={state}
+                branchId={branchId}
                 actor={actor}
-                canManageOpening={canPerform(role, 'MANAGE_OPENING')}
-                canLockPeriod={canPerform(role, 'LOCK_PERIOD')}
-                canEditSettings={canPerform(role, 'EDIT_SETTINGS')}
+                canManageOpening={canPerform(role, "MANAGE_OPENING")}
+                canLockPeriod={canPerform(role, "LOCK_PERIOD")}
+                canEditSettings={canPerform(role, "EDIT_SETTINGS")}
                 onRefresh={refresh}
               />
             )}
-            {activeMenu === 'settings' && (
+            {activeMenu === "settings" && (
               <SetupAndGovernanceView
                 mode="SETTINGS"
                 state={state}
+                branchId={branchId}
                 actor={actor}
-                canManageOpening={canPerform(role, 'MANAGE_OPENING')}
-                canLockPeriod={canPerform(role, 'LOCK_PERIOD')}
-                canEditSettings={canPerform(role, 'EDIT_SETTINGS')}
+                canManageOpening={canPerform(role, "MANAGE_OPENING")}
+                canLockPeriod={canPerform(role, "LOCK_PERIOD")}
+                canEditSettings={canPerform(role, "EDIT_SETTINGS")}
                 onRefresh={refresh}
               />
             )}
@@ -509,7 +538,7 @@ export default function AccountingPage() {
           editingDraft={editingDraft}
           correctionOfVoucherId={correctionOfId}
           actor={actor}
-          canPost={canPerform(role, 'POST_VOUCHER')}
+          canPost={canPerform(role, "POST_VOUCHER")}
           accounts={state.accounts}
           branches={state.branches}
           financialYears={state.financialYears}
@@ -524,7 +553,7 @@ export default function AccountingPage() {
         accounts={state.accounts}
         allVouchers={state.vouchers}
         branches={state.branches}
-        canReverse={canPerform(role, 'REVERSE_VOUCHER')}
+        canReverse={canPerform(role, "REVERSE_VOUCHER")}
         actor={actor}
         onClose={() => setViewingVoucher(null)}
         onChanged={refresh}

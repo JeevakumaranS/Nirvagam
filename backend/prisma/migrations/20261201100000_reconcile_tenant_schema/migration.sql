@@ -1,0 +1,2 @@
+-- Tenant schema reconciliation is handled by the existing ordered migrations.
+-- This historical marker is intentionally non-destructive and contains no SQL operations.

@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS "accounting_settings" (
+  "id" UUID NOT NULL DEFAULT uuidv7(),
+  "business_id" UUID NOT NULL,
+  "inventory_method" TEXT NOT NULL DEFAULT 'PERPETUAL',
+  "currency_code" TEXT NOT NULL DEFAULT 'INR',
+  "timezone" TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+  "approval_required" BOOLEAN NOT NULL DEFAULT FALSE,
+  "allow_backdated_posting" BOOLEAN NOT NULL DEFAULT FALSE,
+  "default_cash_account_id" UUID,
+  "default_bank_account_id" UUID,
+  "account_mappings" JSONB NOT NULL DEFAULT '{}',
+  "cash_flow_classifications" JSONB NOT NULL DEFAULT '{}',
+  "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "accounting_settings_pkey" PRIMARY KEY ("id"),
+  CONSTRAINT "accounting_settings_business_id_key" UNIQUE ("business_id"),
+  CONSTRAINT "accounting_settings_business_id_fkey" FOREIGN KEY ("business_id") REFERENCES "businesses"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT "accounting_settings_cash_account_fkey" FOREIGN KEY ("default_cash_account_id") REFERENCES "chart_of_accounts"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT "accounting_settings_bank_account_fkey" FOREIGN KEY ("default_bank_account_id") REFERENCES "chart_of_accounts"("id") ON DELETE RESTRICT ON UPDATE CASCADE
+);

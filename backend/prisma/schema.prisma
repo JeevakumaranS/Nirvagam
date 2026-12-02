@@ -158,6 +158,9 @@ model Business {
   suppliers         Supplier[]
   chartOfAccounts   ChartOfAccount[]
   journalEntries    JournalEntry[]
+  bankStatements    BankStatement[]
+  openingBalanceBatches OpeningBalanceBatch[]
+  accountingSettings AccountingSettings?
   auditLogs         AuditLog[]
   importExportJobs  ImportExportJob[]
 
@@ -197,6 +200,9 @@ model Branch {
   purchasePayments      PurchasePayment[]
   expenses              Expense[]
   payments              Payment[]
+  journalEntries        JournalEntry[]
+  bankStatements        BankStatement[]
+  openingBalanceBatches OpeningBalanceBatch[]
   stockBalances         StockBalance[]
   stockMovements        StockMovement[]
 
@@ -235,6 +241,26 @@ model FiscalPeriod {
 
   @@unique([businessId, name])
   @@map("fiscal_periods")
+}
+
+model AccountingSettings {
+  id                     String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId             String   @unique @map("business_id") @db.Uuid
+  inventoryMethod        String   @default("PERPETUAL") @map("inventory_method")
+  currencyCode           String   @default("INR") @map("currency_code")
+  timezone               String   @default("Asia/Kolkata")
+  approvalRequired       Boolean  @default(false) @map("approval_required")
+  allowBackdatedPosting  Boolean  @default(false) @map("allow_backdated_posting")
+  defaultCashAccountId   String?  @map("default_cash_account_id") @db.Uuid
+  defaultBankAccountId   String?  @map("default_bank_account_id") @db.Uuid
+  accountMappings        Json     @default("{}") @map("account_mappings")
+  cashFlowClassifications Json    @default("{}") @map("cash_flow_classifications")
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@map("accounting_settings")
 }
 
 model DocumentSequence {
@@ -662,16 +688,33 @@ model ChartOfAccount {
   group       AccountGroup
   subGroup    String?      @map("sub_group") // Cash, Bank, AR, AP, etc.
   description String?
+  systemKey   String?      @map("system_key")
+  parentId    String?      @map("parent_id") @db.Uuid
   isSystem    Boolean      @default(false) @map("is_system")
   isActive    Boolean      @default(true) @map("is_active")
+  isCash      Boolean      @default(false) @map("is_cash")
+  isBank      Boolean      @default(false) @map("is_bank")
   createdAt   DateTime     @default(now()) @map("created_at")
   updatedAt   DateTime     @updatedAt @map("updated_at")
 
   business     Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
   journalLines JournalLine[]
+  bankStatements BankStatement[]
+  openingBalanceLines OpeningBalanceLine[]
+  parent       ChartOfAccount?  @relation("AccountHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children     ChartOfAccount[] @relation("AccountHierarchy")
 
   @@unique([businessId, code])
+  @@unique([businessId, systemKey])
+  @@index([businessId, parentId])
   @@map("chart_of_accounts")
+}
+
+enum JournalEntryStatus {
+  DRAFT
+  PENDING_APPROVAL
+  POSTED
+  REVERSED
 }
 
 model JournalEntry {
@@ -681,14 +724,33 @@ model JournalEntry {
   date        DateTime
   narration   String
   reference   String? // Document No or Invoice ID
+  branchId    String?  @map("branch_id") @db.Uuid
+  sourceType  String?  @map("source_type")
+  sourceId    String?  @map("source_id") @db.Uuid
+  idempotencyKey String? @map("idempotency_key")
+  status      JournalEntryStatus @default(POSTED)
+  reversalOfId String? @map("reversal_of_id") @db.Uuid
+  reversedById String? @map("reversed_by_id") @db.Uuid
+  createdById String?  @map("created_by") @db.Uuid
+  approvedById String? @map("approved_by") @db.Uuid
+  postedById  String?  @map("posted_by") @db.Uuid
   isPosted    Boolean  @default(true) @map("is_posted")
   createdAt   DateTime @default(now()) @map("created_at")
 
   business         Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch           Branch?           @relation(fields: [branchId], references: [id], onDelete: Restrict)
   lines            JournalLine[]
+  reversalOf       JournalEntry?     @relation("JournalReversals", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversals        JournalEntry[]    @relation("JournalReversals")
   salesInvoices    SalesInvoice[]
   purchaseInvoices PurchaseInvoice[]
+  openingBalanceBatch OpeningBalanceBatch?
 
+  @@unique([businessId, entryNumber])
+  @@unique([businessId, idempotencyKey])
+  @@index([businessId, date, status])
+  @@index([businessId, branchId, date])
+  @@index([businessId, sourceType, sourceId])
   @@map("journal_entries")
 }
 
@@ -699,11 +761,114 @@ model JournalLine {
   debit          Decimal @default(0) @db.Decimal(15, 2)
   credit         Decimal @default(0) @db.Decimal(15, 2)
   notes          String?
+  partyType      String? @map("party_type")
+  partyId        String? @map("party_id") @db.Uuid
 
   journalEntry JournalEntry   @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
   account      ChartOfAccount @relation(fields: [accountId], references: [id])
 
+  @@index([accountId])
+  @@index([partyType, partyId])
   @@map("journal_lines")
+}
+
+enum OpeningBalanceBatchStatus {
+  DRAFT
+  FINALIZED
+  REVERSED
+}
+
+model OpeningBalanceBatch {
+  id             String                    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId     String                    @map("business_id") @db.Uuid
+  branchId       String                    @map("branch_id") @db.Uuid
+  openingDate    DateTime                  @map("opening_date")
+  status         OpeningBalanceBatchStatus @default(DRAFT)
+  journalEntryId String?                   @unique @map("journal_entry_id") @db.Uuid
+  createdById    String?                   @map("created_by") @db.Uuid
+  finalizedAt    DateTime?                 @map("finalized_at")
+  createdAt      DateTime                  @default(now()) @map("created_at")
+  updatedAt      DateTime                  @updatedAt @map("updated_at")
+
+  business     Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch       Branch         @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  journalEntry JournalEntry?  @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+  lines        OpeningBalanceLine[]
+
+  @@unique([businessId, branchId, openingDate])
+  @@index([businessId, status])
+  @@map("opening_balance_batches")
+}
+
+model OpeningBalanceLine {
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  batchId   String   @map("batch_id") @db.Uuid
+  accountId String   @map("account_id") @db.Uuid
+  debit     Decimal  @default(0) @db.Decimal(15, 2)
+  credit    Decimal  @default(0) @db.Decimal(15, 2)
+  notes     String?
+  partyType String?  @map("party_type")
+  partyId   String?  @map("party_id") @db.Uuid
+
+  batch   OpeningBalanceBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  account ChartOfAccount       @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@index([accountId])
+  @@map("opening_balance_lines")
+}
+
+enum BankStatementStatus {
+  IMPORTED
+  FINALIZED
+  REOPENED
+}
+
+model BankStatement {
+  id              String              @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId      String              @map("business_id") @db.Uuid
+  branchId        String              @map("branch_id") @db.Uuid
+  bankAccountId   String              @map("bank_account_id") @db.Uuid
+  statementStart  DateTime            @map("statement_start")
+  statementEnd    DateTime            @map("statement_end")
+  openingBalance  Decimal             @default(0) @map("opening_balance") @db.Decimal(15, 2)
+  closingBalance  Decimal             @default(0) @map("closing_balance") @db.Decimal(15, 2)
+  importHash      String              @map("import_hash")
+  status          BankStatementStatus @default(IMPORTED)
+  createdById     String?             @map("created_by") @db.Uuid
+  createdAt       DateTime            @default(now()) @map("created_at")
+  updatedAt       DateTime            @updatedAt @map("updated_at")
+
+  business    Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch      Branch         @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  bankAccount ChartOfAccount @relation(fields: [bankAccountId], references: [id], onDelete: Restrict)
+  lines       BankStatementLine[]
+
+  @@unique([businessId, bankAccountId, statementStart, statementEnd, importHash])
+  @@index([businessId, bankAccountId, statementStart, statementEnd])
+  @@map("bank_statements")
+}
+
+model BankStatementLine {
+  id                    String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  statementId           String   @map("statement_id") @db.Uuid
+  transactionDate       DateTime @map("transaction_date")
+  description           String
+  reference             String?
+  debit                 Decimal  @default(0) @db.Decimal(15, 2)
+  credit                Decimal  @default(0) @db.Decimal(15, 2)
+  lineHash              String   @map("line_hash")
+  matchedJournalEntryId String?  @map("matched_journal_entry_id") @db.Uuid
+  isMatched             Boolean  @default(false) @map("is_matched")
+  isLocked              Boolean  @default(false) @map("is_locked")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  statement BankStatement @relation(fields: [statementId], references: [id], onDelete: Cascade)
+
+  @@unique([statementId, lineHash])
+  @@index([statementId, transactionDate])
+  @@index([matchedJournalEntryId])
+  @@map("bank_statement_lines")
 }
 
 // ----------------------------------------------------
@@ -1479,6 +1644,7 @@ model Payment {
   paymentDate DateTime    @map("payment_date")
   reference   String?
   notes       String?
+  idempotencyKey String? @map("idempotency_key")
   createdAt   DateTime    @default(now()) @map("created_at")
 
   branch      Branch              @relation(fields: [branchId], references: [id], onDelete: Cascade)
@@ -1487,6 +1653,7 @@ model Payment {
   allocations PaymentAllocation[]
 
   @@map("payments")
+  @@unique([branchId, idempotencyKey])
 }
 
 model PaymentAllocation {

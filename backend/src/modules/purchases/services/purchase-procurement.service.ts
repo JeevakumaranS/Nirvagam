@@ -1018,8 +1018,12 @@ export class PurchaseProcurementService {
         businessId: user.businessId,
         entryNumber: `JRN-${grn.grnNumber}`,
         date: grn.grnDate,
+        branchId: grn.branchId,
         narration: `GRN Accrual ${grn.grnNumber} from ${grn.supplier?.name || 'Supplier'}`,
         reference: grn.grnNumber,
+        sourceType: 'GRN',
+        sourceId: grn.id,
+        idempotencyKey: `grn:${grn.id}`,
         lines: [
           { accountId: accounts.inventory.id, debit: totalAccrualValue, credit: 0, notes: `Inventory received (${grn.grnNumber})` },
           { accountId: accounts.grnClearing.id, debit: 0, credit: totalAccrualValue, notes: `GRN Clearing accrual (${grn.grnNumber})` },

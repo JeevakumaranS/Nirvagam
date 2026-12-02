@@ -2,7 +2,8 @@
 
 import React, { useMemo, useState } from 'react';
 import { AccountType } from '@/services/accounting/types';
-import { AccountingState, accountingService } from '@/services/accounting/accounting.service';
+import { AccountingState } from '@/services/accounting/accounting.service';
+import { apiFetch } from '@/lib/api';
 import { AccountTree } from '../AccountTree';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,7 +25,6 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<AccountType | 'ALL'>('ALL');
   const [showNewAccount, setShowNewAccount] = useState(false);
-  const [showNewGroup, setShowNewGroup] = useState(false);
 
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
@@ -33,29 +33,19 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
   const [isBank, setIsBank] = useState(false);
   const [isCash, setIsCash] = useState(false);
 
-  const [newGroupName, setNewGroupName] = useState('');
-  const [newGroupType, setNewGroupType] = useState<AccountType>('EXPENSE');
-
   const balances = useMemo(() => {
     const map = new Map<string, number>();
     const today = new Date().toISOString().slice(0, 10);
-    for (const acc of state.accounts) {
-      const gl = accountingService.getGeneralLedger(acc.id, '2026-04-01', today, branchId);
-      map.set(acc.id, gl.closingBalance);
-    }
+    for (const acc of state.accounts) map.set(acc.id, acc.balance ?? acc.openingBalance);
     return map;
   }, [state, branchId]);
 
-  const handleCreateAccount = () => {
+  const handleCreateAccount = async () => {
     try {
-      accountingService.createAccount({
-        code,
-        name,
-        groupId,
-        openingBalance: Number(openingBalance || 0),
-        isBank,
-        isCash,
-      });
+      const group = state.accountGroups.find((item) => item.id === groupId);
+      if (!group) throw new Error('Select an account group');
+      if (Number(openingBalance || 0) !== 0) throw new Error('Opening balances must be entered through Opening Balances');
+      await apiFetch('/accounting/chart-of-accounts', { method: 'POST', body: JSON.stringify({ code, name, group: group.type, isBank, isCash }) });
       toast({ title: 'Account created', type: 'success' });
       setShowNewAccount(false);
       setCode('');
@@ -71,25 +61,9 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
     }
   };
 
-  const handleCreateGroup = () => {
+  const handleToggle = async (id: string, active: boolean) => {
     try {
-      accountingService.createAccountGroup(newGroupName, newGroupType);
-      toast({ title: 'Account group created', type: 'success' });
-      setShowNewGroup(false);
-      setNewGroupName('');
-      onRefresh();
-    } catch (err) {
-      toast({
-        title: 'Error',
-        message: err instanceof Error ? err.message : 'Unable to create group',
-        type: 'error',
-      });
-    }
-  };
-
-  const handleToggle = (id: string) => {
-    try {
-      accountingService.toggleAccountActive(id);
+      await apiFetch(`/accounting/chart-of-accounts/${id}/${active ? 'deactivate' : 'activate'}`, { method: 'POST' });
       toast({ title: 'Account status updated', type: 'success' });
       onRefresh();
     } catch (err) {
@@ -101,12 +75,12 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
     }
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (!window.confirm('Delete this account? Only unused non-system accounts can be deleted.')) {
       return;
     }
     try {
-      accountingService.deleteAccount(id);
+      await apiFetch(`/accounting/chart-of-accounts/${id}`, { method: 'DELETE' });
       toast({ title: 'Account deleted', type: 'success' });
       onRefresh();
     } catch (err) {
@@ -133,7 +107,7 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
             type="button"
             variant="outline"
             size="sm"
-            onClick={() =>
+        onClick={() =>
               exportToCsv(
                 'chart-of-accounts.csv',
                 ['Code', 'Name', 'Group', 'Type', 'Normal Balance', 'Closing Balance', 'Active'],
@@ -153,14 +127,6 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
           </Button>
           {canManage && (
             <>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setShowNewGroup(true)}
-              >
-                <Plus className="mr-1.5 h-4 w-4" /> New Group
-              </Button>
               <Button type="button" size="sm" onClick={() => setShowNewAccount(true)}>
                 <Plus className="mr-1.5 h-4 w-4" /> New Account
               </Button>
@@ -200,7 +166,10 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
         search={search}
         typeFilter={typeFilter}
         canManage={canManage}
-        onToggleActive={handleToggle}
+        onToggleActive={(id) => {
+          const account = state.accounts.find((item) => item.id === id);
+          void handleToggle(id, Boolean(account?.isActive));
+        }}
         onDelete={handleDelete}
         onViewLedger={onOpenLedger}
       />
@@ -275,47 +244,6 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
         </div>
       </Modal>
 
-      <Modal
-        isOpen={showNewGroup}
-        onClose={() => setShowNewGroup(false)}
-        title="New Account Group"
-        maxWidth="sm"
-      >
-        <div className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-secondary">Group Name *</label>
-            <Input
-              value={newGroupName}
-              onChange={(e) => setNewGroupName(e.target.value)}
-              placeholder="e.g. Digital Marketing"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-secondary">
-              Top-Level Type *
-            </label>
-            <select
-              value={newGroupType}
-              onChange={(e) => setNewGroupType(e.target.value as AccountType)}
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
-            >
-              <option value="ASSET">Asset</option>
-              <option value="LIABILITY">Liability</option>
-              <option value="INCOME">Income</option>
-              <option value="EXPENSE">Expense</option>
-              <option value="EQUITY">Equity</option>
-            </select>
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setShowNewGroup(false)}>
-              Cancel
-            </Button>
-            <Button type="button" onClick={handleCreateGroup}>
-              Create Group
-            </Button>
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 }

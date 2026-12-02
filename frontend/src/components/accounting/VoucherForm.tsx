@@ -10,7 +10,7 @@ import {
   Voucher,
   VoucherType,
 } from '@/services/accounting/types';
-import { accountingService } from '@/services/accounting/accounting.service';
+import { apiFetch } from '@/lib/api';
 import { Modal } from '@/components/ui/modal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -59,9 +59,9 @@ export function VoucherForm({
   const [date, setDate] = useState(
     editingDraft?.date || new Date().toISOString().slice(0, 10),
   );
-  const [branchId, setBranchId] = useState(editingDraft?.branchId || branches[0]?.id || 'br-main');
+  const [branchId, setBranchId] = useState(editingDraft?.branchId || branches[0]?.id || '');
   const [financialYearId, setFinancialYearId] = useState(
-    editingDraft?.financialYearId || activeFy?.id || 'fy-2026',
+    editingDraft?.financialYearId || activeFy?.id || '',
   );
   const [narration, setNarration] = useState(editingDraft?.narration || '');
   const [sourceDocNumber, setSourceDocNumber] = useState(editingDraft?.sourceDocNumber || '');
@@ -72,7 +72,7 @@ export function VoucherForm({
     ],
   );
 
-  const handleAction = (mode: 'DRAFT' | 'POST') => {
+  const handleAction = async (mode: 'DRAFT' | 'POST') => {
     try {
       const payload = {
         id: editingDraft?.id,
@@ -85,13 +85,21 @@ export function VoucherForm({
         correctionOfVoucherId,
         lines,
       };
-      if (mode === 'DRAFT') {
-        accountingService.saveDraftVoucher(payload, actor);
-        toast({ title: 'Draft saved', type: 'success' });
-      } else {
-        accountingService.postVoucher(payload, actor);
-        toast({ title: 'Voucher posted to ledger', type: 'success' });
-      }
+      const sourceType = voucherType === 'RECEIPT' ? 'CUSTOMER_RECEIPT' : voucherType === 'PAYMENT' ? 'SUPPLIER_PAYMENT' : `MANUAL_${voucherType}`;
+      const endpoint = editingDraft?.id ? `/accounting/journals/${editingDraft.id}` : '/accounting/journals';
+      await apiFetch(endpoint, {
+        method: editingDraft?.id ? 'PATCH' : 'POST',
+        body: JSON.stringify({
+          narration: payload.narration,
+          date: payload.date,
+          branchId: payload.branchId,
+          reference: payload.sourceDocNumber,
+          sourceType,
+          status: mode === 'POST' ? 'POSTED' : 'DRAFT',
+          lines: payload.lines.map((line) => ({ accountId: line.accountId, debit: line.debit, credit: line.credit, notes: line.narration, partyType: line.partyType, partyId: line.partyId })),
+        }),
+      });
+      toast({ title: mode === 'DRAFT' ? 'Draft saved' : 'Voucher posted to ledger', type: 'success' });
       onSaved();
       onClose();
     } catch (err) {

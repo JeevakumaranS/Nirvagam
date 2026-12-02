@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import { AccountingState, accountingService } from '@/services/accounting/accounting.service';
+import React, { useEffect, useState } from 'react';
+import { AccountingState } from '@/services/accounting/accounting.service';
+import { loadFinancialStatement } from '@/services/accounting/accounting-api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,25 +24,22 @@ export function FinancialStatementsView({
   branchId,
   onOpenLedger,
 }: FinancialStatementsViewProps) {
-  const [fromDate, setFromDate] = useState('2026-04-01');
+  const [fromDate, setFromDate] = useState(state.financialYears.find((year) => year.isActive)?.startDate?.slice(0, 10) || new Date(new Date().getFullYear(), 3, 1).toISOString().slice(0, 10));
   const [toDate, setToDate] = useState(new Date().toISOString().slice(0, 10));
+  const [report, setReport] = useState<any>(null);
 
-  const tb = useMemo(
-    () => accountingService.getTrialBalance(toDate, branchId),
-    [toDate, branchId, state],
-  );
-  const pl = useMemo(
-    () => accountingService.getProfitAndLoss(fromDate, toDate, branchId),
-    [fromDate, toDate, branchId, state],
-  );
-  const bs = useMemo(
-    () => accountingService.getBalanceSheet(toDate, branchId),
-    [toDate, branchId, state],
-  );
-  const cf = useMemo(
-    () => accountingService.getCashFlowStatement(fromDate, toDate, branchId),
-    [fromDate, toDate, branchId, state],
-  );
+  useEffect(() => {
+    let cancelled = false;
+    void loadFinancialStatement(mode, { from: fromDate, to: toDate, branchId })
+      .then((next) => { if (!cancelled) setReport(next); })
+      .catch(() => { if (!cancelled) setReport(null); });
+    return () => { cancelled = true; };
+  }, [mode, fromDate, toDate, branchId, state]);
+
+  const tb: { rows: any[]; totalDebit: number; totalCredit: number; isBalanced: boolean } = report?.kind === 'TRIAL_BALANCE' ? report : { rows: [], totalDebit: 0, totalCredit: 0, isBalanced: true };
+  const pl: { incomeRows: any[]; expenseRows: any[]; totalIncome: number; cogs: number; grossProfit: number; operatingExpenses: number; netProfit: number } = report?.kind === 'PROFIT_LOSS' ? report : { incomeRows: [], expenseRows: [], totalIncome: 0, cogs: 0, grossProfit: 0, operatingExpenses: 0, netProfit: 0 };
+  const bs: { assets: any[]; liabilities: any[]; equity: any[]; currentYearEarnings: number; totalAssets: number; totalLiabilities: number; totalEquity: number; totalLiabilitiesAndEquity: number; isMatched: boolean } = report?.kind === 'BALANCE_SHEET' ? report : { assets: [], liabilities: [], equity: [], currentYearEarnings: 0, totalAssets: 0, totalLiabilities: 0, totalEquity: 0, totalLiabilitiesAndEquity: 0, isMatched: true };
+  const cf: { openingCash: number; operatingInflow: number; operatingOutflow: number; netOperating: number; investingFlow: number; financingFlow: number; closingCash: number } = report?.kind === 'CASH_FLOW' ? report : { openingCash: 0, operatingInflow: 0, operatingOutflow: 0, netOperating: 0, investingFlow: 0, financingFlow: 0, closingCash: 0 };
 
   const titleMap: Record<StatementMode, string> = {
     TRIAL_BALANCE: 'Trial Balance',

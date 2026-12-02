@@ -201,15 +201,62 @@ export class TenantProvisioningService {
       businessId = business.rows[0].id;
 
       await client.query(
-        `INSERT INTO chart_of_accounts (
-          business_id, code, name, "group", sub_group, description, is_system, is_active, created_at, updated_at
-        ) VALUES
-          ($1::uuid, '1030', 'Accounts Receivable', 'ASSET'::"AccountGroup", 'AR',
-           'System receivable account for customer invoices', TRUE, TRUE, NOW(), NOW()),
-          ($1::uuid, '4010', 'Sales Revenue', 'INCOME'::"AccountGroup", 'Revenue',
-           'System revenue account for sales documents', TRUE, TRUE, NOW(), NOW())
-        ON CONFLICT (business_id, code) DO NOTHING;`,
+        `WITH defaults (code, name, account_group, sub_group, system_key, is_cash, is_bank) AS (
+          VALUES
+            ('1000', 'Business Bank', 'ASSET', 'Bank', 'BANK_DEFAULT', FALSE, TRUE),
+            ('1010', 'Cash on Hand', 'ASSET', 'Cash', 'CASH_DEFAULT', TRUE, FALSE),
+            ('1020', 'Inventory', 'ASSET', 'Inventory', 'INVENTORY', FALSE, FALSE),
+            ('1030', 'Accounts Receivable', 'ASSET', 'AR', 'AR_CONTROL', FALSE, FALSE),
+            ('1051', 'Input CGST', 'ASSET', 'Input GST', 'INPUT_CGST', FALSE, FALSE),
+            ('1052', 'Input SGST', 'ASSET', 'Input GST', 'INPUT_SGST', FALSE, FALSE),
+            ('1053', 'Input IGST', 'ASSET', 'Input GST', 'INPUT_IGST', FALSE, FALSE),
+            ('1054', 'Input VAT', 'ASSET', 'Input GST', 'INPUT_VAT', FALSE, FALSE),
+            ('2010', 'Accounts Payable', 'LIABILITY', 'AP', 'AP_CONTROL', FALSE, FALSE),
+            ('2015', 'GRN Clearing / Accrual', 'LIABILITY', 'GRN Clearing', 'GRN_CLEARING', FALSE, FALSE),
+            ('2020', 'Supplier Advances', 'ASSET', 'Advances', 'SUPPLIER_ADVANCE', FALSE, FALSE),
+            ('2021', 'Output CGST', 'LIABILITY', 'GST Payable', 'OUTPUT_CGST', FALSE, FALSE),
+            ('2022', 'Output SGST', 'LIABILITY', 'GST Payable', 'OUTPUT_SGST', FALSE, FALSE),
+            ('2023', 'Output IGST', 'LIABILITY', 'GST Payable', 'OUTPUT_IGST', FALSE, FALSE),
+            ('3010', 'Capital Account', 'EQUITY', 'Capital', 'CAPITAL', FALSE, FALSE),
+            ('3020', 'Retained Earnings', 'EQUITY', 'Retained Earnings', 'RETAINED_EARNINGS', FALSE, FALSE),
+            ('4010', 'Sales Revenue', 'INCOME', 'Sales', 'SALES_REVENUE', FALSE, FALSE),
+            ('4020', 'Service Income', 'INCOME', 'Service Income', 'SERVICE_INCOME', FALSE, FALSE),
+            ('5010', 'Cost of Goods Sold (COGS)', 'EXPENSE', 'COGS', 'COGS', FALSE, FALSE),
+            ('5020', 'Purchase Expenses', 'EXPENSE', 'Purchases', 'PURCHASES', FALSE, FALSE),
+            ('5025', 'Purchase Price Variance', 'EXPENSE', 'Purchases', 'PURCHASE_VARIANCE', FALSE, FALSE),
+            ('5030', 'Purchase Discounts', 'INCOME', 'Other Income', 'DISCOUNT_RECEIVED', FALSE, FALSE),
+            ('5040', 'Freight Inward', 'EXPENSE', 'Transport', 'FREIGHT_INWARD', FALSE, FALSE),
+            ('5045', 'Purchase Additional Charges', 'EXPENSE', 'Purchases', 'PURCHASE_CHARGES', FALSE, FALSE),
+            ('5050', 'Electricity Charges', 'EXPENSE', 'Electricity', 'ELECTRICITY', FALSE, FALSE),
+            ('5090', 'Round-off Account', 'EXPENSE', 'Other Expenses', 'ROUNDING', FALSE, FALSE)
+        )
+        INSERT INTO chart_of_accounts (
+          business_id, code, name, "group", sub_group, system_key, is_cash, is_bank,
+          description, is_system, is_active, created_at, updated_at
+        )
+        SELECT $1::uuid, d.code, d.name, d.account_group::"AccountGroup", d.sub_group, d.system_key,
+               d.is_cash, d.is_bank, 'System account provisioned for accounting mappings', TRUE, TRUE, NOW(), NOW()
+        FROM defaults d
+        ON CONFLICT (business_id, code) DO UPDATE SET
+          system_key = COALESCE(chart_of_accounts.system_key, EXCLUDED.system_key),
+          is_cash = chart_of_accounts.is_cash OR EXCLUDED.is_cash,
+          is_bank = chart_of_accounts.is_bank OR EXCLUDED.is_bank,
+          is_system = TRUE,
+          is_active = TRUE,
+          updated_at = NOW();`,
         [businessId]
+      );
+
+      await client.query(
+        `INSERT INTO fiscal_periods (business_id, name, start_date, end_date, is_locked, is_active, created_at, updated_at)
+         VALUES ($1::uuid, $2, $3::timestamp, $4::timestamp, FALSE, TRUE, NOW(), NOW())
+         ON CONFLICT (business_id, name) DO NOTHING;`,
+        [
+          businessId,
+          `FY ${new Date(dto.financialYearStart).getUTCFullYear()}-${new Date(dto.financialYearEnd).getUTCFullYear()}`,
+          dto.financialYearStart,
+          dto.financialYearEnd,
+        ]
       );
 
       if (dto.gstin?.trim()) {

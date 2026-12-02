@@ -2,33 +2,36 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.accountingService = void 0;
 exports.canPerform = canPerform;
-const seed_data_1 = require("./seed-data");
 const posting_engine_1 = require("./posting-engine");
-const STORAGE_KEY = 'nirvagam_accounting_state_v1';
+const STORAGE_KEY = 'nirvagam_accounting_state_v2';
+function currentFiscalYearStart(date = new Date()) {
+    const year = date.getUTCMonth() >= 3 ? date.getUTCFullYear() : date.getUTCFullYear() - 1;
+    return `${year}-04-01`;
+}
 const DEFAULT_SETTINGS = {
     inventoryMethod: 'PERPETUAL',
     gstEnabled: true,
     defaultIntraState: true,
     openingBalancesFinalised: false,
-    openingBalancesDate: '2026-04-01',
+    openingBalancesDate: currentFiscalYearStart(),
 };
 function createInitialState() {
     return {
-        accountGroups: JSON.parse(JSON.stringify(seed_data_1.SEED_ACCOUNT_GROUPS)),
-        accounts: JSON.parse(JSON.stringify(seed_data_1.SEED_ACCOUNTS)),
-        vouchers: JSON.parse(JSON.stringify(seed_data_1.SEED_VOUCHERS)),
-        financialYears: JSON.parse(JSON.stringify(seed_data_1.SEED_FINANCIAL_YEARS)),
-        periods: JSON.parse(JSON.stringify(seed_data_1.SEED_PERIODS)),
-        departments: JSON.parse(JSON.stringify(seed_data_1.SEED_DEPARTMENTS)),
-        expenseCategories: JSON.parse(JSON.stringify(seed_data_1.SEED_EXPENSE_CATEGORIES)),
-        expenseIncomeRecords: JSON.parse(JSON.stringify(seed_data_1.SEED_EXPENSE_INCOME)),
-        recurringRules: JSON.parse(JSON.stringify(seed_data_1.SEED_RECURRING_RULES)),
-        approvalRules: JSON.parse(JSON.stringify(seed_data_1.SEED_APPROVAL_RULES)),
-        bankStatements: JSON.parse(JSON.stringify(seed_data_1.SEED_BANK_STATEMENTS)),
-        openBills: JSON.parse(JSON.stringify(seed_data_1.SEED_OPEN_BILLS)),
-        customers: JSON.parse(JSON.stringify(seed_data_1.SEED_CUSTOMERS)),
-        suppliers: JSON.parse(JSON.stringify(seed_data_1.SEED_SUPPLIERS)),
-        branches: JSON.parse(JSON.stringify(seed_data_1.ACCOUNTING_BRANCHES)),
+        accountGroups: [],
+        accounts: [],
+        vouchers: [],
+        financialYears: [],
+        periods: [],
+        departments: [],
+        expenseCategories: [],
+        expenseIncomeRecords: [],
+        recurringRules: [],
+        approvalRules: [],
+        bankStatements: [],
+        openBills: [],
+        customers: [],
+        suppliers: [],
+        branches: [],
         settings: { ...DEFAULT_SETTINGS },
     };
 }
@@ -91,12 +94,12 @@ function canPerform(role, action) {
     return ROLE_MATRIX[role]?.includes(action) ?? false;
 }
 class AccountingService {
+    replaceState(state) {
+        inMemoryState = state;
+        return state;
+    }
     getState() {
         return loadState();
-    }
-    resetToSeed() {
-        const init = createInitialState();
-        return saveState(init);
     }
     createAccountGroup(name, type) {
         const state = loadState();
@@ -1157,13 +1160,14 @@ class AccountingService {
     }
     getReconciliationHealth() {
         const today = new Date().toISOString().slice(0, 10);
+        const fiscalYearStart = currentFiscalYearStart(new Date());
         const tb = this.getTrialBalance(today);
         const bs = this.getBalanceSheet(today);
-        const cashGl = this.getGeneralLedger('acc-1000', '2026-04-01', today).closingBalance;
-        const bankGl = (0, posting_engine_1.round2)(this.getGeneralLedger('acc-1010', '2026-04-01', today).closingBalance +
-            this.getGeneralLedger('acc-1015', '2026-04-01', today).closingBalance);
-        const arGl = this.getGeneralLedger('acc-1020', '2026-04-01', today).closingBalance;
-        const apGl = this.getGeneralLedger('acc-2010', '2026-04-01', today).closingBalance;
+        const cashGl = this.getGeneralLedger('acc-1000', fiscalYearStart, today).closingBalance;
+        const bankGl = (0, posting_engine_1.round2)(this.getGeneralLedger('acc-1010', fiscalYearStart, today).closingBalance +
+            this.getGeneralLedger('acc-1015', fiscalYearStart, today).closingBalance);
+        const arGl = this.getGeneralLedger('acc-1020', fiscalYearStart, today).closingBalance;
+        const apGl = this.getGeneralLedger('acc-2010', fiscalYearStart, today).closingBalance;
         const arSub = (0, posting_engine_1.round2)(this.getPartyAgeing('CUSTOMER').ageingRows.reduce((s, r) => s + r.total, 0));
         const apSub = (0, posting_engine_1.round2)(this.getPartyAgeing('SUPPLIER').ageingRows.reduce((s, r) => s + r.total, 0));
         return [

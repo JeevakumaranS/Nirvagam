@@ -81,8 +81,8 @@ export interface ReconciliationHealthItem {
 export type RolePermissionAction = 'VIEW_REPORTS' | 'CREATE_DRAFT' | 'POST_VOUCHER' | 'REVERSE_VOUCHER' | 'APPROVE_EXPENSE' | 'MANAGE_COA' | 'LOCK_PERIOD' | 'EDIT_SETTINGS' | 'BANK_RECONCILE' | 'MANAGE_OPENING';
 export declare function canPerform(role: AccountingRole, action: RolePermissionAction): boolean;
 declare class AccountingService {
+    replaceState(state: AccountingState): AccountingState;
     getState(): AccountingState;
-    resetToSeed(): AccountingState;
     createAccountGroup(name: string, type: AccountType): AccountGroup;
     createAccount(input: {
         code: string;

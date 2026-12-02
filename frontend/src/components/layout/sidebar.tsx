@@ -1,9 +1,9 @@
-'use client';
+"use client";
 
-import React from 'react';
-import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { clsx } from 'clsx';
+import React from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { clsx } from "clsx";
 import {
   LayoutDashboard,
   Receipt,
@@ -20,9 +20,9 @@ import {
   SlidersHorizontal,
   ScrollText,
   ArrowLeftRight,
-} from 'lucide-react';
-import { useAuth } from '@/lib/auth-context';
-import { useI18n } from '@/lib/i18n';
+} from "lucide-react";
+import { useAuth } from "@/lib/auth-context";
+import { useI18n } from "@/lib/i18n";
 
 type SidebarProps = {
   mobileOpen: boolean;
@@ -45,63 +45,127 @@ export function Sidebar({
 
   const tenantNavGroups = [
     {
-      title: t('navGroup_commercial'),
+      title: t("navGroup_commercial"),
       items: [
-        { label: t('nav_dashboard'), href: '/dashboard', icon: LayoutDashboard },
-        { label: t('nav_sales'), href: '/sales', icon: Receipt },
-        { label: t('nav_pos'), href: '/pos', icon: ShoppingCart },
-        { label: t('nav_purchases'), href: '/purchases', icon: Package },
+        {
+          label: t("nav_dashboard"),
+          href: "/dashboard",
+          icon: LayoutDashboard,
+        },
+        { label: t("nav_sales"), href: "/sales", icon: Receipt },
+        { label: t("nav_pos"), href: "/pos", icon: ShoppingCart },
+        { label: t("nav_purchases"), href: "/purchases", icon: Package },
       ],
     },
     {
-      title: t('navGroup_operations'),
+      title: t("navGroup_operations"),
       items: [
-        { label: t('nav_inventory'), href: '/inventory', icon: Layers },
-        { label: t('nav_partners'), href: '/partners', icon: Users2 },
-        { label: t('nav_accounting'), href: '/accounting', icon: BookOpen },
-        { label: 'Income & Expense', href: '/expense-income', icon: ArrowLeftRight },
-        { label: t('nav_reports'), href: '/reports', icon: PieChart },
+        { label: t("nav_inventory"), href: "/inventory", icon: Layers },
+        { label: t("nav_partners"), href: "/partners", icon: Users2 },
+        { label: t("nav_accounting"), href: "/accounting", icon: BookOpen },
+        {
+          label: "Income & Expense",
+          href: "/expense-income",
+          icon: ArrowLeftRight,
+        },
+        { label: t("nav_reports"), href: "/reports", icon: PieChart },
       ],
     },
     {
-      title: t('navGroup_gst'),
-      items: [
-        { label: t('nav_gst'), href: '/gst', icon: ShieldCheck },
-      ],
+      title: t("navGroup_gst"),
+      items: [{ label: t("nav_gst"), href: "/gst", icon: ShieldCheck }],
     },
     {
-      title: t('navGroup_organization'),
+      title: t("navGroup_gst"),
+      items: [{ label: t("nav_gst"), href: "/gst", icon: ShieldCheck }],
+    },
+    {
+      title: t("navGroup_organization"),
       items: [
-        { label: t('nav_business'), href: '/settings/business', icon: Building2 },
-        { label: t('nav_users'), href: '/team/users', icon: Users2 },
-        { label: t('nav_roles'), href: '/settings/roles', icon: ShieldCheck },
-        { label: t('nav_settings'), href: '/settings/customization', icon: SlidersHorizontal },
+        {
+          label: t("nav_business"),
+          href: "/settings/business",
+          icon: Building2,
+        },
+        { label: t("nav_users"), href: "/team/users", icon: Users2 },
+        { label: t("nav_roles"), href: "/settings/roles", icon: ShieldCheck },
+        {
+          label: t("nav_settings"),
+          href: "/settings/customization",
+          icon: SlidersHorizontal,
+        },
       ],
     },
   ];
   const isPlatformAdmin = Boolean(
     user?.platformAdmin ||
-      user?.roles?.some((role) => role === 'SUPER_ADMIN' || role.startsWith('PLATFORM_'))
+    user?.roles?.some(
+      (role) => role === "SUPER_ADMIN" || role.startsWith("PLATFORM_"),
+    ),
   );
   const isSuperAdmin = Boolean(
-    user?.roles?.some((role) => role === 'SUPER_ADMIN' || role === 'PLATFORM_SUPER_ADMIN')
+    user?.roles?.some(
+      (role) => role === "SUPER_ADMIN" || role === "PLATFORM_SUPER_ADMIN",
+    ),
   );
   const can = (permission: string) =>
     isSuperAdmin || user?.permissions?.includes(permission);
   const platformNavGroups = [
     {
-      title: t('navGroup_platform'),
+      title: t("navGroup_platform"),
       items: [
-        { label: t('nav_platformDashboard'), href: '/platform/dashboard', icon: LayoutDashboard, permission: 'platform_dashboard:view' },
-        { label: t('nav_businessReg'), href: '/platform/business-registration', icon: Building2, permission: 'platform_tenants:view' },
-        { label: t('nav_support'), href: '/platform/support', icon: Users2, permission: 'support_requests:view' },
-        { label: t('nav_subscriptions'), href: '/platform/subscriptions', icon: Receipt, permission: 'subscriptions:view' },
-        { label: t('nav_finance'), href: '/platform/finance', icon: CreditCard, permission: 'payments:view' },
-        { label: t('nav_auditLogs'), href: '/platform/audit-logs', icon: ScrollText, permission: 'activity_logs:view' },
-        ...(isSuperAdmin ? [
-          { label: t('nav_systemRoles'), href: '/platform/system-roles', icon: ShieldCheck, permission: 'platform_roles:view' },
-          { label: t('nav_platformAdmins'), href: '/platform/administrators', icon: Users2, permission: 'platform_users:manage' },
-        ] : []),
+        {
+          label: t("nav_platformDashboard"),
+          href: "/platform/dashboard",
+          icon: LayoutDashboard,
+          permission: "platform_dashboard:view",
+        },
+        {
+          label: t("nav_businessReg"),
+          href: "/platform/business-registration",
+          icon: Building2,
+          permission: "platform_tenants:view",
+        },
+        {
+          label: t("nav_support"),
+          href: "/platform/support",
+          icon: Users2,
+          permission: "support_requests:view",
+        },
+        {
+          label: t("nav_subscriptions"),
+          href: "/platform/subscriptions",
+          icon: Receipt,
+          permission: "subscriptions:view",
+        },
+        {
+          label: t("nav_finance"),
+          href: "/platform/finance",
+          icon: CreditCard,
+          permission: "payments:view",
+        },
+        {
+          label: t("nav_auditLogs"),
+          href: "/platform/audit-logs",
+          icon: ScrollText,
+          permission: "activity_logs:view",
+        },
+        ...(isSuperAdmin
+          ? [
+              {
+                label: t("nav_systemRoles"),
+                href: "/platform/system-roles",
+                icon: ShieldCheck,
+                permission: "platform_roles:view",
+              },
+              {
+                label: t("nav_platformAdmins"),
+                href: "/platform/administrators",
+                icon: Users2,
+                permission: "platform_users:manage",
+              },
+            ]
+          : []),
       ],
     },
   ];
@@ -111,13 +175,13 @@ export function Sidebar({
     <>
       <div className="h-12 px-3.5 flex items-center gap-2.5 border-b border-border/70 shrink-0">
         <div className="w-7 h-7 rounded-lg bg-accent text-white flex items-center justify-center font-bold text-xs shadow-sm">
-          {isPlatformAdmin ? 'P' : 'N'}
+          {isPlatformAdmin ? "P" : "N"}
         </div>
         <div className="flex-1 min-w-0">
           <p className="text-[13px] font-semibold text-text-primary truncate tracking-[-0.01em]">
             {isPlatformAdmin
-              ? 'PLATFORM ADMIN'
-              : activeBusiness?.tradeName || tenant?.name || 'NIRVAGAM'}
+              ? "PLATFORM ADMIN"
+              : activeBusiness?.tradeName || tenant?.name || "NIRVAGAM"}
           </p>
           <div className="flex items-center gap-1 text-[11px] text-text-secondary truncate">
             {isPlatformAdmin ? (
@@ -125,7 +189,9 @@ export function Sidebar({
             ) : (
               <>
                 <Store className="w-3 h-3 shrink-0 stroke-[1.5]" />
-                <span className="truncate">{activeBusiness?.branchName || 'No branch selected'}</span>
+                <span className="truncate">
+                  {activeBusiness?.branchName || "No branch selected"}
+                </span>
               </>
             )}
           </div>
@@ -139,34 +205,40 @@ export function Sidebar({
               {group.title}
             </div>
             <div className="space-y-0.5">
-              {group.items.filter((item: any) => !item.permission || can(item.permission)).map((item) => {
-                const Icon = item.icon;
-                const isActive =
-                  pathname === item.href ||
-                  (item.href === '/expense-income' && pathname.startsWith('/expense-management')) ||
-                  (item.href !== '/dashboard' && pathname.startsWith(item.href));
-                return (
-                  <Link
-                    key={item.label}
-                    href={item.href}
-                    onClick={onMobileClose}
-                    className={clsx(
-                      'flex items-center gap-2.5 px-2.5 h-9 rounded-lg text-[13px] transition-all duration-[120ms] ease-[cubic-bezier(0.2,0,0,1)]',
-                      isActive
-                        ? 'bg-accent/12 text-accent font-medium shadow-none'
-                        : 'text-text-primary hover:bg-black/5 dark:hover:bg-white/5 active:scale-[0.99]'
-                    )}
-                  >
-                    <Icon
+              {group.items
+                .filter((item: any) => !item.permission || can(item.permission))
+                .map((item) => {
+                  const Icon = item.icon;
+                  const isActive =
+                    pathname === item.href ||
+                    (item.href === "/expense-income" &&
+                      pathname.startsWith("/expense-management")) ||
+                    (item.href !== "/dashboard" &&
+                      pathname.startsWith(item.href));
+                  return (
+                    <Link
+                      key={item.label}
+                      href={item.href}
+                      onClick={onMobileClose}
                       className={clsx(
-                        'w-4 h-4 shrink-0 stroke-[1.5] transition-colors',
-                        isActive ? 'text-accent' : 'text-text-secondary'
+                        "flex items-center gap-2.5 px-2.5 h-9 rounded-lg text-[13px] transition-all duration-[120ms] ease-[cubic-bezier(0.2,0,0,1)]",
+                        isActive
+                          ? "bg-accent/12 text-accent font-medium shadow-none"
+                          : "text-text-primary hover:bg-black/5 dark:hover:bg-white/5 active:scale-[0.99]",
                       )}
-                    />
-                    <span className="truncate tracking-[-0.01em]">{item.label}</span>
-                  </Link>
-                );
-              })}
+                    >
+                      <Icon
+                        className={clsx(
+                          "w-4 h-4 shrink-0 stroke-[1.5] transition-colors",
+                          isActive ? "text-accent" : "text-text-secondary",
+                        )}
+                      />
+                      <span className="truncate tracking-[-0.01em]">
+                        {item.label}
+                      </span>
+                    </Link>
+                  );
+                })}
             </div>
           </div>
         ))}
@@ -190,9 +262,13 @@ export function Sidebar({
         style={{ width: collapsed ? 0 : width }}
         aria-hidden={collapsed}
         className={clsx(
-          'hidden lg:flex h-screen flex-col macos-vibrancy shrink-0 select-none overflow-hidden',
-          collapsed ? 'border-r-0 pointer-events-none' : 'border-r border-border/80',
-          isResizing ? 'transition-none' : 'transition-[width] duration-200 ease-out'
+          "hidden lg:flex h-screen flex-col macos-vibrancy shrink-0 select-none overflow-hidden",
+          collapsed
+            ? "border-r-0 pointer-events-none"
+            : "border-r border-border/80",
+          isResizing
+            ? "transition-none"
+            : "transition-[width] duration-200 ease-out",
         )}
       >
         <div style={{ width }} className="flex h-full flex-col min-w-0">
