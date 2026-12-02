@@ -26,6 +26,8 @@ import { Input } from '@/components/ui/input';
 import { Modal } from '@/components/ui/modal';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/components/ui/toast';
+import { useAuth } from '@/lib/auth-context';
+import { INDIAN_STATES } from '@/lib/indian-states';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -59,27 +61,31 @@ const fmtINR = (n: number) =>
     maximumFractionDigits: 2,
   }).format(n || 0);
 
+const today = () => new Date().toISOString().slice(0, 10);
+
 export default function GstManagementPage() {
   const { toast } = useToast();
+  const { activeBusiness } = useAuth();
   const [state, setState] = useState<GstModuleState | null>(null);
+  const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<GstTab>('MASTERS');
-  const [selectedGstinId, setSelectedGstinId] = useState<string>('gstin-tn');
-  const [selectedPeriod, setSelectedPeriod] = useState<string>('2026-11');
+  const [selectedGstinId, setSelectedGstinId] = useState<string>('ALL');
+  const [selectedPeriod, setSelectedPeriod] = useState<string>('');
 
   // Add GSTIN modal
   const [showAddGstin, setShowAddGstin] = useState(false);
   const [newGstin, setNewGstin] = useState('');
-  const [newLegalName, setNewLegalName] = useState('Nirvagam Retail & Trading Pvt Ltd');
+  const [newLegalName, setNewLegalName] = useState('');
   const [newTradeName, setNewTradeName] = useState('');
   const [newRegType, setNewRegType] = useState<GstRegistrationType>('REGULAR');
-  const [newBranch, setNewBranch] = useState('Madurai Branch');
+  const [newBranch, setNewBranch] = useState('');
 
   // Tax Simulator state
-  const [simSupplyDate, setSimSupplyDate] = useState('2026-11-20');
+  const [simSupplyDate, setSimSupplyDate] = useState(today);
   const [simPos, setSimPos] = useState('33');
   const [simSupplyType, setSimSupplyType] = useState<SupplyType>('INTRA_STATE');
   const [simClass, setSimClass] = useState<TaxClassification>('TAXABLE');
-  const [simHsn, setSimHsn] = useState('3305');
+  const [simHsn, setSimHsn] = useState('');
   const [simValue, setSimValue] = useState('10000');
   const [simRcm, setSimRcm] = useState(false);
 
@@ -91,26 +97,53 @@ export default function GstManagementPage() {
   const [txPartyGstin, setTxPartyGstin] = useState('');
   const [txPos, setTxPos] = useState('33');
   const [txSupplyType, setTxSupplyType] = useState<SupplyType>('INTRA_STATE');
-  const [txHsn, setTxHsn] = useState('3305');
-  const [txValue, setTxValue] = useState('25000');
-  const [txDate, setTxDate] = useState('2026-11-22');
+  const [txHsn, setTxHsn] = useState('');
+  const [txValue, setTxValue] = useState('0');
+  const [txDate, setTxDate] = useState(today);
   const [txRcm, setTxRcm] = useState(false);
 
   // New Rule modal
   const [showNewRule, setShowNewRule] = useState(false);
-  const [ruleCode, setRuleCode] = useState('GST-RATE-3305');
+  const [ruleCode, setRuleCode] = useState('');
   const [ruleType, setRuleType] = useState<RuleType>('TAX_RATE');
   const [ruleTitle, setRuleTitle] = useState('');
-  const [ruleHsn, setRuleHsn] = useState('3305');
+  const [ruleHsn, setRuleHsn] = useState('');
   const [ruleRate, setRuleRate] = useState('18');
-  const [ruleFrom, setRuleFrom] = useState('2026-12-01');
+  const [ruleFrom, setRuleFrom] = useState(today);
   const [ruleNotif, setRuleNotif] = useState('');
 
   const refresh = () => setState(gstService.getState());
 
   useEffect(() => {
-    refresh();
-  }, []);
+    let active = true;
+    setLoading(true);
+    gstService
+      .loadFromApi(activeBusiness?.id)
+      .then((loaded) => {
+        if (!active) return;
+        setState(loaded);
+        if (loaded.gstins[0]) {
+          setNewLegalName((prev) => prev || loaded.gstins[0].legalName);
+          setSimPos(loaded.gstins[0].stateCode || '33');
+          setTxPos(loaded.gstins[0].stateCode || '33');
+        }
+        if (loaded.hsnMasters[0]) {
+          setSimHsn((prev) => prev || loaded.hsnMasters[0].code);
+          setTxHsn((prev) => prev || loaded.hsnMasters[0].code);
+        }
+      })
+      .catch((err: any) => {
+        if (active) {
+          toast({ type: 'error', title: 'Failed to load GST data', message: err.message });
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeBusiness?.id]);
 
   const activeGstin: GstinRegistration | undefined = useMemo(
     () => state?.gstins.find((g) => g.id === selectedGstinId) || state?.gstins[0],
@@ -155,7 +188,7 @@ export default function GstManagementPage() {
     });
   }, [state, activeGstin, simPos, simSupplyType, simClass, simHsn, simValue, simSupplyDate, simRcm]);
 
-  if (!state || !liability) {
+  if (loading || !state || !liability) {
     return (
       <div className="space-y-4">
         <Skeleton className="h-12 w-72" />
@@ -306,7 +339,7 @@ export default function GstManagementPage() {
                 gstinReg: g,
                 feature: 'E_INVOICE',
                 rules: state.rules,
-                asOfDate: '2026-11-20',
+                asOfDate: today(),
               });
               return (
                 <div key={g.id} className="rounded-xl border border-border bg-surface p-4 space-y-2">
@@ -885,17 +918,18 @@ export default function GstManagementPage() {
             <Button
               onClick={() => {
                 try {
+                  const stateCode = newGstin.slice(0, 2);
                   gstService.addGstin({
                     gstin: newGstin,
                     legalName: newLegalName,
                     tradeName: newTradeName || newBranch,
-                    stateCode: newGstin.slice(0, 2),
-                    stateName: newGstin.startsWith('29') ? 'Karnataka' : 'Tamil Nadu',
+                    stateCode,
+                    stateName: INDIAN_STATES.find((s) => s.code === stateCode)?.name || '',
                     registrationType: newRegType,
-                    effectiveFrom: '2026-04-01',
+                    effectiveFrom: today(),
                     status: 'ACTIVE',
-                    branchNames: [newBranch],
-                    annualTurnover: 15000000,
+                    branchNames: newBranch ? [newBranch] : [],
+                    annualTurnover: 0,
                     eInvoiceEnabled: false,
                     eWayBillEnabled: true,
                   });
@@ -967,7 +1001,7 @@ export default function GstManagementPage() {
                 try {
                   const isInward = txDocType === 'PURCHASE_BILL' || txDocType === 'RCM_SELF_INVOICE';
                   gstService.recordTransaction({
-                    gstinId: selectedGstinId === 'ALL' ? 'gstin-tn' : selectedGstinId,
+                    gstinId: selectedGstinId === 'ALL' ? (activeGstin?.id || '') : selectedGstinId,
                     docNumber: txDocNo || `DOC-${Date.now().toString().slice(-4)}`,
                     docType: txDocType,
                     direction: isInward ? 'INWARD' : 'OUTWARD',

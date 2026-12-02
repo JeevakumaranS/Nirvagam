@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Body, Param, Query, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { SalesService } from './sales.service';
-import { CreateInvoiceDto, CreateInvoicePaymentDto } from './dto/create-invoice.dto';
+import { CreateInvoiceDto, CreateInvoicePaymentDto, ConvertProformaDto } from './dto/create-invoice.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -84,6 +84,17 @@ export class SalesController {
   @ApiOperation({ summary: 'Issue a quotation, estimate, proforma, or sales order without posting accounting or stock' })
   async issueDraftDocument(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.salesService.issueDraftDocument(user.businessId, user.branchId, id, user.id);
+  }
+
+  @Post('invoices/:id/convert')
+  @RequirePermissions('sales_invoice:create')
+  @ApiOperation({ summary: 'Convert a paid Proforma Invoice into a Tax Invoice or Bill of Supply' })
+  async convertProforma(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: ConvertProformaDto,
+  ) {
+    return this.salesService.convertProforma(user.businessId, user.branchId, id, dto, user.id);
   }
 
   @Post('invoices/:id/cancel')

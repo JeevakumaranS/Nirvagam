@@ -931,6 +931,8 @@ model SalesInvoice {
   roundOff       Decimal       @default(0) @map("round_off") @db.Decimal(15, 2)
   grandTotal     Decimal       @default(0) @map("grand_total") @db.Decimal(15, 2)
   paidAmount     Decimal       @default(0) @map("paid_amount") @db.Decimal(15, 2)
+  requestedAdvance Decimal     @default(0) @map("requested_advance") @db.Decimal(15, 2)
+  billingAddress String?       @map("billing_address")
   notes          String?
   terms          String?
   createdAt      DateTime      @default(now()) @map("created_at")

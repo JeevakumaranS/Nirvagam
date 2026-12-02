@@ -13,8 +13,10 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableEmp
 import { useToast } from '@/components/ui/toast';
 import { InvoiceType, PaymentMode, RecurrenceFrequency, calculateGstInvoice } from '@nirvagam/shared';
 import {
+  ArrowRightLeft,
   Camera,
   ChevronDown,
+  ChevronRight,
   CheckCircle,
   Copy,
   CreditCard,
@@ -38,17 +40,14 @@ import { TaxInvoicePdfModal } from '@/components/sales/TaxInvoicePdfModal';
 const invoiceTypeOptions = [
   { value: InvoiceType.TAX_INVOICE, label: 'Tax Invoice' },
   { value: InvoiceType.BILL_OF_SUPPLY, label: 'Bill of Supply' },
-  { value: InvoiceType.NON_GST, label: 'Non-GST Invoice' },
   { value: InvoiceType.PROFORMA, label: 'Proforma Invoice' },
   { value: InvoiceType.QUOTATION, label: 'Quotation' },
-  { value: InvoiceType.ESTIMATE, label: 'Estimate' },
   { value: InvoiceType.SALES_ORDER, label: 'Sales Order' },
   { value: InvoiceType.DELIVERY_CHALLAN, label: 'Delivery Challan' },
   { value: InvoiceType.CREDIT_NOTE, label: 'Credit Note' },
   { value: InvoiceType.DEBIT_NOTE, label: 'Debit Note' },
   { value: InvoiceType.SALES_RETURN, label: 'Sales Return' },
   { value: InvoiceType.RECURRING_INVOICE, label: 'Recurring Invoice' },
-  { value: InvoiceType.POS_RECEIPT, label: 'POS Receipt' },
 ];
 
 const paymentModeOptions = [
@@ -58,6 +57,47 @@ const paymentModeOptions = [
   { value: PaymentMode.CARD, label: 'Card' },
   { value: PaymentMode.CHEQUE, label: 'Cheque' },
 ];
+
+const PAYMENT_REFERENCE_META: Record<
+  string,
+  { label: string; placeholder: string; requiredMessage: string }
+> = {
+  [PaymentMode.CASH]: {
+    label: 'Collected By (Name)',
+    placeholder: 'Enter name of person who collected cash',
+    requiredMessage: 'Enter who collected the cash payment.',
+  },
+  [PaymentMode.UPI]: {
+    label: 'UPI ID / Transaction Ref',
+    placeholder: 'e.g. name@upi or UTR',
+    requiredMessage: 'Enter the UPI ID or transaction reference.',
+  },
+  [PaymentMode.BANK_TRANSFER]: {
+    label: 'Transaction / UTR Number',
+    placeholder: 'Enter bank reference or UTR number',
+    requiredMessage: 'Enter the bank transfer reference / UTR number.',
+  },
+  [PaymentMode.CARD]: {
+    label: 'Card Last 4 / Auth Code',
+    placeholder: 'e.g. 4242 or approval code',
+    requiredMessage: 'Enter the card last 4 digits or authorization code.',
+  },
+  [PaymentMode.CHEQUE]: {
+    label: 'Cheque Number',
+    placeholder: 'Enter cheque number',
+    requiredMessage: 'Enter the cheque number.',
+  },
+};
+
+function getPaymentReferenceMeta(mode: PaymentMode) {
+  return (
+    PAYMENT_REFERENCE_META[mode] || {
+      label: 'Payment Reference',
+      placeholder: 'Enter payment reference',
+      requiredMessage: 'Enter the payment reference.',
+    }
+  );
+}
 
 const draftDocumentTypes = new Set<InvoiceType>([
   InvoiceType.QUOTATION,
@@ -88,6 +128,13 @@ const paymentDocumentTypes = new Set<InvoiceType>([
   InvoiceType.PROFORMA,
   InvoiceType.DEBIT_NOTE,
 ]);
+
+const DEFAULT_ADDITIONAL_CHARGES = [
+  { id: 'def-1', name: 'Transportation Charges' },
+  { id: 'def-2', name: 'Delivery Charges' },
+  { id: 'def-3', name: 'Loading' },
+  { id: 'def-4', name: 'Unloading' },
+];
 
 const today = () => new Date().toISOString().slice(0, 10);
 const normalizeNumericInput = (value: string) => value.replace(/^0+(?=\d)/, '');
@@ -124,6 +171,7 @@ export default function SalesPage() {
   const [paymentInvoice, setPaymentInvoice] = useState<any | null>(null);
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentMode, setPaymentMode] = useState<PaymentMode>(PaymentMode.CASH);
+  const [paymentReference, setPaymentReference] = useState('');
   const [paymentSubmitting, setPaymentSubmitting] = useState(false);
   const [barcodeInput, setBarcodeInput] = useState('');
   const [taxContext, setTaxContext] = useState<{
@@ -141,12 +189,37 @@ export default function SalesPage() {
   const [placeOfSupplyCode, setPlaceOfSupplyCode] = useState('');
   const [sameAsBilling, setSameAsBilling] = useState(true);
   const [shippingAddress, setShippingAddress] = useState('');
+  const [selectedBillingAddress, setSelectedBillingAddress] = useState('');
   const [sendEmail, setSendEmail] = useState(false);
   const [sendWhatsapp, setSendWhatsapp] = useState(false);
   const [sellerRegistrationType, setSellerRegistrationType] = useState<
     'REGULAR' | 'COMPOSITION' | 'UNREGISTERED'
   >('REGULAR');
   const [blockedTaxablePrompt, setBlockedTaxablePrompt] = useState(false);
+  const [requestedAdvance, setRequestedAdvance] = useState('');
+  const [convertProformaTarget, setConvertProformaTarget] = useState<any | null>(null);
+  const [convertTargetType, setConvertTargetType] = useState<
+    InvoiceType.TAX_INVOICE | InvoiceType.BILL_OF_SUPPLY
+  >(InvoiceType.TAX_INVOICE);
+  const [convertSellerRegType, setConvertSellerRegType] = useState<
+    'REGULAR' | 'COMPOSITION' | 'UNREGISTERED'
+  >('REGULAR');
+  const [convertingProforma, setConvertingProforma] = useState(false);
+  const [quotationActionTarget, setQuotationActionTarget] = useState<any | null>(null);
+  const [quotationTargetType, setQuotationTargetType] = useState<
+    'ISSUE_ONLY' | InvoiceType.SALES_ORDER | InvoiceType.PROFORMA | InvoiceType.TAX_INVOICE | InvoiceType.BILL_OF_SUPPLY
+  >(InvoiceType.PROFORMA);
+  const [quotationDueDate, setQuotationDueDate] = useState(today());
+  const [quotationPosCode, setQuotationPosCode] = useState('33');
+  const [quotationBillingAddress, setQuotationBillingAddress] = useState('');
+  const [quotationRequestedAdvance, setQuotationRequestedAdvance] = useState('');
+  const [quotationSellerRegType, setQuotationSellerRegType] = useState<
+    'REGULAR' | 'COMPOSITION' | 'UNREGISTERED'
+  >('REGULAR');
+  const [quotationPaymentAmount, setQuotationPaymentAmount] = useState('');
+  const [quotationPaymentMode, setQuotationPaymentMode] = useState<PaymentMode>(PaymentMode.CASH);
+  const [quotationPaymentReference, setQuotationPaymentReference] = useState('');
+  const [quotationSubmitting, setQuotationSubmitting] = useState(false);
 
   // Form State
   const [customerId, setCustomerId] = useState('');
@@ -157,16 +230,34 @@ export default function SalesPage() {
     RecurrenceFrequency.MONTHLY
   );
   const [invoiceDate, setInvoiceDate] = useState(today());
-  const [pricesIncludeTax, setPricesIncludeTax] = useState(false);
   const [invoiceDiscount, setInvoiceDiscount] = useState(0);
   const [invoiceDiscountPercent, setInvoiceDiscountPercent] = useState(0);
   const [invoiceDiscountAmountInput, setInvoiceDiscountAmountInput] = useState('');
   const [invoiceDiscountPercentInput, setInvoiceDiscountPercentInput] = useState('');
   const [invoiceDiscountInputMode, setInvoiceDiscountInputMode] = useState<'amount' | 'percent'>('percent');
-  const [additionalCharges, setAdditionalCharges] = useState(0);
-  const [additionalChargesInput, setAdditionalChargesInput] = useState('');
-  const [payments, setPayments] = useState<Array<{ amount: number; mode: PaymentMode }>>([
-    { amount: 0, mode: PaymentMode.CASH },
+  const [charges, setCharges] = useState<
+    Array<{ name: string; amount: string; allocationMethod?: 'VALUE' | 'QUANTITY' | 'WEIGHT' }>
+  >([]);
+  const [showChargeMenu, setShowChargeMenu] = useState(false);
+  const additionalCharges = charges.reduce(
+    (sum, ch) => sum + Math.max(0, Number(ch.amount || 0)),
+    0,
+  );
+  const addCharge = (chargeName?: string) => {
+    setCharges((prev) => [
+      ...prev,
+      {
+        name: chargeName || 'Additional Charge',
+        amount: '0',
+        allocationMethod: 'VALUE',
+      },
+    ]);
+    setShowChargeMenu(false);
+  };
+  const [payments, setPayments] = useState<
+    Array<{ amount: number; mode: PaymentMode; reference?: string }>
+  >([
+    { amount: 0, mode: PaymentMode.CASH, reference: '' },
   ]);
   const [paymentAmountManuallyChanged, setPaymentAmountManuallyChanged] = useState(false);
   const [notes, setNotes] = useState('');
@@ -181,6 +272,7 @@ export default function SalesPage() {
       unitPrice: number;
       unitPriceInput: string;
       gstRate: number;
+      isTaxInclusive: boolean;
       discountPercent: number;
       discountPercentInput: string;
       discountAmount: number;
@@ -316,6 +408,7 @@ export default function SalesPage() {
           unitPrice,
           unitPriceInput: formatNumericInput(unitPrice),
           gstRate: Number(variant.taxRate?.rate ?? 18),
+          isTaxInclusive: Boolean(variant.isTaxInclusive ?? prod.isTaxInclusive),
           discountPercent: 0,
           discountPercentInput: '',
           discountAmount: 0,
@@ -323,6 +416,53 @@ export default function SalesPage() {
         },
       ]);
     }
+  };
+
+  const getCustomerBillingAddresses = (customer: any): Array<{ label: string; stateCode?: string }> => {
+    if (!customer) return [];
+    const list: Array<{ label: string; stateCode?: string }> = [];
+    const seen = new Set<string>();
+    const pushAddr = (label: string, stateCode?: string) => {
+      const clean = label.trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      list.push({ label: clean, stateCode });
+    };
+
+    const primary = [
+      customer.billingStreet || customer.billingAddress,
+      customer.billingCity,
+      customer.billingState,
+      customer.billingPincode,
+    ]
+      .filter(Boolean)
+      .join(', ');
+    if (primary) pushAddr(primary, customer.billingStateCode);
+
+    if (Array.isArray(customer.billingAddresses)) {
+      for (const addr of customer.billingAddresses) {
+        if (typeof addr === 'string') {
+          pushAddr(addr, customer.billingStateCode);
+        } else if (addr && typeof addr === 'object') {
+          const text = [
+            addr.label ? `[${addr.label}]` : '',
+            addr.street || addr.addressLine1 || addr.address,
+            addr.city,
+            addr.state,
+            addr.pincode,
+          ]
+            .filter(Boolean)
+            .join(', ');
+          const matchedState = addr.state
+            ? INDIAN_STATES.find(
+                (s) => s.name.toLowerCase() === String(addr.state).trim().toLowerCase(),
+              )?.code
+            : undefined;
+          pushAddr(text, addr.stateCode || matchedState || customer.billingStateCode);
+        }
+      }
+    }
+    return list;
   };
 
   const selectCustomer = (customer: any) => {
@@ -333,10 +473,13 @@ export default function SalesPage() {
     const baseDate = new Date(invoiceDate || today());
     baseDate.setDate(baseDate.getDate() + creditDays);
     setDueDate(baseDate.toISOString().slice(0, 10));
+    const addrs = getCustomerBillingAddresses(customer);
+    const singleAddr = addrs.length === 1 ? addrs[0] : undefined;
+    setSelectedBillingAddress(singleAddr?.label || '');
     setPlaceOfSupplyCode(
-      customer.shippingStateCode || customer.billingStateCode || taxContext.stateCode || '33',
+      singleAddr?.stateCode || customer.shippingStateCode || customer.billingStateCode || taxContext.stateCode || '33',
     );
-    setShippingAddress(customer.shippingAddress || customer.billingAddress || '');
+    setShippingAddress(customer.shippingAddress || singleAddr?.label || '');
   };
 
   const selectProduct = (product: any) => {
@@ -425,6 +568,7 @@ export default function SalesPage() {
   };
 
   const selectedCustomer = customers.find((customer) => customer.id === customerId);
+  const customerBillingAddresses = getCustomerBillingAddresses(selectedCustomer);
   const customerSearchTerm = customerSearch.trim().toLowerCase();
   const matchingCustomerOptions = customerSearchTerm
     ? customerOptions.filter((customer) =>
@@ -434,10 +578,16 @@ export default function SalesPage() {
       )
     : customerOptions;
   const productSearchTerm = productSearch.trim().toLowerCase();
+  const isRegularBillOfSupply =
+    invoiceType === InvoiceType.BILL_OF_SUPPLY && sellerRegistrationType === 'REGULAR';
   const productOptions = productSearchTerm
     ? products
-        .filter((product) =>
-          [
+        .filter((product) => {
+          if (isRegularBillOfSupply) {
+            const rate = Number(product.variants?.[0]?.taxRate?.rate ?? 18);
+            if (rate > 0) return false;
+          }
+          return [
             product.name,
             product.sku,
             product.barcode,
@@ -446,8 +596,8 @@ export default function SalesPage() {
               variant.sku,
               variant.barcode,
             ]),
-          ].some((value) => String(value || '').toLowerCase().includes(productSearchTerm))
-        )
+          ].some((value) => String(value || '').toLowerCase().includes(productSearchTerm));
+        })
         .slice(0, 20)
     : [];
   const canChangeItemTax = Boolean(
@@ -472,14 +622,14 @@ export default function SalesPage() {
     return invoiceTaxRate === '' ? item.gstRate : Number(invoiceTaxRate);
   };
   const previewSellerRegistered =
-    taxContext.registered &&
     invoiceType !== InvoiceType.BILL_OF_SUPPLY &&
-    invoiceType !== InvoiceType.NON_GST;
+    invoiceType !== InvoiceType.NON_GST &&
+    (invoiceType === InvoiceType.TAX_INVOICE || taxContext.registered !== false);
   const invoiceDiscountableBase = items.reduce((total, item) => {
     const lineAmount = Math.max(0, item.quantity * item.unitPrice - item.discountAmount);
     return (
       total +
-      (pricesIncludeTax && previewSellerRegistered && getEffectiveGstRate(item) > 0
+      (item.isTaxInclusive && previewSellerRegistered && getEffectiveGstRate(item) > 0
         ? lineAmount / (1 + getEffectiveGstRate(item) / 100)
         : lineAmount)
     );
@@ -515,12 +665,19 @@ export default function SalesPage() {
     invoiceDiscountPercentInput,
   ]);
   const appliedInvoiceDiscount = Math.min(invoiceDiscountableBase, Math.max(0, invoiceDiscount));
+  const selectedBillingAddressObj = customerBillingAddresses.find(
+    (a) => a.label === selectedBillingAddress,
+  );
+  const effectiveCustomerStateCode =
+    selectedBillingAddressObj?.stateCode ||
+    (invoiceType === InvoiceType.TAX_INVOICE ? placeOfSupplyCode : '') ||
+    selectedCustomer?.billingStateCode ||
+    selectedCustomer?.shippingStateCode ||
+    taxContext.stateCode ||
+    '33';
   const gstCalculation = calculateGstInvoice(
-    taxContext.stateCode || selectedCustomer?.billingStateCode || '',
-    (invoiceType === InvoiceType.TAX_INVOICE && placeOfSupplyCode) ||
-      selectedCustomer?.shippingStateCode ||
-      selectedCustomer?.billingStateCode ||
-      '',
+    taxContext.stateCode || selectedCustomer?.billingStateCode || '33',
+    effectiveCustomerStateCode,
     items.map((item) => ({
       id: item.variantId,
       name: item.name,
@@ -528,10 +685,11 @@ export default function SalesPage() {
       unitPrice: item.unitPrice,
       discountAmount: item.discountAmount,
       gstRate: getEffectiveGstRate(item),
+      isTaxInclusive: invoiceType === InvoiceType.BILL_OF_SUPPLY ? false : item.isTaxInclusive,
     })),
     appliedInvoiceDiscount,
     {
-      pricesIncludeTax: invoiceType === InvoiceType.BILL_OF_SUPPLY ? false : pricesIncludeTax,
+      pricesIncludeTax: false,
       sellerRegisteredForGst: previewSellerRegistered,
       otherCharges: additionalCharges,
       taxMode: invoiceType === InvoiceType.BILL_OF_SUPPLY ? 'NONE' : 'GST',
@@ -620,6 +778,11 @@ export default function SalesPage() {
             unitPrice,
             unitPriceInput: formatNumericInput(unitPrice),
             gstRate: Number(item.gstRate),
+            isTaxInclusive: Boolean(
+              item.variant?.isTaxInclusive ??
+                item.variant?.product?.isTaxInclusive ??
+                originalInvoice.pricesIncludeTax
+            ),
             discountPercent,
             discountPercentInput: formatItemNumericInput(discountPercent),
             discountAmount,
@@ -628,6 +791,11 @@ export default function SalesPage() {
         })
       );
       setCustomerId(originalInvoice.customerId);
+      if (originalInvoice.customer) {
+        selectCustomer(originalInvoice.customer);
+      }
+      if (originalInvoice.notes) setNotes(originalInvoice.notes);
+      if (originalInvoice.terms) setTerms(originalInvoice.terms);
     } catch (err: any) {
       toast({ type: 'error', title: 'Unable to load invoice', message: err.message });
     }
@@ -641,6 +809,14 @@ export default function SalesPage() {
   const submitSalesDocument = async (saveAsDraft = false) => {
     if (!customerId) {
       toast({ type: 'warning', title: 'Customer Required', message: 'Please select a customer.' });
+      return;
+    }
+    if (customerBillingAddresses.length > 1 && !selectedBillingAddress) {
+      toast({
+        type: 'warning',
+        title: 'Billing Address Required',
+        message: 'Please choose a billing address for this customer.',
+      });
       return;
     }
     if (items.length === 0) {
@@ -665,6 +841,15 @@ export default function SalesPage() {
         return;
       }
     }
+    if (isRegularBillOfSupply && items.some((item) => item.gstRate > 0)) {
+      setBlockedTaxablePrompt(true);
+      toast({
+        type: 'warning',
+        title: 'Taxable Item Blocked',
+        message: 'Bill of Supply (GST Reg: Regular) only allows GST nil (0%) products.',
+      });
+      return;
+    }
     if (items.some((item) => !Number.isFinite(item.quantity) || item.quantity <= 0)) {
       toast({
         type: 'warning',
@@ -684,6 +869,20 @@ export default function SalesPage() {
         message: 'Payments cannot exceed the invoice total.',
       });
       return;
+    }
+    if (paymentDocumentTypes.has(invoiceType)) {
+      const missingPaymentDetail = payments.find(
+        (payment) => payment.amount > 0 && !payment.reference?.trim()
+      );
+      if (missingPaymentDetail) {
+        const meta = getPaymentReferenceMeta(missingPaymentDetail.mode);
+        toast({
+          type: 'warning',
+          title: 'Payment Details Required',
+          message: meta.requiredMessage,
+        });
+        return;
+      }
     }
 
     try {
@@ -707,15 +906,23 @@ export default function SalesPage() {
               : undefined,
           sellerRegistrationType:
             invoiceType === InvoiceType.BILL_OF_SUPPLY ? sellerRegistrationType : undefined,
-          pricesIncludeTax: invoiceType === InvoiceType.BILL_OF_SUPPLY ? false : pricesIncludeTax,
-          placeOfSupplyCode:
-            (invoiceType === InvoiceType.TAX_INVOICE && placeOfSupplyCode) ||
-            selectedCustomer?.shippingStateCode ||
-            selectedCustomer?.billingStateCode,
+          requestedAdvance:
+            invoiceType === InvoiceType.PROFORMA
+              ? Math.max(0, Number(requestedAdvance || 0))
+              : undefined,
+          pricesIncludeTax: false,
+          placeOfSupplyCode: effectiveCustomerStateCode,
+          billingAddress: selectedBillingAddress || selectedBillingAddressObj?.label || undefined,
           discountAmount: appliedInvoiceDiscount,
           additionalCharges,
           payments: paymentDocumentTypes.has(invoiceType)
-            ? payments.filter((payment) => payment.amount > 0)
+            ? payments
+                .filter((payment) => payment.amount > 0)
+                .map((payment) => ({
+                  amount: payment.amount,
+                  mode: payment.mode,
+                  reference: payment.reference?.trim() || undefined,
+                }))
             : [],
           notes,
           terms,
@@ -726,6 +933,7 @@ export default function SalesPage() {
             gstRate: getEffectiveGstRate(i),
             discountAmount: i.discountAmount,
             unitName: i.unitName,
+            isTaxInclusive: invoiceType === InvoiceType.BILL_OF_SUPPLY ? false : i.isTaxInclusive,
           })),
         }),
       });
@@ -743,6 +951,7 @@ export default function SalesPage() {
       });
       setIsDrawerOpen(false);
       setItems([]);
+      setRequestedAdvance('');
       setPayments([{ amount: 0, mode: PaymentMode.CASH }]);
       setPaymentAmountManuallyChanged(false);
       setCustomerId('');
@@ -769,11 +978,24 @@ export default function SalesPage() {
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!paymentInvoice || Number(paymentAmount) <= 0) return;
+    if (!paymentReference.trim()) {
+      const meta = getPaymentReferenceMeta(paymentMode);
+      toast({
+        type: 'warning',
+        title: 'Payment Details Required',
+        message: meta.requiredMessage,
+      });
+      return;
+    }
     try {
       setPaymentSubmitting(true);
       const response = await apiFetch(`/sales/invoices/${paymentInvoice.id}/payments`, {
         method: 'POST',
-        body: JSON.stringify({ amount: Number(paymentAmount), mode: paymentMode }),
+        body: JSON.stringify({
+          amount: Number(paymentAmount),
+          mode: paymentMode,
+          reference: paymentReference.trim(),
+        }),
       });
       const updatedInvoice = response?.data || response;
       if (updatedInvoice?.id) {
@@ -786,6 +1008,7 @@ export default function SalesPage() {
       toast({ type: 'success', title: 'Payment Recorded', message: 'Invoice balance and payment status updated.' });
       setPaymentInvoice(null);
       setPaymentAmount('');
+      setPaymentReference('');
       loadData();
     } catch (err: any) {
       toast({ type: 'error', title: 'Payment failed', message: err.message });
@@ -822,11 +1045,217 @@ export default function SalesPage() {
     }
   };
 
+  const openQuotationActionModal = async (inv: any) => {
+    let fullDoc = inv;
+    try {
+      const res = await apiFetch(`/sales/invoices/${inv.id}`);
+      fullDoc = res?.data || res || inv;
+    } catch {
+      fullDoc = inv;
+    }
+    const addrs = getCustomerBillingAddresses(fullDoc.customer);
+    const defaultAddr = fullDoc.billingAddress || addrs[0]?.label || '';
+    const defaultPos =
+      addrs.find((a) => a.label === defaultAddr)?.stateCode ||
+      fullDoc.customer?.billingStateCode ||
+      taxContext.stateCode ||
+      '33';
+    setQuotationActionTarget(fullDoc);
+    setQuotationTargetType(InvoiceType.PROFORMA);
+    setQuotationDueDate(today());
+    setQuotationPosCode(defaultPos);
+    setQuotationBillingAddress(defaultAddr);
+    setQuotationRequestedAdvance('');
+    setQuotationSellerRegType('REGULAR');
+    setQuotationPaymentAmount('');
+    setQuotationPaymentMode(PaymentMode.CASH);
+    setQuotationPaymentReference('');
+  };
+
+  const handleQuotationActionSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quotationActionTarget) return;
+
+    if (quotationTargetType === 'ISSUE_ONLY') {
+      setQuotationSubmitting(true);
+      try {
+        await handleIssueDraft(quotationActionTarget.id, quotationActionTarget.invoiceNumber);
+        setQuotationActionTarget(null);
+      } finally {
+        setQuotationSubmitting(false);
+      }
+      return;
+    }
+
+    const quotationItems: any[] = quotationActionTarget.items || [];
+    if (quotationTargetType === InvoiceType.TAX_INVOICE) {
+      const gstinCheck = validateCustomerGstin(
+        quotationActionTarget.customer?.gstin || '',
+        quotationPosCode,
+      );
+      if (!gstinCheck.valid) {
+        toast({ type: 'warning', title: 'Invalid Customer GSTIN', message: gstinCheck.error });
+        return;
+      }
+    }
+
+    if (
+      quotationTargetType === InvoiceType.BILL_OF_SUPPLY &&
+      quotationSellerRegType === 'REGULAR' &&
+      quotationItems.some((item) => Number(item.gstRate || 0) > 0)
+    ) {
+      toast({
+        type: 'warning',
+        title: 'Taxable Item Blocked',
+        message:
+          'Bill of Supply (GST Reg: Regular) only allows GST nil (0%) products. Choose Tax Invoice or Composition/Unregistered.',
+      });
+      return;
+    }
+
+    const payAmt = Number(quotationPaymentAmount || 0);
+    if (
+      (quotationTargetType === InvoiceType.TAX_INVOICE ||
+        quotationTargetType === InvoiceType.BILL_OF_SUPPLY) &&
+      payAmt > 0 &&
+      !quotationPaymentReference.trim()
+    ) {
+      const meta = getPaymentReferenceMeta(quotationPaymentMode);
+      toast({ type: 'warning', title: 'Payment Details Required', message: meta.requiredMessage });
+      return;
+    }
+
+    try {
+      setQuotationSubmitting(true);
+      const res = await apiFetch('/sales/invoices', {
+        method: 'POST',
+        body: JSON.stringify({
+          customerId: quotationActionTarget.customerId,
+          invoiceType: quotationTargetType,
+          relatedInvoiceId: quotationActionTarget.id,
+          invoiceDate: today(),
+          dueDate:
+            quotationTargetType === InvoiceType.TAX_INVOICE ||
+            quotationTargetType === InvoiceType.BILL_OF_SUPPLY
+              ? quotationDueDate
+              : undefined,
+          placeOfSupplyCode: quotationPosCode,
+          billingAddress: quotationBillingAddress || undefined,
+          requestedAdvance:
+            quotationTargetType === InvoiceType.PROFORMA
+              ? Math.max(0, Number(quotationRequestedAdvance || 0))
+              : undefined,
+          sellerRegistrationType:
+            quotationTargetType === InvoiceType.BILL_OF_SUPPLY
+              ? quotationSellerRegType
+              : undefined,
+          pricesIncludeTax: false,
+          discountAmount: Number(quotationActionTarget.discountAmount || 0),
+          additionalCharges: Number(quotationActionTarget.additionalCharges || 0),
+          notes: quotationActionTarget.notes || undefined,
+          terms: quotationActionTarget.terms || undefined,
+          payments:
+            (quotationTargetType === InvoiceType.TAX_INVOICE ||
+              quotationTargetType === InvoiceType.BILL_OF_SUPPLY) &&
+            payAmt > 0
+              ? [
+                  {
+                    amount: payAmt,
+                    mode: quotationPaymentMode,
+                    reference: quotationPaymentReference.trim(),
+                  },
+                ]
+              : [],
+          items: quotationItems.map((item) => ({
+            variantId: item.variantId,
+            quantity: Number(item.quantity),
+            unitPrice: Number(item.unitPrice),
+            discountAmount: Number(item.discountAmount || 0),
+            gstRate:
+              quotationTargetType === InvoiceType.BILL_OF_SUPPLY
+                ? 0
+                : Number(item.gstRate || 0),
+            unitName: item.unitName || undefined,
+            isTaxInclusive:
+              quotationTargetType === InvoiceType.BILL_OF_SUPPLY
+                ? false
+                : Boolean(
+                    item.variant?.isTaxInclusive ??
+                      item.variant?.product?.isTaxInclusive ??
+                      quotationActionTarget.pricesIncludeTax,
+                  ),
+          })),
+        }),
+      });
+      await apiFetch(`/sales/invoices/${quotationActionTarget.id}/issue`, { method: 'POST' }).catch(
+        () => undefined,
+      );
+      const created = res?.data || res;
+      toast({
+        type: 'success',
+        title: 'Quotation Converted',
+        message: `${quotationActionTarget.invoiceNumber} converted to ${created?.invoiceNumber || quotationTargetType}.`,
+      });
+      setQuotationActionTarget(null);
+      loadData();
+    } catch (err: any) {
+      toast({ type: 'error', title: 'Conversion failed', message: err.message });
+    } finally {
+      setQuotationSubmitting(false);
+    }
+  };
+
+  const handleConvertProforma = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!convertProformaTarget) return;
+    if (
+      convertTargetType === InvoiceType.BILL_OF_SUPPLY &&
+      convertSellerRegType === 'REGULAR' &&
+      (convertProformaTarget.items || []).some((item: any) => Number(item.gstRate || 0) > 0)
+    ) {
+      toast({
+        type: 'warning',
+        title: 'Taxable Item Blocked',
+        message:
+          'Bill of Supply (GST Reg: Regular) only allows non-GST (0%) products. Use Tax Invoice or Composition/Unregistered.',
+      });
+      return;
+    }
+    try {
+      setConvertingProforma(true);
+      const res = await apiFetch(`/sales/invoices/${convertProformaTarget.id}/convert`, {
+        method: 'POST',
+        body: JSON.stringify({
+          targetType: convertTargetType,
+          sellerRegistrationType:
+            convertTargetType === InvoiceType.BILL_OF_SUPPLY ? convertSellerRegType : undefined,
+        }),
+      });
+      const created = res?.data || res;
+      toast({
+        type: 'success',
+        title: 'Converted & Stock Dispatched',
+        message: `Proforma ${convertProformaTarget.invoiceNumber} converted to ${created?.invoiceNumber || convertTargetType} with final stock deduction and accounting posting.`,
+      });
+      setConvertProformaTarget(null);
+      loadData();
+    } catch (err: any) {
+      toast({ type: 'error', title: 'Conversion failed', message: err.message });
+    } finally {
+      setConvertingProforma(false);
+    }
+  };
+
   const handleDuplicateInvoice = async (id: string) => {
     try {
       const response = await apiFetch(`/sales/invoices/${id}`);
       const originalInvoice = response?.data || response;
       setCustomerId(originalInvoice.customerId);
+      if (originalInvoice.customer) {
+        selectCustomer(originalInvoice.customer);
+      }
+      if (originalInvoice.notes) setNotes(originalInvoice.notes);
+      if (originalInvoice.terms) setTerms(originalInvoice.terms);
       setInvoiceType(
         adjustmentDocumentTypes.has(originalInvoice.invoiceType)
           ? InvoiceType.TAX_INVOICE
@@ -845,7 +1274,6 @@ export default function SalesPage() {
       );
       setInvoiceTaxRate('');
       setInvoiceDate(today());
-      setPricesIncludeTax(Boolean(originalInvoice.pricesIncludeTax));
       const duplicatedDiscount = Math.max(0, Number(originalInvoice.discountAmount || 0));
       setInvoiceDiscount(duplicatedDiscount);
       setInvoiceDiscountAmountInput(formatNumericInput(duplicatedDiscount));
@@ -859,8 +1287,11 @@ export default function SalesPage() {
       setInvoiceDiscountPercent(duplicatedDiscountPercent);
       setInvoiceDiscountPercentInput(formatNumericInput(duplicatedDiscountPercent));
       const duplicatedAdditionalCharges = Math.max(0, Number(originalInvoice.additionalCharges || 0));
-      setAdditionalCharges(duplicatedAdditionalCharges);
-      setAdditionalChargesInput(formatNumericInput(duplicatedAdditionalCharges));
+      setCharges(
+        duplicatedAdditionalCharges > 0
+          ? [{ name: 'Additional Charge', amount: String(duplicatedAdditionalCharges), allocationMethod: 'VALUE' }]
+          : [],
+      );
       setRecurrenceFrequency(
         originalInvoice.recurrenceFrequency || RecurrenceFrequency.MONTHLY
       );
@@ -884,6 +1315,11 @@ export default function SalesPage() {
             unitPrice,
             unitPriceInput: formatNumericInput(unitPrice),
             gstRate: Number(item.gstRate),
+            isTaxInclusive: Boolean(
+              item.variant?.isTaxInclusive ??
+                item.variant?.product?.isTaxInclusive ??
+                originalInvoice.pricesIncludeTax
+            ),
             discountPercent,
             discountPercentInput: formatItemNumericInput(discountPercent),
             discountAmount,
@@ -920,18 +1356,18 @@ export default function SalesPage() {
     setRelatedInvoiceId('');
     setRecurrenceFrequency(RecurrenceFrequency.MONTHLY);
     setInvoiceDate(today());
-    setPricesIncludeTax(false);
     setInvoiceDiscount(0);
     setInvoiceDiscountPercent(0);
     setInvoiceDiscountAmountInput('');
     setInvoiceDiscountPercentInput('');
     setInvoiceDiscountInputMode('percent');
-    setAdditionalCharges(0);
-    setAdditionalChargesInput('');
+    setCharges([]);
+    setShowChargeMenu(false);
     setPayments([{ amount: 0, mode: PaymentMode.CASH }]);
     setPaymentAmountManuallyChanged(false);
     setNotes('');
     setTerms('');
+    setRequestedAdvance('');
     setItems([]);
     setIsDrawerOpen(true);
   };
@@ -1035,24 +1471,21 @@ export default function SalesPage() {
                   </TableCell>
                   <TableCell className="text-center">
                     <div className="inline-flex items-center gap-1">
-                      {(inv.invoiceType === InvoiceType.TAX_INVOICE ||
-                        inv.invoiceType === InvoiceType.BILL_OF_SUPPLY) && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={async () => {
-                            try {
-                              const res = await apiFetch(`/sales/invoices/${inv.id}`);
-                              setPdfInvoice(res?.data || res);
-                            } catch {
-                              setPdfInvoice(inv);
-                            }
-                          }}
-                          title="View / Download PDF"
-                        >
-                          <FileText className="w-3.5 h-3.5 text-accent" />
-                        </Button>
-                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={async () => {
+                          try {
+                            const res = await apiFetch(`/sales/invoices/${inv.id}`);
+                            setPdfInvoice(res?.data || res);
+                          } catch {
+                            setPdfInvoice(inv);
+                          }
+                        }}
+                        title="View / Download PDF"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-accent" />
+                      </Button>
                       <Button
                         size="sm"
                         variant="ghost"
@@ -1065,8 +1498,16 @@ export default function SalesPage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => handleIssueDraft(inv.id, inv.invoiceNumber)}
-                          title="Issue document"
+                          onClick={() =>
+                            inv.invoiceType === InvoiceType.QUOTATION
+                              ? openQuotationActionModal(inv)
+                              : handleIssueDraft(inv.id, inv.invoiceNumber)
+                          }
+                          title={
+                            inv.invoiceType === InvoiceType.QUOTATION
+                              ? 'Issue or Convert Quotation'
+                              : 'Issue document'
+                          }
                         >
                           <CheckCircle className="w-3.5 h-3.5 text-accent" />
                         </Button>
@@ -1090,12 +1531,66 @@ export default function SalesPage() {
                             onClick={() => {
                               setPaymentInvoice(inv);
                               setPaymentAmount('');
+                              setPaymentMode(PaymentMode.CASH);
+                              setPaymentReference('');
                             }}
                             title="Record payment"
                           >
                             <CreditCard className="w-3.5 h-3.5 text-accent" />
                           </Button>
                         )}
+                      {inv.invoiceType === InvoiceType.PROFORMA && inv.status !== 'CANCELLED' && (() => {
+                        const convertedDoc = inv.adjustments?.find(
+                          (adj: any) =>
+                            adj.invoiceType === InvoiceType.TAX_INVOICE ||
+                            adj.invoiceType === InvoiceType.BILL_OF_SUPPLY,
+                        );
+                        if (convertedDoc) {
+                          return (
+                            <Badge size="sm" variant="success">
+                              → {convertedDoc.invoiceNumber}
+                            </Badge>
+                          );
+                        }
+                        const paid = Number(inv.paidAmount || 0);
+                        const reqAdv = Number(inv.requestedAdvance || 0);
+                        const advanceMet = paid > 0 && (reqAdv <= 0 || paid >= reqAdv);
+                        return (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              if (!advanceMet) {
+                                toast({
+                                  type: 'warning',
+                                  title: 'Advance Payment Required',
+                                  message:
+                                    reqAdv > 0
+                                      ? `Record advance payment of at least ₹${reqAdv.toFixed(2)} to proceed with transfer of goods.`
+                                      : 'Record customer advance payment to proceed with transfer of goods.',
+                                });
+                                setPaymentInvoice(inv);
+                                setPaymentAmount(reqAdv > paid ? String(reqAdv - paid) : '');
+                                setPaymentMode(PaymentMode.BANK_TRANSFER);
+                                setPaymentReference('');
+                                return;
+                              }
+                              setConvertTargetType(InvoiceType.TAX_INVOICE);
+                              setConvertSellerRegType('REGULAR');
+                              setConvertProformaTarget(inv);
+                            }}
+                            title={
+                              advanceMet
+                                ? 'Convert Proforma to Tax Invoice / Bill of Supply'
+                                : 'Advance required before converting to Tax Invoice / BoS'
+                            }
+                          >
+                            <ArrowRightLeft
+                              className={`w-3.5 h-3.5 ${advanceMet ? 'text-emerald-600' : 'text-amber-500'}`}
+                            />
+                          </Button>
+                        );
+                      })()}
                       {inv.status !== 'CANCELLED' ? (
                         <Button
                           size="sm"
@@ -1123,7 +1618,7 @@ export default function SalesPage() {
         onClose={() => setIsDrawerOpen(false)}
         title="Create Sales & Billing Document"
         description="Select a document type, customer, items, tax treatment, and payments."
-        maxWidth="3xl"
+        maxWidth="5xl"
       >
         <form
           onSubmit={handleCreateInvoice}
@@ -1133,11 +1628,51 @@ export default function SalesPage() {
             label="Document Type *"
             value={invoiceType}
             onChange={(e) => {
-              setInvoiceType(e.target.value as InvoiceType);
-              setBlockedTaxablePrompt(false);
+              const nextType = e.target.value as InvoiceType;
+              setInvoiceType(nextType);
+              setBlockedTaxablePrompt(
+                nextType === InvoiceType.BILL_OF_SUPPLY &&
+                  sellerRegistrationType === 'REGULAR' &&
+                  items.some((item) => item.gstRate > 0),
+              );
             }}
             options={invoiceTypeOptions}
           />
+
+          {invoiceType === InvoiceType.PROFORMA && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-border bg-surface-secondary/30 p-3">
+              <Select
+                label="Source Document (Optional: Quotation / Sales Order)"
+                value={relatedInvoiceId}
+                onChange={(e) => handleRelatedInvoiceSelect(e.target.value)}
+                options={[
+                  { value: '', label: 'None — Select Customer Directly' },
+                  ...invoices
+                    .filter(
+                      (inv) =>
+                        inv.status !== 'CANCELLED' &&
+                        (inv.invoiceType === InvoiceType.QUOTATION ||
+                          inv.invoiceType === InvoiceType.SALES_ORDER) &&
+                        (!customerId || inv.customerId === customerId),
+                    )
+                    .map((inv) => ({
+                      value: inv.id,
+                      label: `${inv.invoiceNumber} (${inv.invoiceType.replace('_', ' ')}) — ${inv.customer?.name || ''} — ₹${Number(inv.grandTotal).toFixed(2)}`,
+                    })),
+                ]}
+              />
+              <Input
+                label="Requested Advance (₹)"
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder="Advance required before dispatch"
+                value={requestedAdvance}
+                onChange={(e) => setRequestedAdvance(e.target.value)}
+                hint="Required to proceed with transfer of goods and convert to Tax Invoice / BoS."
+              />
+            </div>
+          )}
 
           {invoiceType === InvoiceType.BILL_OF_SUPPLY && (
             <div className="rounded-lg border border-border bg-surface-secondary/40 p-3 text-xs space-y-1.5">
@@ -1146,10 +1681,11 @@ export default function SalesPage() {
                 <select
                   value={sellerRegistrationType}
                   onChange={(e) => {
-                    setSellerRegistrationType(
-                      e.target.value as 'REGULAR' | 'COMPOSITION' | 'UNREGISTERED',
+                    const nextReg = e.target.value as 'REGULAR' | 'COMPOSITION' | 'UNREGISTERED';
+                    setSellerRegistrationType(nextReg);
+                    setBlockedTaxablePrompt(
+                      nextReg === 'REGULAR' && items.some((item) => item.gstRate > 0),
                     );
-                    setBlockedTaxablePrompt(false);
                   }}
                   className="rounded border border-border bg-surface px-2 py-1 text-xs"
                 >
@@ -1223,17 +1759,39 @@ export default function SalesPage() {
             <Input
               label={invoiceType === InvoiceType.TAX_INVOICE ? 'Issue Date *' : 'Document Date'}
               type="date"
+              min="1900-01-01"
+              max="9999-12-31"
               value={invoiceDate}
-              onChange={(e) => setInvoiceDate(e.target.value)}
+              onChange={(e) => {
+                const raw = e.target.value;
+                const parts = raw.split('-');
+                const next =
+                  parts[0] && parts[0].length > 4
+                    ? [parts[0].slice(0, 4), ...parts.slice(1)].join('-')
+                    : raw;
+                setInvoiceDate(next);
+                if (next && dueDate && next > dueDate) {
+                  setDueDate(next);
+                }
+              }}
               required
             />
             {invoiceType === InvoiceType.TAX_INVOICE && (
               <Input
                 label="Due Date *"
                 type="date"
-                min={invoiceDate}
+                min={invoiceDate || '1900-01-01'}
+                max="9999-12-31"
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  const parts = raw.split('-');
+                  const next =
+                    parts[0] && parts[0].length > 4
+                      ? [parts[0].slice(0, 4), ...parts.slice(1)].join('-')
+                      : raw;
+                  setDueDate(next);
+                }}
                 required
               />
             )}
@@ -1312,108 +1870,121 @@ export default function SalesPage() {
             )}
           </div>
 
-          {/* Catalog Item Picker */}
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-text-primary uppercase tracking-wider font-mono">
-              Add Products
-            </p>
-            <div className="flex items-end gap-2">
-              <div className="relative flex-1">
-                <Input
-                  label="Product"
-                  placeholder="Search products by name, SKU, or barcode"
-                  value={productSearch}
-                  onFocus={() => setProductMenuOpen(true)}
-                  onBlur={() => setProductMenuOpen(false)}
+          {selectedCustomer && customerBillingAddresses.length > 0 && (
+            <div>
+              {customerBillingAddresses.length === 1 ? (
+                <div className="rounded-md border border-border/70 bg-surface-secondary/30 px-3 py-1.5 text-xs text-text-secondary">
+                  <span className="font-medium text-text-primary">Billing Address:</span>{' '}
+                  {customerBillingAddresses[0].label}
+                </div>
+              ) : (
+                <Select
+                  label="Billing Address *"
+                  value={selectedBillingAddress}
+                  required
                   onChange={(e) => {
-                    setProductSearch(e.target.value);
-                    setProductMenuOpen(true);
+                    const val = e.target.value;
+                    setSelectedBillingAddress(val);
+                    const matched = customerBillingAddresses.find((a) => a.label === val);
+                    if (matched?.stateCode) setPlaceOfSupplyCode(matched.stateCode);
+                    if (sameAsBilling) setShippingAddress(val);
                   }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && productMenuOpen) {
-                      e.preventDefault();
-                      if (productOptions[0]) selectProduct(productOptions[0]);
-                    }
-                  }}
-                  role="combobox"
-                  aria-autocomplete="list"
-                  aria-expanded={productMenuOpen && productSearchTerm.length > 0}
-                  aria-controls="sales-product-options"
+                  options={[
+                    { value: '', label: 'Select billing address...' },
+                    ...customerBillingAddresses.map((a) => ({
+                      value: a.label,
+                      label: a.label,
+                    })),
+                  ]}
                 />
-                {productMenuOpen && productSearchTerm && (
-                  <div
-                    id="sales-product-options"
-                    role="listbox"
-                    className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-md border border-border bg-surface shadow-lg"
-                  >
-                    {productOptions.length === 0 ? (
-                      <p className="px-3 py-2 text-xs text-text-tertiary">
-                        No products match your search.
-                      </p>
-                    ) : (
-                      productOptions.map((product) => (
-                        <button
-                          type="button"
-                          role="option"
-                          key={product.id}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => selectProduct(product)}
-                          className="flex w-full items-center justify-between gap-3 border-b border-border/60 px-3 py-2 text-left last:border-0 hover:bg-surface-secondary"
-                        >
-                          <span className="min-w-0">
-                            <span className="block truncate text-xs font-medium text-text-primary">
-                              {product.name}
-                            </span>
-                            <span className="block truncate text-[10px] text-text-tertiary">
-                              {[product.sku || product.variants?.[0]?.sku, product.unit?.symbol]
-                                .filter(Boolean)
-                                .concat(
-                                  product.taxRate?.rate !== undefined &&
-                                    product.taxRate?.rate !== null
-                                    ? `GST ${Number(product.taxRate.rate)}%`
-                                    : 'GST not configured'
-                                )
-                                .join(' · ')}
-                            </span>
-                          </span>
-                          <span className="shrink-0 text-[10px] font-mono text-text-secondary">
-                            Stock: {product.totalStock ?? 0}
-                          </span>
-                          <span className="shrink-0 text-xs font-mono text-accent">
-                            ₹{getProductUnitPrice(product)}
-                          </span>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                )}
-              </div>
-              <div className="flex-1">
-                <Input
-                  label="Barcode / SKU"
-                  value={barcodeInput}
-                  onChange={(e) => setBarcodeInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      scanBarcode();
-                    }
-                  }}
-                  placeholder="Scan or enter code"
-                />
-              </div>
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={scanBarcode}
-                className="h-8 w-8 shrink-0 !px-0"
-                title="Add scanned product"
-                aria-label="Add scanned product"
-                icon={<Camera className="h-4 w-4" />}
-              >
-                <span className="sr-only">Add scanned product</span>
-              </Button>
+              )}
             </div>
+          )}
+
+          {/* Sleek Compact Product Picker */}
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface-secondary/30 p-2">
+            <div className="relative flex-1 min-w-[200px]">
+              <Input
+                aria-label="Search product"
+                placeholder="Add product by name, SKU, or barcode..."
+                value={productSearch}
+                onFocus={() => setProductMenuOpen(true)}
+                onBlur={() => setProductMenuOpen(false)}
+                onChange={(e) => {
+                  setProductSearch(e.target.value);
+                  setProductMenuOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && productMenuOpen) {
+                    e.preventDefault();
+                    if (productOptions[0]) selectProduct(productOptions[0]);
+                  }
+                }}
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={productMenuOpen && productSearchTerm.length > 0}
+                aria-controls="sales-product-options"
+              />
+              {productMenuOpen && productSearchTerm && (
+                <div
+                  id="sales-product-options"
+                  role="listbox"
+                  className="absolute left-0 right-0 top-full z-30 mt-1 max-h-52 overflow-y-auto rounded-md border border-border bg-surface shadow-lg"
+                >
+                  {productOptions.length === 0 ? (
+                    <p className="px-3 py-2 text-xs text-text-tertiary">
+                      No products match your search.
+                    </p>
+                  ) : (
+                    productOptions.map((product) => (
+                      <button
+                        type="button"
+                        role="option"
+                        key={product.id}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => selectProduct(product)}
+                        className="flex w-full items-center justify-between gap-2 border-b border-border/60 px-3 py-1.5 text-left last:border-0 hover:bg-surface-secondary"
+                      >
+                        <span className="min-w-0 truncate text-xs font-medium text-text-primary">
+                          {product.name}
+                          <span className="ml-1.5 font-mono text-[10px] text-text-tertiary">
+                            {product.sku || product.variants?.[0]?.sku || ''}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-[10px] font-mono text-text-secondary">
+                          Qty {product.totalStock ?? 0} · ₹{getProductUnitPrice(product)}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="w-36 sm:w-44">
+              <Input
+                aria-label="Scan barcode or SKU"
+                value={barcodeInput}
+                onChange={(e) => setBarcodeInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    scanBarcode();
+                  }
+                }}
+                placeholder="Scan barcode..."
+              />
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={scanBarcode}
+              className="h-8 w-8 shrink-0 !px-0"
+              title="Add scanned product"
+              aria-label="Add scanned product"
+              icon={<Camera className="h-4 w-4" />}
+            >
+              <span className="sr-only">Add scanned product</span>
+            </Button>
           </div>
 
           {/* Selected Line Items */}
@@ -1426,24 +1997,23 @@ export default function SalesPage() {
                 Click any catalog item above to add it to this invoice.
               </div>
             ) : (
-                  <div className="overflow-x-auto">
-                    <div className="min-w-[640px] space-y-2">
-                      <div className="grid grid-cols-[minmax(120px,1fr)_78px_58px_58px_72px_58px_68px_76px_20px] gap-1 px-2 text-[9px] font-semibold uppercase tracking-wide text-text-tertiary">
-                        <span>Product</span>
-                        <span>GST</span>
-                        <span>Unit</span>
-                        <span>Qty</span>
-                        <span>Unit Price</span>
-                        <span>Disc. %</span>
-                        <span>Disc. Amt</span>
-                        <span>Line Total</span>
-                        <span aria-hidden="true" />
-                      </div>
-                      {items.map((item, idx) => (
-                        <div
-                          key={idx}
-                          className="grid grid-cols-[minmax(120px,1fr)_78px_58px_58px_72px_58px_68px_76px_20px] items-center gap-1 p-2 bg-surface-secondary border border-border rounded text-xs"
-                        >
+                  <div className="w-full space-y-2">
+                    <div className="grid grid-cols-[minmax(140px,2fr)_78px_54px_60px_78px_60px_70px_84px_24px] gap-1.5 px-2 text-[9px] font-semibold uppercase tracking-wide text-text-tertiary">
+                      <span>Product</span>
+                      <span>GST</span>
+                      <span>Unit</span>
+                      <span>Qty</span>
+                      <span>Unit Price</span>
+                      <span>Disc. %</span>
+                      <span>Disc. Amt</span>
+                      <span>Line Total</span>
+                      <span aria-hidden="true" />
+                    </div>
+                    {items.map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="grid grid-cols-[minmax(140px,2fr)_78px_54px_60px_78px_60px_70px_84px_24px] items-center gap-1.5 p-2 bg-surface-secondary border border-border rounded text-xs"
+                      >
                           <p className="min-w-0 font-medium text-text-primary truncate">{item.name}</p>
                           <Select
                             aria-label={`GST rate for ${item.name}`}
@@ -1466,29 +2036,30 @@ export default function SalesPage() {
                               taxRateOptions.length === 0 ||
                               invoiceTaxRate !== ''
                             }
-                            className="min-w-0 px-1 pr-5"
+                            className={`min-w-0 px-1 pr-5 ${
+                              !canChangeItemTax ||
+                              taxRateOptions.length === 0 ||
+                              invoiceTaxRate !== ''
+                                ? 'bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-text-secondary cursor-not-allowed'
+                                : 'bg-white text-slate-900 dark:bg-surface dark:text-text-primary'
+                            }`}
                           />
-                          <Select
+                          <input
+                            type="text"
+                            readOnly
+                            disabled
                             aria-label={`Unit for ${item.name}`}
-                            value={item.unitName}
-                            onChange={(e) => {
-                              const copy = [...items];
-                              copy[idx].unitName = e.target.value;
-                              setItems(copy);
-                            }}
-                            options={units.map((unit) => ({
-                              value: unit.symbol,
-                              label: unit.symbol,
-                            }))}
-                            className="min-w-0 px-1 pr-5"
+                            value={item.unitName || '—'}
+                            className="w-full min-w-0 h-7 text-center font-mono border border-border rounded bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-text-secondary cursor-not-allowed text-xs"
                           />
                           <input
                             type="number"
                             min="0"
                             step={Number.isInteger(item.quantity) ? 1 : 'any'}
                             value={item.quantityInput}
+                            onFocus={(e) => e.currentTarget.select()}
                             onChange={(e) => updateQuantity(idx, e.target.value)}
-                            className="w-full min-w-0 h-7 text-center font-mono border border-border rounded bg-background text-xs"
+                            className="w-full min-w-0 h-7 text-center font-mono border border-border rounded bg-white text-slate-900 dark:bg-surface dark:text-text-primary text-xs"
                             aria-label={`Quantity of ${item.name}`}
                           />
                           <input
@@ -1496,8 +2067,9 @@ export default function SalesPage() {
                             min="0"
                             step="0.01"
                             value={item.unitPriceInput}
+                            onFocus={(e) => e.currentTarget.select()}
                             onChange={(e) => updateItemUnitPrice(idx, e.target.value)}
-                            className="w-full min-w-0 h-7 text-center font-mono border border-border rounded bg-background text-xs"
+                            className="w-full min-w-0 h-7 text-center font-mono border border-border rounded bg-white text-slate-900 dark:bg-surface dark:text-text-primary text-xs"
                             aria-label={`Unit price of ${item.name}`}
                           />
                           <input
@@ -1506,8 +2078,9 @@ export default function SalesPage() {
                             max="100"
                             step="0.1"
                             value={item.discountPercentInput}
+                            onFocus={(e) => e.currentTarget.select()}
                             onChange={(e) => updateItemDiscountPercent(idx, e.target.value)}
-                            className="w-full min-w-0 h-7 text-center font-mono border border-border rounded bg-background text-xs"
+                            className="w-full min-w-0 h-7 text-center font-mono border border-border rounded bg-white text-slate-900 dark:bg-surface dark:text-text-primary text-xs"
                             aria-label={`Discount percentage on ${item.name}`}
                             title="Discount percentage"
                           />
@@ -1516,12 +2089,13 @@ export default function SalesPage() {
                             min="0"
                             step="0.01"
                             value={item.discountAmountInput}
+                            onFocus={(e) => e.currentTarget.select()}
                             onChange={(e) => updateItemDiscountAmount(idx, e.target.value)}
-                            className="w-full min-w-0 h-7 text-center font-mono border border-border rounded bg-background text-xs"
+                            className="w-full min-w-0 h-7 text-center font-mono border border-border rounded bg-white text-slate-900 dark:bg-surface dark:text-text-primary text-xs"
                             aria-label={`Discount amount on ${item.name}`}
                             title="Item discount amount"
                           />
-                          <span className="text-right font-mono font-medium whitespace-nowrap">
+                          <span className="h-7 px-1.5 flex items-center justify-end rounded border border-border bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-text-secondary font-mono font-medium whitespace-nowrap">
                             ₹{Math.max(0, item.quantity * item.unitPrice - item.discountAmount).toFixed(2)}
                           </span>
                           <button
@@ -1535,13 +2109,12 @@ export default function SalesPage() {
                           </button>
                         </div>
                       ))}
-                    </div>
                   </div>
             )}
           </div>
 
           {/* Invoice Summary Box */}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             <Input
               label="Invoice Discount %"
               type="text"
@@ -1586,28 +2159,71 @@ export default function SalesPage() {
                 setInvoiceDiscountPercentInput(formatNumericInput(percent));
               }}
             />
-            <Input
-              label="Other Charges"
-              type="text"
-              inputMode="decimal"
-              value={additionalChargesInput}
-              onFocus={(e) => e.currentTarget.select()}
-              onChange={(e) => {
-                const value = normalizeNumericInput(e.target.value);
-                setAdditionalChargesInput(value);
-                setAdditionalCharges(Math.max(0, parseNumericInput(value)));
-              }}
-            />
           </div>
-          <label className="flex items-center gap-2 text-xs text-text-secondary">
-            <input
-              type="checkbox"
-              checked={pricesIncludeTax}
-              onChange={(e) => setPricesIncludeTax(e.target.checked)}
-              className="accent-accent"
-            />
-            Product prices include GST
-          </label>
+
+          {/* Additional Charges */}
+          <div className="space-y-2 border-t border-border pt-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-text-primary">Additional Charges</span>
+              <div className="relative">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setShowChargeMenu((prev) => !prev)}
+                  icon={<Plus className="w-3 h-3" />}
+                >
+                  Add Charge
+                </Button>
+                {showChargeMenu && (
+                  <div className="absolute right-0 mt-1 w-56 z-30 rounded-lg border border-border bg-surface shadow-lg py-1 divide-y divide-border/50">
+                    {DEFAULT_ADDITIONAL_CHARGES.map((charge) => (
+                      <button
+                        key={charge.id}
+                        type="button"
+                        onClick={() => addCharge(charge.name)}
+                        className="w-full text-left px-3 py-2 text-xs text-text-primary hover:bg-surface-secondary"
+                      >
+                        {charge.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+            {charges.map((ch, idx) => (
+              <div key={idx} className="grid grid-cols-12 gap-1.5 items-center text-xs">
+                <input
+                  value={ch.name}
+                  readOnly
+                  disabled
+                  className="col-span-7 h-8 px-2 rounded border border-border bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-text-secondary cursor-not-allowed"
+                  placeholder="Charge Name"
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  value={ch.amount}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onClick={(e) => e.currentTarget.select()}
+                  onChange={(e) => {
+                    const copy = [...charges];
+                    copy[idx].amount = e.target.value;
+                    setCharges(copy);
+                  }}
+                  className="col-span-4 h-8 px-2 rounded border border-border bg-white text-slate-900 dark:bg-surface dark:text-text-primary text-right font-mono"
+                  placeholder="Amt"
+                />
+                <button
+                  type="button"
+                  onClick={() => setCharges(charges.filter((_, i) => i !== idx))}
+                  className="col-span-1 text-danger flex justify-center"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
 
           <div className="p-3 bg-surface-secondary border border-border rounded space-y-1.5 text-xs font-mono">
             <div className="flex justify-between text-text-secondary">
@@ -1622,17 +2238,58 @@ export default function SalesPage() {
               <span>Taxable Amount:</span>
               <span>₹ {totalTaxable.toFixed(2)}</span>
             </div>
-            <div className="flex justify-between text-text-secondary">
-              <span>Tax (GST CGST+SGST):</span>
-              <span>₹ {totalTax.toFixed(2)}</span>
-            </div>
+            {invoiceType !== InvoiceType.BILL_OF_SUPPLY ? (
+              <details className="group space-y-1">
+                <summary className="flex cursor-pointer list-none items-center justify-between text-text-secondary">
+                  <span className="flex items-center gap-1">
+                    Tax (GST {gstCalculation.isInterState ? 'IGST' : 'CGST+SGST'}):
+                    <ChevronRight className="h-3 w-3 transition-transform duration-150 group-open:rotate-90" />
+                  </span>
+                  <span>₹ {totalTax.toFixed(2)}</span>
+                </summary>
+                <div className="ml-3 space-y-1 border-l border-border pl-2">
+                  {gstBreakdown.map(([rate, breakdown]) => (
+                    <div key={rate} className="flex justify-between gap-2 text-text-secondary">
+                      <span>
+                        GST {rate}% — taxable ₹{breakdown.taxableValue.toFixed(2)}:
+                      </span>
+                      <span>₹ {breakdown.taxAmount.toFixed(2)}</span>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            ) : (
+              <div className="flex justify-between text-text-secondary">
+                <span>Tax (GST):</span>
+                <span>₹ {totalTax.toFixed(2)}</span>
+              </div>
+            )}
+            {charges.length > 0 ? (
+              <details className="group space-y-1">
+                <summary className="flex cursor-pointer list-none items-center justify-between text-text-secondary">
+                  <span className="flex items-center gap-1">
+                    Additional Charges:
+                    <ChevronRight className="h-3 w-3 transition-transform duration-150 group-open:rotate-90" />
+                  </span>
+                  <span>₹ {additionalCharges.toFixed(2)}</span>
+                </summary>
+                <div className="ml-3 space-y-1 border-l border-border pl-2 text-text-secondary">
+                  {charges.map((ch, idx) => (
+                    <div key={idx} className="flex justify-between">
+                      <span>{ch.name}:</span>
+                      <span>₹ {Math.max(0, Number(ch.amount || 0)).toFixed(2)}</span>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            ) : (
+              <div className="flex justify-between text-text-secondary">
+                <span>Additional Charges:</span>
+                <span>₹ {additionalCharges.toFixed(2)}</span>
+              </div>
+            )}
             {invoiceType !== InvoiceType.BILL_OF_SUPPLY && (
-            <details open className="space-y-1">
-              <summary className="flex cursor-pointer list-none items-center gap-1 text-text-secondary">
-                <ChevronDown className="h-3 w-3" />
-                Tax breakdown
-              </summary>
-              <div className="ml-3 space-y-1 border-l border-border pl-2">
+              <div className="pt-1 border-t border-border space-y-1.5">
                 {gstCalculation.isInterState ? (
                   <div className="flex justify-between text-text-secondary">
                     <span>IGST:</span>
@@ -1650,37 +2307,32 @@ export default function SalesPage() {
                     </div>
                   </>
                 )}
-                {gstBreakdown.map(([rate, breakdown]) => (
-                  <div key={rate} className="flex justify-between gap-2 text-text-secondary">
-                    <span>
-                      GST {rate}% — taxable ₹{breakdown.taxableValue.toFixed(2)}:
-                    </span>
-                    <span>₹ {breakdown.taxAmount.toFixed(2)}</span>
-                  </div>
-                ))}
               </div>
-            </details>
             )}
-            <div className="flex justify-between text-text-secondary">
-              <span>Other Charges:</span>
-              <span>₹ {additionalCharges.toFixed(2)}</span>
-            </div>
-            <div className="flex justify-between text-text-secondary">
+            <div
+              className={`flex justify-between text-text-secondary ${
+                invoiceType === InvoiceType.BILL_OF_SUPPLY ? 'pt-1 border-t border-border' : ''
+              }`}
+            >
               <span>Round Off (Auto):</span>
               <span>₹ {roundOffAmount.toFixed(2)}</span>
             </div>
-            <div className="flex justify-between text-base font-semibold text-text-primary pt-1 border-t border-border">
+            <div className="flex justify-between text-base font-semibold text-text-primary">
               <span>Grand Total:</span>
               <span className="text-accent">₹ {grandTotal.toFixed(2)}</span>
             </div>
-            <div className="flex justify-between text-text-secondary">
-              <span>Paid Amount:</span>
-              <span>₹ {paidAmount.toFixed(2)}</span>
-            </div>
-            <div className="flex justify-between text-text-secondary">
-              <span>Outstanding Amount:</span>
-              <span>₹ {outstandingAmount.toFixed(2)}</span>
-            </div>
+            {invoiceType !== InvoiceType.QUOTATION && (
+              <>
+                <div className="flex justify-between text-text-secondary">
+                  <span>Paid Amount:</span>
+                  <span>₹ {paidAmount.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-text-secondary">
+                  <span>Outstanding Amount:</span>
+                  <span>₹ {outstandingAmount.toFixed(2)}</span>
+                </div>
+              </>
+            )}
             {hasExcessivePayment && (
               <p role="alert" className="text-danger">
                 Payments cannot exceed the invoice total.
@@ -1693,43 +2345,61 @@ export default function SalesPage() {
               <p className="text-xs font-semibold text-text-primary uppercase tracking-wider font-mono">
                 Initial Payment & Credit
               </p>
-              {payments.map((payment, index) => (
-                <div key={index} className="grid grid-cols-3 items-end gap-2">
-                  <Select
-                    label="Payment Mode"
-                    value={payment.mode}
-                    onChange={(e) => {
-                      const copy = [...payments];
-                      copy[index].mode = e.target.value as PaymentMode;
-                      setPayments(copy);
-                    }}
-                    options={paymentModeOptions}
-                  />
-                  <Input
-                    label="Amount Received"
-                    type="number"
-                    min="0"
-                    max={Math.max(0, grandTotal)}
-                    step="0.01"
-                    value={payment.amount}
-                    onChange={(e) => {
-                      const copy = [...payments];
-                      copy[index].amount = Math.max(0, Number(e.target.value));
-                      setPayments(copy);
-                      setPaymentAmountManuallyChanged(true);
-                    }}
-                  />
-                  <Input
-                    label="Credit Amount"
-                    type="number"
-                    min="0"
-                    max={Math.max(0, grandTotal)}
-                    step="0.01"
-                    value={outstandingAmount.toFixed(2)}
-                    readOnly
-                  />
-                </div>
-              ))}
+              {payments.map((payment, index) => {
+                const referenceMeta = getPaymentReferenceMeta(payment.mode);
+                return (
+                  <div key={index} className="space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-4 items-end gap-2">
+                      <Select
+                        label="Payment Mode"
+                        value={payment.mode}
+                        onChange={(e) => {
+                          const copy = [...payments];
+                          copy[index].mode = e.target.value as PaymentMode;
+                          copy[index].reference = '';
+                          setPayments(copy);
+                        }}
+                        options={paymentModeOptions}
+                      />
+                      <Input
+                        label={referenceMeta.label}
+                        placeholder={referenceMeta.placeholder}
+                        value={payment.reference || ''}
+                        onChange={(e) => {
+                          const copy = [...payments];
+                          copy[index].reference = e.target.value;
+                          setPayments(copy);
+                        }}
+                        required={payment.amount > 0}
+                      />
+                      <Input
+                        label="Amount Received"
+                        type="number"
+                        min="0"
+                        max={Math.max(0, grandTotal)}
+                        step="0.01"
+                        value={payment.amount}
+                        onChange={(e) => {
+                          const copy = [...payments];
+                          copy[index].amount = Math.max(0, Number(e.target.value));
+                          setPayments(copy);
+                          setPaymentAmountManuallyChanged(true);
+                        }}
+                      />
+                      <Input
+                        label="Credit Amount"
+                        type="number"
+                        min="0"
+                        max={Math.max(0, grandTotal)}
+                        step="0.01"
+                        value={outstandingAmount.toFixed(2)}
+                        readOnly
+                        className="bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-text-secondary cursor-not-allowed"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -1845,8 +2515,18 @@ export default function SalesPage() {
           <Select
             label="Payment Mode"
             value={paymentMode}
-            onChange={(e) => setPaymentMode(e.target.value as PaymentMode)}
+            onChange={(e) => {
+              setPaymentMode(e.target.value as PaymentMode);
+              setPaymentReference('');
+            }}
             options={paymentModeOptions}
+          />
+          <Input
+            label={getPaymentReferenceMeta(paymentMode).label}
+            placeholder={getPaymentReferenceMeta(paymentMode).placeholder}
+            value={paymentReference}
+            onChange={(e) => setPaymentReference(e.target.value)}
+            required
           />
           <Input
             label="Payment Amount"
@@ -1872,6 +2552,340 @@ export default function SalesPage() {
           </div>
         </form>
       </Drawer>
+      <Modal
+        isOpen={Boolean(quotationActionTarget)}
+        onClose={() => setQuotationActionTarget(null)}
+        title={`Issue / Convert Quotation ${quotationActionTarget?.invoiceNumber || ''}`}
+        description="Choose whether to issue this quotation as-is or convert it into a downstream sales document."
+        maxWidth="lg"
+      >
+        <form onSubmit={handleQuotationActionSubmit} className="space-y-4">
+          {quotationActionTarget && (
+            <div className="rounded-lg border border-border bg-surface-secondary/40 p-3 text-xs space-y-1">
+              <div className="flex justify-between">
+                <span className="text-text-secondary">Customer:</span>
+                <span className="font-semibold text-text-primary">
+                  {quotationActionTarget.customer?.name}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-text-secondary">Quotation Total:</span>
+                {(() => {
+                  const origTotal = Number(quotationActionTarget.grandTotal || 0);
+                  const isBosNoGst =
+                    quotationTargetType === InvoiceType.BILL_OF_SUPPLY &&
+                    quotationSellerRegType !== 'REGULAR';
+                  const updatedTotal = isBosNoGst
+                    ? calculateGstInvoice(
+                        taxContext.stateCode || '33',
+                        taxContext.stateCode || '33',
+                        (quotationActionTarget.items || []).map((item: any) => ({
+                          id: item.variantId,
+                          name: 'Item',
+                          quantity: Number(item.quantity),
+                          unitPrice: Number(item.unitPrice),
+                          discountAmount: Number(item.discountAmount || 0),
+                          gstRate: 0,
+                          isTaxInclusive: false,
+                        })),
+                        Number(quotationActionTarget.discountAmount || 0),
+                        {
+                          pricesIncludeTax: false,
+                          sellerRegisteredForGst: false,
+                          otherCharges: Number(quotationActionTarget.additionalCharges || 0),
+                          taxMode: 'NONE',
+                        },
+                      ).netTotal
+                    : origTotal;
+                  return isBosNoGst && updatedTotal !== origTotal ? (
+                    <span className="font-mono font-semibold space-x-2">
+                      <span className="line-through text-text-tertiary">₹{origTotal.toFixed(2)}</span>
+                      <span className="text-accent">₹{updatedTotal.toFixed(2)}</span>
+                    </span>
+                  ) : (
+                    <span className="font-mono font-semibold">₹{origTotal.toFixed(2)}</span>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
+
+          <Select
+            label="Action / Target Document *"
+            value={quotationTargetType}
+            onChange={(e) => setQuotationTargetType(e.target.value as any)}
+            options={[
+              { value: InvoiceType.PROFORMA, label: 'Convert to Proforma Invoice (PI-XXXX)' },
+              { value: InvoiceType.SALES_ORDER, label: 'Convert to Sales Order' },
+              { value: InvoiceType.TAX_INVOICE, label: 'Convert to Tax Invoice' },
+              { value: InvoiceType.BILL_OF_SUPPLY, label: 'Convert to Bill of Supply' },
+              { value: 'ISSUE_ONLY', label: 'Issue Quotation (as-is)' },
+            ]}
+          />
+
+          {quotationTargetType === InvoiceType.PROFORMA && (
+            <Input
+              label="Requested Advance (₹)"
+              type="number"
+              min="0"
+              step="0.01"
+              placeholder="Enter advance required before dispatch"
+              value={quotationRequestedAdvance}
+              onChange={(e) => setQuotationRequestedAdvance(e.target.value)}
+              hint="Advance required to proceed with transfer of goods and convert to Tax Invoice / BoS."
+            />
+          )}
+
+          {(quotationTargetType === InvoiceType.TAX_INVOICE ||
+            quotationTargetType === InvoiceType.BILL_OF_SUPPLY) && (
+            <div className="space-y-3 rounded-lg border border-border bg-surface-secondary/20 p-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="Due Date *"
+                  type="date"
+                  value={quotationDueDate}
+                  onChange={(e) => setQuotationDueDate(e.target.value)}
+                  required
+                />
+                {quotationTargetType === InvoiceType.TAX_INVOICE ? (
+                  <Select
+                    label="Place of Supply (State) *"
+                    value={quotationPosCode}
+                    onChange={(e) => setQuotationPosCode(e.target.value)}
+                    options={INDIAN_STATES.map((s) => ({
+                      value: s.code,
+                      label: `${s.code} — ${s.name}`,
+                    }))}
+                  />
+                ) : (
+                  <Select
+                    label="Seller GST Registration *"
+                    value={quotationSellerRegType}
+                    onChange={(e) =>
+                      setQuotationSellerRegType(
+                        e.target.value as 'REGULAR' | 'COMPOSITION' | 'UNREGISTERED',
+                      )
+                    }
+                    options={[
+                      { value: 'REGULAR', label: 'GST Reg: Regular' },
+                      { value: 'COMPOSITION', label: 'GST Reg: Composition' },
+                      { value: 'UNREGISTERED', label: 'GST Reg: Unregistered' },
+                    ]}
+                  />
+                )}
+              </div>
+
+              {quotationActionTarget &&
+                getCustomerBillingAddresses(quotationActionTarget.customer).length > 0 && (
+                  <Select
+                    label="Billing Address"
+                    value={quotationBillingAddress}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setQuotationBillingAddress(val);
+                      const matched = getCustomerBillingAddresses(
+                        quotationActionTarget.customer,
+                      ).find((a) => a.label === val);
+                      if (matched?.stateCode) setQuotationPosCode(matched.stateCode);
+                    }}
+                    options={getCustomerBillingAddresses(quotationActionTarget.customer).map(
+                      (a) => ({ value: a.label, label: a.label }),
+                    )}
+                  />
+                )}
+
+              {quotationTargetType === InvoiceType.BILL_OF_SUPPLY &&
+                quotationSellerRegType === 'REGULAR' &&
+                (quotationActionTarget?.items || []).some(
+                  (item: any) => Number(item.gstRate || 0) > 0,
+                ) && (
+                  <p role="alert" className="rounded border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-xs text-danger">
+                    This quotation contains GST products. Bill of Supply (GST Reg: Regular) only allows non-GST (0%) products — choose Tax Invoice or switch to Composition / Unregistered.
+                  </p>
+                )}
+              {quotationTargetType === InvoiceType.BILL_OF_SUPPLY &&
+                quotationSellerRegType !== 'REGULAR' && (
+                  <p className="text-[11px] text-text-secondary">
+                    Composition / Unregistered: GST prices will not be calculated on products.
+                  </p>
+                )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                <Select
+                  label="Initial Payment Mode"
+                  value={quotationPaymentMode}
+                  onChange={(e) => {
+                    setQuotationPaymentMode(e.target.value as PaymentMode);
+                    setQuotationPaymentReference('');
+                  }}
+                  options={paymentModeOptions}
+                />
+                <Input
+                  label={getPaymentReferenceMeta(quotationPaymentMode).label}
+                  placeholder={getPaymentReferenceMeta(quotationPaymentMode).placeholder}
+                  value={quotationPaymentReference}
+                  onChange={(e) => setQuotationPaymentReference(e.target.value)}
+                  required={Number(quotationPaymentAmount || 0) > 0}
+                />
+                <Input
+                  label="Amount Received (Optional)"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  max={Number(quotationActionTarget?.grandTotal || 0)}
+                  placeholder="0.00"
+                  value={quotationPaymentAmount}
+                  onChange={(e) => setQuotationPaymentAmount(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setQuotationActionTarget(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={quotationSubmitting}
+              disabled={
+                quotationTargetType === InvoiceType.BILL_OF_SUPPLY &&
+                quotationSellerRegType === 'REGULAR' &&
+                (quotationActionTarget?.items || []).some(
+                  (item: any) => Number(item.gstRate || 0) > 0,
+                )
+              }
+            >
+              {quotationTargetType === 'ISSUE_ONLY' ? 'Issue Quotation' : 'Convert & Create'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+      <Modal
+        isOpen={Boolean(convertProformaTarget)}
+        onClose={() => setConvertProformaTarget(null)}
+        title={`Convert Proforma ${convertProformaTarget?.invoiceNumber || ''}`}
+        description="Finalize dispatch, deduct stock, and post double-entry accounting."
+        maxWidth="md"
+      >
+        <form onSubmit={handleConvertProforma} className="space-y-4">
+          {convertProformaTarget && (
+            <div className="rounded-lg border border-border bg-surface-secondary/40 p-3 text-xs space-y-1">
+              <div className="flex justify-between">
+                <span className="text-text-secondary">Customer:</span>
+                <span className="font-semibold text-text-primary">{convertProformaTarget.customer?.name}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-text-secondary">Proforma Total:</span>
+                {(() => {
+                  const origTotal = Number(convertProformaTarget.grandTotal || 0);
+                  const isBosNoGst =
+                    convertTargetType === InvoiceType.BILL_OF_SUPPLY &&
+                    convertSellerRegType !== 'REGULAR';
+                  const updatedTotal = isBosNoGst
+                    ? calculateGstInvoice(
+                        taxContext.stateCode || '33',
+                        taxContext.stateCode || '33',
+                        (convertProformaTarget.items || []).map((item: any) => ({
+                          id: item.variantId,
+                          name: 'Item',
+                          quantity: Number(item.quantity),
+                          unitPrice: Number(item.unitPrice),
+                          discountAmount: Number(item.discountAmount || 0),
+                          gstRate: 0,
+                          isTaxInclusive: false,
+                        })),
+                        Number(convertProformaTarget.discountAmount || 0),
+                        {
+                          pricesIncludeTax: false,
+                          sellerRegisteredForGst: false,
+                          otherCharges: Number(convertProformaTarget.additionalCharges || 0),
+                          taxMode: 'NONE',
+                        },
+                      ).netTotal
+                    : origTotal;
+                  return isBosNoGst && updatedTotal !== origTotal ? (
+                    <span className="font-mono font-semibold space-x-2">
+                      <span className="line-through text-text-tertiary">₹{origTotal.toFixed(2)}</span>
+                      <span className="text-accent">₹{updatedTotal.toFixed(2)}</span>
+                    </span>
+                  ) : (
+                    <span className="font-mono font-semibold">₹{origTotal.toFixed(2)}</span>
+                  );
+                })()}
+              </div>
+              <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                <span>Advance Paid:</span>
+                <span className="font-mono font-semibold">₹{Number(convertProformaTarget.paidAmount || 0).toFixed(2)}</span>
+              </div>
+            </div>
+          )}
+          <Select
+            label="Convert To *"
+            value={convertTargetType}
+            onChange={(e) =>
+              setConvertTargetType(e.target.value as InvoiceType.TAX_INVOICE | InvoiceType.BILL_OF_SUPPLY)
+            }
+            options={[
+              { value: InvoiceType.TAX_INVOICE, label: 'Tax Invoice' },
+              { value: InvoiceType.BILL_OF_SUPPLY, label: 'Bill of Supply' },
+            ]}
+          />
+          {convertTargetType === InvoiceType.BILL_OF_SUPPLY && (
+            <div className="space-y-2">
+              <Select
+                label="Seller GST Registration"
+                value={convertSellerRegType}
+                onChange={(e) =>
+                  setConvertSellerRegType(e.target.value as 'REGULAR' | 'COMPOSITION' | 'UNREGISTERED')
+                }
+                options={[
+                  { value: 'REGULAR', label: 'GST Reg: Regular' },
+                  { value: 'COMPOSITION', label: 'GST Reg: Composition' },
+                  { value: 'UNREGISTERED', label: 'GST Reg: Unregistered' },
+                ]}
+              />
+              <p className="text-[11px] text-text-secondary">
+                {convertSellerRegType === 'REGULAR'
+                  ? 'Regular: only non-GST (0%) products are allowed on Bill of Supply.'
+                  : 'Composition / Unregistered: GST prices will not be calculated on products.'}
+              </p>
+              {convertSellerRegType === 'REGULAR' &&
+                (convertProformaTarget?.items || []).some(
+                  (item: any) => Number(item.gstRate || 0) > 0,
+                ) && (
+                  <p role="alert" className="rounded border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-xs text-danger">
+                    This proforma contains GST products. Bill of Supply (GST Reg: Regular) only allows non-GST (0%) products — choose Tax Invoice or switch to Composition / Unregistered.
+                  </p>
+                )}
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="secondary" onClick={() => setConvertProformaTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={convertingProforma}
+              disabled={
+                convertTargetType === InvoiceType.BILL_OF_SUPPLY &&
+                convertSellerRegType === 'REGULAR' &&
+                (convertProformaTarget?.items || []).some(
+                  (item: any) => Number(item.gstRate || 0) > 0,
+                )
+              }
+            >
+              Convert &amp; Dispatch
+            </Button>
+          </div>
+        </form>
+      </Modal>
       <TaxInvoicePdfModal
         isOpen={Boolean(pdfInvoice)}
         onClose={() => setPdfInvoice(null)}

@@ -116,6 +116,7 @@ interface LineState {
   unitRate: string;
   weight?: string;
   taxRate: string;
+  isTaxInclusive?: boolean;
   overReceiptTolerance?: string;
   purchaseOrderItemId?: string;
   grnItemId?: string;
@@ -162,7 +163,6 @@ export function PurchaseDocumentDrawer({
   const [supplierBillNumber, setSupplierBillNumber] = useState('');
   const [department, setDepartment] = useState('');
   const [overReceiptTolerance, setOverReceiptTolerance] = useState('5');
-  const [pricesIncludeTax, setPricesIncludeTax] = useState(false);
   const [invoiceDiscountType, setInvoiceDiscountType] = useState<'AMOUNT' | 'PERCENT'>('PERCENT');
   const [invoiceDiscountValue, setInvoiceDiscountValue] = useState('0');
   const [notes, setNotes] = useState('');
@@ -217,7 +217,13 @@ export function PurchaseDocumentDrawer({
   }, [isOpen, kind, prefill?.id]);
 
   const variants = useMemo(() => {
-    const list: Array<{ id: string; label: string; purchasePrice: number; taxRate: number }> = [];
+    const list: Array<{
+      id: string;
+      label: string;
+      purchasePrice: number;
+      taxRate: number;
+      isTaxInclusive: boolean;
+    }> = [];
     for (const p of products) {
       for (const v of p.variants || []) {
         list.push({
@@ -225,6 +231,7 @@ export function PurchaseDocumentDrawer({
           label: `${p.name} — ${v.name} (${v.sku})`,
           purchasePrice: Number(v.purchasePrice || 0),
           taxRate: Number(v.taxRate?.rate ?? 18),
+          isTaxInclusive: Boolean(v.isTaxInclusive ?? p.isTaxInclusive),
         });
       }
     }
@@ -559,12 +566,13 @@ export function PurchaseDocumentDrawer({
       rate: l.unitRate || '0',
       weight: l.weight,
       taxRate: l.taxRate || '0',
+      isTaxInclusive: l.isTaxInclusive,
     }));
     const baseOptions = {
       businessStateCode: branchStateCode || '33',
       supplierStateCode: selectedSupplier?.stateCode || branchStateCode || '33',
       taxRegime,
-      pricesIncludeTax: kind === 'PO' || kind === 'INVOICE' ? pricesIncludeTax : false,
+      pricesIncludeTax: false,
       invoiceDiscountType: kind === 'PO' || kind === 'INVOICE' ? invoiceDiscountType : 'AMOUNT',
       invoiceDiscountValue: kind === 'PO' || kind === 'INVOICE' ? invoiceDiscountValue || '0' : '0',
       charges: kind === 'PO' || kind === 'INVOICE' ? charges : [],
@@ -573,7 +581,7 @@ export function PurchaseDocumentDrawer({
     const rawGrand = Number(rawCalc.grandTotal || 0);
     const autoRoundOff = (Math.round(rawGrand) - rawGrand).toFixed(2);
     return calculatePurchaseDocument(calcLines, { ...baseOptions, roundOff: autoRoundOff });
-  }, [kind, lines, branchStateCode, selectedSupplier, taxRegime, pricesIncludeTax, invoiceDiscountType, invoiceDiscountValue, charges]);
+  }, [kind, lines, branchStateCode, selectedSupplier, taxRegime, invoiceDiscountType, invoiceDiscountValue, charges]);
 
   const invoiceDiscountAmount =
     calculation?.items.reduce(
@@ -658,7 +666,7 @@ export function PurchaseDocumentDrawer({
             purchaseRequestId: prefill?.purchaseRequestId,
             orderDate: docDate,
             overReceiptTolerance: 5,
-            pricesIncludeTax,
+            pricesIncludeTax: false,
             invoiceDiscountType,
             invoiceDiscountValue,
             roundOff: calculation?.roundOff || '0',
@@ -760,7 +768,7 @@ export function PurchaseDocumentDrawer({
             supplierBillNumber: effectiveBillNumber,
             invoiceDate: docDate,
             dueDate: dueDate || undefined,
-            pricesIncludeTax,
+            pricesIncludeTax: false,
             invoiceDiscountType,
             invoiceDiscountValue,
             roundOff: calculation?.roundOff || '0',
@@ -1668,6 +1676,7 @@ export function PurchaseDocumentDrawer({
                                 ? String(matched.taxRate)
                                 : defaultTaxRate
                               : copy[idx].taxRate,
+                            isTaxInclusive: matched ? matched.isTaxInclusive : copy[idx].isTaxInclusive,
                           };
                           setLines(copy);
                         }}
@@ -1945,10 +1954,6 @@ export function PurchaseDocumentDrawer({
                   onChange={(e) => setInvoiceDiscountValue(e.target.value)}
                 />
               </div>
-              <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer">
-                <input type="checkbox" checked={pricesIncludeTax} onChange={(e) => setPricesIncludeTax(e.target.checked)} />
-                Rates are Tax-Inclusive
-              </label>
             </div>
           )}
 

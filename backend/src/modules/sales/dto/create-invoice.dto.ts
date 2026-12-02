@@ -85,6 +85,11 @@ export class CreateInvoiceItemDto {
   @IsIn(['EXEMPT', 'NIL_RATED', 'NON_GST'])
   @IsOptional()
   supplyType?: 'EXEMPT' | 'NIL_RATED' | 'NON_GST';
+
+  @ApiProperty({ required: false })
+  @IsBoolean()
+  @IsOptional()
+  isTaxInclusive?: boolean;
 }
 
 export class CreateInvoiceDto {
@@ -153,6 +158,11 @@ export class CreateInvoiceDto {
   @IsOptional()
   payments?: CreateInvoicePaymentDto[];
 
+  @ApiProperty({ example: '12 MG Road, Chennai, Tamil Nadu, 600001', required: false })
+  @IsString()
+  @IsOptional()
+  billingAddress?: string;
+
   @ApiProperty({ example: 'Thank you for your business.', required: false })
   @IsString()
   @IsOptional()
@@ -167,6 +177,23 @@ export class CreateInvoiceDto {
   @IsBoolean()
   @IsOptional()
   saveAsDraft?: boolean;
+
+  @ApiProperty({ enum: ['REGULAR', 'COMPOSITION', 'UNREGISTERED'], required: false })
+  @IsIn(['REGULAR', 'COMPOSITION', 'UNREGISTERED'])
+  @IsOptional()
+  sellerRegistrationType?: 'REGULAR' | 'COMPOSITION' | 'UNREGISTERED';
+
+  @ApiProperty({ example: 5000, required: false })
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  requestedAdvance?: number;
+}
+
+export class ConvertProformaDto {
+  @ApiProperty({ enum: [InvoiceType.TAX_INVOICE, InvoiceType.BILL_OF_SUPPLY] })
+  @IsIn([InvoiceType.TAX_INVOICE, InvoiceType.BILL_OF_SUPPLY])
+  targetType!: InvoiceType.TAX_INVOICE | InvoiceType.BILL_OF_SUPPLY;
 
   @ApiProperty({ enum: ['REGULAR', 'COMPOSITION', 'UNREGISTERED'], required: false })
   @IsIn(['REGULAR', 'COMPOSITION', 'UNREGISTERED'])
