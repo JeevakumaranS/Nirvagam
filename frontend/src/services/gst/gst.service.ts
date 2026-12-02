@@ -1,3 +1,5 @@
+import { apiFetch } from '@/lib/api';
+import { INDIAN_STATES } from '@/lib/indian-states';
 import {
   GstAuditEntry,
   GstIntegrationConfig,
@@ -12,7 +14,7 @@ import {
 } from './types';
 import { checkFeatureEligibility, determineGstTax, validateGstin } from './gst-engine';
 
-const STORAGE_KEY = 'nirvagam_gst_state_v1';
+const STORAGE_KEY = 'nirvagam_gst_state_v2';
 
 export interface GstModuleState {
   gstins: GstinRegistration[];
@@ -25,459 +27,472 @@ export interface GstModuleState {
   auditLogs: GstAuditEntry[];
 }
 
-function createSeedState(): GstModuleState {
+interface GstLocalOverrides {
+  customGstins: GstinRegistration[];
+  customRules: VersionedRule[];
+  ruleStatusOverrides: Record<string, { status: VersionedRule['status']; approvedBy?: string }>;
+  customTransactions: GstTransactionRecord[];
+  tx2bOverrides: Record<string, { gstr2bStatus: Gstr2bMatchStatus; itcStatus: ItcClassification }>;
+  txComplianceOverrides: Record<string, { irn?: string; irnStatus?: GstTransactionRecord['irnStatus']; ewayBillNo?: string }>;
+  lockedPeriods: Record<string, { filedAt: string }>;
+  integrationConfig: GstIntegrationConfig;
+  integrationLogs: IntegrationLog[];
+  localAuditLogs: GstAuditEntry[];
+}
+
+function createEmptyState(): GstModuleState {
   return {
-    gstins: [
-      {
-        id: 'gstin-tn',
-        gstin: '33AABCN1234F1Z5',
-        legalName: 'Nirvagam Retail & Trading Pvt Ltd',
-        tradeName: 'Nirvagam Chennai HQ',
-        stateCode: '33',
-        stateName: 'Tamil Nadu',
-        registrationType: 'REGULAR',
-        effectiveFrom: '2024-04-01',
-        status: 'ACTIVE',
-        branchNames: ['Chennai HQ', 'Coimbatore RS Puram'],
-        annualTurnover: 68000000,
-        eInvoiceEnabled: true,
-        eWayBillEnabled: true,
-        lutNumber: 'AD330426001234K',
-      },
-      {
-        id: 'gstin-ka',
-        gstin: '29AABCN1234F1Z4',
-        legalName: 'Nirvagam Retail & Trading Pvt Ltd',
-        tradeName: 'Nirvagam Bengaluru',
-        stateCode: '29',
-        stateName: 'Karnataka',
-        registrationType: 'REGULAR',
-        effectiveFrom: '2025-04-01',
-        status: 'ACTIVE',
-        branchNames: ['Bengaluru Indiranagar'],
-        annualTurnover: 24000000,
-        eInvoiceEnabled: false,
-        eWayBillEnabled: true,
-      },
-    ],
-    hsnMasters: [
-      { id: 'hsn-1', code: '1006', kind: 'HSN', description: 'Rice & Food Grains', uom: 'KGS', effectiveFrom: '2024-04-01' },
-      { id: 'hsn-2', code: '0902', kind: 'HSN', description: 'Tea & Packaged Beverages', uom: 'KGS', effectiveFrom: '2024-04-01' },
-      { id: 'hsn-3', code: '3305', kind: 'HSN', description: 'Personal Care & Hair Preparations', uom: 'PCS', effectiveFrom: '2024-04-01' },
-      { id: 'hsn-4', code: '9965', kind: 'SAC', description: 'Goods Transport Agency (GTA) Services', uom: 'NOS', effectiveFrom: '2024-04-01' },
-      { id: 'hsn-5', code: '9983', kind: 'SAC', description: 'IT & Software Consulting Services', uom: 'NOS', effectiveFrom: '2024-04-01' },
-    ],
-    rules: [
-      {
-        id: 'rule-1',
-        ruleCode: 'GST-RATE-0902',
-        ruleType: 'TAX_RATE',
-        title: 'Packaged Beverages GST Rate',
-        jurisdiction: 'IN-ALL',
-        hsnOrSacPattern: '0902',
-        conditionsSummary: 'HSN starting with 0902 (Taxable)',
-        taxRatePercent: 5,
-        cessPercent: 0,
-        effectiveFrom: '2024-04-01',
-        version: 1,
-        status: 'ACTIVE',
-        notificationRef: 'CBIC Notif 01/2017-CT(R)',
-        createdBy: 'Tax Admin',
-        approvedBy: 'CA Reviewer',
-        createdAt: '2026-04-01',
-      },
-      {
-        id: 'rule-2',
-        ruleCode: 'GST-RATE-3305',
-        ruleType: 'TAX_RATE',
-        title: 'Personal Care Standard GST Rate',
-        jurisdiction: 'IN-ALL',
-        hsnOrSacPattern: '3305',
-        conditionsSummary: 'HSN starting with 3305 (Taxable)',
-        taxRatePercent: 18,
-        cessPercent: 0,
-        effectiveFrom: '2024-04-01',
-        version: 1,
-        status: 'ACTIVE',
-        notificationRef: 'CBIC Notif 01/2017-CT(R)',
-        createdBy: 'Tax Admin',
-        approvedBy: 'CA Reviewer',
-        createdAt: '2026-04-01',
-      },
-      {
-        id: 'rule-3',
-        ruleCode: 'GST-RCM-GTA',
-        ruleType: 'RCM',
-        title: 'Reverse Charge on GTA Freight (SAC 9965)',
-        jurisdiction: 'IN-ALL',
-        hsnOrSacPattern: '9965',
-        conditionsSummary: 'Inward GTA service from unregistered/GTA opting 5% RCM',
-        taxRatePercent: 5,
-        isRcmApplicable: true,
-        effectiveFrom: '2024-04-01',
-        version: 1,
-        status: 'ACTIVE',
-        notificationRef: 'CBIC Notif 13/2017-CT(R)',
-        createdBy: 'Tax Admin',
-        approvedBy: 'CA Reviewer',
-        createdAt: '2026-04-01',
-      },
-      {
-        id: 'rule-4',
-        ruleCode: 'EINV-THRESH',
-        ruleType: 'E_INVOICE_ELIGIBILITY',
-        title: 'E-Invoice Turnover Threshold',
-        jurisdiction: 'IN-ALL',
-        conditionsSummary: 'Aggregate turnover >= configured threshold',
-        thresholdAmount: 50000000,
-        effectiveFrom: '2024-04-01',
-        version: 1,
-        status: 'ACTIVE',
-        notificationRef: 'CBIC Notif 10/2023-CT',
-        createdBy: 'Tax Admin',
-        approvedBy: 'CA Reviewer',
-        createdAt: '2026-04-01',
-      },
-      {
-        id: 'rule-5',
-        ruleCode: 'EWB-THRESH',
-        ruleType: 'E_WAY_BILL_ELIGIBILITY',
-        title: 'E-Way Bill Consignment Threshold',
-        jurisdiction: 'IN-ALL',
-        conditionsSummary: 'Movement of goods consignment value >= threshold',
-        thresholdAmount: 50000,
-        effectiveFrom: '2024-04-01',
-        version: 1,
-        status: 'ACTIVE',
-        notificationRef: 'CGST Rule 138',
-        createdBy: 'Tax Admin',
-        approvedBy: 'CA Reviewer',
-        createdAt: '2026-04-01',
-      },
-      {
-        id: 'rule-6',
-        ruleCode: 'HSN-DIGITS',
-        ruleType: 'HSN_LENGTH',
-        title: 'Mandatory HSN Length (>5Cr)',
-        jurisdiction: 'IN-ALL',
-        conditionsSummary: 'Minimum 6-digit or 4-digit HSN validation',
-        minHsnDigits: 4,
-        effectiveFrom: '2024-04-01',
-        version: 1,
-        status: 'ACTIVE',
-        notificationRef: 'CBIC Notif 78/2020-CT',
-        createdBy: 'Tax Admin',
-        approvedBy: 'CA Reviewer',
-        createdAt: '2026-04-01',
-      },
-      {
-        id: 'rule-7',
-        ruleCode: 'COMP-RATE-TRADER',
-        ruleType: 'COMPOSITION',
-        title: 'Composition Scheme Trader Rate',
-        jurisdiction: 'IN-ALL',
-        conditionsSummary: 'Eligible composition traders',
-        taxRatePercent: 1,
-        effectiveFrom: '2024-04-01',
-        version: 1,
-        status: 'ACTIVE',
-        notificationRef: 'Sec 10 CGST Act',
-        createdBy: 'Tax Admin',
-        approvedBy: 'CA Reviewer',
-        createdAt: '2026-04-01',
-      },
-    ],
-    transactions: [
-      {
-        id: 'gtx-1',
-        docNumber: 'INV-TN-2627-0101',
-        docType: 'SALES_INVOICE',
-        direction: 'OUTWARD',
-        supplyDate: '2026-11-08',
-        financialYear: '2026-27',
-        gstinId: 'gstin-tn',
-        branchName: 'Chennai HQ',
-        partyName: 'Coromandel Supermart',
-        partyGstin: '33AAACC1234A1Z1',
-        placeOfSupplyCode: '33',
-        supplyType: 'INTRA_STATE',
-        taxClassification: 'TAXABLE',
-        hsnCode: '3305',
-        isRcm: false,
-        taxableValue: 85000,
-        cgst: 7650,
-        sgst: 7650,
-        igst: 0,
-        cess: 0,
-        totalValue: 100300,
-        ruleVersionUsed: 'GST-RATE-3305 v1',
-        irn: 'a94d8f12c09e41b881f90f12b78a4e91c4f01d8a',
-        irnStatus: 'GENERATED',
-        ewayBillNo: '331008945120',
-        status: 'POSTED',
-      },
-      {
-        id: 'gtx-2',
-        docNumber: 'INV-TN-2627-0102',
-        docType: 'SALES_INVOICE',
-        direction: 'OUTWARD',
-        supplyDate: '2026-11-12',
-        financialYear: '2026-27',
-        gstinId: 'gstin-tn',
-        branchName: 'Chennai HQ',
-        partyName: 'Malabar Mart LLP',
-        partyGstin: '32AABCM9988K1Z2',
-        placeOfSupplyCode: '32',
-        supplyType: 'INTER_STATE',
-        taxClassification: 'TAXABLE',
-        hsnCode: '0902',
-        isRcm: false,
-        taxableValue: 60000,
-        cgst: 0,
-        sgst: 0,
-        igst: 3000,
-        cess: 0,
-        totalValue: 63000,
-        ruleVersionUsed: 'GST-RATE-0902 v1',
-        irnStatus: 'PENDING',
-        status: 'POSTED',
-      },
-      {
-        id: 'gtx-3',
-        docNumber: 'EXP-TN-2627-0012',
-        docType: 'SALES_INVOICE',
-        direction: 'OUTWARD',
-        supplyDate: '2026-11-15',
-        financialYear: '2026-27',
-        gstinId: 'gstin-tn',
-        branchName: 'Chennai HQ',
-        partyName: 'Lanka Spice Imports Ltd',
-        placeOfSupplyCode: '96',
-        supplyType: 'EXPORT_WOPAY',
-        taxClassification: 'ZERO_RATED',
-        hsnCode: '0902',
-        isRcm: false,
-        taxableValue: 120000,
-        cgst: 0,
-        sgst: 0,
-        igst: 0,
-        cess: 0,
-        totalValue: 120000,
-        ruleVersionUsed: 'Export LUT (0%)',
-        shippingBillNo: 'SB-992014',
-        portCode: 'INMAA1',
-        irnStatus: 'GENERATED',
-        status: 'POSTED',
-      },
-      {
-        id: 'gtx-4',
-        docNumber: 'CN-TN-2627-0004',
-        docType: 'CREDIT_NOTE',
-        direction: 'OUTWARD',
-        supplyDate: '2026-11-18',
-        financialYear: '2026-27',
-        gstinId: 'gstin-tn',
-        branchName: 'Chennai HQ',
-        partyName: 'Coromandel Supermart',
-        partyGstin: '33AAACC1234A1Z1',
-        placeOfSupplyCode: '33',
-        supplyType: 'INTRA_STATE',
-        taxClassification: 'TAXABLE',
-        hsnCode: '3305',
-        isRcm: false,
-        taxableValue: -10000,
-        cgst: -900,
-        sgst: -900,
-        igst: 0,
-        cess: 0,
-        totalValue: -11800,
-        ruleVersionUsed: 'GST-RATE-3305 v1',
-        linkedDocNumber: 'INV-TN-2627-0101',
-        reasonCode: '01-Sales Return',
-        irnStatus: 'GENERATED',
-        status: 'POSTED',
-      },
-      {
-        id: 'gtx-5',
-        docNumber: 'PUR-TN-2627-0401',
-        docType: 'PURCHASE_BILL',
-        direction: 'INWARD',
-        supplyDate: '2026-11-05',
-        financialYear: '2026-27',
-        gstinId: 'gstin-tn',
-        branchName: 'Chennai HQ',
-        partyName: 'Deccan Personal Care',
-        partyGstin: '29AAACD4444D1Z4',
-        placeOfSupplyCode: '33',
-        supplyType: 'INTER_STATE',
-        taxClassification: 'TAXABLE',
-        hsnCode: '3305',
-        isRcm: false,
-        taxableValue: 50000,
-        cgst: 0,
-        sgst: 0,
-        igst: 9000,
-        cess: 0,
-        totalValue: 59000,
-        ruleVersionUsed: 'GST-RATE-3305 v1',
-        itcStatus: 'ELIGIBLE',
-        gstr2bStatus: 'MATCHED',
-        status: 'POSTED',
-      },
-      {
-        id: 'gtx-6',
-        docNumber: 'RCM-TN-2627-0009',
-        docType: 'RCM_SELF_INVOICE',
-        direction: 'INWARD',
-        supplyDate: '2026-11-10',
-        financialYear: '2026-27',
-        gstinId: 'gstin-tn',
-        branchName: 'Chennai HQ',
-        partyName: 'Sri Murugan Transport (GTA)',
-        placeOfSupplyCode: '33',
-        supplyType: 'INTRA_STATE',
-        taxClassification: 'TAXABLE',
-        hsnCode: '9965',
-        isRcm: true,
-        taxableValue: 18000,
-        cgst: 450,
-        sgst: 450,
-        igst: 0,
-        cess: 0,
-        totalValue: 18900,
-        ruleVersionUsed: 'GST-RCM-GTA v1',
-        itcStatus: 'ELIGIBLE',
-        gstr2bStatus: 'MATCHED',
-        status: 'POSTED',
-      },
-      {
-        id: 'gtx-7',
-        docNumber: 'PUR-TN-2627-0408',
-        docType: 'PURCHASE_BILL',
-        direction: 'INWARD',
-        supplyDate: '2026-11-19',
-        financialYear: '2026-27',
-        gstinId: 'gstin-tn',
-        branchName: 'Chennai HQ',
-        partyName: 'Nilgiri Tea & Beverages',
-        partyGstin: '33AAACN2222B1Z2',
-        placeOfSupplyCode: '33',
-        supplyType: 'INTRA_STATE',
-        taxClassification: 'TAXABLE',
-        hsnCode: '0902',
-        isRcm: false,
-        taxableValue: 24000,
-        cgst: 600,
-        sgst: 600,
-        igst: 0,
-        cess: 0,
-        totalValue: 25200,
-        ruleVersionUsed: 'GST-RATE-0902 v1',
-        itcStatus: 'PENDING',
-        gstr2bStatus: 'MISSING_IN_2B',
-        status: 'POSTED',
-      },
-    ],
-    returnPeriods: [
-      { id: 'rp-1', gstinId: 'gstin-tn', period: '2026-11', gstr1Status: 'DRAFT', gstr3bStatus: 'DRAFT', isLocked: false },
-      { id: 'rp-2', gstinId: 'gstin-tn', period: '2026-10', gstr1Status: 'FILED', gstr3bStatus: 'FILED', isLocked: true, filedAt: '2026-11-11' },
-      { id: 'rp-3', gstinId: 'gstin-ka', period: '2026-11', gstr1Status: 'DRAFT', gstr3bStatus: 'DRAFT', isLocked: false },
-    ],
+    gstins: [],
+    hsnMasters: [],
+    rules: [],
+    transactions: [],
+    returnPeriods: [],
     integrationConfig: {
       gspProvider: 'ClearTax GSP',
       mode: 'SANDBOX',
-      clientIdMasked: 'ct_live_••••892a',
+      clientIdMasked: '',
       credentialsEncrypted: true,
     },
-    integrationLogs: [
-      {
-        id: 'ilog-1',
-        provider: 'ClearTax GSP',
-        mode: 'SANDBOX',
-        requestType: 'IRN_GENERATE',
-        documentNumber: 'INV-TN-2627-0101',
-        status: 'SUCCESS',
-        responseCode: '200 OK',
-        message: 'IRN & Signed QR generated via authorized GSP adapter.',
-        timestamp: '2026-11-08 14:22:10',
-      },
-      {
-        id: 'ilog-2',
-        provider: 'ClearTax GSP',
-        mode: 'SANDBOX',
-        requestType: 'EWB_GENERATE',
-        documentNumber: 'INV-TN-2627-0101',
-        status: 'SUCCESS',
-        responseCode: '200 OK',
-        message: 'E-Way Bill 331008945120 generated (Part A + Part B).',
-        timestamp: '2026-11-08 14:23:05',
-      },
-    ],
-    auditLogs: [
-      {
-        id: 'aud-1',
-        entityType: 'VersionedRule',
-        entityId: 'GST-RATE-3305 v1',
-        action: 'APPROVED_AND_ACTIVATED',
-        actor: 'CA Reviewer',
-        timestamp: '2026-04-01 10:00',
-        newValue: '18% GST effective 2024-04-01',
-      },
-      {
-        id: 'aud-2',
-        entityType: 'GstTransaction',
-        entityId: 'CN-TN-2627-0004',
-        action: 'POSTED_CREDIT_NOTE',
-        actor: 'Accountant',
-        timestamp: '2026-11-18 11:30',
-        newValue: 'Linked to INV-TN-2627-0101 (-₹11,800)',
-      },
-    ],
+    integrationLogs: [],
+    auditLogs: [],
   };
 }
 
-let memoryState: GstModuleState | null = null;
+function defaultOverrides(): GstLocalOverrides {
+  return {
+    customGstins: [],
+    customRules: [],
+    ruleStatusOverrides: {},
+    customTransactions: [],
+    tx2bOverrides: {},
+    txComplianceOverrides: {},
+    lockedPeriods: {},
+    integrationConfig: {
+      gspProvider: 'ClearTax GSP',
+      mode: 'SANDBOX',
+      clientIdMasked: '',
+      credentialsEncrypted: true,
+    },
+    integrationLogs: [],
+    localAuditLogs: [],
+  };
+}
 
-function loadState(): GstModuleState {
-  if (typeof window === 'undefined') {
-    if (!memoryState) memoryState = createSeedState();
-    return memoryState;
-  }
+let memoryState: GstModuleState = createEmptyState();
+let memoryOverrides: GstLocalOverrides = defaultOverrides();
+
+function loadOverrides(): GstLocalOverrides {
+  if (typeof window === 'undefined') return memoryOverrides;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      const init = createSeedState();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(init));
-      return init;
-    }
-    return JSON.parse(raw) as GstModuleState;
+    if (!raw) return defaultOverrides();
+    return { ...defaultOverrides(), ...(JSON.parse(raw) as Partial<GstLocalOverrides>) };
   } catch {
-    return createSeedState();
+    return defaultOverrides();
   }
 }
 
-function saveState(state: GstModuleState): GstModuleState {
-  if (typeof window === 'undefined') {
-    memoryState = state;
-  } else {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+function saveOverrides(overrides: GstLocalOverrides) {
+  memoryOverrides = overrides;
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
   }
-  return state;
+}
+
+function getStateName(code?: string): string {
+  if (!code) return '';
+  return INDIAN_STATES.find((s) => s.code === code)?.name || '';
+}
+
+function getFinancialYear(dateStr: string): string {
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return '';
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth() + 1;
+  const startYear = month >= 4 ? year : year - 1;
+  return `${startYear}-${String((startYear + 1) % 100).padStart(2, '0')}`;
+}
+
+function extractList(res: any): any[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  return [];
 }
 
 export const gstService = {
   getState(): GstModuleState {
-    return loadState();
+    return memoryState;
   },
 
-  resetToSeed(): GstModuleState {
-    return saveState(createSeedState());
+  async loadFromApi(businessId?: string): Promise<GstModuleState> {
+    const overrides = loadOverrides();
+
+    const [
+      taxContextRes,
+      businessRes,
+      salesRes,
+      purchasesRes,
+      productsRes,
+      taxRatesRes,
+      auditRes,
+    ] = await Promise.allSettled([
+      apiFetch('/sales/tax-context'),
+      businessId ? apiFetch(`/businesses/${businessId}`) : apiFetch('/businesses'),
+      apiFetch('/sales/invoices?limit=100'),
+      apiFetch('/purchases/invoices?limit=100'),
+      apiFetch('/products?limit=100'),
+      apiFetch('/products/meta/tax-rates'),
+      apiFetch('/accounting/audit-history?limit=50'),
+    ]);
+
+    const taxContext =
+      taxContextRes.status === 'fulfilled' ? taxContextRes.value?.data || taxContextRes.value : null;
+
+    let business: any = null;
+    if (businessRes.status === 'fulfilled') {
+      const val = businessRes.value?.data || businessRes.value;
+      business = Array.isArray(val) ? val[0] : val;
+    }
+
+    const branches: any[] = Array.isArray(business?.branches) ? business.branches : [];
+    const gstRegs: any[] = Array.isArray(business?.gstRegistrations) ? business.gstRegistrations : [];
+
+    // 1. Map GSTINs from business.gstRegistrations, branches, and taxContext
+    const gstinMap = new Map<string, GstinRegistration>();
+    const legalName = business?.legalName || taxContext?.businessName || 'Business';
+    const defaultTradeName = business?.tradeName || legalName;
+
+    gstRegs.forEach((reg: any) => {
+      const stateCode = reg.stateCode || reg.gstin?.slice(0, 2) || business?.stateCode || '';
+      const matchingBranches = branches
+        .filter((b: any) => b.gstin === reg.gstin || b.stateCode === stateCode)
+        .map((b: any) => b.name);
+      gstinMap.set(reg.gstin, {
+        id: reg.id || `gstin-${reg.gstin}`,
+        gstin: reg.gstin,
+        legalName,
+        tradeName: reg.tradeName || defaultTradeName,
+        stateCode,
+        stateName: getStateName(stateCode),
+        registrationType: (reg.registrationType || 'REGULAR') as GstinRegistration['registrationType'],
+        effectiveFrom: (reg.effectiveFrom || business?.createdAt || new Date().toISOString()).slice(0, 10),
+        status: reg.isActive === false ? 'SUSPENDED' : 'ACTIVE',
+        branchNames: matchingBranches.length > 0 ? matchingBranches : branches.map((b: any) => b.name).slice(0, 1),
+        annualTurnover: Number(reg.annualTurnover || 0),
+        eInvoiceEnabled: Boolean(reg.eInvoiceEnabled),
+        eWayBillEnabled: Boolean(reg.eWayBillEnabled ?? true),
+        lutNumber: reg.lutNumber || undefined,
+      });
+    });
+
+    branches.forEach((b: any) => {
+      if (b.gstin && !gstinMap.has(b.gstin)) {
+        const stateCode = b.stateCode || b.gstin.slice(0, 2);
+        gstinMap.set(b.gstin, {
+          id: `branch-${b.id}`,
+          gstin: b.gstin,
+          legalName,
+          tradeName: b.name || defaultTradeName,
+          stateCode,
+          stateName: getStateName(stateCode),
+          registrationType: 'REGULAR',
+          effectiveFrom: (b.createdAt || new Date().toISOString()).slice(0, 10),
+          status: b.isActive === false ? 'SUSPENDED' : 'ACTIVE',
+          branchNames: [b.name],
+          annualTurnover: 0,
+          eInvoiceEnabled: false,
+          eWayBillEnabled: true,
+        });
+      }
+    });
+
+    if (taxContext?.gstin && !gstinMap.has(taxContext.gstin)) {
+      const stateCode = taxContext.stateCode || taxContext.gstin.slice(0, 2);
+      gstinMap.set(taxContext.gstin, {
+        id: `ctx-${taxContext.gstin}`,
+        gstin: taxContext.gstin,
+        legalName,
+        tradeName: defaultTradeName,
+        stateCode,
+        stateName: getStateName(stateCode),
+        registrationType: 'REGULAR',
+        effectiveFrom: new Date().toISOString().slice(0, 10),
+        status: 'ACTIVE',
+        branchNames: branches.length > 0 ? [branches[0].name] : ['Head Office'],
+        annualTurnover: 0,
+        eInvoiceEnabled: false,
+        eWayBillEnabled: true,
+      });
+    }
+
+    if (gstinMap.size === 0 && (business || taxContext)) {
+      const stateCode = taxContext?.stateCode || business?.stateCode || '33';
+      gstinMap.set('UNREGISTERED', {
+        id: 'branch-default',
+        gstin: '',
+        legalName,
+        tradeName: defaultTradeName,
+        stateCode,
+        stateName: getStateName(stateCode),
+        registrationType: 'UNREGISTERED',
+        effectiveFrom: (business?.createdAt || new Date().toISOString()).slice(0, 10),
+        status: 'ACTIVE',
+        branchNames: branches.length > 0 ? [branches[0].name] : ['Head Office'],
+        annualTurnover: 0,
+        eInvoiceEnabled: false,
+        eWayBillEnabled: false,
+      });
+    }
+
+    const gstins = [...Array.from(gstinMap.values()), ...overrides.customGstins];
+    const resolveGstinForBranch = (branchId?: string, branchGstin?: string): GstinRegistration | undefined => {
+      if (branchGstin) {
+        const byGstin = gstins.find((g) => g.gstin === branchGstin);
+        if (byGstin) return byGstin;
+      }
+      if (branchId) {
+        const branch = branches.find((b: any) => b.id === branchId);
+        if (branch?.gstin) {
+          const byBranchGstin = gstins.find((g) => g.gstin === branch.gstin);
+          if (byBranchGstin) return byBranchGstin;
+        }
+        if (branch?.stateCode) {
+          const byState = gstins.find((g) => g.stateCode === branch.stateCode);
+          if (byState) return byState;
+        }
+      }
+      return gstins[0];
+    };
+
+    // 2. Map HSN/SAC masters from products
+    const products = productsRes.status === 'fulfilled' ? extractList(productsRes.value) : [];
+    const hsnMap = new Map<string, HsnSacMaster>();
+    products.forEach((p: any) => {
+      const code = String(p.hsnCode || '').trim();
+      if (!code || hsnMap.has(code)) return;
+      hsnMap.set(code, {
+        id: `hsn-${code}`,
+        code,
+        kind: code.startsWith('99') ? 'SAC' : 'HSN',
+        description: p.category?.name ? `${p.category.name} (${p.name})` : p.name,
+        uom: p.unit?.symbol || 'NOS',
+        effectiveFrom: (p.createdAt || new Date().toISOString()).slice(0, 10),
+      });
+    });
+    const hsnMasters = Array.from(hsnMap.values());
+
+    // 3. Map tax rules from configured DB tax rates + custom rules
+    const taxRates = taxRatesRes.status === 'fulfilled' ? extractList(taxRatesRes.value) : [];
+    const dbRules: VersionedRule[] = taxRates.map((rate: any) => ({
+      id: `db-rate-${rate.id}`,
+      ruleCode: `GST-RATE-${Number(rate.rate)}`,
+      ruleType: 'TAX_RATE',
+      title: rate.name || `GST ${rate.rate}%`,
+      jurisdiction: 'IN-ALL',
+      conditionsSummary: `Configured tax rate (${rate.rate}%)`,
+      taxRatePercent: Number(rate.rate || 0),
+      cessPercent: 0,
+      effectiveFrom: (rate.createdAt || business?.createdAt || new Date().toISOString()).slice(0, 10),
+      version: 1,
+      status: rate.isActive === false ? 'SUPERSEDED' : 'ACTIVE',
+      notificationRef: 'Business Tax Master',
+      createdBy: 'System',
+      approvedBy: 'System',
+      createdAt: (rate.createdAt || new Date().toISOString()).slice(0, 10),
+    }));
+
+    const rules = [...overrides.customRules, ...dbRules].map((rule) => {
+      const ov = overrides.ruleStatusOverrides[rule.id];
+      return ov ? { ...rule, status: ov.status, approvedBy: ov.approvedBy || rule.approvedBy } : rule;
+    });
+
+    // 4. Map outward sales invoices & inward purchase invoices
+    const salesInvoices = salesRes.status === 'fulfilled' ? extractList(salesRes.value) : [];
+    const purchaseInvoices = purchasesRes.status === 'fulfilled' ? extractList(purchasesRes.value) : [];
+
+    const outwardTx: GstTransactionRecord[] = salesInvoices
+      .filter((inv: any) => inv.status !== 'CANCELLED' && inv.status !== 'DRAFT')
+      .map((inv: any) => {
+        const reg = resolveGstinForBranch(inv.branchId, inv.branch?.gstin);
+        const supplyDate = String(inv.invoiceDate || inv.createdAt || '').slice(0, 10);
+        const isCredit = inv.invoiceType === 'CREDIT_NOTE' || inv.invoiceType === 'SALES_RETURN';
+        const sign = isCredit ? -1 : 1;
+        const pos = inv.placeOfSupplyCode || inv.customer?.billingStateCode || reg?.stateCode || '';
+        const cgst = Number(inv.cgstAmount || 0);
+        const sgst = Number(inv.sgstAmount || 0);
+        const igst = Number(inv.igstAmount || 0);
+        const cess = Number(inv.cessAmount || 0);
+        const taxable = Number(inv.taxableAmount || 0);
+        const total = Number(inv.grandTotal || taxable + cgst + sgst + igst + cess);
+        const isInter = igst > 0 || (Boolean(pos) && Boolean(reg?.stateCode) && pos !== reg?.stateCode);
+        const partyGstin = inv.customer?.gstin || undefined;
+        const complianceOv = overrides.txComplianceOverrides[inv.id];
+
+        const docType: GstTransactionRecord['docType'] = isCredit
+          ? 'CREDIT_NOTE'
+          : inv.invoiceType === 'DEBIT_NOTE'
+            ? 'DEBIT_NOTE'
+            : 'SALES_INVOICE';
+
+        const taxClassification: GstTransactionRecord['taxClassification'] =
+          inv.invoiceType === 'BILL_OF_SUPPLY'
+            ? 'EXEMPT'
+            : inv.invoiceType === 'NON_GST'
+              ? 'NON_GST'
+              : 'TAXABLE';
+
+        const periodKey = `${reg?.id || 'branch-default'}::${supplyDate.slice(0, 7)}`;
+        const isLocked = Boolean(overrides.lockedPeriods[periodKey]);
+
+        return {
+          id: inv.id,
+          docNumber: inv.invoiceNumber,
+          docType,
+          direction: 'OUTWARD',
+          supplyDate,
+          financialYear: getFinancialYear(supplyDate),
+          gstinId: reg?.id || 'branch-default',
+          branchName: inv.branch?.name || reg?.branchNames[0] || 'Main Branch',
+          partyName: inv.customer?.name || 'Walk-in Customer',
+          partyGstin,
+          placeOfSupplyCode: pos,
+          supplyType: isInter ? 'INTER_STATE' : 'INTRA_STATE',
+          taxClassification,
+          hsnCode: inv.items?.[0]?.variant?.product?.hsnCode || inv.items?.[0]?.hsnCode || '',
+          isRcm: Boolean(inv.isRcm),
+          taxableValue: sign * Math.abs(taxable),
+          cgst: sign * Math.abs(cgst),
+          sgst: sign * Math.abs(sgst),
+          igst: sign * Math.abs(igst),
+          cess: sign * Math.abs(cess),
+          totalValue: sign * Math.abs(total),
+          ruleVersionUsed: 'Sales Accounting',
+          irn: complianceOv?.irn || inv.irn || undefined,
+          irnStatus:
+            complianceOv?.irnStatus ||
+            (inv.irn ? 'GENERATED' : partyGstin ? 'PENDING' : 'NOT_APPLICABLE'),
+          ewayBillNo: complianceOv?.ewayBillNo || inv.ewayBillNo || undefined,
+          status: isLocked ? 'LOCKED' : 'POSTED',
+        };
+      });
+
+    const inwardTx: GstTransactionRecord[] = purchaseInvoices
+      .filter((pur: any) => pur.status !== 'CANCELLED')
+      .map((pur: any) => {
+        const reg = resolveGstinForBranch(pur.branchId, pur.branch?.gstin);
+        const supplyDate = String(pur.invoiceDate || pur.createdAt || '').slice(0, 10);
+        const cgst = Number(pur.cgstAmount || 0);
+        const sgst = Number(pur.sgstAmount || 0);
+        const igst = Number(pur.igstAmount || 0);
+        const cess = Number(pur.cessAmount || 0);
+        const taxable = Number(pur.taxableAmount || 0);
+        const total = Number(pur.grandTotal || taxable + cgst + sgst + igst + cess);
+        const partyGstin = pur.supplier?.gstin || undefined;
+        const pos = pur.placeOfSupplyCode || reg?.stateCode || '';
+        const reconOv = overrides.tx2bOverrides[pur.id];
+        const periodKey = `${reg?.id || 'branch-default'}::${supplyDate.slice(0, 7)}`;
+        const isLocked = Boolean(overrides.lockedPeriods[periodKey]);
+
+        return {
+          id: pur.id,
+          docNumber: pur.invoiceNumber || pur.supplierInvoiceNo || pur.id,
+          docType: 'PURCHASE_BILL',
+          direction: 'INWARD',
+          supplyDate,
+          financialYear: getFinancialYear(supplyDate),
+          gstinId: reg?.id || 'branch-default',
+          branchName: pur.branch?.name || reg?.branchNames[0] || 'Main Branch',
+          partyName: pur.supplier?.name || 'Supplier',
+          partyGstin,
+          placeOfSupplyCode: pos,
+          supplyType: igst > 0 ? 'INTER_STATE' : 'INTRA_STATE',
+          taxClassification: 'TAXABLE',
+          hsnCode: pur.items?.[0]?.variant?.product?.hsnCode || pur.items?.[0]?.hsnCode || '',
+          isRcm: Boolean(pur.isRcm),
+          taxableValue: taxable,
+          cgst,
+          sgst,
+          igst,
+          cess,
+          totalValue: total,
+          ruleVersionUsed: 'Purchase Accounting',
+          itcStatus: reconOv?.itcStatus || (partyGstin ? 'ELIGIBLE' : 'INELIGIBLE'),
+          gstr2bStatus: reconOv?.gstr2bStatus || (partyGstin ? 'MATCHED' : 'MISSING_IN_2B'),
+          status: isLocked ? 'LOCKED' : 'POSTED',
+        };
+      });
+
+    const transactions = [...overrides.customTransactions, ...outwardTx, ...inwardTx].sort((a, b) =>
+      b.supplyDate.localeCompare(a.supplyDate)
+    );
+
+    // 5. Derive return periods from actual transaction months + current month
+    const periodMap = new Map<string, GstReturnPeriod>();
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    gstins.forEach((g) => {
+      const key = `${g.id}::${currentMonth}`;
+      const locked = overrides.lockedPeriods[key];
+      periodMap.set(key, {
+        id: `rp-${g.id}-${currentMonth}`,
+        gstinId: g.id,
+        period: currentMonth,
+        gstr1Status: locked ? 'FILED' : 'DRAFT',
+        gstr3bStatus: locked ? 'FILED' : 'DRAFT',
+        isLocked: Boolean(locked),
+        filedAt: locked?.filedAt,
+      });
+    });
+    transactions.forEach((t) => {
+      const period = t.supplyDate.slice(0, 7);
+      if (!period) return;
+      const key = `${t.gstinId}::${period}`;
+      if (!periodMap.has(key)) {
+        const locked = overrides.lockedPeriods[key];
+        periodMap.set(key, {
+          id: `rp-${t.gstinId}-${period}`,
+          gstinId: t.gstinId,
+          period,
+          gstr1Status: locked ? 'FILED' : 'DRAFT',
+          gstr3bStatus: locked ? 'FILED' : 'DRAFT',
+          isLocked: Boolean(locked),
+          filedAt: locked?.filedAt,
+        });
+      }
+    });
+    const returnPeriods = Array.from(periodMap.values()).sort((a, b) => b.period.localeCompare(a.period));
+
+    // 6. Map accounting audit history + local GST audit entries
+    const dbAuditRows = auditRes.status === 'fulfilled' ? extractList(auditRes.value) : [];
+    const mappedAuditLogs: GstAuditEntry[] = dbAuditRows.map((entry: any) => ({
+      id: entry.id || `aud-${Math.random().toString(36).slice(2)}`,
+      entityType: entry.entityType || entry.module || 'Accounting',
+      entityId: entry.entityId || entry.reference || entry.id || '-',
+      action: entry.action || 'UPDATED',
+      actor: entry.actorName || entry.user?.name || entry.actor || 'System',
+      timestamp: String(entry.createdAt || entry.timestamp || '').slice(0, 16).replace('T', ' '),
+      oldValue: entry.oldValue ? String(entry.oldValue) : undefined,
+      newValue: entry.newValue ? String(entry.newValue) : entry.summary || undefined,
+    }));
+
+    memoryState = {
+      gstins,
+      hsnMasters,
+      rules,
+      transactions,
+      returnPeriods,
+      integrationConfig: overrides.integrationConfig,
+      integrationLogs: overrides.integrationLogs,
+      auditLogs: [...overrides.localAuditLogs, ...mappedAuditLogs],
+    };
+
+    return memoryState;
   },
 
   addGstin(input: Omit<GstinRegistration, 'id'>): GstinRegistration {
     const check = validateGstin(input.gstin);
     if (!check.valid) throw new Error(check.error);
-    const state = loadState();
+    const state = memoryState;
     if (state.gstins.some((g) => g.gstin === input.gstin.trim().toUpperCase())) {
       throw new Error('This GSTIN is already registered.');
     }
@@ -487,8 +502,9 @@ export const gstService = {
       gstin: input.gstin.trim().toUpperCase(),
       stateCode: check.stateCode || input.stateCode,
     };
-    state.gstins.push(created);
-    state.auditLogs.unshift({
+    const overrides = loadOverrides();
+    overrides.customGstins.push(created);
+    overrides.localAuditLogs.unshift({
       id: `aud-${Date.now()}`,
       entityType: 'GstinRegistration',
       entityId: created.gstin,
@@ -497,12 +513,17 @@ export const gstService = {
       timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
       newValue: `${created.tradeName} (${created.registrationType})`,
     });
-    saveState(state);
+    saveOverrides(overrides);
+    memoryState = {
+      ...state,
+      gstins: [...state.gstins, created],
+      auditLogs: [...overrides.localAuditLogs, ...state.auditLogs.filter((a) => !overrides.localAuditLogs.some((l) => l.id === a.id))],
+    };
     return created;
   },
 
   createRuleDraft(input: Omit<VersionedRule, 'id' | 'version' | 'status' | 'createdAt'>): VersionedRule {
-    const state = loadState();
+    const state = memoryState;
     const existingMaxVersion = state.rules
       .filter((r) => r.ruleCode === input.ruleCode)
       .reduce((max, r) => Math.max(max, r.version), 0);
@@ -513,8 +534,9 @@ export const gstService = {
       status: 'PENDING_APPROVAL',
       createdAt: new Date().toISOString().slice(0, 10),
     };
-    state.rules.unshift(created);
-    state.auditLogs.unshift({
+    const overrides = loadOverrides();
+    overrides.customRules.unshift(created);
+    overrides.localAuditLogs.unshift({
       id: `aud-${Date.now()}`,
       entityType: 'VersionedRule',
       entityId: `${created.ruleCode} v${created.version}`,
@@ -523,26 +545,33 @@ export const gstService = {
       timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
       newValue: `Effective ${created.effectiveFrom}`,
     });
-    saveState(state);
+    saveOverrides(overrides);
+    memoryState = {
+      ...state,
+      rules: [created, ...state.rules],
+      auditLogs: [overrides.localAuditLogs[0], ...state.auditLogs],
+    };
     return created;
   },
 
   approveRule(ruleId: string, approver: string): VersionedRule {
-    const state = loadState();
+    const state = memoryState;
     const rule = state.rules.find((r) => r.id === ruleId);
     if (!rule) throw new Error('Rule not found');
     if (rule.createdBy === approver) {
       throw new Error('Maker-checker violation: creator cannot approve their own rule.');
     }
-    // Supersede older active versions of same ruleCode
+    const overrides = loadOverrides();
     state.rules.forEach((r) => {
       if (r.ruleCode === rule.ruleCode && r.id !== rule.id && r.status === 'ACTIVE') {
         r.status = 'SUPERSEDED';
+        overrides.ruleStatusOverrides[r.id] = { status: 'SUPERSEDED', approvedBy: r.approvedBy };
       }
     });
     rule.status = 'ACTIVE';
     rule.approvedBy = approver;
-    state.auditLogs.unshift({
+    overrides.ruleStatusOverrides[rule.id] = { status: 'ACTIVE', approvedBy: approver };
+    const auditEntry: GstAuditEntry = {
       id: `aud-${Date.now()}`,
       entityType: 'VersionedRule',
       entityId: `${rule.ruleCode} v${rule.version}`,
@@ -550,8 +579,14 @@ export const gstService = {
       actor: approver,
       timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
       newValue: `Activated (${rule.notificationRef})`,
-    });
-    saveState(state);
+    };
+    overrides.localAuditLogs.unshift(auditEntry);
+    saveOverrides(overrides);
+    memoryState = {
+      ...state,
+      rules: [...state.rules],
+      auditLogs: [auditEntry, ...state.auditLogs],
+    };
     return rule;
   },
 
@@ -573,13 +608,13 @@ export const gstService = {
     linkedDocNumber?: string;
     reasonCode?: string;
   }): GstTransactionRecord {
-    const state = loadState();
-    const gstinReg = state.gstins.find((g) => g.id === input.gstinId);
+    const state = memoryState;
+    const gstinReg = state.gstins.find((g) => g.id === input.gstinId) || state.gstins[0];
     if (!gstinReg) throw new Error('GSTIN registration not found.');
 
     const period = input.supplyDate.slice(0, 7);
     const lockedPeriod = state.returnPeriods.find(
-      (p) => p.gstinId === input.gstinId && p.period === period && p.isLocked,
+      (p) => p.gstinId === gstinReg.id && p.period === period && p.isLocked,
     );
     if (lockedPeriod) {
       throw new Error(`Return period ${period} is locked after filing. Use an amendment or Credit/Debit Note.`);
@@ -619,7 +654,7 @@ export const gstService = {
       docType: input.docType,
       direction: input.direction,
       supplyDate: input.supplyDate,
-      financialYear: '2026-27',
+      financialYear: getFinancialYear(input.supplyDate),
       gstinId: gstinReg.id,
       branchName: gstinReg.branchNames[0] || gstinReg.tradeName,
       partyName: input.partyName.trim(),
@@ -647,8 +682,9 @@ export const gstService = {
       status: 'POSTED',
     };
 
-    state.transactions.unshift(record);
-    state.auditLogs.unshift({
+    const overrides = loadOverrides();
+    overrides.customTransactions.unshift(record);
+    const auditEntry: GstAuditEntry = {
       id: `aud-${Date.now()}`,
       entityType: 'GstTransaction',
       entityId: record.docNumber,
@@ -656,19 +692,27 @@ export const gstService = {
       actor: 'GST User',
       timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
       newValue: `${record.ruleVersionUsed} | Total ₹${record.totalValue}`,
-    });
-    saveState(state);
+    };
+    overrides.localAuditLogs.unshift(auditEntry);
+    saveOverrides(overrides);
+    memoryState = {
+      ...state,
+      transactions: [record, ...state.transactions],
+      auditLogs: [auditEntry, ...state.auditLogs],
+    };
     return record;
   },
 
   update2bStatus(txId: string, gstr2bStatus: Gstr2bMatchStatus, itcStatus: ItcClassification) {
-    const state = loadState();
+    const state = memoryState;
     const tx = state.transactions.find((t) => t.id === txId);
     if (!tx) throw new Error('Transaction not found');
     const oldVal = `${tx.gstr2bStatus}/${tx.itcStatus}`;
     tx.gstr2bStatus = gstr2bStatus;
     tx.itcStatus = itcStatus;
-    state.auditLogs.unshift({
+    const overrides = loadOverrides();
+    overrides.tx2bOverrides[txId] = { gstr2bStatus, itcStatus };
+    const auditEntry: GstAuditEntry = {
       id: `aud-${Date.now()}`,
       entityType: 'Gstr2bReconciliation',
       entityId: tx.docNumber,
@@ -677,15 +721,22 @@ export const gstService = {
       timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
       oldValue: oldVal,
       newValue: `${gstr2bStatus}/${itcStatus}`,
-    });
-    saveState(state);
+    };
+    overrides.localAuditLogs.unshift(auditEntry);
+    saveOverrides(overrides);
+    memoryState = {
+      ...state,
+      transactions: [...state.transactions],
+      auditLogs: [auditEntry, ...state.auditLogs],
+    };
   },
 
   generateIrn(txId: string): GstTransactionRecord {
-    const state = loadState();
+    const state = memoryState;
     const tx = state.transactions.find((t) => t.id === txId);
     if (!tx) throw new Error('Transaction not found');
-    const gstinReg = state.gstins.find((g) => g.id === tx.gstinId)!;
+    const gstinReg = state.gstins.find((g) => g.id === tx.gstinId) || state.gstins[0];
+    if (!gstinReg) throw new Error('GSTIN registration not found');
     const elig = checkFeatureEligibility({
       gstinReg,
       feature: 'E_INVOICE',
@@ -696,7 +747,13 @@ export const gstService = {
 
     tx.irn = `irn${Date.now().toString(16)}${tx.docNumber.replace(/[^A-Z0-9]/gi, '').toLowerCase()}`;
     tx.irnStatus = 'GENERATED';
-    state.integrationLogs.unshift({
+    const overrides = loadOverrides();
+    overrides.txComplianceOverrides[txId] = {
+      ...overrides.txComplianceOverrides[txId],
+      irn: tx.irn,
+      irnStatus: 'GENERATED',
+    };
+    const logEntry: IntegrationLog = {
       id: `ilog-${Date.now()}`,
       provider: state.integrationConfig.gspProvider,
       mode: state.integrationConfig.mode,
@@ -706,16 +763,23 @@ export const gstService = {
       responseCode: '200 OK',
       message: `IRN ${tx.irn.slice(0, 16)}... generated.`,
       timestamp: new Date().toISOString().slice(0, 19).replace('T', ' '),
-    });
-    saveState(state);
+    };
+    overrides.integrationLogs.unshift(logEntry);
+    saveOverrides(overrides);
+    memoryState = {
+      ...state,
+      transactions: [...state.transactions],
+      integrationLogs: [logEntry, ...state.integrationLogs],
+    };
     return tx;
   },
 
   generateEwayBill(txId: string): GstTransactionRecord {
-    const state = loadState();
+    const state = memoryState;
     const tx = state.transactions.find((t) => t.id === txId);
     if (!tx) throw new Error('Transaction not found');
-    const gstinReg = state.gstins.find((g) => g.id === tx.gstinId)!;
+    const gstinReg = state.gstins.find((g) => g.id === tx.gstinId) || state.gstins[0];
+    if (!gstinReg) throw new Error('GSTIN registration not found');
     const elig = checkFeatureEligibility({
       gstinReg,
       feature: 'E_WAY_BILL',
@@ -726,7 +790,12 @@ export const gstService = {
     if (!elig.eligible) throw new Error(elig.reason);
 
     tx.ewayBillNo = `${gstinReg.stateCode}${Math.floor(1000000000 + Math.random() * 8999999999)}`;
-    state.integrationLogs.unshift({
+    const overrides = loadOverrides();
+    overrides.txComplianceOverrides[txId] = {
+      ...overrides.txComplianceOverrides[txId],
+      ewayBillNo: tx.ewayBillNo,
+    };
+    const logEntry: IntegrationLog = {
       id: `ilog-${Date.now()}`,
       provider: state.integrationConfig.gspProvider,
       mode: state.integrationConfig.mode,
@@ -736,25 +805,34 @@ export const gstService = {
       responseCode: '200 OK',
       message: `E-Way Bill ${tx.ewayBillNo} generated.`,
       timestamp: new Date().toISOString().slice(0, 19).replace('T', ' '),
-    });
-    saveState(state);
+    };
+    overrides.integrationLogs.unshift(logEntry);
+    saveOverrides(overrides);
+    memoryState = {
+      ...state,
+      transactions: [...state.transactions],
+      integrationLogs: [logEntry, ...state.integrationLogs],
+    };
     return tx;
   },
 
   finalizeAndLockPeriod(periodId: string) {
-    const state = loadState();
+    const state = memoryState;
     const rp = state.returnPeriods.find((p) => p.id === periodId);
     if (!rp) throw new Error('Return period not found');
+    const filedAt = new Date().toISOString().slice(0, 10);
     rp.gstr1Status = 'FILED';
     rp.gstr3bStatus = 'FILED';
     rp.isLocked = true;
-    rp.filedAt = new Date().toISOString().slice(0, 10);
+    rp.filedAt = filedAt;
     state.transactions.forEach((t) => {
       if (t.gstinId === rp.gstinId && t.supplyDate.startsWith(rp.period)) {
         t.status = 'LOCKED';
       }
     });
-    state.auditLogs.unshift({
+    const overrides = loadOverrides();
+    overrides.lockedPeriods[`${rp.gstinId}::${rp.period}`] = { filedAt };
+    const auditEntry: GstAuditEntry = {
       id: `aud-${Date.now()}`,
       entityType: 'GstReturnPeriod',
       entityId: `${rp.gstinId} (${rp.period})`,
@@ -762,19 +840,30 @@ export const gstService = {
       actor: 'GST Approver',
       timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
       newValue: 'Period locked against edits',
-    });
-    saveState(state);
+    };
+    overrides.localAuditLogs.unshift(auditEntry);
+    saveOverrides(overrides);
+    memoryState = {
+      ...state,
+      returnPeriods: [...state.returnPeriods],
+      transactions: [...state.transactions],
+      auditLogs: [auditEntry, ...state.auditLogs],
+    };
   },
 
   updateIntegrationMode(mode: 'SANDBOX' | 'PRODUCTION', provider: GstIntegrationConfig['gspProvider']) {
-    const state = loadState();
-    state.integrationConfig.mode = mode;
-    state.integrationConfig.gspProvider = provider;
-    saveState(state);
+    const state = memoryState;
+    const overrides = loadOverrides();
+    overrides.integrationConfig = { ...state.integrationConfig, mode, gspProvider: provider };
+    saveOverrides(overrides);
+    memoryState = {
+      ...state,
+      integrationConfig: overrides.integrationConfig,
+    };
   },
 
   getLiabilitySummary(gstinId: string, period: string) {
-    const state = loadState();
+    const state = memoryState;
     const txs = state.transactions.filter(
       (t) =>
         (gstinId === 'ALL' || t.gstinId === gstinId) &&

@@ -9,6 +9,7 @@ import { AccountingService } from "../accounting/accounting.service";
 import {
   CreateInvoiceDto,
   CreateInvoicePaymentDto,
+  ConvertProformaDto,
 } from "./dto/create-invoice.dto";
 import {
   PaginationParams,
@@ -71,7 +72,13 @@ export class SalesService {
         business: {
           select: {
             legalName: true,
+            taxSettings: true,
             gstRegistrations: { select: { id: true, gstin: true } },
+            branches: {
+              where: { isActive: true },
+              select: { id: true, gstin: true },
+              orderBy: { isHeadOffice: "desc" },
+            },
           },
         },
       },
@@ -81,13 +88,24 @@ export class SalesService {
       throw new NotFoundException("Business branch not found");
     }
 
+    const sharedBranchGstin =
+      branch.business.branches.find((b) => Boolean(b.gstin?.trim()))?.gstin || "";
+    const resolvedGstin =
+      branch.gstin?.trim() ||
+      branch.business.gstRegistrations[0]?.gstin ||
+      sharedBranchGstin ||
+      "";
+    const taxSettings = (branch.business.taxSettings || {}) as Record<string, any>;
+
     return {
       stateCode: branch.stateCode,
       registered: Boolean(
-        branch.gstin || branch.business.gstRegistrations.length,
+        resolvedGstin ||
+          branch.business.gstRegistrations.length ||
+          taxSettings.gstRegistered,
       ),
       businessName: branch.business.legalName || branch.name,
-      gstin: branch.gstin || branch.business.gstRegistrations[0]?.gstin || "",
+      gstin: resolvedGstin,
       address: branch.addressLine1 || "",
     };
   }
@@ -124,8 +142,10 @@ export class SalesService {
         include: {
           customer: true,
           branch: true,
-          incomeAccount: { select: { id: true, code: true, name: true } },
-          allocations: { select: { payment: { select: { mode: true } } } },
+          adjustments: {
+            where: { status: { not: InvoiceStatus.CANCELLED } },
+            select: { id: true, invoiceNumber: true, invoiceType: true },
+          },
           items: {
             include: {
               variant: {
@@ -224,7 +244,16 @@ export class SalesService {
       this.prisma.branch.findUnique({
         where: { id: branchId },
         include: {
-          business: { select: { gstRegistrations: { select: { id: true } } } },
+          business: {
+            select: {
+              taxSettings: true,
+              gstRegistrations: { select: { id: true } },
+              branches: {
+                where: { isActive: true },
+                select: { id: true, gstin: true },
+              },
+            },
+          },
         },
       }),
       this.prisma.customer.findUnique({
@@ -243,14 +272,25 @@ export class SalesService {
     const variantIds = Array.from(
       new Set(dto.items.map((item) => item.variantId)),
     );
-    const validVariantCount = await this.prisma.productVariant.count({
+    const validVariants = await this.prisma.productVariant.findMany({
       where: { id: { in: variantIds }, product: { businessId } },
+      select: {
+        id: true,
+        isTaxInclusive: true,
+        product: { select: { isTaxInclusive: true } },
+      },
     });
-    if (validVariantCount !== variantIds.length) {
+    if (validVariants.length !== variantIds.length) {
       throw new BadRequestException(
         "One or more selected products do not belong to this business",
       );
     }
+    const variantTaxInclusiveMap = new Map(
+      validVariants.map((variant) => [
+        variant.id,
+        Boolean(variant.isTaxInclusive ?? variant.product.isTaxInclusive),
+      ]),
+    );
 
     const invoiceType = dto.invoiceType || InvoiceType.TAX_INVOICE;
     const isDraftDocument =
@@ -422,9 +462,18 @@ export class SalesService {
     const isGstDocument =
       invoiceType !== InvoiceType.BILL_OF_SUPPLY &&
       invoiceType !== InvoiceType.NON_GST;
+    const taxSettings = (branch.business.taxSettings || {}) as Record<string, any>;
+    const hasSharedBranchGstin = branch.business.branches.some((b) =>
+      Boolean(b.gstin?.trim()),
+    );
     const sellerRegisteredForGst =
       isGstDocument &&
-      Boolean(branch.gstin || branch.business.gstRegistrations.length);
+      Boolean(
+        branch.gstin?.trim() ||
+          branch.business.gstRegistrations.length ||
+          hasSharedBranchGstin ||
+          taxSettings.gstRegistered,
+      );
     if (invoiceType === InvoiceType.TAX_INVOICE && !sellerRegisteredForGst) {
       throw new BadRequestException(
         "Tax invoices require an active GST registration; use a Non-GST or Bill of Supply document",
@@ -437,6 +486,12 @@ export class SalesService {
       customer.billingStateCode ||
       businessStateCode;
     const additionalCharges = dto.additionalCharges || 0;
+    const resolveItemTaxInclusive = (item: CreateInvoiceDto["items"][number]) =>
+      invoiceType === InvoiceType.BILL_OF_SUPPLY
+        ? false
+        : item.isTaxInclusive ??
+          variantTaxInclusiveMap.get(item.variantId) ??
+          Boolean(dto.pricesIncludeTax);
     const discountableSubtotal = dto.items.reduce((total, item) => {
       const lineTotal = item.quantity * item.unitPrice;
       if ((item.discountAmount || 0) > lineTotal) {
@@ -446,7 +501,7 @@ export class SalesService {
       }
       const lineAfterItemDiscount = lineTotal - (item.discountAmount || 0);
       const taxableBase =
-        dto.pricesIncludeTax && sellerRegisteredForGst && item.gstRate > 0
+        resolveItemTaxInclusive(item) && sellerRegisteredForGst && item.gstRate > 0
           ? lineAfterItemDiscount / (1 + item.gstRate / 100)
           : lineAfterItemDiscount;
       return total + taxableBase;
@@ -467,6 +522,7 @@ export class SalesService {
         unitPrice: i.unitPrice,
         discountAmount: i.discountAmount || 0,
         gstRate: i.gstRate,
+        isTaxInclusive: resolveItemTaxInclusive(i),
       })),
       dto.discountAmount || 0,
       {
@@ -618,9 +674,11 @@ export class SalesService {
           branchId,
           documentType: invoiceType,
           prefix:
-            invoiceType === InvoiceType.BILL_OF_SUPPLY
-              ? "BOS-"
-              : `${invoiceType.replace(/_/g, "")}-`,
+            invoiceType === InvoiceType.PROFORMA
+              ? "PI-"
+              : invoiceType === InvoiceType.BILL_OF_SUPPLY
+                ? "BOS-"
+                : `${invoiceType.replace(/_/g, "")}-`,
           nextNumber: 1002,
         },
         update: { nextNumber: { increment: 1 } },
@@ -864,15 +922,20 @@ export class SalesService {
           dueDate: dto.dueDate
             ? new Date(dto.dueDate)
             : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-          status: isDraftDocument
-            ? InvoiceStatus.DRAFT
-            : isCreditDocument || !shouldPostAccounting
-              ? InvoiceStatus.POSTED
-              : initialPaymentTotal >= gstCalculation.netTotal
-                ? InvoiceStatus.PAID
-                : initialPaymentTotal > 0
-                  ? InvoiceStatus.PARTIALLY_PAID
-                  : InvoiceStatus.UNPAID,
+          status:
+            invoiceType === InvoiceType.PROFORMA
+              ? dto.saveAsDraft
+                ? InvoiceStatus.DRAFT
+                : InvoiceStatus.POSTED
+              : isDraftDocument
+                ? InvoiceStatus.DRAFT
+                : isCreditDocument || !shouldPostAccounting
+                  ? InvoiceStatus.POSTED
+                  : initialPaymentTotal >= gstCalculation.netTotal
+                    ? InvoiceStatus.PAID
+                    : initialPaymentTotal > 0
+                      ? InvoiceStatus.PARTIALLY_PAID
+                      : InvoiceStatus.UNPAID,
           taxableAmount:
             gstCalculation.totalTaxable * (isCreditDocument ? -1 : 1),
           cgstAmount: gstCalculation.totalCgst * (isCreditDocument ? -1 : 1),
@@ -886,6 +949,11 @@ export class SalesService {
           roundOff: gstCalculation.roundOffAmount * (isCreditDocument ? -1 : 1),
           grandTotal: gstCalculation.netTotal * (isCreditDocument ? -1 : 1),
           paidAmount: initialPaymentTotal,
+          requestedAdvance:
+            invoiceType === InvoiceType.PROFORMA
+              ? Number(dto.requestedAdvance || 0)
+              : 0,
+          billingAddress: dto.billingAddress || undefined,
           notes: dto.notes,
           terms: dto.terms,
         },
@@ -1334,6 +1402,132 @@ export class SalesService {
         },
       });
       return issued;
+    });
+  }
+
+  async convertProforma(
+    businessId: string,
+    branchId: string | undefined,
+    proformaId: string,
+    dto: ConvertProformaDto,
+    userId: string,
+  ) {
+    const proforma = await this.prisma.salesInvoice.findFirst({
+      where: {
+        id: proformaId,
+        invoiceType: InvoiceType.PROFORMA,
+        branch: { businessId, ...(branchId ? { id: branchId } : {}) },
+      },
+      include: {
+        items: true,
+        branch: { include: { business: true } },
+        adjustments: {
+          where: { status: { not: InvoiceStatus.CANCELLED } },
+          select: { id: true, invoiceNumber: true, invoiceType: true },
+        },
+      },
+    });
+    if (!proforma) {
+      throw new NotFoundException("Proforma invoice not found");
+    }
+    if (proforma.status === InvoiceStatus.CANCELLED) {
+      throw new BadRequestException("Cancelled proforma invoice cannot be converted");
+    }
+    const existingConverted = proforma.adjustments.find(
+      (adj) =>
+        adj.invoiceType === InvoiceType.TAX_INVOICE ||
+        adj.invoiceType === InvoiceType.BILL_OF_SUPPLY,
+    );
+    if (existingConverted) {
+      throw new BadRequestException(
+        `Proforma invoice already converted to ${existingConverted.invoiceNumber}`,
+      );
+    }
+
+    const paidAdvance = Number(proforma.paidAmount || 0);
+    const requestedAdvance = Number(proforma.requestedAdvance || 0);
+    if (paidAdvance <= 0) {
+      throw new BadRequestException(
+        "Advance payment is required before converting to Tax Invoice / Bill of Supply",
+      );
+    }
+    if (requestedAdvance > 0 && paidAdvance < requestedAdvance) {
+      throw new BadRequestException(
+        `Advance payment of at least ₹${requestedAdvance.toFixed(2)} is required to proceed with transfer of goods`,
+      );
+    }
+
+    if (
+      dto.targetType === InvoiceType.BILL_OF_SUPPLY &&
+      (!dto.sellerRegistrationType || dto.sellerRegistrationType === "REGULAR") &&
+      proforma.items.some((item) => Number(item.gstRate || 0) > 0)
+    ) {
+      throw new BadRequestException(
+        "Bill of Supply (GST Reg: Regular) only allows non-GST (0%) products. Use Tax Invoice or Composition/Unregistered.",
+      );
+    }
+
+    const created = await this.create(businessId, proforma.branchId, {
+      customerId: proforma.customerId,
+      invoiceType: dto.targetType,
+      relatedInvoiceId: proforma.id,
+      invoiceDate: new Date().toISOString().slice(0, 10),
+      dueDate: proforma.dueDate.toISOString().slice(0, 10),
+      discountAmount: Number(proforma.discountAmount || 0),
+      additionalCharges: Number(proforma.additionalCharges || 0),
+      pricesIncludeTax:
+        dto.targetType === InvoiceType.BILL_OF_SUPPLY ? false : proforma.pricesIncludeTax,
+      billingAddress: proforma.billingAddress || undefined,
+      notes: proforma.notes || undefined,
+      terms: proforma.terms || undefined,
+      sellerRegistrationType: dto.sellerRegistrationType,
+      items: proforma.items.map((item) => ({
+        variantId: item.variantId,
+        quantity: Number(item.quantity),
+        unitPrice: Number(item.unitPrice),
+        discountAmount: Number(item.discountAmount || 0),
+        gstRate:
+          dto.targetType === InvoiceType.BILL_OF_SUPPLY
+            ? 0
+            : Number(item.gstRate || 0),
+        unitName: item.unitName || undefined,
+        isTaxInclusive:
+          dto.targetType === InvoiceType.BILL_OF_SUPPLY ? false : undefined,
+      })),
+    });
+
+    const appliedAdvance = Math.min(paidAdvance, Number(created.grandTotal || 0));
+    if (appliedAdvance > 0) {
+      const nextStatus =
+        appliedAdvance >= Number(created.grandTotal || 0)
+          ? InvoiceStatus.PAID
+          : InvoiceStatus.PARTIALLY_PAID;
+      await this.prisma.$transaction(async (tx) => {
+        await tx.salesInvoice.update({
+          where: { id: created.id },
+          data: { paidAmount: appliedAdvance, status: nextStatus },
+        });
+        await tx.auditLog.create({
+          data: {
+            tenantId: proforma.branch.business.tenantId,
+            businessId: proforma.branch.businessId,
+            userId,
+            action: "CONVERT_PROFORMA",
+            entityType: "SalesInvoice",
+            entityId: created.id,
+            diff: {
+              fromProforma: proforma.invoiceNumber,
+              toInvoice: created.invoiceNumber,
+              advanceApplied: appliedAdvance,
+            },
+          },
+        });
+      });
+    }
+
+    return this.prisma.salesInvoice.findUniqueOrThrow({
+      where: { id: created.id },
+      include: { customer: true, branch: true, items: true },
     });
   }
 

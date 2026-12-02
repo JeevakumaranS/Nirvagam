@@ -5,7 +5,8 @@ export type GstRegistrationType =
   | 'CASUAL'
   | 'NON_RESIDENT'
   | 'ISD'
-  | 'TDS_TCS';
+  | 'TDS_TCS'
+  | 'UNREGISTERED';
 
 export interface GstinRegistration {
   id: string;

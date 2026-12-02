@@ -20,6 +20,22 @@ interface TaxInvoicePdfModalProps {
   };
 }
 
+const DOCUMENT_TITLES: Record<string, string> = {
+  TAX_INVOICE: 'TAX INVOICE',
+  BILL_OF_SUPPLY: 'BILL OF SUPPLY',
+  NON_GST: 'NON-GST INVOICE',
+  PROFORMA: 'PROFORMA INVOICE',
+  QUOTATION: 'QUOTATION',
+  ESTIMATE: 'ESTIMATE',
+  SALES_ORDER: 'SALES ORDER',
+  DELIVERY_CHALLAN: 'DELIVERY CHALLAN',
+  CREDIT_NOTE: 'CREDIT NOTE',
+  DEBIT_NOTE: 'DEBIT NOTE',
+  SALES_RETURN: 'SALES RETURN',
+  RECURRING_INVOICE: 'RECURRING INVOICE',
+  POS_RECEIPT: 'POS RECEIPT',
+};
+
 export function TaxInvoicePdfModal({
   isOpen,
   onClose,
@@ -28,12 +44,29 @@ export function TaxInvoicePdfModal({
 }: TaxInvoicePdfModalProps) {
   if (!invoice) return null;
 
-  const isBillOfSupply = invoice.invoiceType === 'BILL_OF_SUPPLY';
-  const docTitle = isBillOfSupply ? 'BILL OF SUPPLY' : 'TAX INVOICE';
+  const isBillOfSupply = invoice.invoiceType === 'BILL_OF_SUPPLY' || invoice.invoiceType === 'NON_GST';
+  const isProforma = invoice.invoiceType === 'PROFORMA';
+  const docTitle =
+    DOCUMENT_TITLES[invoice.invoiceType] ||
+    String(invoice.invoiceType || 'TAX INVOICE').replace(/_/g, ' ');
   const items: any[] = invoice.items || [];
   const isInterState = Number(invoice.igstAmount || 0) > 0;
   const posCode = invoice.customer?.shippingStateCode || invoice.customer?.billingStateCode || seller?.stateCode || '33';
   const posName = INDIAN_STATES.find((s) => s.code === posCode)?.name || posCode;
+  const firstCustomerAddress = Array.isArray(invoice.customer?.billingAddresses)
+    ? invoice.customer.billingAddresses[0]
+    : null;
+  const fallbackBillingAddress =
+    invoice.customer?.billingAddress ||
+    [
+      invoice.customer?.billingStreet || firstCustomerAddress?.street || firstCustomerAddress?.addressLine1 || firstCustomerAddress?.address,
+      invoice.customer?.billingCity || firstCustomerAddress?.city,
+      invoice.customer?.billingState || firstCustomerAddress?.state,
+      invoice.customer?.billingPincode || firstCustomerAddress?.pincode,
+    ]
+      .filter(Boolean)
+      .join(', ');
+  const displayBillingAddress = invoice.billingAddress || fallbackBillingAddress || '—';
 
   // Group HSN + GST rate summary
   const hsnMap = new Map<
@@ -81,7 +114,7 @@ export function TaxInvoicePdfModal({
               </div>
             </div>
             <div className="text-right space-y-1">
-              {!isBillOfSupply && (
+              {['TAX_INVOICE', 'CREDIT_NOTE', 'DEBIT_NOTE'].includes(invoice.invoiceType) && (
                 <div className="inline-flex h-16 w-16 flex-col items-center justify-center rounded border border-dashed border-slate-400 text-[9px] text-slate-500">
                   <QrCode className="h-7 w-7 text-slate-400" />
                   <span>IRN QR</span>
@@ -100,7 +133,7 @@ export function TaxInvoicePdfModal({
             <div>
               <div className="text-[10px] font-bold uppercase text-slate-500">Bill To</div>
               <div className="font-bold text-slate-900">{invoice.customer?.name}</div>
-              <div className="text-slate-600">{invoice.customer?.billingAddress || '—'}</div>
+              <div className="text-slate-600">{displayBillingAddress}</div>
               <div className="font-mono mt-0.5">GSTIN: {invoice.customer?.gstin || 'Unregistered (B2C)'}</div>
             </div>
             <div>
@@ -223,8 +256,14 @@ export function TaxInvoicePdfModal({
                 <span>Grand Total:</span>
                 <span>₹{Number(invoice.grandTotal).toFixed(2)}</span>
               </div>
+              {isProforma && Number(invoice.requestedAdvance || 0) > 0 && (
+                <div className="flex justify-between text-amber-700 font-semibold">
+                  <span>Requested Advance:</span>
+                  <span>₹{Number(invoice.requestedAdvance).toFixed(2)}</span>
+                </div>
+              )}
               <div className="flex justify-between text-slate-600">
-                <span>Paid:</span>
+                <span>{isProforma ? 'Advance Paid:' : 'Paid:'}</span>
                 <span>₹{Number(invoice.paidAmount || 0).toFixed(2)}</span>
               </div>
               <div className="flex justify-between font-bold text-slate-900">

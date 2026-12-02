@@ -13,6 +13,30 @@ const DEFAULT_SIDEBAR_WIDTH = 224;
 const MIN_SIDEBAR_WIDTH = 180;
 const MAX_SIDEBAR_WIDTH = 400;
 
+const SELECTABLE_INPUT_TYPES = new Set([
+  'text',
+  'number',
+  'search',
+  'email',
+  'tel',
+  'url',
+  'password',
+]);
+
+function getSelectableBox(
+  target: EventTarget | null
+): HTMLInputElement | HTMLTextAreaElement | null {
+  if (target instanceof HTMLTextAreaElement) {
+    return target.disabled || target.readOnly ? null : target;
+  }
+  if (target instanceof HTMLInputElement) {
+    if (target.disabled || target.readOnly) return null;
+    const type = (target.type || 'text').toLowerCase();
+    return SELECTABLE_INPUT_TYPES.has(type) ? target : null;
+  }
+  return null;
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, tenant, loading } = useAuth();
   const router = useRouter();
@@ -21,6 +45,50 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
+
+  useEffect(() => {
+    let mouseDownTarget: HTMLInputElement | HTMLTextAreaElement | null = null;
+
+    const selectAllIfCollapsed = (el: HTMLInputElement | HTMLTextAreaElement) => {
+      if (document.activeElement !== el) return;
+      try {
+        // selectionStart is null for type="number" in Chromium; select all unless user dragged a range
+        if (el.selectionStart === null || el.selectionStart === el.selectionEnd) {
+          el.select();
+        }
+      } catch {
+        // Ignore elements that do not support selection
+      }
+    };
+
+    const handleMouseDown = (e: MouseEvent) => {
+      const box = getSelectableBox(e.target);
+      mouseDownTarget = box && document.activeElement !== box ? box : null;
+    };
+
+    const handleFocusIn = (e: FocusEvent) => {
+      const box = getSelectableBox(e.target);
+      if (!box || box === mouseDownTarget) return;
+      selectAllIfCollapsed(box);
+    };
+
+    const handleMouseUp = (e: MouseEvent) => {
+      const target = mouseDownTarget;
+      mouseDownTarget = null;
+      if (!target || e.target !== target) return;
+      requestAnimationFrame(() => selectAllIfCollapsed(target));
+    };
+
+    document.addEventListener('mousedown', handleMouseDown, true);
+    document.addEventListener('focusin', handleFocusIn, true);
+    document.addEventListener('mouseup', handleMouseUp, true);
+
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown, true);
+      document.removeEventListener('focusin', handleFocusIn, true);
+      document.removeEventListener('mouseup', handleMouseUp, true);
+    };
+  }, []);
 
   useEffect(() => {
     try {

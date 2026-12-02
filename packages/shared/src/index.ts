@@ -202,6 +202,7 @@ export interface GstTaxCalculationItem {
   unitPrice: number;
   discountAmount?: number;
   gstRate: number;
+  isTaxInclusive?: boolean;
 }
 
 export interface GstCalculationResult {
@@ -247,8 +248,9 @@ export function calculateGstInvoice(
       0,
       item.quantity * item.unitPrice - discount,
     );
+    const itemPricesIncludeTax = item.isTaxInclusive ?? options.pricesIncludeTax;
     const taxableValue =
-      options.pricesIncludeTax && rate > 0
+      itemPricesIncludeTax && rate > 0
         ? roundMoney(discountedPrice / (1 + rate / 100))
         : roundMoney(discountedPrice);
 
@@ -349,6 +351,7 @@ export interface PurchaseCalculationLine {
   lineDiscountType?: PurchaseDiscountType;
   lineDiscountValue?: string;
   taxRate: string;
+  isTaxInclusive?: boolean;
 }
 
 export interface PurchaseCalculationCharge {
@@ -503,7 +506,7 @@ export function calculatePurchaseDocument(
     lineDiscount = lineDiscount > gross ? gross : lineDiscount;
     let net = gross - lineDiscount;
     const taxRate = decimalToUnits(line.taxRate, DECIMAL_SCALE);
-    if (options.pricesIncludeTax && taxRate > 0n) {
+    if ((line.isTaxInclusive ?? options.pricesIncludeTax) && taxRate > 0n) {
       net = roundDivision(net * 10000n, 10000n + taxRate);
     }
     grossAmounts.push(gross);
