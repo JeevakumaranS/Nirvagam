@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -63,16 +63,36 @@ export class AccountingService {
   }
 
   /**
-   * Allocate a journal number while the caller holds the business journal
-   * advisory lock. This uses the existing document series table so retries
-   * cannot derive numbers from row counts or race with another transaction.
+   * Serialize journal numbering across branches and skip values already used
+   * by legacy entries or another journal source.
    */
   private async nextJournalNumber(tx: any, businessId: string, branchId?: string, date = new Date(), prefix = 'JRN-MANUAL-') {
+    await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', `accounting-journal:${businessId}`);
     const documentType = prefix === 'JRN-MANUAL-' ? 'JRN' : 'JRN-REVERSAL';
     const currentYear = date.getUTCFullYear();
     const series = await tx.documentNumberSeries.findFirst({
       where: { businessId, branchId: branchId || null, documentType, isActive: true },
     });
+    const seriesPrefix = series?.prefix || prefix;
+    const padding = series?.padding || 6;
+    const suffix = series?.suffix || '';
+    let next = series && !(series.resetPeriod === 'YEAR' && series.resetYear !== currentYear)
+      ? series.currentNumber
+      : 1;
+    let entryNumber: string;
+
+    while (true) {
+      const candidate = `${seriesPrefix}${String(next).padStart(padding, '0')}${suffix}`;
+      const existing = await tx.journalEntry.findFirst({
+        where: { businessId, entryNumber: candidate },
+        select: { id: true },
+      });
+      if (!existing) {
+        entryNumber = candidate;
+        break;
+      }
+      next += 1;
+    }
 
     let next: number;
     let activeSeries = series;
@@ -85,8 +105,8 @@ export class AccountingService {
           branchId: branchId || null,
           documentType,
           prefix,
-          currentNumber: 2,
-          padding: 6,
+          currentNumber: next + 1,
+          padding,
           resetPeriod: 'YEAR',
           resetYear: currentYear,
           isActive: true,
@@ -246,6 +266,287 @@ export class AccountingService {
     });
   }
 
+  async createExpenseCategory(businessId: string, name: string, actorId?: string, description?: string) {
+    const categoryName = name.trim();
+    if (!categoryName) throw new BadRequestException('Expense category name is required');
+    const categoryDescription = description?.trim() || null;
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(
+        'SELECT pg_advisory_xact_lock(hashtext($1))',
+        `accounting-expense-category:${businessId}`,
+      );
+      const existing = await tx.chartOfAccount.findFirst({
+        where: {
+          businessId,
+          group: 'EXPENSE',
+          isExpenseCategory: true,
+          isActive: true,
+          name: { equals: categoryName, mode: 'insensitive' },
+        },
+      });
+      if (existing) return existing;
+
+      const existingAccount = await tx.chartOfAccount.findFirst({
+        where: {
+          businessId,
+          group: 'EXPENSE',
+          isActive: true,
+          name: { equals: categoryName, mode: 'insensitive' },
+        },
+      });
+      if (existingAccount) {
+        const category = await tx.chartOfAccount.update({
+          where: { id: existingAccount.id },
+          data: {
+            isExpenseCategory: true,
+            ...(categoryDescription && !existingAccount.description ? { description: categoryDescription } : {}),
+          },
+        });
+        await this.recordAudit(
+          tx,
+          businessId,
+          'CREATE',
+          category.id,
+          actorId,
+          { code: category.code, name: category.name, group: category.group },
+          'ExpenseCategory',
+        );
+        return category;
+      }
+
+      const accounts = await tx.chartOfAccount.findMany({
+        where: { businessId },
+        select: { code: true },
+      });
+      const usedCodes = new Set<string>(accounts.map((account: { code: string }) => account.code));
+      const largestCode = accounts.reduce((largest: number, account: { code: string }) => {
+        const code = Number(account.code);
+        return Number.isSafeInteger(code) && code > largest ? code : largest;
+      }, 5000);
+      let nextCode = largestCode + 10;
+      while (usedCodes.has(String(nextCode))) nextCode += 10;
+
+      const account = await tx.chartOfAccount.create({
+        data: {
+          businessId,
+          code: String(nextCode),
+          name: categoryName,
+          description: categoryDescription,
+          group: 'EXPENSE',
+          isCash: false,
+          isBank: false,
+          isExpenseCategory: true,
+          isSystem: false,
+          isActive: true,
+        },
+      });
+      await this.recordAudit(
+        tx,
+        businessId,
+        'CREATE',
+        account.id,
+        actorId,
+        { code: account.code, name: account.name, group: account.group },
+        'ExpenseCategory',
+      );
+      return account;
+    });
+  }
+
+  async getIncomeCategories(businessId: string) {
+    const categories = await this.prisma.chartOfAccount.findMany({
+        where: { businessId, group: 'INCOME' },
+        orderBy: [{ code: 'asc' }, { name: 'asc' }],
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          description: true,
+          group: true,
+          isActive: true,
+          isSystem: true,
+        },
+      });
+    const categoryIds = categories.map((category) => category.id);
+    const [journalLines, invoiceUsage] = categoryIds.length
+      ? await Promise.all([
+          this.prisma.journalLine.findMany({
+          where: {
+            accountId: { in: categoryIds },
+            journalEntry: { businessId, status: 'POSTED' },
+          },
+          select: { accountId: true, journalEntryId: true },
+          distinct: ['accountId', 'journalEntryId'],
+          }),
+          this.prisma.salesInvoice.groupBy({
+            by: ['incomeAccountId'],
+            where: { incomeAccountId: { in: categoryIds } },
+            _count: { _all: true },
+          }),
+        ])
+      : [[], []];
+    const transactionCounts = new Map<string, number>();
+    journalLines.forEach((line) => {
+      transactionCounts.set(
+        line.accountId,
+        (transactionCounts.get(line.accountId) || 0) + 1,
+      );
+    });
+    const invoiceCounts = new Map(
+      invoiceUsage
+        .filter((usage) => usage.incomeAccountId)
+        .map((usage) => [usage.incomeAccountId!, usage._count._all]),
+    );
+
+    return categories.map((category) => ({
+      ...category,
+      transactionCount: transactionCounts.get(category.id) || 0,
+      invoiceCount: invoiceCounts.get(category.id) || 0,
+    }));
+  }
+
+  async getIncomeInvoicePayments(businessId: string, invoiceId: string) {
+    const invoice = await this.prisma.salesInvoice.findFirst({
+      where: { id: invoiceId, branch: { businessId } },
+      select: { id: true },
+    });
+    if (!invoice) throw new NotFoundException('Income invoice not found');
+
+    const allocations = await this.prisma.paymentAllocation.findMany({
+      where: {
+        salesInvoiceId: invoice.id,
+        payment: {
+          type: 'CUSTOMER_RECEIPT',
+          branch: { businessId },
+        },
+      },
+      include: {
+        payment: {
+          select: {
+            id: true,
+            mode: true,
+            amount: true,
+            paymentDate: true,
+            reference: true,
+          },
+        },
+      },
+      orderBy: { payment: { paymentDate: 'desc' } },
+    });
+
+    return allocations.map((allocation) => ({
+      id: allocation.payment.id,
+      mode: allocation.payment.mode,
+      amount: allocation.amount,
+      paymentDate: allocation.payment.paymentDate,
+      reference: allocation.payment.reference,
+    }));
+  }
+
+  async ensureDefaultIncomeCategories(businessId: string, actorId?: string) {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(
+        'SELECT pg_advisory_xact_lock(hashtext($1))',
+        `accounting-income-category:${businessId}`,
+      );
+      const existing = await tx.chartOfAccount.findMany({
+        where: { businessId, group: 'INCOME' },
+        select: { code: true, name: true },
+      });
+      const usedNames = new Set(existing.map((account) => account.name.toLowerCase()));
+      const usedCodes = new Set(
+        (await tx.chartOfAccount.findMany({
+          where: { businessId },
+          select: { code: true },
+        })).map((account) => account.code),
+      );
+      let nextCode = 4100;
+
+      for (const name of ['Sales Revenue', 'Service Income', 'Other Income']) {
+        if (usedNames.has(name.toLowerCase())) continue;
+        while (usedCodes.has(String(nextCode))) nextCode += 10;
+        const account = await tx.chartOfAccount.create({
+          data: {
+            businessId,
+            code: String(nextCode),
+            name,
+            group: 'INCOME',
+            isSystem: false,
+            isActive: true,
+          },
+        });
+        usedNames.add(name.toLowerCase());
+        usedCodes.add(account.code);
+        nextCode += 10;
+        await this.recordAudit(
+          tx,
+          businessId,
+          'CREATE',
+          account.id,
+          actorId,
+          { code: account.code, name: account.name, group: account.group },
+          'IncomeCategory',
+        );
+      }
+
+    });
+    return this.getIncomeCategories(businessId);
+  }
+
+  async createIncomeCategory(businessId: string, name: string, actorId?: string, description?: string) {
+    const categoryName = name.trim();
+    if (!categoryName) throw new BadRequestException('Income category name is required');
+    const categoryDescription = description?.trim() || null;
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(
+        'SELECT pg_advisory_xact_lock(hashtext($1))',
+        `accounting-income-category:${businessId}`,
+      );
+      const existing = await tx.chartOfAccount.findFirst({
+        where: {
+          businessId,
+          group: 'INCOME',
+          name: { equals: categoryName, mode: 'insensitive' },
+        },
+      });
+      if (existing) return existing;
+
+      const accounts = await tx.chartOfAccount.findMany({
+        where: { businessId },
+        select: { code: true },
+      });
+      const usedCodes = new Set(accounts.map((account) => account.code));
+      let nextCode = 4100;
+      while (usedCodes.has(String(nextCode))) nextCode += 10;
+
+      const account = await tx.chartOfAccount.create({
+        data: {
+          businessId,
+          code: String(nextCode),
+          name: categoryName,
+          description: categoryDescription,
+          group: 'INCOME',
+          isCash: false,
+          isBank: false,
+          isSystem: false,
+          isActive: true,
+        },
+      });
+      await this.recordAudit(
+        tx,
+        businessId,
+        'CREATE',
+        account.id,
+        actorId,
+        { code: account.code, name: account.name, group: account.group },
+        'IncomeCategory',
+      );
+      return account;
+    });
+  }
+
   private async assertAccountParent(tx: any, businessId: string, parentId?: string | null, group?: string, accountId?: string) {
     if (!parentId) return;
     const seen = new Set<string>();
@@ -283,6 +584,7 @@ export class AccountingService {
         data: {
           ...(dto.code !== undefined ? { code: dto.code.trim() } : {}),
           ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(dto.description !== undefined ? { description: dto.description?.trim() || null } : {}),
           ...(dto.group !== undefined ? { group: dto.group } : {}),
           ...(dto.parentId !== undefined ? { parentId: dto.parentId } : {}),
           ...(dto.subGroup !== undefined ? { subGroup: dto.subGroup?.trim() || null } : {}),
@@ -300,12 +602,14 @@ export class AccountingService {
       const account = await tx.chartOfAccount.findFirst({ where: { id, businessId } });
       if (!account) throw new BadRequestException('Account not found');
       if (account.isSystem) throw new BadRequestException('System accounts cannot be deleted');
-      const [children, journalLines] = await Promise.all([
+      const [children, journalLines, salesInvoices] = await Promise.all([
         tx.chartOfAccount.count({ where: { businessId, parentId: id } }),
         tx.journalLine.count({ where: { accountId: id } }),
+        tx.salesInvoice.count({ where: { incomeAccountId: id } }),
       ]);
       if (children > 0) throw new BadRequestException('Move or delete child accounts before deleting this account');
       if (journalLines > 0) throw new BadRequestException('Accounts with transaction history cannot be deleted; deactivate them instead');
+      if (salesInvoices > 0) throw new BadRequestException('Accounts assigned to invoices cannot be deleted; deactivate them instead');
       await tx.chartOfAccount.delete({ where: { id } });
       await this.recordAudit(tx, businessId, 'DELETE', id, actorId, { code: account.code, name: account.name }, 'ChartOfAccount');
       return { deleted: true };
@@ -741,9 +1045,11 @@ export class AccountingService {
         id: acc.id,
         code: acc.code,
         name: acc.name,
+        description: acc.description,
         group: acc.group,
         subGroup: acc.subGroup,
         systemKey: acc.systemKey,
+        isExpenseCategory: acc.isExpenseCategory,
         parentId: acc.parentId,
         isCash: acc.isCash,
         isBank: acc.isBank,
@@ -1583,5 +1889,247 @@ export class AccountingService {
       incomeAccounts,
       expenseAccounts,
     };
+  }
+
+  async updateIncomeTransaction(businessId: string, id: string, dto: CreateJournalDto, actorId?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.journalEntry.findFirst({
+        where: { id, businessId },
+        include: { salesInvoices: { select: { id: true } } },
+      });
+      if (!existing) throw new BadRequestException('Income transaction not found');
+      if (existing.salesInvoices && existing.salesInvoices.length > 0) {
+        throw new BadRequestException('Sales invoice entries cannot be edited here. Manage them from Sales & Billing.');
+      }
+      this.validateLines(dto.lines);
+      const date = dto.date ? new Date(dto.date) : existing.date;
+      if (Number.isNaN(date.getTime())) throw new BadRequestException('A valid date is required');
+      await this.assertOpenFiscalPeriod(tx, businessId, date);
+      await this.assertAccounts(tx, businessId, dto.lines);
+
+      await tx.journalEntry.update({
+        where: { id },
+        data: {
+          date,
+          narration: dto.narration.trim(),
+          reference: dto.reference?.trim() || null,
+        },
+      });
+      await tx.journalLine.deleteMany({ where: { journalEntryId: id } });
+      await tx.journalLine.createMany({
+        data: dto.lines.map((line) => ({
+          journalEntryId: id,
+          accountId: line.accountId,
+          debit: this.money(this.decimal(line.debit)),
+          credit: this.money(this.decimal(line.credit)),
+          notes: line.notes,
+        })),
+      });
+      await this.recordAudit(tx, businessId, 'EDIT_INCOME', id, actorId, { entryNumber: existing.entryNumber });
+      return tx.journalEntry.findUnique({ where: { id }, include: { lines: { include: { account: true } } } });
+    });
+  }
+
+  async deleteIncomeTransaction(businessId: string, id: string, actorId?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.journalEntry.findFirst({
+        where: { id, businessId },
+        include: { salesInvoices: { select: { id: true } } },
+      });
+      if (!existing) throw new BadRequestException('Income transaction not found');
+      if (existing.salesInvoices && existing.salesInvoices.length > 0) {
+        throw new BadRequestException('Sales invoice entries cannot be deleted here. Cancel the invoice from Sales & Billing.');
+      }
+      await this.assertOpenFiscalPeriod(tx, businessId, existing.date);
+      await tx.journalLine.deleteMany({ where: { journalEntryId: id } });
+      await tx.journalEntry.delete({ where: { id } });
+      await this.recordAudit(tx, businessId, 'DELETE_INCOME', id, actorId, { entryNumber: existing.entryNumber });
+      return { deleted: true };
+    });
+  }
+
+  private nextRecurringRunDate(current: Date, frequency: string): Date {
+    const next = new Date(current.getTime());
+    switch (frequency) {
+      case 'DAILY':
+        next.setUTCDate(next.getUTCDate() + 1);
+        return next;
+      case 'WEEKLY':
+        next.setUTCDate(next.getUTCDate() + 7);
+        return next;
+      case 'YEARLY':
+        next.setUTCFullYear(next.getUTCFullYear() + 1);
+        return next;
+      case 'MONTHLY':
+      default:
+        next.setUTCMonth(next.getUTCMonth() + 1);
+        return next;
+    }
+  }
+
+  async getRecurringIncomes(businessId: string) {
+    const rows = await this.prisma.$queryRaw<any[]>`
+      SELECT r.id, r.business_id AS "businessId", r.title,
+             r.category_account_id AS "categoryAccountId",
+             ca.name AS "categoryName", ca.code AS "categoryCode",
+             r.payment_account_id AS "paymentAccountId",
+             pa.name AS "paymentAccountName", pa.code AS "paymentAccountCode",
+             r.payment_mode AS "paymentMode",
+             r.amount, r.frequency,
+             r.start_date AS "startDate",
+             r.next_run_date AS "nextRunDate",
+             r.last_generated_at AS "lastGeneratedAt",
+             r.reference, r.notes,
+             r.is_active AS "isActive",
+             r.created_at AS "createdAt"
+      FROM recurring_incomes r
+      JOIN chart_of_accounts ca ON ca.id = r.category_account_id
+      JOIN chart_of_accounts pa ON pa.id = r.payment_account_id
+      WHERE r.business_id = ${businessId}::uuid
+      ORDER BY r.is_active DESC, r.next_run_date ASC, r.created_at DESC
+    `;
+    return rows.map((row) => ({ ...row, amount: Number(row.amount || 0) }));
+  }
+
+  async createRecurringIncome(businessId: string, body: any, actorId?: string) {
+    const title = String(body?.title || '').trim();
+    const amount = Number(body?.amount);
+    const frequency = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(String(body?.frequency || '').toUpperCase())
+      ? String(body.frequency).toUpperCase()
+      : 'MONTHLY';
+    if (!title) throw new BadRequestException('Title is required');
+    if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Amount must be greater than zero');
+    if (!body?.categoryAccountId || !body?.paymentAccountId) {
+      throw new BadRequestException('Category and payment account are required');
+    }
+
+    const startDate = body?.startDate ? new Date(`${String(body.startDate).slice(0, 10)}T00:00:00.000Z`) : new Date();
+    const nextRunDate = body?.nextRunDate
+      ? new Date(`${String(body.nextRunDate).slice(0, 10)}T00:00:00.000Z`)
+      : startDate;
+    const paymentMode = String(body?.paymentMode || 'BANK').toUpperCase();
+
+    const inserted = await this.prisma.$queryRaw<any[]>`
+      INSERT INTO recurring_incomes (
+        business_id, title, category_account_id, payment_account_id, payment_mode,
+        amount, frequency, start_date, next_run_date, reference, notes, is_active, created_at, updated_at
+      ) VALUES (
+        ${businessId}::uuid, ${title}, ${body.categoryAccountId}::uuid, ${body.paymentAccountId}::uuid, ${paymentMode},
+        ${amount}, ${frequency}, ${startDate}, ${nextRunDate}, ${body?.reference?.trim() || null}, ${body?.notes?.trim() || null},
+        ${body?.isActive !== false}, NOW(), NOW()
+      )
+      RETURNING id
+    `;
+    const id = inserted[0]?.id;
+    if (id) {
+      await this.recordAudit(this.prisma, businessId, 'CREATE_RECURRING_INCOME', id, actorId, { title, amount, frequency });
+    }
+    const all = await this.getRecurringIncomes(businessId);
+    return all.find((item) => item.id === id) || all[0];
+  }
+
+  async updateRecurringIncome(businessId: string, id: string, body: any, actorId?: string) {
+    const title = String(body?.title || '').trim();
+    const amount = Number(body?.amount);
+    const frequency = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(String(body?.frequency || '').toUpperCase())
+      ? String(body.frequency).toUpperCase()
+      : 'MONTHLY';
+    if (!title) throw new BadRequestException('Title is required');
+    if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Amount must be greater than zero');
+
+    const startDate = body?.startDate ? new Date(`${String(body.startDate).slice(0, 10)}T00:00:00.000Z`) : new Date();
+    const nextRunDate = body?.nextRunDate
+      ? new Date(`${String(body.nextRunDate).slice(0, 10)}T00:00:00.000Z`)
+      : startDate;
+    const paymentMode = String(body?.paymentMode || 'BANK').toUpperCase();
+
+    await this.prisma.$executeRaw`
+      UPDATE recurring_incomes
+      SET title = ${title},
+          category_account_id = ${body.categoryAccountId}::uuid,
+          payment_account_id = ${body.paymentAccountId}::uuid,
+          payment_mode = ${paymentMode},
+          amount = ${amount},
+          frequency = ${frequency},
+          start_date = ${startDate},
+          next_run_date = ${nextRunDate},
+          reference = ${body?.reference?.trim() || null},
+          notes = ${body?.notes?.trim() || null},
+          is_active = ${body?.isActive !== false},
+          updated_at = NOW()
+      WHERE id = ${id}::uuid AND business_id = ${businessId}::uuid
+    `;
+    await this.recordAudit(this.prisma, businessId, 'UPDATE_RECURRING_INCOME', id, actorId, { title, amount, frequency });
+    const all = await this.getRecurringIncomes(businessId);
+    return all.find((item) => item.id === id);
+  }
+
+  async toggleRecurringIncome(businessId: string, id: string, actorId?: string) {
+    await this.prisma.$executeRaw`
+      UPDATE recurring_incomes
+      SET is_active = NOT is_active, updated_at = NOW()
+      WHERE id = ${id}::uuid AND business_id = ${businessId}::uuid
+    `;
+    await this.recordAudit(this.prisma, businessId, 'TOGGLE_RECURRING_INCOME', id, actorId);
+    const all = await this.getRecurringIncomes(businessId);
+    return all.find((item) => item.id === id);
+  }
+
+  async deleteRecurringIncome(businessId: string, id: string, actorId?: string) {
+    await this.prisma.$executeRaw`
+      DELETE FROM recurring_incomes
+      WHERE id = ${id}::uuid AND business_id = ${businessId}::uuid
+    `;
+    await this.recordAudit(this.prisma, businessId, 'DELETE_RECURRING_INCOME', id, actorId);
+    return { deleted: true };
+  }
+
+  async generateRecurringIncome(businessId: string, id: string, actorId?: string) {
+    const rows = await this.prisma.$queryRaw<any[]>`
+      SELECT id, title, category_account_id AS "categoryAccountId",
+             payment_account_id AS "paymentAccountId", payment_mode AS "paymentMode",
+             amount, frequency, next_run_date AS "nextRunDate", reference, notes, is_active AS "isActive"
+      FROM recurring_incomes
+      WHERE id = ${id}::uuid AND business_id = ${businessId}::uuid
+      LIMIT 1
+    `;
+    const rec = rows[0];
+    if (!rec) throw new BadRequestException('Recurring income record not found');
+
+    const runDate = new Date();
+    const amountStr = Number(rec.amount).toFixed(2);
+    const entry = await this.createJournal(
+      businessId,
+      {
+        date: runDate.toISOString().slice(0, 10),
+        narration: `${rec.title}${rec.notes ? ` — ${rec.notes}` : ''} (Recurring ${rec.frequency})`,
+        reference: rec.reference || `REC-${rec.frequency}`,
+        status: 'POSTED',
+        sourceType: 'MANUAL_JOURNAL',
+        lines: [
+          {
+            accountId: rec.paymentAccountId,
+            debit: Number(amountStr),
+            credit: 0,
+            notes: `Recurring income received via ${rec.paymentMode}`,
+          },
+          {
+            accountId: rec.categoryAccountId,
+            debit: 0,
+            credit: Number(amountStr),
+            notes: rec.title,
+          },
+        ],
+      },
+      actorId,
+    );
+
+    const nextDate = this.nextRecurringRunDate(new Date(rec.nextRunDate || runDate), rec.frequency);
+    await this.prisma.$executeRaw`
+      UPDATE recurring_incomes
+      SET last_generated_at = NOW(), next_run_date = ${nextDate}, updated_at = NOW()
+      WHERE id = ${id}::uuid AND business_id = ${businessId}::uuid
+    `;
+    return { journal: entry, nextRunDate: nextDate };
   }
 }

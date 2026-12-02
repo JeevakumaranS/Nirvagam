@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useId, useMemo, useState } from 'react';
-import { clsx } from 'clsx';
-import { ChartPoint, ExpenseCategoryItem } from './types';
+import React, { useId, useMemo, useState } from "react";
+import { clsx } from "clsx";
+import { ChartPoint, ExpenseCategoryItem } from "./types";
 
 export interface TrendChartProps {
   title: string;
@@ -41,7 +41,7 @@ interface PointCoord {
  * using Catmull-Rom to Bezier conversion, clamped to prevent overshoot below baseline.
  */
 function buildSmoothLinePath(points: PointCoord[], maxY: number): string {
-  if (points.length === 0) return '';
+  if (points.length === 0) return "";
   if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
   if (points.length === 2) {
     return `M ${points[0].x} ${points[0].y} L ${points[1].x} ${points[1].y}`;
@@ -67,8 +67,12 @@ function buildSmoothLinePath(points: PointCoord[], maxY: number): string {
   return d;
 }
 
-function buildAreaPath(linePath: string, points: PointCoord[], baselineY: number): string {
-  if (points.length < 2 || !linePath) return '';
+function buildAreaPath(
+  linePath: string,
+  points: PointCoord[],
+  baselineY: number,
+): string {
+  if (points.length < 2 || !linePath) return "";
   const first = points[0];
   const last = points[points.length - 1];
   return `${linePath} L ${last.x.toFixed(2)} ${baselineY.toFixed(2)} L ${first.x.toFixed(2)} ${baselineY.toFixed(2)} Z`;
@@ -86,7 +90,7 @@ export function TrendChart({
   headerRight,
 }: TrendChartProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const gradientId = useId().replace(/:/g, '');
+  const gradientId = useId().replace(/:/g, "");
 
   const hasNonZero = useMemo(
     () =>
@@ -127,7 +131,8 @@ export function TrendChart({
 
   const coords = useMemo(() => {
     const count = data.length;
-    if (count === 0) return { current: [] as PointCoord[], previous: [] as PointCoord[] };
+    if (count === 0)
+      return { current: [] as PointCoord[], previous: [] as PointCoord[] };
 
     const getX = (idx: number) =>
       count === 1 ? padLeft + plotW / 2 : padLeft + (idx / (count - 1)) * plotW;
@@ -149,7 +154,8 @@ export function TrendChart({
     [currentLinePath, coords.current, baselineY],
   );
   const previousLinePath = useMemo(
-    () => (showComparison ? buildSmoothLinePath(coords.previous, baselineY) : ''),
+    () =>
+      showComparison ? buildSmoothLinePath(coords.previous, baselineY) : "",
     [coords.previous, baselineY, showComparison],
   );
 
@@ -160,7 +166,7 @@ export function TrendChart({
   const strokeColor = COLOR_VAR[accentColor];
 
   return (
-    <div className="rounded-lg border border-border bg-surface p-4 shadow-subtle">
+    <div className="flex h-full flex-col rounded-lg border border-border bg-surface p-4 shadow-subtle">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
@@ -204,9 +210,19 @@ export function TrendChart({
             onMouseLeave={() => setHoveredIdx(null)}
           >
             <defs>
-              <linearGradient id={`area-${gradientId}`} x1="0" y1="0" x2="0" y2="1">
+              <linearGradient
+                id={`area-${gradientId}`}
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="1"
+              >
                 <stop offset="0%" stopColor={strokeColor} stopOpacity={0.22} />
-                <stop offset="100%" stopColor={strokeColor} stopOpacity={0.01} />
+                <stop
+                  offset="100%"
+                  stopColor={strokeColor}
+                  stopOpacity={0.01}
+                />
               </linearGradient>
             </defs>
 
@@ -239,16 +255,18 @@ export function TrendChart({
             )}
 
             {/* Previous Period Comparison Line */}
-            {showComparison && previousLinePath && coords.previous.length > 1 && (
-              <path
-                d={previousLinePath}
-                fill="none"
-                stroke="var(--color-text-tertiary)"
-                strokeWidth={1.5}
-                strokeDasharray="4 3"
-                opacity={0.55}
-              />
-            )}
+            {showComparison &&
+              previousLinePath &&
+              coords.previous.length > 1 && (
+                <path
+                  d={previousLinePath}
+                  fill="none"
+                  stroke="var(--color-text-tertiary)"
+                  strokeWidth={1.5}
+                  strokeDasharray="4 3"
+                  opacity={0.55}
+                />
+              )}
 
             {/* Current Period Trend Line */}
             {currentLinePath && coords.current.length > 1 && (
@@ -280,8 +298,14 @@ export function TrendChart({
               const pt = coords.current[idx];
               const prevPt = coords.previous[idx];
               const isHovered = hoveredIdx === idx;
-              const hitW = data.length === 1 ? plotW : plotW / Math.max(1, data.length - 1);
-              const hitX = data.length === 1 ? padLeft : Math.max(padLeft, pt.x - hitW / 2);
+              const hitW =
+                data.length === 1
+                  ? plotW
+                  : plotW / Math.max(1, data.length - 1);
+              const hitX =
+                data.length === 1
+                  ? padLeft
+                  : Math.max(padLeft, pt.x - hitW / 2);
 
               return (
                 <g
@@ -316,7 +340,7 @@ export function TrendChart({
                       cx={pt.x}
                       cy={pt.y}
                       r={isHovered ? 4.8 : data.length > 20 ? 2.2 : 3.2}
-                      fill={isHovered ? strokeColor : 'var(--color-surface)'}
+                      fill={isHovered ? strokeColor : "var(--color-surface)"}
                       stroke={strokeColor}
                       strokeWidth={isHovered ? 2 : 1.75}
                       className="transition-all duration-100"
@@ -383,7 +407,7 @@ export function ExpenseCategoryBreakdown({
   formatCurrency: (value: number) => string;
 }) {
   return (
-    <div className="rounded-lg border border-border bg-surface p-4 shadow-subtle">
+    <div className="h-full rounded-lg border border-border bg-surface p-4 shadow-subtle">
       <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
         {title}
       </h3>
