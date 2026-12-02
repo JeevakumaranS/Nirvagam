@@ -124,6 +124,8 @@ export class SalesService {
         include: {
           customer: true,
           branch: true,
+          incomeAccount: { select: { id: true, code: true, name: true } },
+          allocations: { select: { payment: { select: { mode: true } } } },
           items: {
             include: {
               variant: {
@@ -172,6 +174,7 @@ export class SalesService {
       include: {
         customer: true,
         branch: { include: { business: true } },
+        incomeAccount: { select: { id: true, code: true, name: true } },
         items: {
           include: {
             variant: {
@@ -459,7 +462,7 @@ export class SalesService {
       customerStateCode,
       dto.items.map((i) => ({
         id: i.variantId,
-        name: "Item",
+        name: i.description?.trim() || "Item",
         quantity: i.quantity,
         unitPrice: i.unitPrice,
         discountAmount: i.discountAmount || 0,
@@ -501,6 +504,22 @@ export class SalesService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      const incomeAccount = dto.incomeAccountId
+        ? await tx.chartOfAccount.findFirst({
+            where: {
+              id: dto.incomeAccountId,
+              businessId,
+              group: 'INCOME',
+              isActive: true,
+            },
+          })
+        : null;
+      if (dto.incomeAccountId && !incomeAccount) {
+        throw new BadRequestException(
+          "Selected income category must be an active income account in this business",
+        );
+      }
+
       if (invoiceType === InvoiceType.SALES_RETURN && relatedInvoice) {
         await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM sales_invoices WHERE id = ${relatedInvoice.id}::uuid FOR UPDATE
@@ -662,12 +681,14 @@ export class SalesService {
               "AR_CONTROL",
               "1030",
             ),
-            this.accounting.resolveSystemAccount(
-              tx,
-              businessId,
-              "SALES_REVENUE",
-              "4010",
-            ),
+            dto.incomeAccountId
+              ? Promise.resolve(incomeAccount)
+              : this.accounting.resolveSystemAccount(
+                  tx,
+                  businessId,
+                  "SALES_REVENUE",
+                  "4010",
+                ),
             this.accounting.findSystemAccount(
               tx,
               businessId,
@@ -700,7 +721,7 @@ export class SalesService {
         }
 
         let targetSalesAccountId = salesAcc.id;
-        if (invoiceType === InvoiceType.BILL_OF_SUPPLY) {
+        if (invoiceType === InvoiceType.BILL_OF_SUPPLY && !dto.incomeAccountId) {
           let exemptSalesAcc = await tx.chartOfAccount.findFirst({
             where: { businessId, code: "4020" },
           });
@@ -833,6 +854,7 @@ export class SalesService {
         data: {
           branchId,
           customerId: customer.id,
+          incomeAccountId: incomeAccount?.id,
           journalEntryId,
           relatedInvoiceId: relatedInvoice?.id,
           invoiceType,
@@ -957,6 +979,9 @@ export class SalesService {
           data: {
             salesInvoiceId: invoice.id,
             variantId: item.id,
+            description:
+              dto.items.find((line) => line.variantId === item.id)?.description?.trim() ||
+              undefined,
             unitName: dto.items.find((line) => line.variantId === item.id)
               ?.unitName,
             quantity: item.quantity,
@@ -1245,6 +1270,7 @@ export class SalesService {
     return this.create(businessId, template.branchId, {
       customerId: template.customerId,
       invoiceType: InvoiceType.TAX_INVOICE,
+      incomeAccountId: template.incomeAccountId || undefined,
       invoiceDate: invoiceDate.toISOString(),
       dueDate: dueDate.toISOString(),
       pricesIncludeTax: template.pricesIncludeTax,

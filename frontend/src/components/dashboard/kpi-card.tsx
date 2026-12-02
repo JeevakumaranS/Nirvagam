@@ -36,8 +36,9 @@ export function KpiCard({
   const isBad = invertPolarity ? isUp : isDown;
 
   return (
-    <div className="group rounded-lg border border-border bg-surface p-3.5 shadow-subtle transition-colors hover:border-text-tertiary/40">
-      <div className="flex items-center justify-between gap-2 text-text-tertiary">
+    <div className="group flex h-full flex-col justify-between rounded-lg border border-border bg-surface p-3.5 shadow-subtle transition-colors hover:border-text-tertiary/40">
+      <div>
+        <div className="flex items-center justify-between gap-2 text-text-tertiary">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate font-mono text-[10px] font-semibold tracking-wider text-text-secondary">
             {title}
@@ -65,8 +66,9 @@ export function KpiCard({
       >
         {value}
       </p>
+      </div>
 
-      <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
+      <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
         {hasChange ? (
           <span
             className={clsx(

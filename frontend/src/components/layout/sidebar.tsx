@@ -208,7 +208,8 @@ export function Sidebar({
                   const isActive =
                     pathname === item.href ||
                     (item.href === "/expense-income" &&
-                      pathname.startsWith("/expense-management")) ||
+                      (pathname.startsWith("/expense-management") ||
+                        pathname.startsWith("/income-management"))) ||
                     (item.href !== "/dashboard" &&
                       pathname.startsWith(item.href));
                   return (
