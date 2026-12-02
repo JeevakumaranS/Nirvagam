@@ -100,6 +100,34 @@
     border-radius: 10px;
   }
 
+  /* Accounting workspace alignment tokens. Native selects use the same arrow
+     geometry as the shared Select component, while toolbars stay aligned when
+     labels wrap on narrower screens. */
+  .accounting-shell .accounting-native-select {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 2.25rem;
+    background-repeat: no-repeat;
+    background-position: right 0.7rem center;
+    background-size: 0.85rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2386868b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+
+  .accounting-shell .accounting-navigation button {
+    min-height: 2.25rem;
+  }
+
+  .accounting-shell .accounting-content > * {
+    min-width: 0;
+  }
+
+  .accounting-shell .accounting-action-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
   /* macOS Floating Overlay Scrollbars */
   ::-webkit-scrollbar {
     width: 6px;

@@ -1,4 +1,4 @@
-import { apiFetch } from '@/lib/api';
+import { apiDownload, apiFetch } from '@/lib/api';
 import { AccountingState } from './accounting.service';
 import { AccountType, FinancialYear, VoucherType, VoucherStatus } from './types';
 
@@ -27,8 +27,11 @@ function emptyState(): AccountingState {
 }
 
 export async function loadAccountingSnapshot(): Promise<AccountingState> {
+  // Settings initialization is idempotent and provisions any missing system
+  // accounts before the chart of accounts is read for the screen.
+  const initializedSettings = await apiFetch<any>('/accounting/settings');
   const [accounts, journals] = await Promise.all([
-    apiFetch<BackendAccount[]>('/accounting/chart-of-accounts'),
+    apiFetch<BackendAccount[]>('/accounting/chart-of-accounts', { params: { includeInactive: true } }),
     apiFetch<{ data: any[] }>('/accounting/journals', { params: { page: 1, limit: 500, status: 'ALL' } }),
   ]);
   const optional = await Promise.allSettled([
@@ -37,7 +40,6 @@ export async function loadAccountingSnapshot(): Promise<AccountingState> {
     apiFetch<BackendBill[]>('/accounting/receivables'),
     apiFetch<BackendBill[]>('/accounting/payables'),
     apiFetch<AccountingContext>('/accounting/context'),
-    apiFetch<any>('/accounting/settings'),
   ]);
   const state = emptyState();
   const customers = optional[0].status === 'fulfilled' ? optional[0].value.data || [] : [];
@@ -45,7 +47,7 @@ export async function loadAccountingSnapshot(): Promise<AccountingState> {
   const receivables = optional[2].status === 'fulfilled' ? optional[2].value : [];
   const payables = optional[3].status === 'fulfilled' ? optional[3].value : [];
   const context = optional[4].status === 'fulfilled' ? optional[4].value : { branches: [], fiscalPeriods: [] };
-  const settings = optional[5].status === 'fulfilled' ? optional[5].value : null;
+  const settings = initializedSettings;
   if (settings?.inventoryMethod === 'PERIODIC' || settings?.inventoryMethod === 'PERPETUAL') state.settings.inventoryMethod = settings.inventoryMethod;
   if (settings) {
     state.settings.approvalRequired = Boolean(settings.approvalRequired);
@@ -186,15 +188,31 @@ export async function settleBill(params: { billId: string; partyType: 'CUSTOMER'
   return apiFetch(endpoint, { method: 'POST', body: JSON.stringify({ amount: params.amount, mode, paymentDate: params.date }) });
 }
 
-export async function loadBankReconciliation(params: { bankAccountId?: string; branchId?: string }) {
+export async function loadBankReconciliation(params: { bankAccountId?: string; branchId?: string; from?: string; to?: string }) {
   const payload = await loadBankStatements(params);
   return (payload || []).flatMap((statement: any) => (statement.lines || []).map((line: any) => ({
-    id: line.id, bankAccountId: statement.bankAccountId, date: new Date(line.transactionDate).toISOString().slice(0, 10), description: line.description, reference: line.reference || '', withdrawal: Number(line.debit || 0), deposit: Number(line.credit || 0), matchedVoucherId: line.matchedJournalEntryId || undefined, isCleared: Boolean(line.isMatched), isLocked: Boolean(line.isLocked),
+    id: line.id, bankAccountId: statement.bankAccountId, date: new Date(line.transactionDate).toISOString().slice(0, 10), description: line.description, reference: line.reference || '', withdrawal: Number(line.debit || 0), deposit: Number(line.credit || 0), runningBalance: line.runningBalance == null ? undefined : Number(line.runningBalance), matchedVoucherId: line.matchedJournalEntryId || undefined, isCleared: Boolean(line.isMatched), isLocked: Boolean(line.isLocked),
   })));
 }
 
 export async function loadBankStatements(params: { bankAccountId?: string; branchId?: string }) {
   return apiFetch<any[]>('/accounting/bank-reconciliation', { params: { ...params, ...(params.branchId === 'ALL' ? { branchId: undefined } : {}) } });
+}
+
+export async function downloadBankStatementTemplate() {
+  return apiDownload('/accounting/bank-statements/template', {}, 'nirvagam-bank-statement-template.xlsx');
+}
+
+export async function validateBankStatementFile(params: { file: File; branchId: string; bankAccountId: string; openingBalance: number; closingBalance: number; statementStart: string; statementEnd: string }) {
+  const form = new FormData();
+  form.append('file', params.file);
+  form.append('branchId', params.branchId);
+  form.append('bankAccountId', params.bankAccountId);
+  form.append('openingBalance', String(params.openingBalance));
+  form.append('closingBalance', String(params.closingBalance));
+  form.append('statementStart', params.statementStart);
+  form.append('statementEnd', params.statementEnd);
+  return apiFetch('/accounting/bank-statements/validate-file', { method: 'POST', body: form });
 }
 
 export async function matchBankStatementLine(lineId: string, journalEntryId: string) {
@@ -213,14 +231,15 @@ export async function reopenBankStatement(statementId: string) {
   return apiFetch(`/accounting/bank-statements/${statementId}/reopen`, { method: 'POST' });
 }
 
-export async function importBankStatementFile(params: { file: File; branchId: string; bankAccountId: string; openingBalance: number; closingBalance: number; mapping?: Record<string, string> }) {
+export async function importBankStatementFile(params: { file: File; branchId: string; bankAccountId: string; openingBalance: number; closingBalance: number; statementStart?: string; statementEnd?: string }) {
   const form = new FormData();
   form.append('file', params.file);
   form.append('branchId', params.branchId);
   form.append('bankAccountId', params.bankAccountId);
   form.append('openingBalance', String(params.openingBalance));
   form.append('closingBalance', String(params.closingBalance));
-  if (params.mapping) form.append('mapping', JSON.stringify(params.mapping));
+  if (params.statementStart) form.append('statementStart', params.statementStart);
+  if (params.statementEnd) form.append('statementEnd', params.statementEnd);
   return apiFetch('/accounting/bank-statements/import-file', { method: 'POST', body: form });
 }
 

@@ -60,27 +60,27 @@ export function LedgerTable({
   };
 
   return (
-    <div className="space-y-3">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-        <div className="rounded-lg border border-border bg-surface p-3">
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-xl border border-border bg-surface-secondary/50 p-3.5">
           <div className="text-xs text-text-secondary">Opening Balance</div>
           <div className="mt-1 font-mono text-base font-bold text-text-primary">
             {formatINR(openingBalance)}
           </div>
         </div>
-        <div className="rounded-lg border border-border bg-surface p-3">
+        <div className="rounded-xl border border-border bg-surface-secondary/50 p-3.5">
           <div className="text-xs text-text-secondary">Total Debit</div>
           <div className="mt-1 font-mono text-base font-bold text-text-primary">
             {formatINR(totalDr)}
           </div>
         </div>
-        <div className="rounded-lg border border-border bg-surface p-3">
+        <div className="rounded-xl border border-border bg-surface-secondary/50 p-3.5">
           <div className="text-xs text-text-secondary">Total Credit</div>
           <div className="mt-1 font-mono text-base font-bold text-text-primary">
             {formatINR(totalCr)}
           </div>
         </div>
-        <div className="rounded-lg border border-border bg-surface p-3">
+        <div className="rounded-xl border border-border bg-surface-secondary/50 p-3.5">
           <div className="text-xs text-text-secondary">Closing Balance</div>
           <div className="mt-1 font-mono text-base font-bold text-accent">
             {formatINR(closingBalance)}
@@ -88,7 +88,7 @@ export function LedgerTable({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative w-full sm:w-72">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-text-tertiary" />
           <Input
@@ -107,16 +107,25 @@ export function LedgerTable({
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-border bg-surface">
-        <table className="w-full min-w-[700px] text-left text-sm">
+        <table className="w-full min-w-[1040px] table-fixed text-left text-sm">
+          <colgroup>
+            <col className="w-32" />
+            <col className="w-48" />
+            <col className="w-28" />
+            <col />
+            <col className="w-36" />
+            <col className="w-36" />
+            <col className="w-40" />
+          </colgroup>
           <thead className="bg-surface-secondary text-xs uppercase text-text-secondary">
             <tr>
-              <th className="px-3 py-2.5">Date</th>
-              <th className="px-3 py-2.5">Voucher #</th>
-              <th className="px-3 py-2.5">Type</th>
-              <th className="px-3 py-2.5">Narration</th>
-              <th className="px-3 py-2.5 text-right">Debit</th>
-              <th className="px-3 py-2.5 text-right">Credit</th>
-              <th className="px-3 py-2.5 text-right">Running Balance</th>
+              <th className="px-4 py-3">Date</th>
+              <th className="px-4 py-3">Voucher #</th>
+              <th className="px-4 py-3">Type</th>
+              <th className="px-4 py-3">Narration</th>
+              <th className="px-4 py-3 text-right">Debit</th>
+              <th className="px-4 py-3 text-right">Credit</th>
+              <th className="px-4 py-3 text-right">Running Balance</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -129,32 +138,35 @@ export function LedgerTable({
             ) : (
               paged.map((row) => (
                 <tr key={row.id} className="hover:bg-surface-secondary/40">
-                  <td className="px-3 py-2 text-xs text-text-secondary">{row.date}</td>
-                  <td className="px-3 py-2">
+                  <td className="overflow-hidden px-4 py-3 text-xs text-text-secondary">
+                    <span className="block truncate" title={row.date}>{String(row.date).slice(0, 10)}</span>
+                  </td>
+                  <td className="overflow-hidden px-4 py-3">
                     <button
                       type="button"
                       onClick={() => onSelectVoucherId(row.voucherId)}
-                      className="font-mono text-xs font-semibold text-accent hover:underline"
+                      className="block max-w-full truncate font-mono text-xs font-semibold text-accent hover:underline"
+                      title={row.voucherNumber}
                     >
                       {row.voucherNumber}
                     </button>
                   </td>
-                  <td className="px-3 py-2">
+                  <td className="px-4 py-3">
                     <Badge variant="outline">{row.voucherType}</Badge>
                   </td>
-                  <td className="px-3 py-2 text-text-primary">
-                    <div>{row.narration}</div>
+                  <td className="px-4 py-3 text-text-primary">
+                    <div className="truncate" title={row.narration}>{row.narration}</div>
                     {row.sourceDocNumber && (
-                      <div className="text-xs text-text-tertiary">Ref: {row.sourceDocNumber}</div>
+                      <div className="truncate text-xs text-text-tertiary">Ref: {row.sourceDocNumber}</div>
                     )}
                   </td>
-                  <td className="px-3 py-2 text-right font-mono">
+                  <td className="whitespace-nowrap px-4 py-3 text-right font-mono tabular-nums">
                     {row.debit > 0 ? formatINR(row.debit) : '—'}
                   </td>
-                  <td className="px-3 py-2 text-right font-mono">
+                  <td className="whitespace-nowrap px-4 py-3 text-right font-mono tabular-nums">
                     {row.credit > 0 ? formatINR(row.credit) : '—'}
                   </td>
-                  <td className="px-3 py-2 text-right font-mono font-semibold text-text-primary">
+                  <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold tabular-nums text-text-primary">
                     {formatINR(row.runningBalance)}
                   </td>
                 </tr>

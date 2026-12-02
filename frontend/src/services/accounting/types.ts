@@ -209,6 +209,7 @@ export interface BankStatementLine {
   reference: string;
   withdrawal: number;
   deposit: number;
+  runningBalance?: number;
   matchedVoucherId?: string;
   isCleared: boolean;
   isLocked: boolean;

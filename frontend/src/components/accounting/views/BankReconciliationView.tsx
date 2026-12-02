@@ -1,174 +1,113 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AccountingState } from '@/services/accounting/accounting.service';
-import { apiFetch } from '@/lib/api';
-import { finalizeBankStatement, importBankStatementFile, loadBankReconciliation, loadBankStatements, loadLedger, matchBankStatementLine, reopenBankStatement, unmatchBankStatementLine } from '@/services/accounting/accounting-api';
+import { downloadBankStatementTemplate, finalizeBankStatement, importBankStatementFile, loadBankReconciliation, loadBankStatements, loadLedger, matchBankStatementLine, reopenBankStatement, unmatchBankStatementLine, validateBankStatementFile } from '@/services/accounting/accounting-api';
 import { ReconciliationMatcher } from '../ReconciliationMatcher';
+import { AccountSelect } from '../AccountSelect';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { formatINR } from '../format';
-import { Plus } from 'lucide-react';
+import { Download, FileSpreadsheet } from 'lucide-react';
 
-function parseCsvRow(row: string): string[] {
-  return row
-    .match(/(?:^|,)\s*("(?:[^"]|"")*"|[^,]*)/g)?.map((cell) => {
-      const value = cell.replace(/^,\s*/, '').trim();
-      return value.startsWith('"') && value.endsWith('"')
-        ? value.slice(1, -1).replace(/""/g, '"')
-        : value;
-    }) || [];
-}
+interface BankReconciliationViewProps { state: AccountingState; branchId: string; canReconcile: boolean; canApprove: boolean; onRefresh: () => void; }
 
-interface BankReconciliationViewProps {
-  state: AccountingState;
-  branchId: string;
-  canReconcile: boolean;
-  canApprove: boolean;
-  onRefresh: () => void;
-}
-
-export function BankReconciliationView({
-  state,
-  branchId,
-  canReconcile,
-  canApprove,
-  onRefresh,
-}: BankReconciliationViewProps) {
+export function BankReconciliationView({ state, branchId, canReconcile, canApprove, onRefresh }: BankReconciliationViewProps) {
   const { toast } = useToast();
-  const bankAccounts = state.accounts.filter((a) => a.isBank);
-  const [bankAccountId, setBankAccountId] = useState(bankAccounts[0]?.id || '');
+  const bankAccounts = useMemo(() => state.accounts.filter((account) => account.isBank), [state.accounts]);
+  const [bankAccountId, setBankAccountId] = useState('');
+  const [statementBranchId, setStatementBranchId] = useState(branchId !== 'ALL' ? branchId : '');
   const [statements, setStatements] = useState<any[]>([]);
   const [statementRecords, setStatementRecords] = useState<any[]>([]);
   const [gl, setGl] = useState<any>({ openingBalance: 0, closingBalance: 0, entries: [] });
   const [loading, setLoading] = useState(false);
   const [openingBalance, setOpeningBalance] = useState('');
   const [closingBalance, setClosingBalance] = useState('');
+  const [statementStart, setStatementStart] = useState('');
+  const [statementEnd, setStatementEnd] = useState('');
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<any | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => { if (branchId !== 'ALL') setStatementBranchId(branchId); }, [branchId]);
+  const activeBranchId = branchId === 'ALL' ? statementBranchId : branchId;
   useEffect(() => {
-    if (!bankAccountId && bankAccounts[0]?.id) setBankAccountId(bankAccounts[0].id);
-  }, [bankAccountId, bankAccounts]);
-
-  useEffect(() => {
-    if (!bankAccountId) return;
+    if (!bankAccountId || !activeBranchId) return;
     let cancelled = false;
     setLoading(true);
-    void Promise.all([loadBankReconciliation({ bankAccountId, branchId }), loadBankStatements({ bankAccountId, branchId }), loadLedger('GENERAL', { accountId: bankAccountId, from: state.financialYears.find((year) => year.isActive)?.startDate, to: new Date().toISOString(), branchId })])
-      .then(([nextStatements, nextRecords, nextGl]) => { if (!cancelled) { setStatements(nextStatements); setStatementRecords(nextRecords); setGl(nextGl); } })
-      .catch(() => { if (!cancelled) { setStatements([]); setGl({ openingBalance: 0, closingBalance: 0, entries: [] }); } })
-      .finally(() => { if (!cancelled) setLoading(false); });
+    void Promise.all([
+      loadBankReconciliation({ bankAccountId, branchId: activeBranchId, from: statementStart || undefined, to: statementEnd || undefined }),
+      loadBankStatements({ bankAccountId, branchId: activeBranchId }),
+      loadLedger('GENERAL', { accountId: bankAccountId, from: state.financialYears.find((year) => year.isActive)?.startDate, to: statementEnd || new Date().toISOString(), branchId: activeBranchId }),
+    ]).then(([nextStatements, nextRecords, nextGl]) => { if (!cancelled) { setStatements(nextStatements); setStatementRecords(nextRecords); setGl(nextGl); } }).catch(() => { if (!cancelled) { setStatements([]); setStatementRecords([]); setGl({ openingBalance: 0, closingBalance: 0, entries: [] }); } }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [bankAccountId, branchId, state]);
+  }, [bankAccountId, activeBranchId, state, statementStart, statementEnd, refreshKey]);
 
-  const clearedNet = statements
-    .filter((s) => s.isCleared)
-    .reduce((sum, s) => sum + s.deposit - s.withdrawal, 0);
-  const unclearedNet = statements
-    .filter((s) => !s.isCleared)
-    .reduce((sum, s) => sum + s.deposit - s.withdrawal, 0);
+  const clearedNet = statements.filter((line) => line.isCleared).reduce((sum, line) => sum + line.deposit - line.withdrawal, 0);
+  const unclearedNet = statements.filter((line) => !line.isCleared).reduce((sum, line) => sum + line.deposit - line.withdrawal, 0);
+  const adjustedDifference = statementRecords[0] ? Number(statementRecords[0].closingBalance) - Number(gl.closingBalance || 0) : null;
 
-  const handleImport = async (file: File) => {
-    const opening = Number(openingBalance);
-    const closing = Number(closingBalance);
-    if (!Number.isFinite(opening) || !Number.isFinite(closing)) {
-      throw new Error('Enter valid opening and closing statement balances before importing');
-    }
-    if (/\.(xlsx|xls)$/i.test(file.name)) {
-      await importBankStatementFile({ file, branchId, bankAccountId, openingBalance: opening, closingBalance: closing });
-      toast({ title: 'Excel bank statement imported', type: 'success' });
-      onRefresh();
-      return;
-    }
-    const text = await file.text();
-    const rows = text.split(/\r?\n/).filter(Boolean).slice(1).map(parseCsvRow);
-    const lines = rows.map(([date, description, reference, withdrawal, deposit]) => ({ transactionDate: date, description: description || 'Bank transaction', reference, debit: Number(withdrawal || 0), credit: Number(deposit || 0) }));
-    if (!lines.length) throw new Error('The CSV contains no statement rows');
-    if (lines.some((line) => !line.transactionDate || !Number.isFinite(line.debit) || !Number.isFinite(line.credit) || (line.debit > 0 && line.credit > 0) || (line.debit <= 0 && line.credit <= 0))) {
-      throw new Error('Each CSV row must contain a date and exactly one valid withdrawal or deposit amount');
-    }
-    const dates = lines.map((line) => line.transactionDate).sort();
-    const movement = lines.reduce((sum, line) => sum + Number(line.credit || 0) - Number(line.debit || 0), 0);
-    if (Math.abs(opening + movement - closing) > 0.005) {
-      throw new Error(`Statement does not balance: opening + movement must equal closing (${(opening + movement).toFixed(2)})`);
-    }
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-    const importHash = Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, '0')).join('');
-    await apiFetch('/accounting/bank-statements', { method: 'POST', body: JSON.stringify({ branchId, bankAccountId, statementStart: dates[0], statementEnd: dates[dates.length - 1], openingBalance: opening, closingBalance: closing, importHash, lines }) });
-    toast({ title: 'Bank statement imported', type: 'success' });
-    onRefresh();
+  const validateRequiredFields = () => {
+    const errors: Record<string, string> = {};
+    if (!bankAccountId) errors.bankAccount = 'Select a bank account';
+    if (!activeBranchId) errors.branch = 'Select a branch';
+    if (!statementStart) errors.statementStart = 'Enter the statement start date';
+    if (!statementEnd) errors.statementEnd = 'Enter the statement end date';
+    if (statementStart && statementEnd && statementEnd < statementStart) errors.statementEnd = 'End date must not precede start date';
+    if (openingBalance.trim() === '') errors.openingBalance = 'Enter the opening balance; use 0 when applicable';
+    else if (!Number.isFinite(Number(openingBalance))) errors.openingBalance = 'Opening balance must be numeric';
+    if (closingBalance.trim() === '') errors.closingBalance = 'Enter the closing balance; use 0 when applicable';
+    else if (!Number.isFinite(Number(closingBalance))) errors.closingBalance = 'Closing balance must be numeric';
+    setFieldErrors(errors);
+    return Object.keys(errors).length === 0;
   };
 
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-bold text-text-primary">Bank Reconciliation</h2>
-          <p className="text-xs text-text-secondary">
-            Match imported bank statement lines against book entries and lock reconciled periods.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={bankAccountId}
-            onChange={(e) => setBankAccountId(e.target.value)}
-            className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
-          >
-            {bankAccounts.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.code} — {b.name}
-              </option>
-            ))}
-          </select>
-          {canReconcile && bankAccountId && branchId !== 'ALL' && (
-            <>
-              <Input type="number" step="0.01" value={openingBalance} onChange={(event) => setOpeningBalance(event.target.value)} placeholder="Opening balance" className="w-36" aria-label="Statement opening balance" />
-              <Input type="number" step="0.01" value={closingBalance} onChange={(event) => setClosingBalance(event.target.value)} placeholder="Closing balance" className="w-36" aria-label="Statement closing balance" />
-              <label className="inline-flex cursor-pointer items-center rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-surface-secondary">
-                <Plus className="mr-1.5 h-4 w-4" /> Import CSV / Excel
-                <input type="file" accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void handleImport(file).catch((err) => toast({ title: 'Import failed', message: err instanceof Error ? err.message : 'Invalid bank statement', type: 'error' })); }} />
-              </label>
-            </>
-          )}
-        </div>
-      </div>
+  const handleImport = async (file: File) => {
+    if (!validateRequiredFields()) throw new Error('Complete the required reconciliation fields before selecting a file');
+    if (!/\.xlsx$/i.test(file.name)) throw new Error('Only .xlsx files are supported. CSV and .xls files are not accepted.');
+    const opening = Number(openingBalance); const closing = Number(closingBalance);
+    if (!Number.isFinite(opening) || !Number.isFinite(closing)) throw new Error('Enter valid opening and closing statement balances before importing');
+    const result = await validateBankStatementFile({ file, branchId: activeBranchId, bankAccountId, openingBalance: opening, closingBalance: closing, statementStart, statementEnd });
+    setPendingFile(file); setPreview(result);
+  };
+  const confirmImport = async () => {
+    if (!pendingFile || !preview?.valid) return;
+    if (!statementBranchId) throw new Error('Select a branch before importing a bank statement');
+    if (!validateRequiredFields()) return;
+    await importBankStatementFile({ file: pendingFile, branchId: activeBranchId, bankAccountId, openingBalance: Number(openingBalance), closingBalance: Number(closingBalance), statementStart, statementEnd });
+    toast({ title: 'Excel bank statement imported', type: 'success' }); setPendingFile(null); setPreview(null); setRefreshKey((key) => key + 1); onRefresh();
+  };
+  const downloadTemplate = async () => { const file = await downloadBankStatementTemplate(); const url = URL.createObjectURL(file.blob); const link = document.createElement('a'); link.href = url; link.download = file.fileName; link.click(); URL.revokeObjectURL(url); };
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border border-border bg-surface p-3">
-          <div className="text-xs text-text-secondary">Book Balance (GL)</div>
-          <div className="mt-1 font-mono text-lg font-bold text-text-primary">
-            {formatINR(gl.closingBalance)}
-          </div>
-        </div>
-        <div className="rounded-xl border border-border bg-surface p-3">
-          <div className="text-xs text-text-secondary">Cleared Statement Net</div>
-          <div className="mt-1 font-mono text-lg font-bold text-emerald-600">
-            {formatINR(clearedNet)}
-          </div>
-        </div>
-        <div className="rounded-xl border border-border bg-surface p-3">
-          <div className="text-xs text-text-secondary">Uncleared Statement Net</div>
-          <div className="mt-1 font-mono text-lg font-bold text-amber-600">
-            {formatINR(unclearedNet)}
-          </div>
-        </div>
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><h2 className="text-lg font-bold text-text-primary">Bank Reconciliation</h2><p className="text-xs text-text-secondary">Import .xlsx statements, match them to posted bank entries, and finalize authorized periods.</p></div>
+      <div className="accounting-action-bar justify-end">
+        <div className="min-w-[220px]"><label className="mb-1 block text-xs font-medium text-text-secondary">Bank Account *</label><AccountSelect accounts={state.accounts} value={bankAccountId} includeInactive accountPredicate={(account) => Boolean(account.isBank)} onChange={(value) => { setBankAccountId(value); setFieldErrors((errors) => ({ ...errors, bankAccount: '' })); }} placeholder="Select bank account..." />{fieldErrors.bankAccount && <div className="mt-1 text-[11px] text-danger">{fieldErrors.bankAccount}</div>}</div>
+        {canReconcile && <>
+          <div><label className="mb-1 block text-xs font-medium text-text-secondary">Branch *</label><select value={statementBranchId} disabled={branchId !== 'ALL'} onChange={(event) => { setStatementBranchId(event.target.value); setFieldErrors((errors) => ({ ...errors, branch: '' })); }} aria-label="Statement branch" className="accounting-native-select h-9 min-w-[170px] rounded-lg border border-border bg-surface px-3 text-xs font-medium text-text-primary"><option value="">Select branch</option>{state.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select>{fieldErrors.branch && <div className="mt-1 text-[11px] text-danger">{fieldErrors.branch}</div>}</div>
+          <Button type="button" size="sm" variant="secondary" icon={<Download className="h-3.5 w-3.5" />} onClick={() => void downloadTemplate().catch((error) => toast({ title: 'Template download failed', message: error.message, type: 'error' }))}>Download Template</Button>
+          <div><label className="mb-1 block text-xs font-medium text-text-secondary">Statement Start *</label><Input type="date" value={statementStart} onChange={(event) => { setStatementStart(event.target.value); setFieldErrors((errors) => ({ ...errors, statementStart: '' })); }} aria-label="Statement start date" className="w-36" />{fieldErrors.statementStart && <div className="mt-1 text-[11px] text-danger">{fieldErrors.statementStart}</div>}</div>
+          <div><label className="mb-1 block text-xs font-medium text-text-secondary">Statement End *</label><Input type="date" value={statementEnd} onChange={(event) => { setStatementEnd(event.target.value); setFieldErrors((errors) => ({ ...errors, statementEnd: '' })); }} aria-label="Statement end date" className="w-36" />{fieldErrors.statementEnd && <div className="mt-1 text-[11px] text-danger">{fieldErrors.statementEnd}</div>}</div>
+          <div><label className="mb-1 block text-xs font-medium text-text-secondary">Opening Balance *</label><Input type="number" step="0.01" value={openingBalance} onChange={(event) => { setOpeningBalance(event.target.value); setFieldErrors((errors) => ({ ...errors, openingBalance: '' })); }} placeholder="0.00" className="w-36" aria-label="Statement opening balance" />{fieldErrors.openingBalance && <div className="mt-1 text-[11px] text-danger">{fieldErrors.openingBalance}</div>}</div>
+          <div><label className="mb-1 block text-xs font-medium text-text-secondary">Closing Balance *</label><Input type="number" step="0.01" value={closingBalance} onChange={(event) => { setClosingBalance(event.target.value); setFieldErrors((errors) => ({ ...errors, closingBalance: '' })); }} placeholder="0.00" className="w-36" aria-label="Statement closing balance" />{fieldErrors.closingBalance && <div className="mt-1 text-[11px] text-danger">{fieldErrors.closingBalance}</div>}</div>
+          <div className="self-end"><Button type="button" size="sm" variant="primary" icon={<FileSpreadsheet className="h-4 w-4" />} onClick={() => { if (validateRequiredFields()) fileInputRef.current?.click(); }}>Import Excel</Button><input ref={fileInputRef} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void handleImport(file).catch((error) => toast({ title: 'Validation failed', message: error.message, type: 'error' })); event.currentTarget.value = ''; }} /></div>
+        </>}
       </div>
-
-      {loading ? <div className="rounded-xl border border-border bg-surface p-6 text-sm text-text-secondary">Loading bank reconciliation…</div> : <>
-      {statementRecords.length > 0 && <div className="mb-3 space-y-2 rounded-xl border border-border bg-surface p-3">
-        <div className="text-xs font-semibold uppercase tracking-wide text-text-secondary">Imported statements</div>
-        {statementRecords.map((statement) => <div key={statement.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-sm">
-          <div><span className="font-medium text-text-primary">{new Date(statement.statementStart).toLocaleDateString('en-IN')} – {new Date(statement.statementEnd).toLocaleDateString('en-IN')}</span><span className="ml-2 text-xs text-text-secondary">{statement.lines?.length || 0} lines · {statement.status}</span></div>
-          {canApprove && <Button type="button" size="sm" variant="outline" onClick={() => { const action = statement.status === 'FINALIZED' ? reopenBankStatement : finalizeBankStatement; void action(statement.id).then(() => { toast({ title: statement.status === 'FINALIZED' ? 'Statement reopened' : 'Statement finalized', type: 'success' }); onRefresh(); }).catch((err) => toast({ title: 'Statement update failed', message: err instanceof Error ? err.message : 'Unable to update statement', type: 'error' })); }}>{statement.status === 'FINALIZED' ? 'Reopen' : 'Finalize'}</Button>}
-        </div>)}
-      </div>}
-      <ReconciliationMatcher
-        statements={statements}
-        bookEntries={gl.entries}
-        canReconcile={canReconcile}
-        onMatch={(sid, vid) => { void matchBankStatementLine(sid, vid).then(() => { toast({ title: 'Statement line matched', type: 'success' }); onRefresh(); }).catch((err) => toast({ title: 'Match failed', message: err instanceof Error ? err.message : 'Unable to match', type: 'error' })); }}
-        onUnmatch={(sid) => { void unmatchBankStatementLine(sid).then(() => { toast({ title: 'Statement line unmatched', type: 'info' }); onRefresh(); }).catch((err) => toast({ title: 'Unmatch failed', message: err instanceof Error ? err.message : 'Unable to unmatch', type: 'error' })); }}
-      /></>}
     </div>
-  );
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+      <div className="rounded-xl border border-border bg-surface p-3"><div className="text-xs text-text-secondary">Book Balance</div><div className="mt-1 font-mono text-lg font-bold text-text-primary">{formatINR(gl.closingBalance)}</div></div>
+      <div className="rounded-xl border border-border bg-surface p-3"><div className="text-xs text-text-secondary">Statement Closing</div><div className="mt-1 font-mono text-lg font-bold text-text-primary">{statementRecords[0] ? formatINR(Number(statementRecords[0].closingBalance)) : 'Unavailable'}</div></div>
+      <div className="rounded-xl border border-border bg-surface p-3"><div className="text-xs text-text-secondary">Matched Transactions</div><div className="mt-1 font-mono text-lg font-bold text-emerald-600">{statements.filter((line) => line.isCleared).length}</div></div>
+      <div className="rounded-xl border border-border bg-surface p-3"><div className="text-xs text-text-secondary">Adjusted Difference</div><div className={`mt-1 font-mono text-lg font-bold ${adjustedDifference === null ? 'text-text-tertiary' : Math.abs(adjustedDifference) < 0.005 ? 'text-emerald-600' : 'text-amber-600'}`}>{adjustedDifference === null ? 'Unavailable' : formatINR(adjustedDifference)}</div></div>
+    </div>
+    {loading ? <div className="rounded-xl border border-border bg-surface p-6 text-sm text-text-secondary">Loading bank reconciliation…</div> : <>
+      <div className="rounded-xl border border-border bg-surface p-3"><div className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-secondary">Import History</div>{statementRecords.length === 0 ? <div className="text-sm text-text-secondary">No bank statements imported for this account.</div> : statementRecords.map((statement) => <div key={statement.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-2 text-sm"><button type="button" className="text-left hover:text-accent" onClick={() => { setStatementStart(String(statement.statementStart).slice(0, 10)); setStatementEnd(String(statement.statementEnd).slice(0, 10)); setOpeningBalance(String(statement.openingBalance)); setClosingBalance(String(statement.closingBalance)); }}><span className="font-medium text-text-primary">{new Date(statement.statementStart).toLocaleDateString('en-IN')} – {new Date(statement.statementEnd).toLocaleDateString('en-IN')}</span><span className="ml-2 text-xs text-text-secondary">{statement.lines?.length || 0} lines · {statement.status}</span></button>{canApprove && <Button type="button" size="sm" variant="outline" onClick={() => { const action = statement.status === 'FINALIZED' ? reopenBankStatement : finalizeBankStatement; void action(statement.id).then(() => { toast({ title: statement.status === 'FINALIZED' ? 'Statement reopened' : 'Statement finalized', type: 'success' }); setRefreshKey((key) => key + 1); onRefresh(); }).catch((error) => toast({ title: 'Statement update failed', message: error.message, type: 'error' })); }}>{statement.status === 'FINALIZED' ? 'Reopen' : 'Finalize'}</Button>}</div>)}</div>
+      <ReconciliationMatcher statements={statements} bookEntries={gl.entries} canReconcile={canReconcile} onMatch={(sid, vid) => { void matchBankStatementLine(sid, vid).then(() => { toast({ title: 'Statement line matched', type: 'success' }); setRefreshKey((key) => key + 1); }).catch((error) => toast({ title: 'Match failed', message: error.message, type: 'error' })); }} onUnmatch={(sid) => { void unmatchBankStatementLine(sid).then(() => { toast({ title: 'Statement line unmatched', type: 'info' }); setRefreshKey((key) => key + 1); }).catch((error) => toast({ title: 'Unmatch failed', message: error.message, type: 'error' })); }} />
+    </>}
+    {preview && <div className="rounded-xl border border-border bg-surface p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><div className="font-semibold text-text-primary">Import Preview</div><div className="text-xs text-text-secondary">{preview.totalRows} rows detected. No accounting or database changes have been made.</div></div><div className="flex gap-2"><Button type="button" size="sm" variant="ghost" onClick={() => { setPreview(null); setPendingFile(null); }}>Cancel</Button><Button type="button" size="sm" variant="primary" disabled={!preview.valid} onClick={() => void confirmImport().catch((error) => toast({ title: 'Import failed', message: error.message, type: 'error' }))}>Confirm Import</Button></div></div>{preview.errors?.length > 0 && <div className="mt-3 space-y-1 rounded-lg bg-rose-500/10 p-3 text-xs text-rose-600">{preview.errors.slice(0, 20).map((error: any, index: number) => <div key={`${error.row}-${index}`}>Excel row {error.row || 'summary'}: {error.message}</div>)}</div>}{preview.preview?.length > 0 && <div className="mt-3 max-h-48 overflow-auto rounded-lg border border-border"><table className="w-full text-xs"><thead><tr className="border-b border-border text-left text-text-secondary"><th className="p-2">Date</th><th className="p-2">Reference</th><th className="p-2">Description</th><th className="p-2 text-right">Debit</th><th className="p-2 text-right">Credit</th><th className="p-2 text-right">Balance</th></tr></thead><tbody>{preview.preview.slice(0, 20).map((line: any, index: number) => <tr key={index} className="border-b border-border last:border-0"><td className="p-2">{line.transactionDate}</td><td className="p-2">{line.reference || '—'}</td><td className="max-w-xs truncate p-2">{line.description}</td><td className="p-2 text-right">{line.debit || '—'}</td><td className="p-2 text-right">{line.credit || '—'}</td><td className="p-2 text-right">{line.runningBalance ?? '—'}</td></tr>)}</tbody></table></div>}</div>}
+  </div>;
 }

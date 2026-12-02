@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { formatINR } from '../format';
+import { AccountSelect } from '../AccountSelect';
 import { Lock, Unlock, CheckCircle2, AlertTriangle } from 'lucide-react';
 
 export type GovernanceMode = 'OPENING_BALANCES' | 'PERIOD_LOCK' | 'RECON_HEALTH' | 'SETTINGS';
@@ -31,6 +32,31 @@ const SYSTEM_ACCOUNT_MAPPINGS = [
   ['OUTPUT_IGST', 'Output IGST'],
   ['RETAINED_EARNINGS', 'Retained Earnings'],
 ] as const;
+
+const MAPPING_ACCOUNT_TYPES: Record<string, string> = {
+  AR_CONTROL: 'ASSET',
+  AP_CONTROL: 'LIABILITY',
+  INVENTORY: 'ASSET',
+  CASH_DEFAULT: 'ASSET',
+  BANK_DEFAULT: 'ASSET',
+  SALES_REVENUE: 'INCOME',
+  SERVICE_INCOME: 'INCOME',
+  COGS: 'EXPENSE',
+  PURCHASES: 'EXPENSE',
+  INPUT_CGST: 'ASSET',
+  INPUT_SGST: 'ASSET',
+  INPUT_IGST: 'ASSET',
+  OUTPUT_CGST: 'LIABILITY',
+  OUTPUT_SGST: 'LIABILITY',
+  OUTPUT_IGST: 'LIABILITY',
+  RETAINED_EARNINGS: 'EQUITY',
+};
+
+const ESSENTIAL_MAPPING_KEYS = new Set([
+  'AR_CONTROL', 'AP_CONTROL', 'INVENTORY', 'SALES_REVENUE', 'SERVICE_INCOME',
+  'COGS', 'PURCHASES', 'INPUT_CGST', 'INPUT_SGST', 'INPUT_IGST',
+  'OUTPUT_CGST', 'OUTPUT_SGST', 'OUTPUT_IGST', 'RETAINED_EARNINGS',
+]);
 
 interface SetupAndGovernanceViewProps {
   mode: GovernanceMode;
@@ -67,6 +93,9 @@ export function SetupAndGovernanceView({
   const [fyEnd, setFyEnd] = useState('2028-03-31');
 
   const [healthItems, setHealthItems] = useState<any[]>([]);
+  const requestedPeriodOverlaps = state.periods.some((period) =>
+    fyStart <= period.endDate.slice(0, 10) && fyEnd >= period.startDate.slice(0, 10),
+  );
   useEffect(() => {
     if (mode !== 'RECON_HEALTH') return;
     void loadReconciliationHealth({}).then(setHealthItems).catch(() => setHealthItems([]));
@@ -97,7 +126,7 @@ export function SetupAndGovernanceView({
   if (mode === 'OPENING_BALANCES') {
     return (
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="accounting-action-bar justify-between">
           <div>
             <h2 className="text-lg font-bold text-text-primary">Opening Balance Management</h2>
             <p className="text-xs text-text-secondary">
@@ -135,7 +164,7 @@ export function SetupAndGovernanceView({
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {state.accounts.map((acc) => (
+              {state.accounts.filter((acc) => acc.isActive).map((acc) => (
                 <tr key={acc.id}>
                   <td className="px-3 py-2 font-mono text-xs text-text-tertiary">{acc.code}</td>
                   <td className="px-3 py-2 text-text-primary">{acc.name}</td>
@@ -225,7 +254,12 @@ export function SetupAndGovernanceView({
                 <Button
                   type="button"
                   size="sm"
+                  disabled={requestedPeriodOverlaps || !fyName.trim() || fyStart > fyEnd}
                   onClick={() => {
+                    if (requestedPeriodOverlaps) {
+                      toast({ title: 'Period overlaps an existing financial year', message: 'Use the existing period or choose a non-overlapping date range.', type: 'error' });
+                      return;
+                    }
                     void apiFetch('/accounting/fiscal-periods', { method: 'POST', body: JSON.stringify({ name: fyName, startDate: fyStart, endDate: fyEnd }) })
                       .then(() => { toast({ title: 'Financial year period created', type: 'success' }); onRefresh(); })
                       .catch((err) => toast({ title: 'Unable to create period', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
@@ -235,10 +269,20 @@ export function SetupAndGovernanceView({
                 </Button>
               </div>
             )}
+            {requestedPeriodOverlaps && canLockPeriod && (
+              <p className="text-xs text-text-secondary">
+                The selected dates overlap an existing accounting period. Use that period or choose dates after its end.
+              </p>
+            )}
           </div>
 
           <div className="rounded-xl border border-border bg-surface p-4 space-y-2">
             <h3 className="text-sm font-bold text-text-primary">Accounting Periods</h3>
+            {state.periods.length === 0 && (
+              <p className="rounded-lg border border-dashed border-border p-3 text-sm text-text-secondary">
+                No accounting periods have been created yet.
+              </p>
+            )}
             {state.periods.map((p) => (
               <div
                 key={p.id}
@@ -322,7 +366,7 @@ export function SetupAndGovernanceView({
         </p>
       </div>
       <div className="space-y-4 rounded-xl border border-border bg-surface p-4 text-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="accounting-action-bar justify-between">
           <div>
             <div className="font-semibold text-text-primary">Inventory Accounting Method</div>
             <div className="text-xs text-text-secondary">
@@ -337,7 +381,7 @@ export function SetupAndGovernanceView({
                 .then(() => { toast({ title: 'Inventory method updated', type: 'success' }); onRefresh(); })
                 .catch((err) => toast({ title: 'Unable to update settings', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
             }}
-            className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
+            className="accounting-native-select rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
           >
             <option value="PERPETUAL">Perpetual (Default)</option>
             <option value="PERIODIC">Periodic</option>
@@ -382,58 +426,75 @@ export function SetupAndGovernanceView({
         <div className="grid gap-3 md:grid-cols-2">
           <label className="space-y-1 rounded-lg border border-border bg-surface p-4">
             <span className="block font-semibold text-text-primary">Default cash account</span>
-            <select
-              disabled={!canEditSettings}
+            <AccountSelect
+              accounts={state.accounts}
               value={state.settings.defaultCashAccountId || ''}
-              onChange={(e) => void updateAccountingSettings({ defaultCashAccountId: e.target.value || null }).then(() => { toast({ title: 'Default cash account updated', type: 'success' }); onRefresh(); }).catch((err) => toast({ title: 'Unable to update settings', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }))}
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
-            >
-              <option value="">Not configured</option>
-              {state.accounts.filter((account) => account.isCash).map((account) => <option key={account.id} value={account.id}>{account.code} — {account.name}</option>)}
-            </select>
+              disabled={!canEditSettings}
+              accountPredicate={(account) => Boolean(account.isCash)}
+              onChange={(accountId) => void updateAccountingSettings({ defaultCashAccountId: accountId || null }).then(() => { toast({ title: 'Default cash account updated', type: 'success' }); onRefresh(); }).catch((err) => toast({ title: 'Unable to update settings', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }))}
+              placeholder="Not configured"
+            />
           </label>
           <label className="space-y-1 rounded-lg border border-border bg-surface p-4">
             <span className="block font-semibold text-text-primary">Default bank account</span>
-            <select
-              disabled={!canEditSettings}
+            <AccountSelect
+              accounts={state.accounts}
               value={state.settings.defaultBankAccountId || ''}
-              onChange={(e) => void updateAccountingSettings({ defaultBankAccountId: e.target.value || null }).then(() => { toast({ title: 'Default bank account updated', type: 'success' }); onRefresh(); }).catch((err) => toast({ title: 'Unable to update settings', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }))}
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
-            >
-              <option value="">Not configured</option>
-              {state.accounts.filter((account) => account.isBank).map((account) => <option key={account.id} value={account.id}>{account.code} — {account.name}</option>)}
-            </select>
+              disabled={!canEditSettings}
+              accountPredicate={(account) => Boolean(account.isBank)}
+              onChange={(accountId) => void updateAccountingSettings({ defaultBankAccountId: accountId || null }).then(() => { toast({ title: 'Default bank account updated', type: 'success' }); onRefresh(); }).catch((err) => toast({ title: 'Unable to update settings', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }))}
+              placeholder="Not configured"
+            />
           </label>
         </div>
 
         <div className="space-y-2 rounded-lg border border-border bg-surface p-4">
           <div>
             <div className="font-semibold text-text-primary">Default account mappings</div>
-            <div className="text-xs text-text-secondary">Choose the business accounts used by integrated posting workflows.</div>
+            <div className="text-xs text-text-secondary">System accounts are initialized automatically for integrated posting workflows.</div>
           </div>
           <div className="grid gap-2 md:grid-cols-2">
-            {SYSTEM_ACCOUNT_MAPPINGS.map(([key, label]) => (
-              <label key={key} className="flex items-center justify-between gap-2 rounded border border-border px-3 py-2 text-xs">
-                <span className="text-text-primary">{label}</span>
-                <select
-                  disabled={!canEditSettings}
-                  value={state.settings.accountMappings?.[key] || ''}
-                  onChange={(e) => {
-                    const next = { ...(state.settings.accountMappings || {}) };
-                    if (e.target.value) next[key] = e.target.value;
-                    else delete next[key];
-                    void updateAccountingSettings({ accountMappings: next })
-                      .then(() => { toast({ title: `${label} mapping updated`, type: 'success' }); onRefresh(); })
-                      .catch((err) => toast({ title: 'Unable to update mapping', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
-                  }}
-                  className="max-w-[60%] rounded border border-border bg-surface px-2 py-1 text-xs text-text-primary"
-                >
-                  <option value="">Use system default</option>
-                  {state.accounts.filter((account) => account.isActive).map((account) => <option key={account.id} value={account.id}>{account.code} — {account.name}</option>)}
-                </select>
-              </label>
-            ))}
+            {SYSTEM_ACCOUNT_MAPPINGS.filter(([key]) => ESSENTIAL_MAPPING_KEYS.has(key)).map(([key, label]) => {
+              const account = state.accounts.find((item) => item.id === state.settings.accountMappings?.[key]);
+              return (
+                <div key={key} className="flex items-center justify-between gap-2 rounded border border-border px-3 py-2 text-xs">
+                  <span className="text-text-primary">{label}</span>
+                  <span className="max-w-[60%] truncate text-right font-medium text-text-secondary" title={account ? `${account.code} — ${account.name}` : 'Not configured'}>
+                    {account ? `${account.code} — ${account.name}` : 'Not configured'}
+                  </span>
+                </div>
+              );
+            })}
           </div>
+          {canEditSettings && (
+            <details className="rounded border border-border px-3 py-2">
+              <summary className="cursor-pointer text-xs font-semibold text-text-primary">Advanced account mapping</summary>
+              <p className="mt-2 text-xs text-text-secondary">Optional overrides for authorized users. Only accounts valid for each function can be selected.</p>
+              <div className="mt-2 grid gap-2 md:grid-cols-2">
+                {SYSTEM_ACCOUNT_MAPPINGS.filter(([key]) => key !== 'CASH_DEFAULT' && key !== 'BANK_DEFAULT').map(([key, label]) => (
+                  <label key={key} className="flex items-center justify-between gap-2 rounded border border-border px-3 py-2 text-xs">
+                    <span className="text-text-primary">{label}</span>
+                    <AccountSelect
+                      accounts={state.accounts}
+                      value={state.settings.accountMappings?.[key] || ''}
+                      allowClear
+                      accountPredicate={(account) => account.isActive && account.type === MAPPING_ACCOUNT_TYPES[key]}
+                      onChange={(accountId) => {
+                        const next = { ...(state.settings.accountMappings || {}) };
+                        if (accountId) next[key] = accountId;
+                        else delete next[key];
+                        void updateAccountingSettings({ accountMappings: next })
+                          .then(() => { toast({ title: `${label} mapping updated`, type: 'success' }); onRefresh(); })
+                          .catch((err) => toast({ title: 'Unable to update mapping', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
+                      }}
+                      placeholder="Use system default"
+                      className="max-w-[60%]"
+                    />
+                  </label>
+                ))}
+              </div>
+            </details>
+          )}
         </div>
 
         <div className="space-y-2 rounded-lg border border-border bg-surface p-4">
@@ -455,7 +516,7 @@ export function SetupAndGovernanceView({
                     else delete next[account.id];
                     void updateAccountingSettings({ cashFlowClassifications: next }).then(() => { toast({ title: 'Cash-flow classification updated', type: 'success' }); onRefresh(); }).catch((err) => toast({ title: 'Unable to update classification', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
                   }}
-                  className="rounded border border-border bg-surface px-2 py-1 text-xs text-text-primary"
+                  className="accounting-native-select rounded border border-border bg-surface px-2 py-1 text-xs text-text-primary"
                 >
                   <option value="">Default</option>
                   <option value="OPERATING">Operating</option>

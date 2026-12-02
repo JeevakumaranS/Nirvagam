@@ -27,6 +27,11 @@ export class BankStatementLineDto {
   @Min(0)
   @IsOptional()
   credit?: number;
+
+  @ApiPropertyOptional({ example: 112500 })
+  @IsNumber()
+  @IsOptional()
+  runningBalance?: number;
 }
 
 export class ImportBankStatementDto {
