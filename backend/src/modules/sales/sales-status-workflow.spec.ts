@@ -1,0 +1,347 @@
+import { BadRequestException } from "@nestjs/common";
+import { DocumentStatus, InvoiceType, PaymentMode, PaymentStatus } from "@nirvagam/shared";
+import { SalesService } from "./sales.service";
+
+describe("Sales & Billing Document Status Workflow", () => {
+  const createHarness = () => {
+    const mockTx = {
+      documentSequence: {
+        upsert: jest.fn().mockResolvedValue({ prefix: "TI-", nextNumber: 1002, padding: 4, suffix: "" }),
+      },
+      salesInvoice: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockImplementation(async ({ data }) => ({
+          id: "inv-1",
+          dueDate: data.dueDate,
+          invoiceDate: data.invoiceDate,
+          invoiceNumber: data.invoiceNumber,
+          invoiceType: data.invoiceType,
+          documentStatus: data.documentStatus,
+          paymentStatus: data.paymentStatus ?? null,
+          grandTotal: data.grandTotal,
+          paidAmount: data.paidAmount ?? 0,
+          deliveryMetadata: data.deliveryMetadata ?? null,
+          journalEntryId: data.journalEntryId ?? null,
+          branchId: data.branchId,
+        })),
+        update: jest.fn().mockImplementation(async ({ data }) => ({
+          id: "inv-1",
+          invoiceNumber: "TI-1001",
+          invoiceType: InvoiceType.TAX_INVOICE,
+          dueDate: new Date("2026-12-30"),
+          grandTotal: 1180,
+          paidAmount: 0,
+          ...data,
+        })),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUnique: jest.fn(),
+        findUniqueOrThrow: jest.fn().mockImplementation(async () => ({ id: "inv-1" })),
+        aggregate: jest.fn().mockResolvedValue({ _sum: { grandTotal: 0 } }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      salesInvoiceItem: {
+        create: jest.fn().mockResolvedValue({ id: "item-1" }),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      journalEntry: {
+        create: jest.fn().mockResolvedValue({ id: "jrn-1" }),
+      },
+      journalLine: {
+        createMany: jest.fn().mockResolvedValue({ count: 2 }),
+        create: jest.fn().mockResolvedValue({ id: "jl-1" }),
+      },
+      stockBalance: {
+        findUnique: jest.fn().mockResolvedValue({ id: "sb-1", quantity: 10 }),
+        update: jest.fn().mockResolvedValue({ id: "sb-1" }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        create: jest.fn().mockResolvedValue({ id: "sb-1" }),
+      },
+      stockMovement: {
+        create: jest.fn().mockResolvedValue({ id: "sm-1" }),
+      },
+      payment: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: "pay-1", paymentDate: new Date() }),
+      },
+      paymentAllocation: {
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      auditLog: {
+        create: jest.fn().mockResolvedValue({ id: "audit-1" }),
+      },
+      chartOfAccount: {
+        findFirst: jest.fn().mockResolvedValue({ id: "coa-1", group: "INCOME" }),
+      },
+      $queryRaw: jest.fn().mockResolvedValue([{ id: "inv-orig" }]),
+    };
+
+    const branchObj = {
+      id: "br-1",
+      businessId: "biz-1",
+      stateCode: "33",
+      gstin: "33ABCDE1234F1Z5",
+      business: {
+        id: "biz-1",
+        tenantId: "ten-1",
+        taxSettings: { gstRegistered: true },
+        gstRegistrations: [{ gstin: "33ABCDE1234F1Z5" }],
+        branches: [{ gstin: "33ABCDE1234F1Z5" }],
+      },
+    };
+
+    const customerObj = {
+      id: "cust-1",
+      businessId: "biz-1",
+      name: "Acme Corp",
+      billingStateCode: "33",
+      shippingStateCode: "33",
+      creditPeriodDays: 30,
+    };
+
+    const mockPrisma: any = {
+      branch: {
+        findFirst: jest.fn().mockResolvedValue(branchObj),
+        findUnique: jest.fn().mockResolvedValue(branchObj),
+      },
+      customer: {
+        findFirst: jest.fn().mockResolvedValue(customerObj),
+        findUnique: jest.fn().mockResolvedValue(customerObj),
+      },
+      productVariant: {
+        findMany: jest.fn().mockResolvedValue([{ id: "var-1", isTaxInclusive: false }]),
+      },
+      salesInvoice: {
+        findFirst: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+        aggregate: jest.fn().mockResolvedValue({ _sum: { grandTotal: 0 } }),
+      },
+      salesInvoiceItem: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      $transaction: jest.fn().mockImplementation(async (cb: any) => cb(mockTx)),
+    };
+
+    const mockAccounting: any = {
+      findSystemAccount: jest.fn().mockResolvedValue({ id: "acc-1" }),
+      resolveSystemAccount: jest.fn().mockResolvedValue({ id: "acc-1" }),
+      createBalancedJournal: jest.fn().mockResolvedValue({ id: "jrn-pay-1" }),
+      reverseJournal: jest.fn().mockResolvedValue({ id: "jrn-rev-1" }),
+    };
+
+    const service = new SalesService(mockPrisma, mockAccounting);
+    return { service, mockPrisma, mockTx, mockAccounting };
+  };
+
+  const baseDto = {
+    customerId: "cust-1",
+    invoiceType: InvoiceType.TAX_INVOICE,
+    invoiceDate: "2026-12-01",
+    dueDate: "2026-12-30",
+    items: [{ variantId: "var-1", quantity: 1, unitPrice: 1000, gstRate: 18 }],
+  };
+
+  it("1 & 12. saves Tax Invoice as DRAFT without accounting, stock, or payment operations", async () => {
+    const { service, mockTx } = createHarness();
+    const doc = await service.create("biz-1", "br-1", { ...baseDto, saveAsDraft: true });
+
+    expect(doc.documentStatus).toBe(DocumentStatus.DRAFT);
+    expect(doc.paymentStatus).toBeNull();
+    expect(mockTx.journalEntry.create).not.toHaveBeenCalled();
+    expect(mockTx.stockBalance.update).not.toHaveBeenCalled();
+    expect(mockTx.payment.create).not.toHaveBeenCalled();
+  });
+
+  it("2. posts Tax Invoice without payment as POSTED + UNPAID with accounting and stock", async () => {
+    const { service, mockTx } = createHarness();
+    const doc = await service.create("biz-1", "br-1", { ...baseDto, saveAsDraft: false });
+
+    expect(doc.documentStatus).toBe(DocumentStatus.POSTED);
+    expect(doc.paymentStatus).toBe(PaymentStatus.UNPAID);
+    expect(mockTx.journalEntry.create).toHaveBeenCalledTimes(1);
+    expect(mockTx.stockBalance.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("3 & 4. records partial and full payments and transitions PaymentStatus", async () => {
+    const { service, mockTx } = createHarness();
+    mockTx.salesInvoice.findFirst.mockResolvedValueOnce({
+      id: "inv-1",
+      invoiceNumber: "TI-1001",
+      invoiceType: InvoiceType.TAX_INVOICE,
+      documentStatus: DocumentStatus.POSTED,
+      grandTotal: 1180,
+      paidAmount: 0,
+      branchId: "br-1",
+    });
+
+    await service.recordPayment("biz-1", "br-1", "inv-1", {
+      amount: 500,
+      mode: PaymentMode.CASH,
+    });
+    expect(mockTx.salesInvoice.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { paidAmount: 500, paymentStatus: PaymentStatus.PARTIALLY_PAID },
+      }),
+    );
+
+    mockTx.salesInvoice.findFirst.mockResolvedValueOnce({
+      id: "inv-1",
+      invoiceNumber: "TI-1001",
+      invoiceType: InvoiceType.TAX_INVOICE,
+      documentStatus: DocumentStatus.POSTED,
+      grandTotal: 1180,
+      paidAmount: 500,
+      branchId: "br-1",
+    });
+
+    await service.recordPayment("biz-1", "br-1", "inv-1", {
+      amount: 680,
+      mode: PaymentMode.UPI,
+    });
+    expect(mockTx.salesInvoice.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: { paidAmount: 1180, paymentStatus: PaymentStatus.PAID },
+      }),
+    );
+  });
+
+  it("5. derives dynamic isOverdue without storing OVERDUE in enum", async () => {
+    const { service, mockPrisma } = createHarness();
+    mockPrisma.salesInvoice.findFirst.mockResolvedValueOnce({
+      id: "inv-overdue",
+      invoiceNumber: "TI-1002",
+      invoiceType: InvoiceType.TAX_INVOICE,
+      documentStatus: DocumentStatus.POSTED,
+      paymentStatus: PaymentStatus.UNPAID,
+      dueDate: new Date("2020-01-01T00:00:00Z"),
+      grandTotal: 1180,
+      paidAmount: 0,
+      items: [],
+      adjustments: [],
+    });
+
+    const result: any = await service.findOne("inv-overdue", "biz-1", "br-1");
+    expect(result.documentStatus).toBe(DocumentStatus.POSTED);
+    expect(result.paymentStatus).toBe(PaymentStatus.UNPAID);
+    expect(result.isOverdue).toBe(true);
+    expect(result.outstandingAmount).toBe(1180);
+  });
+
+  it("6. posts Sales Order with DocumentStatus.POSTED and no payment tracking", async () => {
+    const { service, mockTx } = createHarness();
+    const doc = await service.create("biz-1", "br-1", {
+      ...baseDto,
+      invoiceType: InvoiceType.SALES_ORDER,
+      saveAsDraft: false,
+    });
+    expect(doc.documentStatus).toBe(DocumentStatus.POSTED);
+    expect(doc.paymentStatus).toBeNull();
+    expect(mockTx.journalEntry.create).not.toHaveBeenCalled();
+    expect(mockTx.stockBalance.update).not.toHaveBeenCalled();
+  });
+
+  it("7. posts Delivery Challan without accounting entries and updates stock", async () => {
+    const { service, mockTx } = createHarness();
+    const doc = await service.create("biz-1", "br-1", {
+      ...baseDto,
+      invoiceType: InvoiceType.DELIVERY_CHALLAN,
+      items: [{ variantId: "var-1", quantity: 2, unitPrice: 0, gstRate: 0 }],
+    });
+    expect(doc.documentStatus).toBe(DocumentStatus.POSTED);
+    expect(doc.paymentStatus).toBeNull();
+    expect(mockTx.journalEntry.create).not.toHaveBeenCalled();
+    expect(mockTx.stockBalance.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("8. posts Credit Note with separate settlement tracking and no inventory update", async () => {
+    const { service, mockPrisma, mockTx } = createHarness();
+    mockPrisma.salesInvoice.findFirst.mockResolvedValueOnce({
+      id: "orig-1",
+      grandTotal: 2000,
+      invoiceType: InvoiceType.TAX_INVOICE,
+    });
+    mockPrisma.salesInvoiceItem.findMany.mockResolvedValueOnce([
+      { variantId: "var-1", quantity: 5 },
+    ]);
+
+    const doc: any = await service.create("biz-1", "br-1", {
+      ...baseDto,
+      invoiceType: InvoiceType.CREDIT_NOTE,
+      relatedInvoiceId: "orig-1",
+      deliveryMetadata: {
+        creditNoteReason: "Price Difference",
+        adjustmentType: "Amount Only",
+      },
+    });
+    expect(doc.documentStatus).toBe(DocumentStatus.POSTED);
+    expect(doc.paymentStatus).toBeNull();
+    expect(doc.creditNoteSettlementStatus).toBe("REFUND_PENDING");
+    expect(mockTx.stockBalance.update).not.toHaveBeenCalled();
+  });
+
+  it("9. posts Debit Note with DocumentStatus.POSTED + PaymentStatus.UNPAID and accounting", async () => {
+    const { service, mockPrisma, mockTx } = createHarness();
+    mockPrisma.salesInvoice.findFirst.mockResolvedValueOnce({
+      id: "orig-1",
+      grandTotal: 2000,
+      invoiceType: InvoiceType.TAX_INVOICE,
+    });
+
+    const doc = await service.create("biz-1", "br-1", {
+      ...baseDto,
+      invoiceType: InvoiceType.DEBIT_NOTE,
+      relatedInvoiceId: "orig-1",
+    });
+    expect(doc.documentStatus).toBe(DocumentStatus.POSTED);
+    expect(doc.paymentStatus).toBe(PaymentStatus.UNPAID);
+    expect(mockTx.journalEntry.create).toHaveBeenCalledTimes(1);
+    expect(mockTx.stockBalance.update).not.toHaveBeenCalled();
+  });
+
+  it("10. cancels a posted document with required reason and reverses journal + stock", async () => {
+    const { service, mockPrisma, mockTx, mockAccounting } = createHarness();
+    await expect(
+      service.cancelInvoice("inv-1", "biz-1", "br-1", "user-1", "   "),
+    ).rejects.toThrow(BadRequestException);
+
+    mockPrisma.salesInvoice.findFirst.mockResolvedValueOnce({
+      id: "inv-1",
+      invoiceNumber: "TI-1001",
+      invoiceType: InvoiceType.TAX_INVOICE,
+      documentStatus: DocumentStatus.POSTED,
+      paidAmount: 0,
+      journalEntryId: "jrn-1",
+      branchId: "br-1",
+      deliveryMetadata: null,
+      items: [{ variantId: "var-1", quantity: 1, unitPrice: 1000, totalAmount: 1180 }],
+      branch: { businessId: "biz-1", business: { tenantId: "ten-1" } },
+    });
+
+    const cancelled = await service.cancelInvoice(
+      "inv-1",
+      "biz-1",
+      "br-1",
+      "user-1",
+      "Customer cancelled order",
+    );
+    expect(cancelled.documentStatus).toBe(DocumentStatus.CANCELLED);
+    expect(cancelled.paymentStatus).toBeNull();
+    expect(mockAccounting.reverseJournal).toHaveBeenCalledTimes(1);
+    expect(mockTx.stockBalance.updateMany).toHaveBeenCalledTimes(1);
+    expect(mockTx.auditLog.create).toHaveBeenCalled();
+  });
+
+  it("11. blocks casual editing of posted documents via updateDraft", async () => {
+    const { service, mockPrisma } = createHarness();
+    mockPrisma.salesInvoice.findFirst.mockResolvedValueOnce({
+      id: "inv-1",
+      documentStatus: DocumentStatus.POSTED,
+      branch: { stateCode: "33", businessId: "biz-1", business: { tenantId: "ten-1" } },
+    });
+
+    await expect(
+      service.updateDraft("biz-1", "br-1", "inv-1", baseDto, "user-1"),
+    ).rejects.toThrow(BadRequestException);
+  });
+});

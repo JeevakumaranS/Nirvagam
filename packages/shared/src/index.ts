@@ -169,14 +169,16 @@ export enum InvoiceType {
   POS_RECEIPT = "POS_RECEIPT",
 }
 
-export enum InvoiceStatus {
+export enum DocumentStatus {
   DRAFT = "DRAFT",
   POSTED = "POSTED",
+  CANCELLED = "CANCELLED",
+}
+
+export enum PaymentStatus {
   UNPAID = "UNPAID",
   PARTIALLY_PAID = "PARTIALLY_PAID",
   PAID = "PAID",
-  OVERDUE = "OVERDUE",
-  CANCELLED = "CANCELLED",
 }
 
 export enum PaymentMode {

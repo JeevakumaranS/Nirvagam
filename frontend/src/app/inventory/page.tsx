@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ImportExportActions } from "@/components/import-export/import-export-actions";
+import { ProductsCatalogView } from "@/components/inventory/products-catalog-view";
 
 type Tab =
   | "overview"
@@ -92,6 +93,8 @@ export default function InventoryPage() {
   const [branches, setBranches] = useState<any[]>([]);
   const [overview, setOverview] = useState<any>({});
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [productPageSize, setProductPageSize] = useState(PAGE_SIZE);
   const [search, setSearch] = useState("");
   const [modal, setModal] = useState<
     "product" | "operation" | "transfer" | null
@@ -175,10 +178,11 @@ export default function InventoryPage() {
   };
   const load = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [p, o, b, m, tr, br, u, t] = await Promise.all([
         apiFetch("/products", {
-          params: { search, page: pages.products, limit: PAGE_SIZE },
+          params: { search, page: pages.products, limit: productPageSize },
         }),
         apiFetch("/products/inventory/overview"),
         apiFetch("/products/inventory/balances", {
@@ -232,6 +236,7 @@ export default function InventoryPage() {
           };
         });
     } catch (e: any) {
+      setLoadError(e.message || "Unable to load inventory");
       toast({
         type: "error",
         title: "Inventory failed to load",
@@ -243,7 +248,7 @@ export default function InventoryPage() {
   };
   useEffect(() => {
     load();
-  }, [search, pages]);
+  }, [search, pages, productPageSize]);
   useEffect(() => {
     loadInventoryVariants();
   }, []);
@@ -499,7 +504,7 @@ export default function InventoryPage() {
       </CardContent>
     </Card>
   );
-  const showSearch = ["products", "levels", "movements", "transfers"].includes(
+  const showSearch = ["levels", "movements", "transfers"].includes(
     tab,
   );
 
@@ -665,225 +670,63 @@ export default function InventoryPage() {
           )}
 
           {tab === "products" && (
-            <div className="space-y-3">
-              <Table className="min-w-[1040px] table-fixed">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-[14%] whitespace-nowrap">SKU</TableHead>
-                    <TableHead className="w-[25%]">Product</TableHead>
-                    <TableHead className="w-[12%] whitespace-nowrap">GST</TableHead>
-                    <TableHead className="w-[9%] whitespace-nowrap text-right">
-                      Purchase
-                    </TableHead>
-                    <TableHead className="w-[8%] whitespace-nowrap text-right">
-                      MRP
-                    </TableHead>
-                    <TableHead className="w-[10%] whitespace-nowrap text-right">
-                      Retail
-                    </TableHead>
-                    <TableHead className="w-[9%] whitespace-nowrap text-right">
-                      Stock
-                    </TableHead>
-                    <TableHead className="w-[6%] whitespace-nowrap">Status</TableHead>
-                    <TableHead className="w-[7%] whitespace-nowrap text-right">
-                      Actions
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {products.length ? (
-                    products.map((product) => (
-                      <React.Fragment key={product.id}>
-                        <TableRow>
-                          <TableCell className="whitespace-nowrap font-mono text-accent">
-                            {product.hasVariants && (
-                              <button
-                                type="button"
-                                className="mr-2 inline-flex items-center text-text-secondary hover:text-accent"
-                                aria-label={`${expandedProducts.includes(product.id) ? "Collapse" : "Expand"} variants for ${product.name}`}
-                                aria-expanded={expandedProducts.includes(
-                                  product.id,
-                                )}
-                                onClick={() =>
-                                  setExpandedProducts((current) =>
-                                    current.includes(product.id)
-                                      ? current.filter(
-                                          (id) => id !== product.id,
-                                        )
-                                      : [...current, product.id],
-                                  )
-                                }
-                              >
-                                <ChevronRight
-                                  className={`h-3.5 w-3.5 transition-transform ${expandedProducts.includes(product.id) ? "rotate-90" : ""}`}
-                                />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-                              onClick={() => setSelectedProduct(product)}
-                              aria-label={`View details for SKU ${product.sku}`}
-                            >
-                              {product.sku}
-                            </button>
-                          </TableCell>
-                          <TableCell className="max-w-0">
-                            <button
-                              type="button"
-                              className="block max-w-full truncate text-left hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-                              onClick={() => setSelectedProduct(product)}
-                              aria-label={`View details for ${product.name}`}
-                            >
-                              <div className="font-medium">{product.name}</div>
-                              <div className="text-[11px] text-text-tertiary">
-                                {product.hasVariants
-                                  ? `${(product.variants || []).filter((variant: any) => variant.combinationKey).length} variants`
-                                  : product.barcode || "No barcode"}
-                              </div>
-                            </button>
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap">
-                            {!product.hasVariants && (
-                              <>
-                                <div>
-                                  {standardVariant(product)?.taxRate?.name ||
-                                    "—"}
-                                </div>
-                                <div className="text-[11px] text-text-tertiary">
-                                  {standardVariant(product)?.isTaxInclusive
-                                    ? "GST inclusive"
-                                    : "GST exclusive"}
-                                </div>
-                              </>
-                            )}
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap text-right">
-                            {!product.hasVariants &&
-                              money(standardVariant(product)?.purchasePrice)}
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap text-right">
-                            {!product.hasVariants &&
-                              money(standardVariant(product)?.mrp)}
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap text-right">
-                            {!product.hasVariants &&
-                              money(standardVariant(product)?.retailPrice)}
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap text-right font-mono">
-                            {Number(product.totalStock || 0)}{" "}
-                            {product.unit?.symbol}
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap">
-                            {product.totalStock <= 0 ? (
-                              <Badge size="sm" variant="danger">
-                                Out
-                              </Badge>
-                            ) : product.isLowStock ? (
-                              <Badge size="sm" variant="warning">
-                                Low
-                              </Badge>
-                            ) : (
-                              <Badge size="sm" variant="success">
-                                Healthy
-                              </Badge>
-                            )}
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap text-right">
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => openEditProduct(product)}
-                            >
-                              Edit
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                        {product.hasVariants &&
-                          expandedProducts.includes(product.id) &&
-                          (product.variants || [])
-                            .filter((variant: any) => variant.combinationKey)
-                            .map((variant: any) => (
-                              <TableRow
-                                key={variant.id}
-                                className="bg-surface-secondary/30"
-                              >
-                                <TableCell className="whitespace-nowrap pl-10 font-mono text-xs text-accent">
-                                  {variant.sku}
-                                </TableCell>
-                                <TableCell className="max-w-0">
-                                  <div className="font-medium">
-                                    <span className="block truncate">
-                                      {variant.attributeSearch || variant.name}
-                                    </span>
-                                  </div>
-                                  <div className="text-[11px] text-text-tertiary">
-                                    {variant.barcode || "No barcode"}
-                                  </div>
-                                </TableCell>
-                                <TableCell className="whitespace-nowrap">
-                                  <div>{variant.taxRate?.name || "—"}</div>
-                                  <div className="text-[11px] text-text-tertiary">
-                                    {variant.isTaxInclusive
-                                      ? "GST inclusive"
-                                      : "GST exclusive"}
-                                  </div>
-                                </TableCell>
-                                <TableCell className="whitespace-nowrap text-right">
-                                  {money(variant.purchasePrice)}
-                                </TableCell>
-                                <TableCell className="whitespace-nowrap text-right">
-                                  {money(variant.mrp)}
-                                </TableCell>
-                                <TableCell className="whitespace-nowrap text-right">
-                                  {money(variant.retailPrice)}
-                                </TableCell>
-                                <TableCell className="whitespace-nowrap text-right font-mono">
-                                  {Number(variant.totalStock || 0)}{" "}
-                                  {product.unit?.symbol}
-                                </TableCell>
-                                <TableCell className="whitespace-nowrap">
-                                  {!variant.isActive ? (
-                                    <Badge size="sm" variant="neutral">
-                                      Inactive
-                                    </Badge>
-                                  ) : variant.totalStock <= 0 ? (
-                                    <Badge size="sm" variant="danger">
-                                      Out
-                                    </Badge>
-                                  ) : variant.isLowStock ? (
-                                    <Badge size="sm" variant="warning">
-                                      Low
-                                    </Badge>
-                                  ) : (
-                                    <Badge size="sm" variant="success">
-                                      Healthy
-                                    </Badge>
-                                  )}
-                                </TableCell>
-                                <TableCell className="whitespace-nowrap text-right">
-                                  <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    onClick={() => openEditProduct(product)}
-                                  >
-                                    Edit
-                                  </Button>
-                                </TableCell>
-                              </TableRow>
-                            ))}
-                      </React.Fragment>
-                    ))
-                  ) : (
-                    <TableEmptyState message="No products found." />
-                  )}
-                </TableBody>
-              </Table>
-              <Pagination
-                meta={pageMeta.products}
-                onPageChange={(page) => changePage("products", page)}
-              />
-            </div>
+            <ProductsCatalogView
+              products={products}
+              taxRates={taxRates}
+              loading={loading}
+              error={loadError}
+              search={search}
+              onSearchChange={(val) => {
+                setSearch(val);
+                setPages((current) => ({ ...current, products: 1 }));
+              }}
+              pageMeta={pageMeta.products}
+              pageSize={productPageSize}
+              onPageChange={(page) => changePage("products", page)}
+              onPageSizeChange={(size) => setProductPageSize(size)}
+              onRetry={load}
+              onAddProduct={() => {
+                setEditingProduct(null);
+                setForm({
+                  name: "",
+                  sku: "",
+                  barcode: "",
+                  hsnCode: "",
+                  description: "",
+                  minStockLevel: "",
+                  unitId:
+                    units.find((unit: any) => unit.isDefault)?.id ||
+                    units[0]?.id ||
+                    "",
+                  taxRateId:
+                    taxRates.find((tax: any) => tax.isDefault)?.id ||
+                    taxRates[0]?.id ||
+                    "",
+                  isTaxInclusive: false,
+                  hasVariants: false,
+                  variants: [
+                    emptyVariant(
+                      taxRates.find((tax: any) => tax.isDefault)?.id ||
+                        taxRates[0]?.id ||
+                        "",
+                    ),
+                  ],
+                  attributeDefinitions: [],
+                  stockAllocations: [],
+                });
+                setModal("product");
+              }}
+              onViewProduct={(product) => setSelectedProduct(product)}
+              onEditProduct={(product) => openEditProduct(product)}
+              onViewStockLevels={(q) => {
+                setSearch(q);
+                setTab("levels");
+              }}
+              onViewStockMovements={(q) => {
+                setSearch(q);
+                setTab("movements");
+              }}
+            />
           )}
 
           {tab === "levels" && (

@@ -1323,7 +1323,7 @@ export class AccountingService {
         branch: { businessId },
         ...branchFilter,
         invoiceDate: { lte: asOf },
-        status: { notIn: ['DRAFT', 'CANCELLED'] },
+        documentStatus: 'POSTED',
       },
       include: {
         customer: { select: { id: true, name: true, phone: true, gstin: true } },

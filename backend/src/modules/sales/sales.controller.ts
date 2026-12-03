@@ -1,7 +1,7 @@
-import { Controller, Get, Post, Body, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Body, Param, Query, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { SalesService } from './sales.service';
-import { CreateInvoiceDto, CreateInvoicePaymentDto, ConvertProformaDto } from './dto/create-invoice.dto';
+import { CreateInvoiceDto, CreateInvoicePaymentDto, ConvertProformaDto, AcknowledgeDeliveryDto, CancelInvoiceDto, ToggleRecurringDto } from './dto/create-invoice.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -97,10 +97,47 @@ export class SalesController {
     return this.salesService.convertProforma(user.businessId, user.branchId, id, dto, user.id);
   }
 
+  @Post('invoices/:id/acknowledge-delivery')
+  @RequirePermissions('sales_invoice:create')
+  @ApiOperation({ summary: 'Record delivery acknowledgement for a Delivery Challan' })
+  async acknowledgeDelivery(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: AcknowledgeDeliveryDto,
+  ) {
+    return this.salesService.acknowledgeDelivery(user.businessId, user.branchId, id, dto, user.id);
+  }
+
+  @Patch('invoices/:id')
+  @RequirePermissions('sales_invoice:create')
+  @ApiOperation({ summary: 'Update a draft sales document' })
+  async updateDraft(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: CreateInvoiceDto,
+  ) {
+    return this.salesService.updateDraft(user.businessId, user.branchId, id, dto, user.id);
+  }
+
+  @Post('invoices/:id/toggle-recurring')
+  @RequirePermissions('sales_invoice:create')
+  @ApiOperation({ summary: 'Activate or deactivate a recurring invoice template' })
+  async toggleRecurring(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: ToggleRecurringDto,
+  ) {
+    return this.salesService.toggleRecurringActive(user.businessId, user.branchId, id, dto.active, user.id);
+  }
+
   @Post('invoices/:id/cancel')
   @RequirePermissions('sales_invoice:cancel')
-  @ApiOperation({ summary: 'Cancel invoice and reverse stock' })
-  async cancel(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.salesService.cancelInvoice(id, user.businessId, user.branchId, user.id);
+  @ApiOperation({ summary: 'Cancel invoice and reverse stock and accounting entries' })
+  async cancel(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: CancelInvoiceDto,
+  ) {
+    return this.salesService.cancelInvoice(id, user.businessId, user.branchId, user.id, dto.reason);
   }
 }

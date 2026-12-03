@@ -46,6 +46,9 @@ export function TaxInvoicePdfModal({
 
   const isBillOfSupply = invoice.invoiceType === 'BILL_OF_SUPPLY' || invoice.invoiceType === 'NON_GST';
   const isProforma = invoice.invoiceType === 'PROFORMA';
+  const isDeliveryChallan = invoice.invoiceType === 'DELIVERY_CHALLAN';
+  const deliveryMeta = (invoice.deliveryMetadata || {}) as Record<string, any>;
+  const deliveryAck = deliveryMeta.acknowledgement as Record<string, any> | undefined;
   const docTitle =
     DOCUMENT_TITLES[invoice.invoiceType] ||
     String(invoice.invoiceType || 'TAX INVOICE').replace(/_/g, ' ');
@@ -128,61 +131,108 @@ export function TaxInvoicePdfModal({
             </div>
           </div>
 
-          {/* Buyer & Place of Supply */}
+          {/* Buyer & Place of Supply / Delivery Info */}
           <div className="grid grid-cols-2 gap-4 border-b border-slate-300 pb-3">
             <div>
-              <div className="text-[10px] font-bold uppercase text-slate-500">Bill To</div>
+              <div className="text-[10px] font-bold uppercase text-slate-500">
+                {isDeliveryChallan ? 'Customer / Consignee' : 'Bill To'}
+              </div>
               <div className="font-bold text-slate-900">{invoice.customer?.name}</div>
-              <div className="text-slate-600">{displayBillingAddress}</div>
+              <div className="text-slate-600">
+                {isDeliveryChallan
+                  ? deliveryMeta.deliveryAddress || displayBillingAddress
+                  : displayBillingAddress}
+              </div>
+              {invoice.customer?.phone && isDeliveryChallan && (
+                <div className="text-slate-600">Mobile: {invoice.customer.phone}</div>
+              )}
               <div className="font-mono mt-0.5">GSTIN: {invoice.customer?.gstin || 'Unregistered (B2C)'}</div>
             </div>
-            <div>
-              <div className="text-[10px] font-bold uppercase text-slate-500">Place of Supply</div>
-              <div className="font-semibold text-slate-900">{posName} ({posCode})</div>
-              <div className="text-slate-600">Supply Type: {isInterState ? 'Inter-State (IGST)' : 'Intra-State (CGST + SGST)'}</div>
-              <div className="text-slate-600">Status: <strong>{invoice.status}</strong></div>
-            </div>
+            {isDeliveryChallan ? (
+              <div className="space-y-0.5 text-slate-700">
+                <div className="text-[10px] font-bold uppercase text-slate-500">Transportation Details</div>
+                <div>Reason: <strong>{deliveryMeta.reasonForTransportation || '—'}</strong></div>
+                <div>Delivery Method: <strong>{deliveryMeta.deliveryMethod || '—'}</strong></div>
+                {deliveryMeta.transporterName && <div>Transporter: {deliveryMeta.transporterName}</div>}
+                {deliveryMeta.vehicleNumber && <div>Vehicle #: <span className="font-mono">{deliveryMeta.vehicleNumber}</span></div>}
+                {deliveryMeta.ewayBillNumber && <div>E-Way Bill #: <span className="font-mono">{deliveryMeta.ewayBillNumber}</span></div>}
+              </div>
+            ) : (
+              <div>
+                <div className="text-[10px] font-bold uppercase text-slate-500">Place of Supply</div>
+                <div className="font-semibold text-slate-900">{posName} ({posCode})</div>
+                <div className="text-slate-600">Supply Type: {isInterState ? 'Inter-State (IGST)' : 'Intra-State (CGST + SGST)'}</div>
+                <div className="text-slate-600">Status: <strong>{invoice.status}</strong></div>
+              </div>
+            )}
           </div>
 
           {/* Line Items */}
-          <table className="w-full border-collapse text-left text-[11px]">
-            <thead>
-              <tr className="border-b border-slate-300 bg-slate-100 font-semibold">
-                <th className="p-2">#</th>
-                <th className="p-2">Item</th>
-                <th className="p-2">HSN</th>
-                <th className="p-2 text-right">Qty</th>
-                <th className="p-2 text-right">Rate</th>
-                <th className="p-2 text-right">Disc</th>
-                {!isBillOfSupply && <th className="p-2 text-right">Taxable</th>}
-                {!isBillOfSupply && <th className="p-2 text-right">GST %</th>}
-                {!isBillOfSupply && <th className="p-2 text-right">Tax</th>}
-                <th className="p-2 text-right">Total</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {items.map((item, idx) => {
-                const taxAmt = Number(item.cgstAmount || 0) + Number(item.sgstAmount || 0) + Number(item.igstAmount || 0);
-                return (
+          {isDeliveryChallan ? (
+            <table className="w-full border-collapse text-left text-[11px]">
+              <thead>
+                <tr className="border-b border-slate-300 bg-slate-100 font-semibold">
+                  <th className="p-2">#</th>
+                  <th className="p-2">Product</th>
+                  <th className="p-2">HSN Code</th>
+                  <th className="p-2">Unit</th>
+                  <th className="p-2 text-right">Quantity</th>
+                  <th className="p-2">Description</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {items.map((item, idx) => (
                   <tr key={item.id || idx}>
                     <td className="p-2">{idx + 1}</td>
                     <td className="p-2 font-medium">{item.variant?.product?.name || item.variant?.name || 'Item'}</td>
                     <td className="p-2 font-mono">{item.variant?.product?.hsnCode || '—'}</td>
-                    <td className="p-2 text-right font-mono">{Number(item.quantity)} {item.unitName || ''}</td>
-                    <td className="p-2 text-right font-mono">₹{Number(item.unitPrice).toFixed(2)}</td>
-                    <td className="p-2 text-right font-mono">₹{Number(item.discountAmount || 0).toFixed(2)}</td>
-                    {!isBillOfSupply && <td className="p-2 text-right font-mono">₹{Number(item.taxableValue).toFixed(2)}</td>}
-                    {!isBillOfSupply && <td className="p-2 text-right font-mono">{Number(item.gstRate)}%</td>}
-                    {!isBillOfSupply && <td className="p-2 text-right font-mono">₹{taxAmt.toFixed(2)}</td>}
-                    <td className="p-2 text-right font-mono font-semibold">₹{Number(item.totalAmount).toFixed(2)}</td>
+                    <td className="p-2 font-mono">{item.unitName || item.variant?.product?.unit?.symbol || '—'}</td>
+                    <td className="p-2 text-right font-mono font-semibold">{Number(item.quantity)}</td>
+                    <td className="p-2 text-slate-600">{deliveryMeta.itemDescriptions?.[item.variantId] || '—'}</td>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <table className="w-full border-collapse text-left text-[11px]">
+              <thead>
+                <tr className="border-b border-slate-300 bg-slate-100 font-semibold">
+                  <th className="p-2">#</th>
+                  <th className="p-2">Item</th>
+                  <th className="p-2">HSN</th>
+                  <th className="p-2 text-right">Qty</th>
+                  <th className="p-2 text-right">Rate</th>
+                  <th className="p-2 text-right">Disc</th>
+                  {!isBillOfSupply && <th className="p-2 text-right">Taxable</th>}
+                  {!isBillOfSupply && <th className="p-2 text-right">GST %</th>}
+                  {!isBillOfSupply && <th className="p-2 text-right">Tax</th>}
+                  <th className="p-2 text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {items.map((item, idx) => {
+                  const taxAmt = Number(item.cgstAmount || 0) + Number(item.sgstAmount || 0) + Number(item.igstAmount || 0);
+                  return (
+                    <tr key={item.id || idx}>
+                      <td className="p-2">{idx + 1}</td>
+                      <td className="p-2 font-medium">{item.variant?.product?.name || item.variant?.name || 'Item'}</td>
+                      <td className="p-2 font-mono">{item.variant?.product?.hsnCode || '—'}</td>
+                      <td className="p-2 text-right font-mono">{Number(item.quantity)} {item.unitName || ''}</td>
+                      <td className="p-2 text-right font-mono">₹{Number(item.unitPrice).toFixed(2)}</td>
+                      <td className="p-2 text-right font-mono">₹{Number(item.discountAmount || 0).toFixed(2)}</td>
+                      {!isBillOfSupply && <td className="p-2 text-right font-mono">₹{Number(item.taxableValue).toFixed(2)}</td>}
+                      {!isBillOfSupply && <td className="p-2 text-right font-mono">{Number(item.gstRate)}%</td>}
+                      {!isBillOfSupply && <td className="p-2 text-right font-mono">₹{taxAmt.toFixed(2)}</td>}
+                      <td className="p-2 text-right font-mono font-semibold">₹{Number(item.totalAmount).toFixed(2)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
 
           {/* HSN Tax Summary */}
-          {!isBillOfSupply && hsnSummary.length > 0 && (
+          {!isBillOfSupply && !isDeliveryChallan && hsnSummary.length > 0 && (
             <div>
               <div className="mb-1 text-[10px] font-bold uppercase text-slate-500">HSN / Tax Summary</div>
               <table className="w-full border border-slate-200 text-[11px]">
@@ -212,8 +262,32 @@ export function TaxInvoicePdfModal({
             </div>
           )}
 
-          {/* Totals & Amount in Words */}
-          <div className="grid grid-cols-2 gap-4 border-t border-slate-300 pt-3">
+          {/* Totals & Amount in Words (hidden for Delivery Challan) */}
+          {isDeliveryChallan ? (
+            <div className="grid grid-cols-2 gap-4 border-t border-slate-300 pt-3 text-xs">
+              <div className="space-y-1">
+                <div className="text-[10px] font-bold uppercase text-slate-500">Delivery Instructions</div>
+                <div className="text-slate-700">{deliveryMeta.deliveryInstructions || invoice.notes || '—'}</div>
+                {deliveryMeta.internalRemarks && (
+                  <div className="text-slate-500">Remarks: {deliveryMeta.internalRemarks}</div>
+                )}
+              </div>
+              <div className="space-y-1">
+                <div className="text-[10px] font-bold uppercase text-slate-500">Delivery Acknowledgement</div>
+                {deliveryAck ? (
+                  <>
+                    <div>Status: <strong>{String(deliveryAck.deliveryStatus).replace(/_/g, ' ')}</strong></div>
+                    <div>Received By: <strong>{deliveryAck.receivedBy}</strong> ({deliveryAck.receivedDate})</div>
+                    <div>Received Qty: <span className="font-mono">{deliveryAck.receivedQuantity}</span></div>
+                    {deliveryAck.receiverSignature && <div>Signature / Proof: {deliveryAck.receiverSignature}</div>}
+                  </>
+                ) : (
+                  <div className="text-slate-500">Pending Acknowledgement</div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-4 border-t border-slate-300 pt-3">
             <div className="space-y-2">
               <div>
                 <div className="text-[10px] font-bold uppercase text-slate-500">Amount in Words</div>
@@ -253,25 +327,51 @@ export function TaxInvoicePdfModal({
                 <div className="flex justify-between"><span>Round-Off:</span><span>₹{Number(invoice.roundOff).toFixed(2)}</span></div>
               )}
               <div className="flex justify-between border-t border-slate-300 pt-1 text-sm font-bold">
-                <span>Grand Total:</span>
+                <span>{isProforma ? 'Estimated Total:' : 'Grand Total:'}</span>
                 <span>₹{Number(invoice.grandTotal).toFixed(2)}</span>
               </div>
-              {isProforma && Number(invoice.requestedAdvance || 0) > 0 && (
-                <div className="flex justify-between text-amber-700 font-semibold">
-                  <span>Requested Advance:</span>
-                  <span>₹{Number(invoice.requestedAdvance).toFixed(2)}</span>
-                </div>
+              {isProforma ? (
+                <>
+                  {Number(invoice.requestedAdvance || 0) > 0 && (() => {
+                    const estTotal = Number(invoice.grandTotal || 0);
+                    const reqAdv = Number(invoice.requestedAdvance || 0);
+                    const advPct = estTotal > 0 ? (reqAdv / estTotal) * 100 : 0;
+                    const advPctText = Number.isInteger(advPct) ? advPct.toFixed(0) : advPct.toFixed(1);
+                    return (
+                      <>
+                        <div className="flex justify-between text-amber-700 font-semibold">
+                          <span>Advance Requested ({advPctText}%):</span>
+                          <span>₹{reqAdv.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between font-bold text-slate-900">
+                          <span>Balance Payable:</span>
+                          <span>₹{Math.max(0, estTotal - reqAdv).toFixed(2)}</span>
+                        </div>
+                      </>
+                    );
+                  })()}
+                  {Number(invoice.paidAmount || 0) > 0 && (
+                    <div className="flex justify-between text-slate-600">
+                      <span>Advance Paid:</span>
+                      <span>₹{Number(invoice.paidAmount || 0).toFixed(2)}</span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="flex justify-between text-slate-600">
+                    <span>Paid:</span>
+                    <span>₹{Number(invoice.paidAmount || 0).toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between font-bold text-slate-900">
+                    <span>Balance Due:</span>
+                    <span>₹{Math.max(0, Number(invoice.grandTotal) - Number(invoice.paidAmount || 0)).toFixed(2)}</span>
+                  </div>
+                </>
               )}
-              <div className="flex justify-between text-slate-600">
-                <span>{isProforma ? 'Advance Paid:' : 'Paid:'}</span>
-                <span>₹{Number(invoice.paidAmount || 0).toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between font-bold text-slate-900">
-                <span>Balance Due:</span>
-                <span>₹{Math.max(0, Number(invoice.grandTotal) - Number(invoice.paidAmount || 0)).toFixed(2)}</span>
-              </div>
             </div>
           </div>
+          )}
 
           <div className="flex items-end justify-between border-t border-slate-300 pt-4 text-[10px] text-slate-500">
             <span>

@@ -897,14 +897,16 @@ enum InvoiceType {
   POS_RECEIPT
 }
 
-enum InvoiceStatus {
+enum DocumentStatus {
   DRAFT
   POSTED
+  CANCELLED
+}
+
+enum PaymentStatus {
   UNPAID
   PARTIALLY_PAID
   PAID
-  OVERDUE
-  CANCELLED
 }
 
 enum RecurrenceFrequency {
@@ -924,9 +926,13 @@ model SalesInvoice {
   invoiceType    InvoiceType   @default(TAX_INVOICE) @map("invoice_type")
   recurrenceFrequency RecurrenceFrequency? @map("recurrence_frequency")
   invoiceNumber  String        @map("invoice_number")
-  invoiceDate    DateTime      @map("invoice_date")
-  dueDate        DateTime      @map("due_date")
-  status         InvoiceStatus @default(POSTED)
+  invoiceDate    DateTime       @map("invoice_date")
+  dueDate        DateTime       @map("due_date")
+  documentStatus DocumentStatus @default(POSTED) @map("document_status")
+  paymentStatus  PaymentStatus? @map("payment_status")
+  isRecurringActive Boolean?    @map("is_recurring_active")
+  cancelledAt    DateTime?      @map("cancelled_at")
+  cancellationReason String?    @map("cancellation_reason")
   taxableAmount  Decimal       @default(0) @map("taxable_amount") @db.Decimal(15, 2)
   cgstAmount     Decimal       @default(0) @map("cgst_amount") @db.Decimal(15, 2)
   sgstAmount     Decimal       @default(0) @map("sgst_amount") @db.Decimal(15, 2)
@@ -940,6 +946,7 @@ model SalesInvoice {
   paidAmount     Decimal       @default(0) @map("paid_amount") @db.Decimal(15, 2)
   requestedAdvance Decimal     @default(0) @map("requested_advance") @db.Decimal(15, 2)
   billingAddress String?       @map("billing_address")
+  deliveryMetadata Json?       @map("delivery_metadata")
   notes          String?
   terms          String?
   createdAt      DateTime      @default(now()) @map("created_at")

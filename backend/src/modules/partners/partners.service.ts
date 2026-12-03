@@ -4,7 +4,7 @@ import { CreateCustomerDto } from './dto/create-customer.dto';
 import { CreateSupplierDto } from './dto/create-supplier.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
 import { UpdateSupplierDto } from './dto/update-supplier.dto';
-import { InvoiceStatus, InvoiceType, PaginationParams } from '@nirvagam/shared';
+import { DocumentStatus, InvoiceType, PaginationParams } from '@nirvagam/shared';
 
 @Injectable()
 export class PartnersService {
@@ -38,7 +38,7 @@ export class PartnersService {
         include: {
           salesInvoices: {
             where: {
-              status: { notIn: [InvoiceStatus.CANCELLED, InvoiceStatus.DRAFT] },
+              documentStatus: DocumentStatus.POSTED,
               invoiceType: {
                 in: [
                   InvoiceType.TAX_INVOICE,

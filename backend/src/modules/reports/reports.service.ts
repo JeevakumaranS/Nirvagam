@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { InvoiceStatus, InvoiceType } from '@nirvagam/shared';
+import { DocumentStatus, PaymentStatus, InvoiceType } from '@nirvagam/shared';
 import {
   buildChartBuckets,
   ChartBucket,
@@ -139,7 +139,7 @@ export class ReportsService {
       this.prisma.salesInvoice.findMany({
         where: {
           ...branchWhere,
-          status: { notIn: [InvoiceStatus.CANCELLED, InvoiceStatus.DRAFT] },
+          documentStatus: DocumentStatus.POSTED,
           invoiceType: { in: SALES_REPORT_DOCUMENT_TYPES },
         },
         include: {
@@ -455,7 +455,7 @@ export class ReportsService {
 
     const salesWhere = {
       ...branchWhere,
-      status: { notIn: [InvoiceStatus.CANCELLED, InvoiceStatus.DRAFT] },
+      documentStatus: DocumentStatus.POSTED,
       invoiceType: { in: SALES_REPORT_DOCUMENT_TYPES },
     };
 
@@ -621,7 +621,7 @@ export class ReportsService {
       this.prisma.salesInvoice.findMany({
         where: {
           ...branchWhere,
-          status: { not: InvoiceStatus.CANCELLED },
+          documentStatus: { not: DocumentStatus.CANCELLED },
           invoiceType: { in: SALES_REPORT_DOCUMENT_TYPES },
         },
         orderBy: { invoiceDate: 'desc' },
@@ -633,7 +633,8 @@ export class ReportsService {
           dueDate: true,
           grandTotal: true,
           paidAmount: true,
-          status: true,
+          documentStatus: true,
+          paymentStatus: true,
           invoiceType: true,
           customer: { select: { name: true } },
         },
@@ -706,12 +707,11 @@ export class ReportsService {
       this.prisma.salesInvoice.findMany({
         where: {
           ...branchWhere,
-          status: {
+          documentStatus: DocumentStatus.POSTED,
+          paymentStatus: {
             in: [
-              InvoiceStatus.UNPAID,
-              InvoiceStatus.PARTIALLY_PAID,
-              InvoiceStatus.OVERDUE,
-              InvoiceStatus.POSTED,
+              PaymentStatus.UNPAID,
+              PaymentStatus.PARTIALLY_PAID,
             ],
           },
           invoiceType: { in: SALES_POSITIVE_DOCUMENT_TYPES },
@@ -1140,9 +1140,11 @@ export class ReportsService {
         grandTotal: roundMoney(grandTotal),
         paidAmount: roundMoney(paidAmount),
         outstandingAmount,
-        status: invoice.status,
+        status: invoice.paymentStatus || invoice.documentStatus,
+        documentStatus: invoice.documentStatus,
+        paymentStatus: invoice.paymentStatus,
         invoiceType: invoice.invoiceType,
-        isDraft: invoice.status === InvoiceStatus.DRAFT,
+        isDraft: invoice.documentStatus === DocumentStatus.DRAFT,
         customerName: invoice.customer?.name || 'Customer',
       };
     });
@@ -1150,7 +1152,7 @@ export class ReportsService {
     // 10. Recent Transactions (unified posted activity)
     const recentTransactions = [
       ...recentInvoicesRaw
-        .filter((inv) => inv.status !== InvoiceStatus.DRAFT)
+        .filter((inv) => inv.documentStatus !== DocumentStatus.DRAFT)
         .slice(0, 5)
         .map((inv) => ({
           id: `sale-${inv.id}`,
@@ -1161,7 +1163,7 @@ export class ReportsService {
           description: `${inv.invoiceType.replaceAll('_', ' ')} · ${inv.invoiceNumber}`,
           paymentMethod: 'INVOICE',
           amount: roundMoney(Number(inv.grandTotal || 0)),
-          status: inv.status,
+          status: inv.paymentStatus || inv.documentStatus,
           moduleHref: '/sales',
         })),
       ...recentPurchasesRaw.map((pur) => ({
@@ -1375,7 +1377,7 @@ export class ReportsService {
       this.prisma.salesInvoice.findMany({
         where: {
           ...branchWhere,
-          status: { notIn: [InvoiceStatus.CANCELLED, InvoiceStatus.DRAFT] },
+          documentStatus: DocumentStatus.POSTED,
           invoiceType: { in: GST_REPORT_DOCUMENT_TYPES },
         },
         include: { customer: true },

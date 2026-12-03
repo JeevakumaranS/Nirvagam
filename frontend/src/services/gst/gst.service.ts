@@ -312,7 +312,7 @@ export const gstService = {
     const purchaseInvoices = purchasesRes.status === 'fulfilled' ? extractList(purchasesRes.value) : [];
 
     const outwardTx: GstTransactionRecord[] = salesInvoices
-      .filter((inv: any) => inv.status !== 'CANCELLED' && inv.status !== 'DRAFT')
+      .filter((inv: any) => (inv.documentStatus || inv.status) === 'POSTED')
       .map((inv: any) => {
         const reg = resolveGstinForBranch(inv.branchId, inv.branch?.gstin);
         const supplyDate = String(inv.invoiceDate || inv.createdAt || '').slice(0, 10);

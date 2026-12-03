@@ -542,9 +542,13 @@ export function IncomeManagementModule() {
   };
 
   const cancelInvoice = async (invoice: Invoice) => {
-    if (!canCancelInvoice || !window.confirm(`Cancel ${invoice.invoiceNumber}? This action reverses the posted financial document and cannot be undone.`)) return;
+    const reason = window.prompt(`Enter cancellation reason for ${invoice.invoiceNumber}:`);
+    if (!reason || !reason.trim()) return;
     try {
-      await apiFetch(`/sales/invoices/${invoice.id}/cancel`, { method: 'POST' });
+      await apiFetch(`/sales/invoices/${invoice.id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
       toast({ type: 'success', title: 'Invoice cancelled', message: 'The invoice was cancelled using the accounting reversal flow.' });
       setInvoiceModal(null);
       await loadData();

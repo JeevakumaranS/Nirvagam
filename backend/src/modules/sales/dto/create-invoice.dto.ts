@@ -201,6 +201,35 @@ export class CreateInvoiceDto {
   @Min(0)
   @IsOptional()
   requestedAdvance?: number;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  deliveryMetadata?: Record<string, any>;
+}
+
+export class AcknowledgeDeliveryDto {
+  @ApiProperty({ example: 'Ramesh Kumar' })
+  @IsString()
+  @IsNotEmpty()
+  receivedBy!: string;
+
+  @ApiProperty({ example: '2026-12-03' })
+  @IsDateString()
+  receivedDate!: string;
+
+  @ApiProperty({ example: 60 })
+  @IsNumber()
+  @Min(0.01)
+  receivedQuantity!: number;
+
+  @ApiProperty({ enum: ['PENDING', 'PARTIALLY_DELIVERED', 'DELIVERED'] })
+  @IsIn(['PENDING', 'PARTIALLY_DELIVERED', 'DELIVERED'])
+  deliveryStatus!: 'PENDING' | 'PARTIALLY_DELIVERED' | 'DELIVERED';
+
+  @ApiProperty({ required: false })
+  @IsString()
+  @IsOptional()
+  receiverSignature?: string;
 }
 
 export class ConvertProformaDto {
@@ -212,4 +241,18 @@ export class ConvertProformaDto {
   @IsIn(['REGULAR', 'COMPOSITION', 'UNREGISTERED'])
   @IsOptional()
   sellerRegistrationType?: 'REGULAR' | 'COMPOSITION' | 'UNREGISTERED';
+}
+
+export class CancelInvoiceDto {
+  @ApiProperty({ example: 'Customer requested cancellation before dispatch' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class ToggleRecurringDto {
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  active!: boolean;
 }
