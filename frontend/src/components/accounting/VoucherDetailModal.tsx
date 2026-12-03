@@ -113,31 +113,50 @@ export function VoucherDetailModal({
     <Modal
       isOpen={!!voucher}
       onClose={onClose}
-      title={`Voucher ${voucher.voucherNumber}`}
-      maxWidth="lg"
+      title="Voucher details"
+      maxWidth="3xl"
     >
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-secondary/40 p-3 text-sm">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
+      <div className="max-h-[calc(100vh-10rem)] space-y-5 overflow-y-auto pr-1">
+        <section className="rounded-xl border border-border bg-surface-secondary/40 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-text-tertiary">Voucher number</p>
+              <p className="break-all font-mono text-sm font-semibold text-text-primary">{voucher.voucherNumber}</p>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
               <Badge variant={statusVariant}>{voucher.status}</Badge>
               <Badge variant="outline">{voucher.voucherType}</Badge>
-              <span className="text-xs text-text-secondary">Date: {voucher.date}</span>
-              <span className="text-xs text-text-secondary">Branch: {branchName}</span>
             </div>
-            <p className="font-medium text-text-primary">{voucher.narration}</p>
+          </div>
+          <div className="mt-4 grid gap-3 border-t border-border/70 pt-3 sm:grid-cols-2">
+            <div>
+              <p className="text-xs font-medium text-text-tertiary">Date</p>
+              <p className="mt-0.5 text-sm text-text-primary">{voucher.date}</p>
+            </div>
+            <div>
+              <p className="text-xs font-medium text-text-tertiary">Branch</p>
+              <p className="mt-0.5 text-sm text-text-primary">{branchName}</p>
+            </div>
+            <div className="sm:col-span-2">
+              <p className="text-xs font-medium text-text-tertiary">Narration</p>
+              <p className="mt-0.5 break-words text-sm font-medium text-text-primary">{voucher.narration}</p>
+            </div>
             {voucher.sourceDocNumber && (
-              <p className="text-xs text-text-secondary">
-                Source Document: <span className="font-mono">{voucher.sourceDocType}</span>{' '}
-                <strong>{voucher.sourceDocNumber}</strong>
-              </p>
+              <div className="sm:col-span-2">
+                <p className="text-xs font-medium text-text-tertiary">Source document</p>
+                <p className="mt-0.5 break-all text-sm text-text-secondary">
+                  <span className="font-mono">{voucher.sourceDocType}</span>{' '}
+                  <span className="font-semibold text-text-primary">{voucher.sourceDocNumber}</span>
+                </p>
+              </div>
             )}
           </div>
-        </div>
+        </section>
 
         {(linkedOriginal || linkedReversal || linkedCorrection) && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-accent/30 bg-accent/5 px-3 py-2 text-xs">
-            <span className="font-semibold text-text-primary">Linked Audit Trail:</span>
+          <section className="rounded-xl border border-accent/30 bg-accent/5 p-4">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-text-secondary">Related vouchers</p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
             {linkedOriginal && (
               <button
                 type="button"
@@ -165,11 +184,23 @@ export function VoucherDetailModal({
                 Correction: {linkedCorrection.voucherNumber}
               </button>
             )}
-          </div>
+            </div>
+          </section>
         )}
 
-        <div className="overflow-x-auto rounded-lg border border-border">
-          <table className="w-full text-left text-sm">
+        <section>
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <h4 className="text-sm font-semibold text-text-primary">Journal lines</h4>
+            <span className="text-xs text-text-tertiary">{voucher.lines.length} {voucher.lines.length === 1 ? 'line' : 'lines'}</span>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-border">
+          <table className="w-full min-w-[38rem] table-fixed text-left text-sm">
+            <colgroup>
+              <col className="w-[37%]" />
+              <col className="w-[35%]" />
+              <col className="w-[14%]" />
+              <col className="w-[14%]" />
+            </colgroup>
             <thead className="bg-surface-secondary text-xs uppercase text-text-secondary">
               <tr>
                 <th className="px-3 py-2">Account</th>
@@ -183,18 +214,18 @@ export function VoucherDetailModal({
                 const acc = accMap.get(l.accountId);
                 return (
                   <tr key={l.id}>
-                    <td className="px-3 py-2">
-                      <span className="font-mono text-xs text-text-tertiary">{acc?.code}</span>{' '}
-                      <span className="font-medium text-text-primary">{acc?.name || l.accountId}</span>
+                    <td className="break-words px-3 py-3 align-top">
+                      <div className="font-mono text-xs text-text-tertiary">{acc?.code || '—'}</div>
+                      <div className="mt-0.5 font-medium text-text-primary">{acc?.name || l.accountId}</div>
                     </td>
-                    <td className="px-3 py-2 text-xs text-text-secondary">
-                      {l.partyName ? `${l.partyName} • ` : ''}
-                      {l.narration || '—'}
+                    <td className="break-words px-3 py-3 align-top text-xs text-text-secondary">
+                      {l.partyName && <div className="font-medium text-text-primary">{l.partyName}</div>}
+                      <div className={l.partyName ? 'mt-0.5' : ''}>{l.narration || '—'}</div>
                     </td>
-                    <td className="px-3 py-2 text-right font-mono">
+                    <td className="whitespace-nowrap px-3 py-3 text-right align-top font-mono">
                       {l.debit > 0 ? formatINR(l.debit) : '—'}
                     </td>
-                    <td className="px-3 py-2 text-right font-mono">
+                    <td className="whitespace-nowrap px-3 py-3 text-right align-top font-mono">
                       {l.credit > 0 ? formatINR(l.credit) : '—'}
                     </td>
                   </tr>
@@ -202,9 +233,13 @@ export function VoucherDetailModal({
               })}
             </tbody>
           </table>
-        </div>
+          </div>
+        </section>
 
-        <AuditLogPanel entries={auditLog} />
+        <section>
+          <h4 className="mb-2 text-sm font-semibold text-text-primary">Audit trail</h4>
+          <AuditLogPanel entries={auditLog} />
+        </section>
 
         {reversing && (
           <div className="space-y-2 rounded-lg border border-rose-500/30 bg-rose-500/5 p-3">
@@ -227,7 +262,7 @@ export function VoucherDetailModal({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
           {canReverse && voucher.status === 'POSTED' && !reversing && (
             <Button type="button" variant="outline" onClick={() => setReversing(true)}>
               <RotateCcw className="mr-1.5 h-4 w-4 text-rose-500" /> Reverse Voucher

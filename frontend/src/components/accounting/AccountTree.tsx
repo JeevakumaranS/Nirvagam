@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { Account, AccountGroup, AccountType } from '@/services/accounting/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { ChevronDown, ChevronRight, Lock, Power, Trash2, Pencil } from 'lucide-react';
+import { ChevronDown, ChevronRight, Lock, Pencil, Power, Trash2 } from 'lucide-react';
 import { formatINR } from './format';
 
 interface AccountTreeProps {
@@ -21,177 +21,27 @@ interface AccountTreeProps {
 }
 
 const TYPE_ORDER: AccountType[] = ['ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENSE'];
+const TYPE_LABELS: Record<AccountType, string> = { ASSET: 'Assets', LIABILITY: 'Liabilities', EQUITY: 'Equity', INCOME: 'Income', EXPENSE: 'Expenses' };
 
-export function AccountTree({
-  groups,
-  accounts,
-  balances,
-  search,
-  typeFilter,
-  canManage,
-  onToggleActive,
-  onDelete,
-  onViewLedger,
-  onEditAccount,
-}: AccountTreeProps) {
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(groups.map((group) => [group.id, true])),
-  );
+function AccountRow({ account, balance, canManage, onToggleActive, onDelete, onViewLedger, onEditAccount }: { account: Account; balance: number; canManage: boolean; onToggleActive: (id: string) => void; onDelete: (id: string) => void; onViewLedger: (id: string) => void; onEditAccount: (account: Account) => void }) {
+  return <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 pl-10 text-sm hover:bg-surface-secondary/40">
+    <div className="flex min-w-0 items-center gap-2.5"><span className="rounded bg-surface-secondary px-1.5 py-0.5 font-mono text-xs text-text-secondary">{account.code}</span><button type="button" onClick={() => onViewLedger(account.id)} title={account.name} className={`min-w-0 truncate text-left font-medium hover:underline ${account.isActive ? 'text-accent' : 'text-text-tertiary line-through'}`}>{account.name}</button>{account.isSystem && <Lock className="h-3.5 w-3.5 text-text-tertiary" />}{!account.isActive && <Badge variant="warning">Inactive</Badge>}</div>
+    <div className="flex items-center gap-2"><span className="whitespace-nowrap font-mono text-xs font-semibold tabular-nums text-text-primary">{formatINR(balance)} {account.normalBalance === 'DEBIT' ? 'Dr' : 'Cr'}</span>{canManage && !account.isSystem && <><Button type="button" variant="ghost" size="sm" onClick={() => onEditAccount(account)} title="Edit account"><Pencil className="h-3.5 w-3.5" /></Button><Button type="button" variant="ghost" size="sm" onClick={() => onToggleActive(account.id)} title={account.isActive ? 'Deactivate' : 'Activate'}><Power className="h-3.5 w-3.5" /></Button><Button type="button" variant="ghost" size="sm" onClick={() => onDelete(account.id)} title="Delete account"><Trash2 className="h-3.5 w-3.5 text-rose-500" /></Button></>}</div>
+  </div>;
+}
 
-  const toggleGroup = (id: string) =>
-    setCollapsed((prev) => ({ ...prev, [id]: !prev[id] }));
+export function AccountTree({ groups: _groups, accounts, balances, search, typeFilter, canManage, onToggleActive, onDelete, onViewLedger, onEditAccount }: AccountTreeProps) {
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => Object.fromEntries(TYPE_ORDER.map((type) => [type, true])));
+  const query = search.trim().toLowerCase();
+  const toggle = (type: AccountType) => setCollapsed((previous) => ({ ...previous, [type]: !previous[type] }));
 
-  const q = search.trim().toLowerCase();
-
-  return (
-    <div className="space-y-4">
-      {TYPE_ORDER.filter((t) => typeFilter === 'ALL' || typeFilter === t).map((type) => {
-        const typeGroups = groups.filter((g) => g.type === type);
-        const typeTotal = accounts
-          .filter((a) => a.type === type)
-          .reduce((s, a) => s + (balances.get(a.id) ?? a.openingBalance), 0);
-
-        return (
-          <div key={type} className="overflow-hidden rounded-xl border border-border bg-surface">
-            <div className="flex items-center justify-between border-b border-border bg-surface-secondary/70 px-4 py-2.5">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-text-primary">
-                  {type}
-                </span>
-                <Badge variant="outline">{typeGroups.length} groups</Badge>
-              </div>
-              <span className="font-mono text-sm font-semibold text-text-primary">
-                {formatINR(typeTotal)}
-              </span>
-            </div>
-
-            <div className="divide-y divide-border">
-              {typeGroups.map((grp) => {
-                const grpAccounts = accounts.filter(
-                  (a) =>
-                    a.groupId === grp.id &&
-                    (!q ||
-                      a.name.toLowerCase().includes(q) ||
-                      a.code.toLowerCase().includes(q) ||
-                      grp.name.toLowerCase().includes(q)),
-                );
-                if (q && grpAccounts.length === 0) return null;
-                // Keep the compact default, but reveal matching accounts when searching.
-                const isClosed = !!collapsed[grp.id] && !q;
-                const grpSum = grpAccounts.reduce(
-                  (s, a) => s + (balances.get(a.id) ?? a.openingBalance),
-                  0,
-                );
-
-                return (
-                  <div key={grp.id}>
-                    <button
-                      type="button"
-                      onClick={() => toggleGroup(grp.id)}
-                      className="flex w-full items-center justify-between px-4 py-2 text-left hover:bg-surface-secondary/40"
-                    >
-                      <div className="flex items-center gap-2 text-sm font-semibold text-text-primary">
-                        {isClosed ? (
-                          <ChevronRight className="h-4 w-4 text-text-tertiary" />
-                        ) : (
-                          <ChevronDown className="h-4 w-4 text-text-tertiary" />
-                        )}
-                        <span>{grp.name}</span>
-                        <span className="text-xs font-normal text-text-tertiary">
-                          ({grpAccounts.length})
-                        </span>
-                      </div>
-                      <span className="font-mono text-xs font-medium text-text-secondary">
-                        {formatINR(grpSum)}
-                      </span>
-                    </button>
-
-                    {!isClosed && (
-                      <div className="divide-y divide-border/60 bg-surface-secondary/20">
-                        {grpAccounts.length === 0 ? (
-                          <div className="px-10 py-2 text-xs text-text-tertiary">
-                            No accounts in this group yet.
-                          </div>
-                        ) : (
-                          grpAccounts.map((acc) => {
-                            const bal = balances.get(acc.id) ?? acc.openingBalance;
-                            return (
-                              <div
-                                key={acc.id}
-                                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 pl-10 text-sm hover:bg-surface-secondary/40"
-                              >
-                                <div className="flex min-w-0 items-center gap-2.5">
-                                  <span className="rounded bg-surface-secondary px-1.5 py-0.5 font-mono text-xs text-text-secondary">
-                                    {acc.code}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => onViewLedger(acc.id)}
-                                    title={acc.name}
-                                    className={`min-w-0 truncate text-left font-medium hover:underline ${
-                                      acc.isActive
-                                        ? 'text-accent'
-                                        : 'text-text-tertiary line-through'
-                                    }`}
-                                  >
-                                    {acc.name}
-                                  </button>
-                                  {acc.isSystem && (
-                                    <span title="System account (protected)">
-                                      <Lock className="h-3.5 w-3.5 text-text-tertiary" />
-                                    </span>
-                                  )}
-                                  {!acc.isActive && <Badge variant="warning">Inactive</Badge>}
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  <span className="whitespace-nowrap font-mono text-xs font-semibold tabular-nums text-text-primary">
-                                    {formatINR(bal)} {acc.normalBalance === 'DEBIT' ? 'Dr' : 'Cr'}
-                                  </span>
-                                  {canManage && !acc.isSystem && (
-                                    <>
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => onEditAccount(acc)}
-                                        title="Edit account"
-                                      >
-                                        <Pencil className="h-3.5 w-3.5" />
-                                      </Button>
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => onToggleActive(acc.id)}
-                                        title={acc.isActive ? 'Deactivate' : 'Activate'}
-                                      >
-                                        <Power className="h-3.5 w-3.5" />
-                                      </Button>
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => onDelete(acc.id)}
-                                        title="Delete account"
-                                      >
-                                        <Trash2 className="h-3.5 w-3.5 text-rose-500" />
-                                      </Button>
-                                    </>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
+  return <div className="space-y-2">{TYPE_ORDER.filter((type) => typeFilter === 'ALL' || typeFilter === type).map((type) => {
+    const typeAccounts = accounts.filter((account) => account.type === type && (!query || account.name.toLowerCase().includes(query) || account.code.toLowerCase().includes(query) || account.groupName.toLowerCase().includes(query)));
+    const total = accounts.filter((account) => account.type === type).reduce((sum, account) => sum + (balances.get(account.id) ?? account.openingBalance), 0);
+    const closed = collapsed[type] && !query;
+    return <div key={type} className="overflow-hidden rounded-xl border border-border bg-surface">
+      <div className="flex items-center justify-between border-b border-border bg-surface-secondary/70 px-4 py-2.5"><button type="button" onClick={() => toggle(type)} aria-expanded={!closed} className="flex min-w-0 flex-1 items-center gap-2 text-left">{closed ? <ChevronRight className="h-4 w-4 text-text-tertiary" /> : <ChevronDown className="h-4 w-4 text-text-tertiary" />}<span className="text-xs font-bold uppercase tracking-wider text-text-primary">{TYPE_LABELS[type]}</span><span className="text-xs text-text-tertiary">{typeAccounts.length} accounts</span></button><span className="font-mono text-sm font-semibold text-text-primary">{formatINR(total)}</span></div>
+      {!closed && <div className="divide-y divide-border">{!typeAccounts.length && <div className="px-4 py-3 text-xs text-text-tertiary">No accounts in this type yet.</div>}{typeAccounts.map((account) => <AccountRow key={account.id} account={account} balance={balances.get(account.id) ?? account.openingBalance} canManage={canManage} onToggleActive={onToggleActive} onDelete={onDelete} onViewLedger={onViewLedger} onEditAccount={onEditAccount} />)}</div>}
+    </div>;
+  })}</div>;
 }

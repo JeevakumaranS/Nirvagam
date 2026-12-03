@@ -63,12 +63,17 @@ export function Modal({
           ? 'bg-black/35 opacity-100 pointer-events-auto'
           : 'bg-black/0 opacity-0 pointer-events-none'
       )}
-      onClick={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
     >
       <div
         onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
         className={clsx(
-          'w-full bg-surface border border-border/80 rounded-[14px] shadow-modal overflow-hidden transform transition-all',
+          'flex max-h-[calc(100dvh-2rem)] w-full flex-col overflow-hidden rounded-[14px] border border-border/80 bg-surface shadow-modal transform transition-all',
           isOpen
             ? 'opacity-100 scale-100 translate-y-0 duration-[200ms] ease-[cubic-bezier(0.34,1.56,0.64,1)]'
             : 'opacity-0 scale-95 translate-y-1 duration-[140ms] ease-[cubic-bezier(0.2,0,0,1)]',
@@ -89,7 +94,7 @@ export function Modal({
             <X className="w-3.5 h-3.5 stroke-[1.5]" />
           </button>
         </div>
-        <div className="p-5">{children}</div>
+        <div className="min-h-0 overflow-y-auto p-5">{children}</div>
       </div>
     </div>,
     document.body

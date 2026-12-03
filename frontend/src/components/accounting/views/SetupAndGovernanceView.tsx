@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AccountingState } from '@/services/accounting/accounting.service';
 import { apiFetch } from '@/lib/api';
 import { createOpeningBalance, loadReconciliationHealth, updateAccountingSettings } from '@/services/accounting/accounting-api';
@@ -88,6 +88,8 @@ export function SetupAndGovernanceView({
     return map;
   });
   const [openingDate, setOpeningDate] = useState(state.settings.openingBalancesDate);
+  const [openingSide, setOpeningSide] = useState<'DEBIT' | 'CREDIT'>('DEBIT');
+  const [openingTypeFilter, setOpeningTypeFilter] = useState<'ALL' | 'ASSET' | 'LIABILITY' | 'EQUITY' | 'INCOME' | 'EXPENSE'>('ALL');
   const [fyName, setFyName] = useState('FY 2027-28');
   const [fyStart, setFyStart] = useState('2027-04-01');
   const [fyEnd, setFyEnd] = useState('2028-03-31');
@@ -100,6 +102,14 @@ export function SetupAndGovernanceView({
     if (mode !== 'RECON_HEALTH') return;
     void loadReconciliationHealth({}).then(setHealthItems).catch(() => setHealthItems([]));
   }, [mode, state]);
+
+  const openingAccounts = useMemo(() => state.accounts
+    .filter((account) => account.isActive && account.normalBalance === openingSide && (openingTypeFilter === 'ALL' || account.type === openingTypeFilter))
+    .sort((a, b) => a.type.localeCompare(b.type) || a.groupName.localeCompare(b.groupName) || a.code.localeCompare(b.code, undefined, { numeric: true })), [openingSide, openingTypeFilter, state.accounts]);
+  const debitOpeningAccounts = state.accounts.filter((account) => account.isActive && account.normalBalance === 'DEBIT');
+  const creditOpeningAccounts = state.accounts.filter((account) => account.isActive && account.normalBalance === 'CREDIT');
+  const debitOpeningTotal = debitOpeningAccounts.reduce((sum, account) => sum + Math.max(0, Number(openingEdits[account.id] || 0)), 0);
+  const creditOpeningTotal = creditOpeningAccounts.reduce((sum, account) => sum + Math.max(0, Number(openingEdits[account.id] || 0)), 0);
 
   const handleSaveOpening = (finalise: boolean) => {
     try {
@@ -124,22 +134,65 @@ export function SetupAndGovernanceView({
   };
 
   if (mode === 'OPENING_BALANCES') {
+    const renderOpeningSection = (title: string, accounts: typeof openingAccounts, total: number, tone: 'debit' | 'credit') => (
+      <section className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface">
+        <div className="border-b border-border bg-surface-secondary/60 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-text-primary">{title}</h3>
+              <p className="mt-0.5 text-xs text-text-secondary">{accounts.length} account{accounts.length === 1 ? '' : 's'}</p>
+            </div>
+            <span className={`font-mono text-sm font-semibold ${tone === 'debit' ? 'text-accent' : 'text-emerald-600'}`}>
+              {formatINR(total)}
+            </span>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex rounded-2xl border border-border bg-surface p-1" role="tablist" aria-label="Opening balance side">
+              <button type="button" role="tab" aria-selected={openingSide === 'DEBIT'} onClick={() => setOpeningSide('DEBIT')} className={`min-w-24 rounded-xl px-4 py-2 text-sm font-medium transition-all ${openingSide === 'DEBIT' ? 'bg-accent text-white shadow-sm' : 'text-text-secondary hover:bg-surface-secondary hover:text-text-primary'}`}>Debit</button>
+              <button type="button" role="tab" aria-selected={openingSide === 'CREDIT'} onClick={() => setOpeningSide('CREDIT')} className={`min-w-24 rounded-xl px-4 py-2 text-sm font-medium transition-all ${openingSide === 'CREDIT' ? 'bg-accent text-white shadow-sm' : 'text-text-secondary hover:bg-surface-secondary hover:text-text-primary'}`}>Credit</button>
+            </div>
+            <label className="flex items-center gap-3 text-sm font-medium text-text-secondary">Group by
+              <select value={openingTypeFilter} onChange={(event) => setOpeningTypeFilter(event.target.value as typeof openingTypeFilter)} className="accounting-native-select h-10 min-w-44 rounded-xl border border-border bg-surface px-3 text-sm text-text-primary shadow-sm"><option value="ALL">All Types</option><option value="ASSET">Assets</option><option value="LIABILITY">Liabilities</option><option value="EQUITY">Equity</option><option value="INCOME">Income</option><option value="EXPENSE">Expenses</option></select>
+            </label>
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[560px] table-fixed text-left text-sm">
+            <colgroup><col className="w-24" /><col /><col className="w-44" /><col className="w-40" /></colgroup>
+            <thead className="bg-surface-secondary text-xs uppercase text-text-secondary">
+              <tr><th className="px-3 py-2.5">Code</th><th className="px-3 py-2.5">Account</th><th className="px-3 py-2.5">Group</th><th className="px-3 py-2.5 text-right">{tone === 'debit' ? 'Debit' : 'Credit'} (₹)</th></tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {accounts.length === 0 ? <tr><td colSpan={4} className="px-4 py-8 text-center text-sm text-text-tertiary">No accounts in this section.</td></tr> : accounts.map((account) => (
+                <tr key={account.id} className="hover:bg-surface-secondary/40">
+                  <td className="px-3 py-2 font-mono text-xs text-text-tertiary">{account.code}</td>
+                  <td className="truncate px-3 py-2 font-medium text-text-primary" title={account.name}>{account.name}</td>
+                  <td className="truncate px-3 py-2 text-xs text-text-secondary" title={account.groupName}>{account.groupName}</td>
+                  <td className="px-3 py-2 text-right"><Input type="number" min="0" step="0.01" disabled={!canManageOpening || state.settings.openingBalancesFinalised} value={openingEdits[account.id] ?? '0'} onChange={(event) => setOpeningEdits((previous) => ({ ...previous, [account.id]: event.target.value }))} className="ml-auto w-32 text-right font-mono" /></td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot className="border-t-2 border-border bg-surface-secondary/70"><tr><td colSpan={3} className="px-3 py-2.5 text-right text-xs font-semibold uppercase text-text-secondary">Section total</td><td className="px-3 py-2.5 text-right font-mono font-semibold">{formatINR(total)}</td></tr></tfoot>
+          </table>
+        </div>
+      </section>
+    );
+
     return (
-      <div className="space-y-4">
-        <div className="accounting-action-bar justify-between">
+      <div className="space-y-5">
+        <div className="accounting-action-bar items-start justify-between">
           <div>
             <h2 className="text-lg font-bold text-text-primary">Opening Balance Management</h2>
-            <p className="text-xs text-text-secondary">
-              Opening balances must be reviewed as a balanced, traceable batch; no automatic offset is created.
-            </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-end justify-end gap-2">
+            <label className="min-w-[9rem] text-xs font-medium text-text-secondary"><span className="mb-1 block">Opening date</span>
             <Input
               type="date"
               value={openingDate}
               onChange={(e) => setOpeningDate(e.target.value)}
-              className="w-40"
+              className="w-full"
             />
+            </label>
             {canManageOpening && !state.settings.openingBalancesFinalised && (
               <>
                 <Button type="button" variant="outline" size="sm" onClick={() => handleSaveOpening(false)}>
@@ -153,41 +206,7 @@ export function SetupAndGovernanceView({
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded-xl border border-border bg-surface">
-          <table className="w-full min-w-[600px] text-left text-sm">
-            <thead className="bg-surface-secondary text-xs uppercase text-text-secondary">
-              <tr>
-                <th className="px-3 py-2">Code</th>
-                <th className="px-3 py-2">Account</th>
-                <th className="px-3 py-2">Normal</th>
-                <th className="px-3 py-2 text-right">Opening Balance (₹)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {state.accounts.filter((acc) => acc.isActive).map((acc) => (
-                <tr key={acc.id}>
-                  <td className="px-3 py-2 font-mono text-xs text-text-tertiary">{acc.code}</td>
-                  <td className="px-3 py-2 text-text-primary">{acc.name}</td>
-                  <td className="px-3 py-2 text-xs text-text-secondary">{acc.normalBalance}</td>
-                  <td className="px-3 py-2 text-right">
-                    <Input
-                      type="number"
-                      disabled={
-                        !canManageOpening ||
-                        state.settings.openingBalancesFinalised
-                      }
-                      value={openingEdits[acc.id] ?? '0'}
-                      onChange={(e) =>
-                        setOpeningEdits((prev) => ({ ...prev, [acc.id]: e.target.value }))
-                      }
-                      className="ml-auto w-36 text-right font-mono"
-                    />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        {renderOpeningSection(openingSide === 'DEBIT' ? 'Debit balances' : 'Credit balances', openingAccounts, openingSide === 'DEBIT' ? debitOpeningTotal : creditOpeningTotal, openingSide === 'DEBIT' ? 'debit' : 'credit')}
       </div>
     );
   }

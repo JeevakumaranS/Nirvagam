@@ -1,13 +1,13 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AccountingState } from '@/services/accounting/accounting.service';
 import { loadFinancialStatement } from '@/services/accounting/accounting-api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Download, Printer, CheckCircle2, AlertTriangle } from 'lucide-react';
-import { exportToCsv, formatINR } from '../format';
+import { Download, Printer, CheckCircle2, AlertTriangle, Search } from 'lucide-react';
+import { exportToExcel, formatINR } from '../format';
 
 export type StatementMode = 'TRIAL_BALANCE' | 'PROFIT_LOSS' | 'BALANCE_SHEET' | 'CASH_FLOW';
 
@@ -27,6 +27,8 @@ export function FinancialStatementsView({
   const [fromDate, setFromDate] = useState(state.financialYears.find((year) => year.isActive)?.startDate?.slice(0, 10) || new Date(new Date().getFullYear(), 3, 1).toISOString().slice(0, 10));
   const [toDate, setToDate] = useState(new Date().toISOString().slice(0, 10));
   const [report, setReport] = useState<any>(null);
+  const [accountSearch, setAccountSearch] = useState('');
+  const [accountGroup, setAccountGroup] = useState('ALL');
 
   useEffect(() => {
     let cancelled = false;
@@ -37,6 +39,30 @@ export function FinancialStatementsView({
   }, [mode, fromDate, toDate, branchId, state]);
 
   const tb: { rows: any[]; totalDebit: number; totalCredit: number; isBalanced: boolean } = report?.kind === 'TRIAL_BALANCE' ? report : { rows: [], totalDebit: 0, totalCredit: 0, isBalanced: true };
+  const trialBalanceGroups = useMemo(
+    () => [...new Set(tb.rows.map((row) => String(row.groupName || 'Other')))].sort((a, b) => a.localeCompare(b)),
+    [tb.rows],
+  );
+  const filteredTrialBalanceRows = useMemo(() => {
+    const query = accountSearch.trim().toLowerCase();
+    return tb.rows.filter((row) => {
+      const group = String(row.groupName || 'Other');
+      const matchesGroup = accountGroup === 'ALL' || group === accountGroup;
+      const matchesSearch = !query || String(row.name || '').toLowerCase().includes(query) || String(row.code || '').toLowerCase().includes(query);
+      return matchesGroup && matchesSearch;
+    });
+  }, [accountGroup, accountSearch, tb.rows]);
+  const filteredTrialBalanceTotals = useMemo(
+    () => ({
+      debit: filteredTrialBalanceRows.reduce((sum, row) => sum + Number(row.closingDebit || 0), 0),
+      credit: filteredTrialBalanceRows.reduce((sum, row) => sum + Number(row.closingCredit || 0), 0),
+    }),
+    [filteredTrialBalanceRows],
+  );
+  const filteredTrialBalanceDifference = Math.abs(
+    filteredTrialBalanceTotals.debit - filteredTrialBalanceTotals.credit,
+  );
+  const filteredTrialBalanceIsBalanced = filteredTrialBalanceDifference < 0.01;
   const pl: { incomeRows: any[]; expenseRows: any[]; totalIncome: number; cogs: number; grossProfit: number; operatingExpenses: number; netProfit: number } = report?.kind === 'PROFIT_LOSS' ? report : { incomeRows: [], expenseRows: [], totalIncome: 0, cogs: 0, grossProfit: 0, operatingExpenses: 0, netProfit: 0 };
   const bs: { assets: any[]; liabilities: any[]; equity: any[]; currentYearEarnings: number; totalAssets: number; totalLiabilities: number; totalEquity: number; totalLiabilitiesAndEquity: number; isMatched: boolean } = report?.kind === 'BALANCE_SHEET' ? report : { assets: [], liabilities: [], equity: [], currentYearEarnings: 0, totalAssets: 0, totalLiabilities: 0, totalEquity: 0, totalLiabilitiesAndEquity: 0, isMatched: true };
   const cf: { openingCash: number; operatingInflow: number; operatingOutflow: number; netOperating: number; investingFlow: number; financingFlow: number; closingCash: number } = report?.kind === 'CASH_FLOW' ? report : { openingCash: 0, operatingInflow: 0, operatingOutflow: 0, netOperating: 0, investingFlow: 0, financingFlow: 0, closingCash: 0 };
@@ -48,12 +74,12 @@ export function FinancialStatementsView({
     CASH_FLOW: 'Cash Flow Statement',
   };
 
-  const handleCsv = () => {
+  const handleExcel = () => {
     if (mode === 'TRIAL_BALANCE') {
-      exportToCsv(
-        'trial-balance.csv',
+      exportToExcel(
+        'trial-balance.xlsx',
         ['Code', 'Account', 'Type', 'Opening Dr', 'Opening Cr', 'Period Dr', 'Period Cr', 'Closing Dr', 'Closing Cr'],
-        tb.rows.map((r) => [
+        filteredTrialBalanceRows.map((r) => [
           r.code,
           r.name,
           r.type,
@@ -66,8 +92,8 @@ export function FinancialStatementsView({
         ]),
       );
     } else if (mode === 'PROFIT_LOSS') {
-      exportToCsv(
-        'profit-and-loss.csv',
+      exportToExcel(
+        'profit-and-loss.xlsx',
         ['Section', 'Account', 'Amount'],
         [
           ...pl.incomeRows.map((r) => ['Income', `${r.code} ${r.name}`, r.amount]),
@@ -76,8 +102,8 @@ export function FinancialStatementsView({
         ],
       );
     } else if (mode === 'BALANCE_SHEET') {
-      exportToCsv(
-        'balance-sheet.csv',
+      exportToExcel(
+        'balance-sheet.xlsx',
         ['Section', 'Account', 'Amount'],
         [
           ...bs.assets.map((r) => ['Asset', `${r.code} ${r.name}`, r.amount]),
@@ -87,8 +113,8 @@ export function FinancialStatementsView({
         ],
       );
     } else {
-      exportToCsv(
-        'cash-flow.csv',
+      exportToExcel(
+        'cash-flow.xlsx',
         ['Item', 'Amount'],
         [
           ['Opening Cash & Bank', cf.openingCash],
@@ -104,8 +130,8 @@ export function FinancialStatementsView({
   };
 
   return (
-    <div className="space-y-4">
-      <div className="accounting-action-bar justify-between">
+    <div className="financial-statement-printable space-y-4">
+      <div className="accounting-action-bar financial-statement-print-toolbar justify-between">
         <div>
           <h2 className="text-lg font-bold text-text-primary">{titleMap[mode]}</h2>
           <p className="text-xs text-text-secondary">
@@ -127,32 +153,68 @@ export function FinancialStatementsView({
             onChange={(e) => setToDate(e.target.value)}
             className="w-36"
           />
-          <Button type="button" variant="outline" size="sm" onClick={handleCsv}>
-            <Download className="mr-1.5 h-4 w-4" /> CSV
+          <Button type="button" variant="outline" size="sm" onClick={handleExcel}>
+            <Download className="mr-1.5 h-4 w-4" /> Excel
           </Button>
           <Button type="button" variant="outline" size="sm" onClick={() => window.print()}>
             <Printer className="mr-1.5 h-4 w-4" /> Print
           </Button>
         </div>
       </div>
+      <div className="financial-statement-print-period hidden text-xs text-text-secondary">
+        Reporting period: {fromDate} to {toDate}
+      </div>
 
       {mode === 'TRIAL_BALANCE' && (
         <div className="space-y-3">
-          <div className="flex items-center gap-2">
-            {tb.isBalanced ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {filteredTrialBalanceIsBalanced ? (
               <Badge variant="success">
                 <CheckCircle2 className="mr-1 h-3.5 w-3.5" /> Balanced: Dr = Cr (
-                {formatINR(tb.totalDebit)})
+                {formatINR(filteredTrialBalanceTotals.debit)})
               </Badge>
             ) : (
               <Badge variant="danger">
                 <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Out of balance by{' '}
-                {formatINR(Math.abs(tb.totalDebit - tb.totalCredit))}
+                {formatINR(filteredTrialBalanceDifference)}
               </Badge>
             )}
+            <span className="text-xs text-text-secondary">
+              Showing {filteredTrialBalanceRows.length} of {tb.rows.length} accounts
+            </span>
+          </div>
+          <div className="financial-statement-print-toolbar grid grid-cols-1 items-center gap-3 rounded-xl border border-border bg-surface-secondary/50 p-3 sm:grid-cols-[minmax(0,1fr)_14rem]">
+            <div className="relative min-w-0">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-text-tertiary" />
+              <Input
+                value={accountSearch}
+                onChange={(event) => setAccountSearch(event.target.value)}
+                placeholder="Search account name or code..."
+                className="pl-9"
+                aria-label="Search trial balance accounts"
+              />
+            </div>
+            <select
+              value={accountGroup}
+              onChange={(event) => setAccountGroup(event.target.value)}
+              className="accounting-native-select h-10 w-full rounded-lg border border-border bg-surface px-3 text-sm text-text-primary"
+              aria-label="Filter trial balance by account group"
+            >
+              <option value="ALL">All account groups</option>
+              {trialBalanceGroups.map((group) => (
+                <option key={group} value={group}>{group}</option>
+              ))}
+            </select>
           </div>
           <div className="overflow-x-auto rounded-xl border border-border bg-surface">
-            <table className="w-full min-w-[680px] text-left text-sm">
+            <table className="w-full min-w-[680px] table-fixed text-left text-sm">
+              <colgroup>
+                <col className="w-28" />
+                <col />
+                <col className="w-44" />
+                <col className="w-40" />
+                <col className="w-40" />
+              </colgroup>
               <thead className="bg-surface-secondary text-xs uppercase text-text-secondary">
                 <tr>
                   <th className="px-3 py-2.5">Code</th>
@@ -163,7 +225,13 @@ export function FinancialStatementsView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {tb.rows.map((r) => (
+                {filteredTrialBalanceRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-8 text-center text-sm text-text-tertiary">
+                      No accounts match the current search or group filter.
+                    </td>
+                  </tr>
+                ) : filteredTrialBalanceRows.map((r) => (
                   <tr key={r.accountId} className="hover:bg-surface-secondary/40">
                     <td className="px-3 py-2 font-mono text-xs text-text-tertiary">{r.code}</td>
                     <td className="px-3 py-2">
@@ -175,7 +243,7 @@ export function FinancialStatementsView({
                         {r.name}
                       </button>
                     </td>
-                    <td className="px-3 py-2 text-xs text-text-secondary">{r.groupName}</td>
+                    <td className="truncate px-3 py-2 text-xs text-text-secondary" title={r.groupName}>{r.groupName}</td>
                     <td className="px-3 py-2 text-right font-mono">
                       {r.closingDebit > 0 ? formatINR(r.closingDebit) : '—'}
                     </td>
@@ -187,11 +255,11 @@ export function FinancialStatementsView({
               </tbody>
               <tfoot className="border-t-2 border-border bg-surface-secondary/70 font-semibold">
                 <tr>
-                  <td colSpan={3} className="px-3 py-2.5 text-right">
+                    <td colSpan={3} className="px-3 py-2.5 text-right">
                     Totals
                   </td>
-                  <td className="px-3 py-2.5 text-right font-mono">{formatINR(tb.totalDebit)}</td>
-                  <td className="px-3 py-2.5 text-right font-mono">{formatINR(tb.totalCredit)}</td>
+                  <td className="px-3 py-2.5 text-right font-mono">{formatINR(filteredTrialBalanceTotals.debit)}</td>
+                  <td className="px-3 py-2.5 text-right font-mono">{formatINR(filteredTrialBalanceTotals.credit)}</td>
                 </tr>
               </tfoot>
             </table>

@@ -14,7 +14,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = 'secondary', size = 'md', loading, icon, children, disabled, ...props }, ref) => {
     const baseClasses =
-      'inline-flex items-center justify-center font-medium rounded-sm select-none transition-all duration-fast ease-standard ' +
+      'inline-flex items-center justify-center whitespace-nowrap font-medium rounded-sm select-none transition-all duration-fast ease-standard ' +
       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-1 ' +
       'disabled:opacity-45 disabled:pointer-events-none active:scale-[0.98]';
 
@@ -45,7 +45,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         {...props}
       >
         {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : icon ? icon : null}
-        <span>{children}</span>
+        <span className="inline-flex items-center whitespace-nowrap">{children}</span>
       </button>
     );
   }

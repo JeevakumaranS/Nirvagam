@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { Download, Eye, Plus, Search, Trash2, Edit2 } from 'lucide-react';
-import { exportToCsv, formatINR } from '../format';
+import { exportToExcel, formatINR } from '../format';
 
 interface VouchersViewProps {
   title: string;
@@ -106,8 +106,8 @@ export function VouchersView({
             variant="outline"
             size="sm"
             onClick={() =>
-              exportToCsv(
-                `${title.toLowerCase().replace(/\s+/g, '-')}.csv`,
+              exportToExcel(
+                `${title.toLowerCase().replace(/\s+/g, '-')}.xlsx`,
                 ['Voucher #', 'Date', 'Type', 'Narration', 'Source Doc', 'Amount', 'Status'],
                 filtered.map((v) => [
                   v.voucherNumber,
@@ -121,7 +121,7 @@ export function VouchersView({
               )
             }
           >
-            <Download className="mr-1.5 h-4 w-4" /> Export CSV
+            <Download className="mr-1.5 h-4 w-4" /> Export Excel
           </Button>
           {canCreate ? (
             <Button type="button" size="sm" variant="primary" className="whitespace-nowrap" onClick={() => onNewVoucher(defaultType)}>
@@ -164,17 +164,17 @@ export function VouchersView({
         </select>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-border bg-surface">
-        <table className="w-full min-w-[740px] text-left text-sm">
+      <div className="w-full min-w-0 overflow-x-auto rounded-xl border border-border bg-surface">
+        <table className="w-full min-w-[900px] table-auto text-left text-sm">
           <thead className="bg-surface-secondary text-xs uppercase text-text-secondary">
             <tr>
-              <th className="px-3 py-2.5">Voucher #</th>
-              <th className="px-3 py-2.5">Date</th>
-              <th className="px-3 py-2.5">Type</th>
-              <th className="px-3 py-2.5">Narration</th>
-              <th className="px-3 py-2.5 text-right">Amount</th>
-              <th className="px-3 py-2.5">Status</th>
-              <th className="px-3 py-2.5 text-right">Actions</th>
+              <th className="whitespace-nowrap px-3 py-2.5">Voucher #</th>
+              <th className="whitespace-nowrap px-3 py-2.5">Date</th>
+              <th className="whitespace-nowrap px-3 py-2.5">Type</th>
+              <th className="whitespace-nowrap px-3 py-2.5">Narration</th>
+              <th className="whitespace-nowrap px-3 py-2.5 text-right">Amount</th>
+              <th className="whitespace-nowrap px-3 py-2.5">Status</th>
+              <th className="whitespace-nowrap px-3 py-2.5 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -195,30 +195,30 @@ export function VouchersView({
                       : 'warning';
                 return (
                   <tr key={v.id} className="hover:bg-surface-secondary/40">
-                    <td className="px-3 py-2.5 font-mono text-xs font-semibold text-accent">
-                      <button type="button" onClick={() => onViewVoucher(v)} className="hover:underline">
+                    <td className="max-w-64 break-all px-3 py-2.5 font-mono text-xs font-semibold text-accent">
+                      <button type="button" onClick={() => onViewVoucher(v)} title={v.voucherNumber} className="text-left hover:underline">
                         {v.voucherNumber}
                       </button>
                     </td>
-                    <td className="px-3 py-2.5 text-xs text-text-secondary">{v.date}</td>
-                    <td className="px-3 py-2.5">
+                    <td className="min-w-32 whitespace-nowrap px-3 py-2.5 text-xs text-text-secondary">{v.date}</td>
+                    <td className="min-w-36 px-3 py-2.5">
                       <Badge variant="outline">{v.voucherType}</Badge>
                     </td>
-                    <td className="px-3 py-2.5 text-text-primary">
-                      <div>{v.narration}</div>
+                    <td className="min-w-[22rem] max-w-[36rem] break-words px-3 py-2.5 text-text-primary">
+                      <div className="break-words">{v.narration}</div>
                       {v.sourceDocNumber && (
                         <div className="text-xs text-text-tertiary">
                           Source: {v.sourceDocType} {v.sourceDocNumber}
                         </div>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono font-semibold text-text-primary">
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold text-text-primary">
                       {formatINR(amount)}
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td className="whitespace-nowrap px-3 py-2.5">
                       <Badge variant={variant}>{v.status}</Badge>
                     </td>
-                    <td className="px-3 py-2.5 text-right">
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right">
                       <div className="flex items-center justify-end gap-1">
                         <Button
                           type="button"

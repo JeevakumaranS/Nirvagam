@@ -161,7 +161,7 @@ export async function loadFinancialStatement(mode: 'TRIAL_BALANCE' | 'PROFIT_LOS
     const payload = await apiFetch<any>('/accounting/trial-balance', { params: query });
     return {
       kind: mode,
-      rows: (payload.accounts || []).map((row: any) => ({ accountId: row.id, code: row.code, name: row.name, groupName: row.group, type: row.group, openingDebit: Number(row.openingDebit || 0), openingCredit: Number(row.openingCredit || 0), periodDebit: Number(row.periodDebit || 0), periodCredit: Number(row.periodCredit || 0), closingDebit: Number(row.closingDebit || 0), closingCredit: Number(row.closingCredit || 0) })),
+      rows: (payload.accounts || []).map((row: any) => ({ accountId: row.id, code: row.code, name: row.name, groupName: row.groupName || row.group, type: row.group, openingDebit: Number(row.openingDebit || 0), openingCredit: Number(row.openingCredit || 0), periodDebit: Number(row.periodDebit || 0), periodCredit: Number(row.periodCredit || 0), closingDebit: Number(row.closingDebit || 0), closingCredit: Number(row.closingCredit || 0) })),
       totalDebit: Number(payload.totalDebit || 0), totalCredit: Number(payload.totalCredit || 0), isBalanced: Boolean(payload.isBalanced),
     };
   }
@@ -175,7 +175,7 @@ export async function loadFinancialStatement(mode: 'TRIAL_BALANCE' | 'PROFIT_LOS
   if (mode === 'BALANCE_SHEET') {
     const payload = await apiFetch<any>('/accounting/balance-sheet', { params: query });
     const rows = payload.rows || [];
-    const mapRow = (row: any) => ({ id: row.id, code: row.code, name: row.name, amount: Number(row.balance || 0) });
+    const mapRow = (row: any) => ({ id: row.id, code: row.code, name: row.name, groupName: row.groupName || row.group, amount: Number(row.balance || 0) });
     return { kind: mode, assets: rows.filter((row: any) => row.group === 'ASSET').map(mapRow), liabilities: rows.filter((row: any) => row.group === 'LIABILITY').map(mapRow), equity: rows.filter((row: any) => row.group === 'EQUITY').map(mapRow), currentYearEarnings: Number(payload.totals?.equity || 0) - rows.filter((row: any) => row.group === 'EQUITY').reduce((sum: number, row: any) => sum + Number(row.balance || 0), 0), totalAssets: Number(payload.totals?.assets || 0), totalLiabilities: Number(payload.totals?.liabilities || 0), totalEquity: Number(payload.totals?.equity || 0), totalLiabilitiesAndEquity: Number(payload.totals?.liabilitiesAndEquity || 0), isMatched: Boolean(payload.isBalanced) };
   }
   const payload = await apiFetch<any>('/accounting/cash-flow', { params: query });
@@ -191,7 +191,7 @@ export async function settleBill(params: { billId: string; partyType: 'CUSTOMER'
 export async function loadBankReconciliation(params: { bankAccountId?: string; branchId?: string; from?: string; to?: string }) {
   const payload = await loadBankStatements(params);
   return (payload || []).flatMap((statement: any) => (statement.lines || []).map((line: any) => ({
-    id: line.id, bankAccountId: statement.bankAccountId, date: new Date(line.transactionDate).toISOString().slice(0, 10), description: line.description, reference: line.reference || '', withdrawal: Number(line.debit || 0), deposit: Number(line.credit || 0), runningBalance: line.runningBalance == null ? undefined : Number(line.runningBalance), matchedVoucherId: line.matchedJournalEntryId || undefined, isCleared: Boolean(line.isMatched), isLocked: Boolean(line.isLocked),
+    id: line.id, statementId: statement.id, bankAccountId: statement.bankAccountId, date: new Date(line.transactionDate).toISOString().slice(0, 10), description: line.description, reference: line.reference || '', withdrawal: Number(line.debit || 0), deposit: Number(line.credit || 0), runningBalance: line.runningBalance == null ? undefined : Number(line.runningBalance), matchedVoucherId: line.matchedJournalEntryId || undefined, isCleared: Boolean(line.isMatched), isLocked: Boolean(line.isLocked),
   })));
 }
 
@@ -203,15 +203,15 @@ export async function downloadBankStatementTemplate() {
   return apiDownload('/accounting/bank-statements/template', {}, 'nirvagam-bank-statement-template.xlsx');
 }
 
-export async function validateBankStatementFile(params: { file: File; branchId: string; bankAccountId: string; openingBalance: number; closingBalance: number; statementStart: string; statementEnd: string }) {
+export async function validateBankStatementFile(params: { file: File; branchId: string; bankAccountId: string; openingBalance?: number; closingBalance?: number; statementStart?: string; statementEnd?: string }) {
   const form = new FormData();
   form.append('file', params.file);
   form.append('branchId', params.branchId);
   form.append('bankAccountId', params.bankAccountId);
-  form.append('openingBalance', String(params.openingBalance));
-  form.append('closingBalance', String(params.closingBalance));
-  form.append('statementStart', params.statementStart);
-  form.append('statementEnd', params.statementEnd);
+  if (params.openingBalance !== undefined) form.append('openingBalance', String(params.openingBalance));
+  if (params.closingBalance !== undefined) form.append('closingBalance', String(params.closingBalance));
+  if (params.statementStart) form.append('statementStart', params.statementStart);
+  if (params.statementEnd) form.append('statementEnd', params.statementEnd);
   return apiFetch('/accounting/bank-statements/validate-file', { method: 'POST', body: form });
 }
 
@@ -231,13 +231,13 @@ export async function reopenBankStatement(statementId: string) {
   return apiFetch(`/accounting/bank-statements/${statementId}/reopen`, { method: 'POST' });
 }
 
-export async function importBankStatementFile(params: { file: File; branchId: string; bankAccountId: string; openingBalance: number; closingBalance: number; statementStart?: string; statementEnd?: string }) {
+export async function importBankStatementFile(params: { file: File; branchId: string; bankAccountId: string; openingBalance?: number; closingBalance?: number; statementStart?: string; statementEnd?: string }) {
   const form = new FormData();
   form.append('file', params.file);
   form.append('branchId', params.branchId);
   form.append('bankAccountId', params.bankAccountId);
-  form.append('openingBalance', String(params.openingBalance));
-  form.append('closingBalance', String(params.closingBalance));
+  if (params.openingBalance !== undefined) form.append('openingBalance', String(params.openingBalance));
+  if (params.closingBalance !== undefined) form.append('closingBalance', String(params.closingBalance));
   if (params.statementStart) form.append('statementStart', params.statementStart);
   if (params.statementEnd) form.append('statementEnd', params.statementEnd);
   return apiFetch('/accounting/bank-statements/import-file', { method: 'POST', body: form });

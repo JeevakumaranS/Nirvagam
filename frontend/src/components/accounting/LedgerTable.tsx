@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Download, Search } from 'lucide-react';
-import { exportToCsv, formatINR } from './format';
+import { exportToExcel, formatINR } from './format';
 
 interface LedgerTableProps {
   title: string;
@@ -42,9 +42,9 @@ export function LedgerTable({
   const totalDr = entries.reduce((s, e) => s + e.debit, 0);
   const totalCr = entries.reduce((s, e) => s + e.credit, 0);
 
-  const handleCsv = () => {
-    exportToCsv(
-      `${title.toLowerCase().replace(/\s+/g, '-')}.csv`,
+  const handleExcel = () => {
+    exportToExcel(
+      `${title.toLowerCase().replace(/\s+/g, '-')}.xlsx`,
       ['Date', 'Voucher', 'Type', 'Narration', 'Source Doc', 'Debit', 'Credit', 'Running Balance'],
       filtered.map((e) => [
         e.date,
@@ -101,8 +101,8 @@ export function LedgerTable({
             className="pl-9"
           />
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={handleCsv}>
-          <Download className="mr-1.5 h-4 w-4" /> Export CSV
+        <Button type="button" variant="outline" size="sm" onClick={handleExcel}>
+          <Download className="mr-1.5 h-4 w-4" /> Export Excel
         </Button>
       </div>
 

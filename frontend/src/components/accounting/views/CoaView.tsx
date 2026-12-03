@@ -9,8 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Modal } from '@/components/ui/modal';
 import { useToast } from '@/components/ui/toast';
-import { Plus, Search, Download } from 'lucide-react';
-import { exportToCsv } from '../format';
+import { Plus, Search } from 'lucide-react';
 
 interface CoaViewProps {
   state: AccountingState;
@@ -51,12 +50,15 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
     (account) => account.code.trim().toLowerCase() === code.trim().toLowerCase(),
   );
 
+
   const balances = useMemo(() => {
     const map = new Map<string, number>();
     const today = new Date().toISOString().slice(0, 10);
     for (const acc of state.accounts) map.set(acc.id, acc.balance ?? acc.openingBalance);
     return map;
   }, [state, branchId]);
+
+  const displayAccounts = state.accounts;
 
   const handleCreateAccount = async () => {
     try {
@@ -68,11 +70,12 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
       const group = accountGroups.find((item) => item.id === groupId);
       if (!group) throw new Error('Select an account group');
       if (Number(openingBalance || 0) !== 0) throw new Error('Opening balances must be entered through Opening Balances');
-      await apiFetch('/accounting/chart-of-accounts', { method: 'POST', body: JSON.stringify({ code, name, group: group.type, isBank, isCash }) });
+      await apiFetch('/accounting/chart-of-accounts', { method: 'POST', body: JSON.stringify({ code, name, group: group.type, subGroup: undefined, isBank, isCash }) });
       toast({ title: 'Account created', type: 'success' });
       setShowNewAccount(false);
       setCode('');
       setName('');
+      setGroupId(accountGroups[0].id);
       setOpeningBalance('0');
       onRefresh();
     } catch (err) {
@@ -119,7 +122,9 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
     setEditingAccount(account);
     setEditCode(account.code);
     setEditName(account.name);
-    setEditGroupId(accountGroups.find((group) => group.type === account.type)?.id || accountGroups[0].id);
+    setEditGroupId(
+      account.groupId.startsWith('db-group-') ? accountGroups.find((group) => group.type === account.type)?.id || accountGroups[0].id : account.groupId,
+    );
     setEditIsBank(Boolean(account.isBank));
     setEditIsCash(Boolean(account.isCash));
   };
@@ -135,7 +140,7 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
       if (!group) throw new Error('Select an account group');
       await apiFetch(`/accounting/chart-of-accounts/${editingAccount.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ code: editCode, name: editName, group: group.type, isBank: editIsBank, isCash: editIsCash }),
+        body: JSON.stringify({ code: editCode, name: editName, group: group.type, subGroup: undefined, isBank: editIsBank, isCash: editIsCash }),
       });
       toast({ title: 'Account updated', type: 'success' });
       setEditingAccount(null);
@@ -151,36 +156,13 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
         <div>
           <h2 className="text-lg font-bold text-text-primary">Chart of Accounts</h2>
           <p className="text-xs text-text-secondary">
-              5 protected top-level types • {accountGroups.length} account groups •{' '}
-            {state.accounts.length} ledger accounts
+            5 protected account types • {state.accounts.length} ledger accounts
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-        onClick={() =>
-              exportToCsv(
-                'chart-of-accounts.csv',
-                ['Code', 'Name', 'Group', 'Type', 'Normal Balance', 'Closing Balance', 'Active'],
-                state.accounts.map((a) => [
-                  a.code,
-                  a.name,
-                  a.groupName,
-                  a.type,
-                  a.normalBalance,
-                  balances.get(a.id) ?? a.openingBalance,
-                  a.isActive ? 'Yes' : 'No',
-                ]),
-              )
-            }
-          >
-            <Download className="mr-1.5 h-4 w-4" /> Export CSV
-          </Button>
           {canManage && (
             <>
-              <Button type="button" size="sm" onClick={() => setShowNewAccount(true)}>
+              <Button type="button" size="sm" variant="primary" className="min-w-max shrink-0 whitespace-nowrap" onClick={() => setShowNewAccount(true)}>
                 <Plus className="mr-1.5 h-4 w-4" /> New Account
               </Button>
             </>
@@ -213,8 +195,8 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
       </div>
 
       <AccountTree
-            groups={accountGroups}
-        accounts={state.accounts}
+        groups={accountGroups}
+        accounts={displayAccounts}
         balances={balances}
         search={search}
         typeFilter={typeFilter}
@@ -265,11 +247,7 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
               onChange={(e) => setGroupId(e.target.value)}
               className="accounting-native-select w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
             >
-              {accountGroups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name} ({g.type})
-                </option>
-              ))}
+              {accountGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
             </select>
           </div>
           <div>
@@ -328,7 +306,7 @@ export function CoaView({ state, branchId, canManage, onRefresh, onOpenLedger }:
               onChange={(e) => setEditGroupId(e.target.value)}
               className="accounting-native-select w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary disabled:opacity-50"
             >
-              {accountGroups.map((group) => <option key={group.id} value={group.id}>{group.name} ({group.type})</option>)}
+              {accountGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
             </select>
           </div>
           <div className="flex items-center gap-4 text-xs text-text-secondary">
