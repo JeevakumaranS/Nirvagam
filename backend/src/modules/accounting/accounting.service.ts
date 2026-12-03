@@ -596,10 +596,18 @@ export class AccountingService {
     });
   }
 
-  async deleteAccount(businessId: string, id: string, actorId?: string) {
+  async deleteAccount(
+    businessId: string,
+    id: string,
+    actorId?: string,
+    categoryOnly = false,
+  ) {
     return this.prisma.$transaction(async (tx) => {
       const account = await tx.chartOfAccount.findFirst({ where: { id, businessId } });
       if (!account) throw new BadRequestException('Account not found');
+      if (categoryOnly && account.group !== 'EXPENSE' && account.group !== 'INCOME') {
+        throw new BadRequestException('Business owners can only delete income or expense categories');
+      }
       if (account.isSystem) throw new BadRequestException('System accounts cannot be deleted');
       const [children, journalLines, salesInvoices] = await Promise.all([
         tx.chartOfAccount.count({ where: { businessId, parentId: id } }),
@@ -1890,21 +1898,184 @@ export class AccountingService {
     };
   }
 
-  async updateIncomeTransaction(businessId: string, id: string, dto: CreateJournalDto, actorId?: string) {
-    return this.prisma.$transaction(async (tx) => {
-      const existing = await tx.journalEntry.findFirst({
-        where: { id, businessId },
-        include: { salesInvoices: { select: { id: true } } },
-      });
-      if (!existing) throw new BadRequestException('Income transaction not found');
-      if (existing.salesInvoices && existing.salesInvoices.length > 0) {
-        throw new BadRequestException('Sales invoice entries cannot be edited here. Manage them from Sales & Billing.');
+  private assertManualTransactionShape(
+    kind: 'EXPENSE' | 'INCOME',
+    lines: Array<{
+      account: { group: string; isCash: boolean; isBank: boolean };
+      debit: unknown;
+      credit: unknown;
+    }>,
+  ) {
+    if (lines.length !== 2) {
+      throw new BadRequestException('Only single-category cash or bank transactions can be changed here');
+    }
+
+    const categoryGroup = kind === 'EXPENSE' ? 'EXPENSE' : 'INCOME';
+    const categoryLines = lines.filter((line) => line.account.group === categoryGroup);
+    const paymentLines = lines.filter(
+      (line) =>
+        line.account.group === 'ASSET' &&
+        (line.account.isCash || line.account.isBank),
+    );
+    if (categoryLines.length !== 1 || paymentLines.length !== 1) {
+      throw new BadRequestException('Transaction lines do not match a manual income or expense');
+    }
+
+    const categoryLine = categoryLines[0];
+    const paymentLine = paymentLines[0];
+    const categoryDebit = this.decimal(categoryLine.debit);
+    const categoryCredit = this.decimal(categoryLine.credit);
+    const paymentDebit = this.decimal(paymentLine.debit);
+    const paymentCredit = this.decimal(paymentLine.credit);
+    const validDirection =
+      kind === 'EXPENSE'
+        ? categoryDebit.gt(0) && categoryCredit.eq(0) && paymentDebit.eq(0) && paymentCredit.gt(0)
+        : categoryCredit.gt(0) && categoryDebit.eq(0) && paymentCredit.eq(0) && paymentDebit.gt(0);
+    if (!validDirection) {
+      throw new BadRequestException('Transaction lines do not match the selected transaction type');
+    }
+  }
+
+  private async validateManualTransactionLines(
+    tx: any,
+    businessId: string,
+    kind: 'EXPENSE' | 'INCOME',
+    lines: CreateJournalDto['lines'],
+  ) {
+    this.validateLines(lines);
+    const accountIds = [...new Set(lines.map((line) => line.accountId))];
+    type ManualTransactionAccount = {
+      id: string;
+      group: string;
+      isCash: boolean;
+      isBank: boolean;
+      children: Array<{ id: string }>;
+    };
+    const accounts: ManualTransactionAccount[] = await tx.chartOfAccount.findMany({
+      where: { businessId, id: { in: accountIds }, isActive: true },
+      select: {
+        id: true,
+        group: true,
+        isCash: true,
+        isBank: true,
+        children: { select: { id: true }, take: 1 },
+      },
+    });
+    if (accounts.length !== accountIds.length) {
+      throw new BadRequestException('Every journal line must reference an active account in this business');
+    }
+    if (accounts.some((account: { children: Array<{ id: string }> }) => account.children.length > 0)) {
+      throw new BadRequestException('Journals must post to leaf accounts, not account groups with child accounts');
+    }
+    const accountsById = new Map<string, ManualTransactionAccount>(
+      accounts.map((account) => [account.id, account]),
+    );
+    const linesWithAccounts = lines.map((line) => {
+      const account = accountsById.get(line.accountId);
+      if (!account) {
+        throw new BadRequestException('Every journal line must reference an active account in this business');
       }
-      this.validateLines(dto.lines);
+      return { ...line, account };
+    });
+    this.assertManualTransactionShape(kind, linesWithAccounts);
+  }
+
+  private async findEditableManualTransaction(
+    tx: any,
+    businessId: string,
+    id: string,
+    kind: 'EXPENSE' | 'INCOME',
+  ) {
+    const existing = await tx.journalEntry.findFirst({
+      where: { id, businessId },
+      include: {
+        lines: { include: { account: true } },
+        salesInvoices: { select: { id: true } },
+        purchaseInvoices: { select: { id: true } },
+        reversals: { select: { id: true } },
+        openingBalanceBatch: { select: { id: true } },
+      },
+    });
+    if (!existing) throw new BadRequestException('Transaction not found');
+    if (existing.status !== 'POSTED' || existing.sourceType !== 'MANUAL_JOURNAL') {
+      throw new BadRequestException('Only posted manual transactions can be changed here');
+    }
+    if (
+      existing.salesInvoices.length > 0 ||
+      existing.purchaseInvoices.length > 0 ||
+      existing.openingBalanceBatch ||
+      existing.reversalOfId ||
+      existing.reversals.length > 0
+    ) {
+      throw new BadRequestException('Linked accounting entries cannot be changed here');
+    }
+    this.assertManualTransactionShape(kind, existing.lines);
+
+    const matchedBankLine = await tx.bankStatementLine.findFirst({
+      where: { matchedJournalEntryId: id, isMatched: true },
+      select: { id: true },
+    });
+    if (matchedBankLine) {
+      throw new BadRequestException('Unmatch this transaction from bank reconciliation before changing it');
+    }
+    await this.assertOpenFiscalPeriod(tx, businessId, existing.date);
+    return existing;
+  }
+
+  async updateExpenseTransaction(businessId: string, id: string, dto: CreateJournalDto, actorId?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await this.findEditableManualTransaction(tx, businessId, id, 'EXPENSE');
       const date = dto.date ? new Date(dto.date) : existing.date;
       if (Number.isNaN(date.getTime())) throw new BadRequestException('A valid date is required');
       await this.assertOpenFiscalPeriod(tx, businessId, date);
-      await this.assertAccounts(tx, businessId, dto.lines);
+      if (date.toISOString().slice(0, 10) !== existing.date.toISOString().slice(0, 10)) {
+        await this.assertManualPostingDate(tx, businessId, date);
+      }
+      await this.validateManualTransactionLines(tx, businessId, 'EXPENSE', dto.lines);
+
+      await tx.journalEntry.update({
+        where: { id },
+        data: {
+          date,
+          narration: dto.narration.trim(),
+          reference: dto.reference?.trim() || null,
+        },
+      });
+      await tx.journalLine.deleteMany({ where: { journalEntryId: id } });
+      await tx.journalLine.createMany({
+        data: dto.lines.map((line) => ({
+          journalEntryId: id,
+          accountId: line.accountId,
+          debit: this.money(this.decimal(line.debit)),
+          credit: this.money(this.decimal(line.credit)),
+          notes: line.notes,
+        })),
+      });
+      await this.recordAudit(tx, businessId, 'EDIT_EXPENSE', id, actorId, { entryNumber: existing.entryNumber });
+      return tx.journalEntry.findUnique({ where: { id }, include: { lines: { include: { account: true } } } });
+    });
+  }
+
+  async deleteExpenseTransaction(businessId: string, id: string, actorId?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await this.findEditableManualTransaction(tx, businessId, id, 'EXPENSE');
+      await tx.journalLine.deleteMany({ where: { journalEntryId: id } });
+      await tx.journalEntry.delete({ where: { id } });
+      await this.recordAudit(tx, businessId, 'DELETE_EXPENSE', id, actorId, { entryNumber: existing.entryNumber });
+      return { deleted: true };
+    });
+  }
+
+  async updateIncomeTransaction(businessId: string, id: string, dto: CreateJournalDto, actorId?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await this.findEditableManualTransaction(tx, businessId, id, 'INCOME');
+      const date = dto.date ? new Date(dto.date) : existing.date;
+      if (Number.isNaN(date.getTime())) throw new BadRequestException('A valid date is required');
+      await this.assertOpenFiscalPeriod(tx, businessId, date);
+      if (date.toISOString().slice(0, 10) !== existing.date.toISOString().slice(0, 10)) {
+        await this.assertManualPostingDate(tx, businessId, date);
+      }
+      await this.validateManualTransactionLines(tx, businessId, 'INCOME', dto.lines);
 
       await tx.journalEntry.update({
         where: { id },
@@ -1931,15 +2102,7 @@ export class AccountingService {
 
   async deleteIncomeTransaction(businessId: string, id: string, actorId?: string) {
     return this.prisma.$transaction(async (tx) => {
-      const existing = await tx.journalEntry.findFirst({
-        where: { id, businessId },
-        include: { salesInvoices: { select: { id: true } } },
-      });
-      if (!existing) throw new BadRequestException('Income transaction not found');
-      if (existing.salesInvoices && existing.salesInvoices.length > 0) {
-        throw new BadRequestException('Sales invoice entries cannot be deleted here. Cancel the invoice from Sales & Billing.');
-      }
-      await this.assertOpenFiscalPeriod(tx, businessId, existing.date);
+      const existing = await this.findEditableManualTransaction(tx, businessId, id, 'INCOME');
       await tx.journalLine.deleteMany({ where: { journalEntryId: id } });
       await tx.journalEntry.delete({ where: { id } });
       await this.recordAudit(tx, businessId, 'DELETE_INCOME', id, actorId, { entryNumber: existing.entryNumber });

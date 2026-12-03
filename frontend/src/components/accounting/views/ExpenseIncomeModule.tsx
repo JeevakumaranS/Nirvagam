@@ -1,7 +1,14 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { usePathname } from "next/navigation";
+import { createPortal } from "react-dom";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { useToast } from "@/components/ui/toast";
@@ -31,17 +38,19 @@ import {
   AlertCircle,
   ArrowDownRight,
   ArrowUpRight,
+  CalendarDays,
   ChevronLeft,
   ChevronRight,
   Clock3,
   Eye,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
+  Trash2,
   Wallet,
 } from "lucide-react";
 import {
-  IncomeCategoriesView,
   IncomeCategoryRecord,
   RecurringIncomeRecord,
   RecurringIncomeView,
@@ -71,6 +80,8 @@ interface ChartAccount {
   systemKey?: string | null;
   isCash?: boolean;
   isBank?: boolean;
+  isSystem?: boolean;
+  isActive?: boolean;
   isExpenseCategory?: boolean;
 }
 
@@ -89,6 +100,7 @@ interface JournalEntry {
   date: string;
   narration: string;
   reference?: string | null;
+  sourceType?: string | null;
   isPosted: boolean;
   lines: JournalLine[];
 }
@@ -127,12 +139,13 @@ interface CategoryOption extends CategorySpec {
   account: ChartAccount;
 }
 
-type PaymentMethod = "BANK" | "CASH" | "UPI";
+type PaymentMethod = "BANK" | "CASH" | "UPI" | "CHEQUE";
 
 const PAYMENT_METHODS: Array<{ id: PaymentMethod; label: string }> = [
   { id: "BANK", label: "Business Bank" },
   { id: "CASH", label: "Cash on Hand" },
   { id: "UPI", label: "UPI" },
+  { id: "CHEQUE", label: "Cheque" },
 ];
 
 interface PaymentOption {
@@ -256,6 +269,9 @@ function paymentOptionsFor(accounts: ChartAccount[]): PaymentOption[] {
     ...(businessBank
       ? [{ id: "UPI" as const, label: "UPI", account: businessBank }]
       : []),
+    ...(businessBank
+      ? [{ id: "CHEQUE" as const, label: "Cheque", account: businessBank }]
+      : []),
   ];
 }
 
@@ -331,6 +347,13 @@ function transactionFor(
   };
 }
 
+function isEditableManualTransaction(row: TransactionRow): boolean {
+  return (
+    row.entry.sourceType === "MANUAL_JOURNAL" &&
+    row.entry.lines.length === 2
+  );
+}
+
 function transactionTitle(entry: JournalEntry): string {
   return entry.narration.split("\n", 1)[0].trim();
 }
@@ -339,10 +362,353 @@ function transactionDescription(entry: JournalEntry): string {
   return entry.narration
     .split("\n")
     .slice(1)
-    .filter((line) => !line.startsWith("Paid to: "))
+    .filter(
+      (line) =>
+        !line.startsWith("Paid to: ") &&
+        !line.startsWith("Payment method: "),
+    )
     .map((line) => line.replace(/^Description: /, ""))
     .join("\n")
     .trim();
+}
+
+function paymentReferenceLabel(paymentMode: PaymentMethod | ""): string {
+  switch (paymentMode) {
+    case "BANK":
+      return "UTR / Bank Reference Number";
+    case "CASH":
+      return "Name to the receiver";
+    case "UPI":
+      return "UPI Transaction ID / UTR / RRN";
+    case "CHEQUE":
+      return "Cheque Number";
+    default:
+      return "Payment reference";
+  }
+}
+
+function transactionPaymentMode(row: TransactionRow): PaymentMethod | "" {
+  const paymentMethodLine = row.entry.narration
+    .split("\n")
+    .find((line) => line.startsWith("Payment method: "));
+  if (paymentMethodLine === "Payment method: UPI") return "UPI";
+  if (paymentMethodLine === "Payment method: CHEQUE") return "CHEQUE";
+
+  const paymentLine = row.entry.lines.find(
+    (line) =>
+      isLiquidAccount(line.account) &&
+      amountOf(row.kind === "EXPENSE" ? line.credit : line.debit) > 0,
+  );
+  if (!paymentLine) return "";
+  return /cash/i.test(
+    `${paymentLine.account.subGroup || ""} ${paymentLine.account.name}`,
+  )
+    ? "CASH"
+    : "BANK";
+}
+
+function dateToInputValue(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function dateFromInputValue(value: string): Date {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+
+function formatRangeDate(value: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(dateFromInputValue(value));
+}
+
+function DateRangeFilter({
+  from,
+  to,
+  onChange,
+}: {
+  from: string;
+  to: string;
+  onChange: (range: { from: string; to: string }) => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [draftFrom, setDraftFrom] = useState(from);
+  const [draftTo, setDraftTo] = useState(to);
+  const [visibleMonth, setVisibleMonth] = useState(() => {
+    const date = from ? dateFromInputValue(from) : new Date();
+    return new Date(date.getFullYear(), date.getMonth(), 1);
+  });
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(
+    null,
+  );
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const updatePosition = () => {
+      const trigger = triggerRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const width = Math.min(320, window.innerWidth - 24);
+      const left = Math.max(
+        12,
+        Math.min(rect.left, window.innerWidth - width - 12),
+      );
+      const estimatedHeight = 420;
+      const top =
+        rect.bottom + estimatedHeight > window.innerHeight - 12
+          ? Math.max(12, rect.top - estimatedHeight - 8)
+          : rect.bottom + 8;
+      setPosition({ top, left });
+    };
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (
+        !triggerRef.current?.contains(target) &&
+        !popoverRef.current?.contains(target)
+      ) {
+        setIsOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsOpen(false);
+    };
+
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen]);
+
+  const openCalendar = () => {
+    setDraftFrom(from);
+    setDraftTo(to);
+    const date = from ? dateFromInputValue(from) : new Date();
+    setVisibleMonth(new Date(date.getFullYear(), date.getMonth(), 1));
+    setIsOpen(true);
+  };
+
+  const monthStart = new Date(
+    visibleMonth.getFullYear(),
+    visibleMonth.getMonth(),
+    1,
+  );
+  const calendarStart = new Date(
+    monthStart.getFullYear(),
+    monthStart.getMonth(),
+    -monthStart.getDay() + 1,
+  );
+  const calendarDays = Array.from({ length: 42 }, (_, index) => {
+    const date = new Date(calendarStart);
+    date.setDate(calendarStart.getDate() + index);
+    return date;
+  });
+
+  const selectDate = (date: Date) => {
+    const value = dateToInputValue(date);
+    if (!draftFrom || draftTo) {
+      setDraftFrom(value);
+      setDraftTo("");
+    } else if (value < draftFrom) {
+      setDraftFrom(value);
+      setDraftTo("");
+    } else {
+      setDraftTo(value);
+    }
+    setVisibleMonth(new Date(date.getFullYear(), date.getMonth(), 1));
+  };
+
+  const rangeLabel =
+    from && to
+      ? `${formatRangeDate(from)} – ${formatRangeDate(to)}`
+      : from
+        ? `From ${formatRangeDate(from)}`
+        : to
+          ? `Until ${formatRangeDate(to)}`
+          : "Select date range";
+
+  return (
+    <div className="min-w-0">
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label="Select transaction date range"
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
+        onClick={() => (isOpen ? setIsOpen(false) : openCalendar())}
+        className="flex h-8 w-full min-w-0 items-center gap-2 rounded-sm border border-border bg-surface px-2.5 text-left text-xs text-text-secondary hover:border-text-tertiary/50 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
+      >
+        <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+        <span className="truncate">{rangeLabel}</span>
+      </button>
+      {isOpen &&
+        position &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            role="dialog"
+            aria-label="Choose transaction date range"
+            className="fixed z-[100] w-80 max-w-[calc(100vw-1.5rem)] rounded-lg border border-border bg-surface p-3 shadow-xl"
+            style={{ top: position.top, left: position.left }}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <button
+                type="button"
+                aria-label="Previous month"
+                onClick={() =>
+                  setVisibleMonth(
+                    (month) =>
+                      new Date(month.getFullYear(), month.getMonth() - 1, 1),
+                  )
+                }
+                className="inline-flex h-7 w-7 items-center justify-center rounded text-text-secondary hover:bg-surface-secondary hover:text-text-primary"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <p className="text-sm font-medium text-text-primary">
+                {new Intl.DateTimeFormat(undefined, {
+                  month: "long",
+                  year: "numeric",
+                }).format(visibleMonth)}
+              </p>
+              <button
+                type="button"
+                aria-label="Next month"
+                onClick={() =>
+                  setVisibleMonth(
+                    (month) =>
+                      new Date(month.getFullYear(), month.getMonth() + 1, 1),
+                  )
+                }
+                className="inline-flex h-7 w-7 items-center justify-center rounded text-text-secondary hover:bg-surface-secondary hover:text-text-primary"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mb-3 grid grid-cols-2 gap-2">
+              <div
+                className={`rounded border px-2 py-1.5 ${
+                  draftFrom
+                    ? "border-accent/50 bg-accent/10"
+                    : "border-border bg-surface-secondary/40"
+                }`}
+              >
+                <p className="text-[10px] font-medium uppercase tracking-wide text-text-tertiary">
+                  From
+                </p>
+                <p className="text-xs font-semibold text-text-primary">
+                  {draftFrom ? formatRangeDate(draftFrom) : "Choose start"}
+                </p>
+              </div>
+              <div
+                className={`rounded border px-2 py-1.5 ${
+                  draftTo
+                    ? "border-accent/50 bg-accent/10"
+                    : "border-border bg-surface-secondary/40"
+                }`}
+              >
+                <p className="text-[10px] font-medium uppercase tracking-wide text-text-tertiary">
+                  To
+                </p>
+                <p className="text-xs font-semibold text-text-primary">
+                  {draftTo ? formatRangeDate(draftTo) : "Choose end"}
+                </p>
+              </div>
+            </div>
+            <div className="mb-1 grid grid-cols-7 gap-1 text-center text-[10px] font-medium text-text-tertiary">
+              {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((day) => (
+                <span key={day} className="py-1">
+                  {day}
+                </span>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1">
+              {calendarDays.map((date) => {
+                const value = dateToInputValue(date);
+                const isSelected = value === draftFrom || value === draftTo;
+                const isInRange =
+                  Boolean(draftFrom && draftTo) &&
+                  value > draftFrom &&
+                  value < draftTo;
+                const isCurrentMonth =
+                  date.getMonth() === visibleMonth.getMonth();
+                const isToday = value === dateToInputValue(new Date());
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-label={date.toLocaleDateString()}
+                    aria-pressed={isSelected}
+                    aria-current={isToday ? "date" : undefined}
+                    onClick={() => selectDate(date)}
+                    className={`h-8 rounded text-xs transition-colors ${
+                      isSelected
+                        ? "rounded-full bg-accent font-bold text-white shadow-sm ring-2 ring-accent/35"
+                        : isInRange
+                          ? "bg-accent/20 font-semibold text-accent"
+                          : isToday
+                            ? "border border-accent font-semibold text-accent"
+                          : isCurrentMonth
+                            ? "text-text-primary hover:bg-surface-secondary"
+                            : "text-text-tertiary hover:bg-surface-secondary"
+                    }`}
+                  >
+                    {date.getDate()}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-[11px] text-text-tertiary">
+              {draftFrom && draftTo
+                ? `${formatRangeDate(draftFrom)} – ${formatRangeDate(draftTo)}`
+                : draftFrom
+                  ? "Select an end date"
+                  : "Select a start date"}
+            </p>
+            <div className="mt-3 flex items-center justify-between border-t border-border pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  onChange({ from: "", to: "" });
+                  setIsOpen(false);
+                }}
+                className="text-xs font-medium text-text-secondary hover:text-text-primary"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                disabled={!draftFrom || !draftTo}
+                onClick={() => {
+                  onChange({ from: draftFrom, to: draftTo });
+                  setIsOpen(false);
+                }}
+                className="rounded-sm bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Apply range
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
 }
 
 function transactionPayee(entry: JournalEntry, kind: TransactionKind): string {
@@ -478,8 +844,17 @@ function paymentStatusLabel(
 
 function IncomeSourceBreakdown({ rows }: { rows: TransactionRow[] }) {
   const items = makeBreakdown(rows);
+  const [page, setPage] = useState(1);
+  const pageSize = 5;
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const visibleItems = items.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize,
+  );
+
   return (
-    <div className="h-full rounded-lg border border-border bg-surface p-4 shadow-subtle">
+    <div className="flex h-full flex-col rounded-lg border border-border bg-surface p-4 shadow-subtle">
       <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
         Income by source
       </h3>
@@ -488,8 +863,9 @@ function IncomeSourceBreakdown({ rows }: { rows: TransactionRow[] }) {
           No posted income in this period.
         </div>
       ) : (
-        <div className="mt-3 space-y-3">
-          {items.map((item) => (
+        <>
+          <div className="mt-3 flex-1 space-y-3">
+          {visibleItems.map((item) => (
             <div key={item.category} className="space-y-1">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="truncate font-medium text-text-primary">
@@ -512,7 +888,35 @@ function IncomeSourceBreakdown({ rows }: { rows: TransactionRow[] }) {
               </div>
             </div>
           ))}
-        </div>
+          </div>
+          <div className="mt-3 flex items-center justify-between border-t border-border pt-2">
+            <span className="text-[11px] text-text-secondary">
+              Page {currentPage} of {totalPages}
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Previous income source page"
+                onClick={() => setPage((current) => Math.max(1, current - 1))}
+                disabled={currentPage <= 1}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-secondary hover:text-text-primary disabled:pointer-events-none disabled:!opacity-100"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Next income source page"
+                onClick={() =>
+                  setPage((current) => Math.min(totalPages, current + 1))
+                }
+                disabled={currentPage >= totalPages}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-secondary hover:text-text-primary disabled:pointer-events-none disabled:!opacity-100"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </>
       )}
     </div>
   );
@@ -530,7 +934,6 @@ export function ExpenseIncomeModule({
   const { user, loading: authLoading } = useAuth();
   const { toast } = useToast();
   const pathname = usePathname();
-  const router = useRouter();
   const [kind, setKind] = useState<TransactionKind>(initialKind);
   const [expenseView, setExpenseView] =
     useState<ExpenseManagementView>(initialExpenseView);
@@ -557,9 +960,20 @@ export function ExpenseIncomeModule({
   const [page, setPage] = useState(1);
   const [formOpen, setFormOpen] = useState(false);
   const [categoryFormOpen, setCategoryFormOpen] = useState(false);
+  const [categoryKind, setCategoryKind] =
+    useState<TransactionKind>(initialKind);
   const [categoryName, setCategoryName] = useState("");
   const [categoryDescription, setCategoryDescription] = useState("");
+  const [deletingCategoryId, setDeletingCategoryId] = useState<string | null>(
+    null,
+  );
+  const [deletingCategory, setDeletingCategory] =
+    useState<ChartAccount | null>(null);
+  const [deletingTransaction, setDeletingTransaction] =
+    useState<TransactionRow | null>(null);
   const [viewing, setViewing] = useState<TransactionRow | null>(null);
+  const [editingTransaction, setEditingTransaction] =
+    useState<TransactionRow | null>(null);
   const [form, setForm] = useState<TransactionForm>(() =>
     emptyForm("EXPENSE", []),
   );
@@ -642,6 +1056,18 @@ export function ExpenseIncomeModule({
     (user.roles.includes("SUPER_ADMIN") ||
       user.roles.includes("BUSINESS_OWNER") ||
       user.permissions.includes("accounting:create")),
+  );
+  const canEditTransactions = Boolean(
+    user &&
+    (user.roles.includes("SUPER_ADMIN") ||
+      user.roles.includes("BUSINESS_OWNER") ||
+      user.permissions.includes("accounting:edit")),
+  );
+  const canEditCategories = Boolean(
+    user &&
+    (user.roles.includes("SUPER_ADMIN") ||
+      user.roles.includes("BUSINESS_OWNER") ||
+      user.permissions.includes("accounting:edit")),
   );
   const canManageCategories = Boolean(
     user &&
@@ -756,19 +1182,154 @@ export function ExpenseIncomeModule({
     .reduce((total, row) => total + row.amount, 0);
   const monthlyTrend = useMemo(() => makeMonthlyTrend(rows), [rows]);
   const breakdown = useMemo(() => makeBreakdown(expenseRows), [expenseRows]);
-  const expenseCategories = useMemo(
-    () =>
-      categoryOptionsFor("EXPENSE", accounts).filter((option) =>
-        option.label
-          .toLowerCase()
-          .includes(categorySearch.trim().toLowerCase()),
-      ),
-    [accounts, categorySearch],
-  );
+  const managedCategories = useMemo(() => {
+    const query = categorySearch.trim().toLowerCase();
+    const expenseAccounts = categoryOptionsFor("EXPENSE", accounts).map(
+      (option) => option.account,
+    );
+    const incomeAccounts =
+      incomeCategories.length > 0
+        ? incomeCategories.map((category) => ({
+            id: category.id,
+            code: category.code,
+            name: category.name,
+            description: category.description,
+            group: "INCOME" as const,
+            isSystem: category.isSystem,
+            isActive: category.isActive,
+          }))
+        : accounts.filter((account) => account.group === "INCOME");
+
+    return [...expenseAccounts, ...incomeAccounts]
+      .filter(
+        (category) =>
+          !query ||
+          `${category.name} ${category.code} ${category.description || ""}`
+            .toLowerCase()
+            .includes(query),
+      )
+      .sort(
+        (left, right) =>
+          left.group.localeCompare(right.group) ||
+          left.name.localeCompare(right.name),
+      );
+  }, [accounts, incomeCategories, categorySearch]);
   const openNewTransaction = () => {
+    setEditingTransaction(null);
     setForm(emptyForm(kind, accounts));
     setFormError(null);
     setFormOpen(true);
+  };
+
+  const openEditTransaction = (row: TransactionRow) => {
+    if (!canEditTransactions || row.entry.sourceType !== "MANUAL_JOURNAL") {
+      return;
+    }
+
+    const categoryGroup = row.kind === "EXPENSE" ? "EXPENSE" : "INCOME";
+    const categoryLine = row.entry.lines.find(
+      (line) =>
+        line.account.group === categoryGroup &&
+        amountOf(row.kind === "EXPENSE" ? line.debit : line.credit) > 0,
+    );
+    const paymentLine = row.entry.lines.find(
+      (line) =>
+        isLiquidAccount(line.account) &&
+        amountOf(row.kind === "EXPENSE" ? line.credit : line.debit) > 0,
+    );
+
+    if (
+      row.entry.lines.length !== 2 ||
+      !categoryLine ||
+      !paymentLine
+    ) {
+      toast({
+        type: "error",
+        title: "Unable to edit transaction",
+        message: "Only standard single-category transactions can be edited here.",
+      });
+      return;
+    }
+
+    const paymentMethodLine = row.entry.narration
+      .split("\n")
+      .find((line) => line.startsWith("Payment method: "));
+    const isUpi = paymentMethodLine === "Payment method: UPI";
+    const isCheque = paymentMethodLine === "Payment method: CHEQUE";
+    const isCash = /cash/i.test(
+      `${paymentLine.account.subGroup || ""} ${paymentLine.account.name}`,
+    );
+    const paymentMode: PaymentMethod = isUpi
+      ? "UPI"
+      : isCheque
+        ? "CHEQUE"
+        : isCash
+          ? "CASH"
+          : "BANK";
+    const paymentOption = paymentOptions.find(
+      (option) =>
+        option.id === paymentMode &&
+        option.account.id === paymentLine.accountId,
+    );
+    if (!paymentOption) {
+      toast({
+        type: "error",
+        title: "Unable to edit transaction",
+        message: "Its payment account is no longer available.",
+      });
+      return;
+    }
+
+    setKind(row.kind);
+    setForm({
+      title: transactionTitle(row.entry),
+      paidTo: transactionPayee(row.entry, row.kind),
+      categoryAccountId: categoryLine.accountId,
+      date: row.entry.date.slice(0, 10),
+      amount: String(
+        amountOf(row.kind === "EXPENSE" ? categoryLine.debit : categoryLine.credit),
+      ),
+      description: transactionDescription(row.entry),
+      paymentMode,
+      paymentAccountId: paymentLine.accountId,
+      reference: row.entry.reference || "",
+    });
+    setEditingTransaction(row);
+    setFormError(null);
+    setFormOpen(true);
+  };
+
+  const confirmDeleteTransaction = async () => {
+    const row = deletingTransaction;
+    if (!row) return;
+    if (!canEditTransactions || row.entry.sourceType !== "MANUAL_JOURNAL") {
+      return;
+    }
+    const transactionType =
+      row.kind === "EXPENSE" ? "expense" : "income";
+
+    setSaving(true);
+    try {
+      await apiFetch(
+        `/accounting/${transactionType}-transactions/${row.entry.id}`,
+        { method: "DELETE" },
+      );
+      toast({
+        type: "success",
+        title: `${row.kind === "EXPENSE" ? "Expense" : "Income"} deleted`,
+        message: `${row.entry.entryNumber} was deleted.`,
+      });
+      setDeletingTransaction(null);
+      await load();
+    } catch (error) {
+      toast({
+        type: "error",
+        title: "Unable to delete transaction",
+        message: error instanceof Error ? error.message : "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const createExpenseCategory = async (
@@ -776,6 +1337,14 @@ export function ExpenseIncomeModule({
   ) => {
     event.preventDefault();
     if (categorySaving) return;
+    if (!canManageCategories) {
+      toast({
+        type: "error",
+        title: "Permission required",
+        message: "You need accounting:create permission to add an expense category.",
+      });
+      return;
+    }
 
     setCategorySaving(true);
     try {
@@ -798,7 +1367,9 @@ export function ExpenseIncomeModule({
           account.id === category.id ? category : account,
         );
       });
-      setForm((current) => ({ ...current, categoryAccountId: category.id }));
+      if (kind === "EXPENSE") {
+        setForm((current) => ({ ...current, categoryAccountId: category.id }));
+      }
       setCategoryName("");
       setCategoryDescription("");
       setCategorySearch("");
@@ -816,6 +1387,74 @@ export function ExpenseIncomeModule({
       });
     } finally {
       setCategorySaving(false);
+    }
+  };
+
+  const confirmDeleteCategory = async () => {
+    const account = deletingCategory;
+    if (!account) return;
+    if (account.isSystem) {
+      toast({
+        type: "warning",
+        title: "System category is protected",
+        message: `System ${account.group.toLowerCase()} accounts cannot be deleted.`,
+      });
+      return;
+    }
+
+    setDeletingCategoryId(account.id);
+    try {
+      await apiFetch(`/accounting/chart-of-accounts/${account.id}`, {
+        method: "DELETE",
+      });
+      toast({
+        type: "success",
+        title: `${account.group === "EXPENSE" ? "Expense" : "Income"} category deleted`,
+        message: account.name,
+      });
+      setDeletingCategory(null);
+      await load();
+    } catch (error) {
+      toast({
+        type: "error",
+        title: `Unable to delete ${account.group.toLowerCase()} category`,
+        message: error instanceof Error ? error.message : "Please try again.",
+      });
+    } finally {
+      setDeletingCategoryId(null);
+    }
+  };
+
+  const toggleIncomeCategory = async (account: ChartAccount) => {
+    if (account.isSystem && account.isActive !== false) {
+      toast({
+        type: "warning",
+        title: "System category is protected",
+        message: "System income accounts cannot be deactivated.",
+      });
+      return;
+    }
+
+    const action = account.isActive === false ? "activate" : "deactivate";
+    try {
+      await apiFetch(`/accounting/chart-of-accounts/${account.id}/${action}`, {
+        method: "POST",
+      });
+      toast({
+        type: "success",
+        title:
+          action === "deactivate"
+            ? "Category deactivated"
+            : "Category activated",
+        message: account.name,
+      });
+      await load();
+    } catch (error) {
+      toast({
+        type: "error",
+        title: "Unable to update income category",
+        message: error instanceof Error ? error.message : "Please try again.",
+      });
     }
   };
 
@@ -868,10 +1507,12 @@ export function ExpenseIncomeModule({
             )
           : [...current, newAccount],
       );
-      setForm((current) => ({
-        ...current,
-        categoryAccountId: addedCategory.id,
-      }));
+      if (kind === "INCOME") {
+        setForm((current) => ({
+          ...current,
+          categoryAccountId: addedCategory.id,
+        }));
+      }
       setCategoryName("");
       setCategoryDescription("");
       setCategoryFormOpen(false);
@@ -896,9 +1537,11 @@ export function ExpenseIncomeModule({
     if (saving) return;
     setFormError(null);
 
-    if (!canPost) {
+    if (editingTransaction ? !canEditTransactions : !canPost) {
       setFormError(
-        "Your account does not have permission to post accounting journals.",
+        editingTransaction
+          ? "Your account does not have permission to edit accounting transactions."
+          : "Your account does not have permission to post accounting journals.",
       );
       return;
     }
@@ -918,6 +1561,10 @@ export function ExpenseIncomeModule({
       !form.paymentAccountId
     ) {
       setFormError("Select an available category and payment method first.");
+      return;
+    }
+    if (!form.reference.trim()) {
+      setFormError(`${paymentReferenceLabel(form.paymentMode)} is required.`);
       return;
     }
 
@@ -963,7 +1610,9 @@ export function ExpenseIncomeModule({
       ...(kind === "EXPENSE" && form.paidTo.trim()
         ? [`Paid to: ${form.paidTo.trim()}`]
         : []),
-      ...(form.paymentMode === "UPI" ? ["Payment method: UPI"] : []),
+      ...(form.paymentMode === "UPI" || form.paymentMode === "CHEQUE"
+        ? [`Payment method: ${form.paymentMode}`]
+        : []),
       ...(form.description.trim()
         ? [`Description: ${form.description.trim()}`]
         : []),
@@ -978,7 +1627,7 @@ export function ExpenseIncomeModule({
       accountId: paymentAccount.id,
       debit: kind === "INCOME" ? amount : 0,
       credit: kind === "EXPENSE" ? amount : 0,
-      notes: `${form.title.trim()}${form.paymentMode === "UPI" ? " — UPI" : ""}`,
+      notes: `${form.title.trim()}${form.paymentMode === "UPI" ? " — UPI" : form.paymentMode === "CHEQUE" ? " — Cheque" : ""}`,
     };
     const totalDebit = categoryLine.debit + paymentLine.debit;
     const totalCredit = categoryLine.credit + paymentLine.credit;
@@ -989,21 +1638,34 @@ export function ExpenseIncomeModule({
 
     setSaving(true);
     try {
-      await apiFetch("/accounting/journals", {
-        method: "POST",
-        body: JSON.stringify({
-          narration,
-          date: form.date,
-          reference: form.reference.trim() || undefined,
-          lines: [categoryLine, paymentLine],
-        }),
-      });
+      const requestBody = {
+        narration,
+        date: form.date,
+        reference: form.reference.trim() || undefined,
+        lines: [categoryLine, paymentLine],
+      };
+      await apiFetch(
+        editingTransaction
+          ? `/accounting/${kind === "EXPENSE" ? "expense" : "income"}-transactions/${editingTransaction.entry.id}`
+          : "/accounting/journals",
+        {
+        method: editingTransaction ? "PATCH" : "POST",
+        body: JSON.stringify(requestBody),
+        },
+      );
       toast({
         type: "success",
-        title: kind === "EXPENSE" ? "Expense saved" : "Income posted",
-        message: "A balanced journal entry was created.",
+        title: editingTransaction
+          ? `${kind === "EXPENSE" ? "Expense" : "Income"} updated`
+          : kind === "EXPENSE"
+            ? "Expense saved"
+            : "Income posted",
+        message: editingTransaction
+          ? "The balanced journal entry was updated."
+          : "A balanced journal entry was created.",
       });
       setFormOpen(false);
+      setEditingTransaction(null);
       await load();
     } catch (error) {
       const message =
@@ -1096,7 +1758,7 @@ export function ExpenseIncomeModule({
   const submitDisabled =
     saving ||
     authLoading ||
-    !canPost ||
+    (editingTransaction ? !canEditTransactions : !canPost) ||
     availableCategoryOptions.length === 0 ||
     paymentOptions.length === 0;
   const canCreateInCurrentView =
@@ -1157,6 +1819,22 @@ export function ExpenseIncomeModule({
             >
               Refresh
             </Button>
+            {canManageCategories && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setCategoryKind(kind);
+                  setCategoryName("");
+                  setCategoryDescription("");
+                  setCategoryFormOpen(true);
+                }}
+                icon={<Plus className="h-3.5 w-3.5" />}
+              >
+                Add Category
+              </Button>
+            )}
             {canCreateInCurrentView && (
               <Button
                 type="button"
@@ -1224,11 +1902,13 @@ export function ExpenseIncomeModule({
                   setKind(nextKind);
                   setCategoryFilter("");
                   setPaymentFilter("");
-                  router.push(
+                  const nextPath =
                     nextKind === "INCOME"
                       ? "/income-management/overview"
-                      : "/expense-management/overview",
-                  );
+                      : "/expense-management/overview";
+                  if (pathname !== nextPath) {
+                    window.history.pushState(null, "", nextPath);
+                  }
                 }}
                 className={`flex shrink-0 items-center gap-1.5 rounded-[5px] px-3 py-2 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
                   kind === tab.id
@@ -1304,27 +1984,151 @@ export function ExpenseIncomeModule({
             </nav>
           )}
 
-          {kind === "INCOME" && incomeView === "CATEGORIES" ? (
-            <IncomeCategoriesView
-              categories={
-                incomeCategories.length > 0
-                  ? incomeCategories
-                  : accounts
-                      .filter((a) => a.group === "INCOME")
-                      .map((a) => ({
-                        id: a.id,
-                        code: a.code,
-                        name: a.name,
-                        description: a.description,
-                        group: a.group,
-                        isActive: true,
-                        isSystem: false,
-                        transactionCount: 0,
-                      }))
-              }
-              canManage={canManageCategories}
-              onRefresh={load}
-            />
+          {((kind === "INCOME" && incomeView === "CATEGORIES") ||
+            (kind === "EXPENSE" && expenseView === "CATEGORIES")) ? (
+            <section className="overflow-hidden rounded-lg border border-border bg-surface shadow-subtle">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-text-primary">
+                    Expense and income categories
+                  </h2>
+                  <p className="mt-0.5 text-[11px] text-text-tertiary">
+                    Manage categories used to classify business transactions.
+                  </p>
+                </div>
+                <Input
+                  aria-label="Search expense and income categories"
+                  placeholder="Search categories..."
+                  value={categorySearch}
+                  onChange={(event) => setCategorySearch(event.target.value)}
+                  prefixIcon={<Search className="h-3.5 w-3.5" />}
+                  className="max-w-xs"
+                />
+              </div>
+              <Table className="min-w-[960px]">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Type</TableHead>
+                    <TableHead>Category</TableHead>
+                    <TableHead>Account code</TableHead>
+                    <TableHead>Description</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-center">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {managedCategories.length === 0 ? (
+                    <TableEmptyState
+                      message={
+                        categorySearch.trim()
+                          ? "No matching categories."
+                          : "No expense or income categories are available."
+                      }
+                    />
+                  ) : (
+                    managedCategories.map((category) => (
+                      <TableRow key={`${category.group}-${category.id}`}>
+                        <TableCell>
+                          <Badge
+                            variant={
+                              category.group === "EXPENSE"
+                                ? "warning"
+                                : "success"
+                            }
+                          >
+                            {category.group === "EXPENSE"
+                              ? "Expense"
+                              : "Income"}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="font-medium">
+                          {category.name}
+                        </TableCell>
+                        <TableCell className="font-mono">
+                          {category.code}
+                        </TableCell>
+                        <TableCell>
+                          {category.description || "—"}
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant={
+                              category.isActive === false
+                                ? "neutral"
+                                : "success"
+                            }
+                          >
+                            {category.isActive === false
+                              ? "Inactive"
+                              : "Active"}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-center">
+                          <div className="flex items-center justify-center gap-1">
+                            {category.group === "INCOME" &&
+                              canManageCategories &&
+                              (category.isSystem &&
+                              category.isActive !== false ? (
+                                <span
+                                  className="text-xs text-text-tertiary"
+                                  title="System income accounts cannot be deactivated"
+                                >
+                                  Protected
+                                </span>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={
+                                    deletingCategoryId === category.id
+                                  }
+                                  onClick={() =>
+                                    void toggleIncomeCategory(category)
+                                  }
+                                >
+                                  {category.isActive === false
+                                    ? "Activate"
+                                    : "Deactivate"}
+                                </Button>
+                              ))}
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-10 w-10 p-0"
+                              aria-label={`Delete ${category.group.toLowerCase()} category ${category.name}`}
+                              title={
+                                !canEditCategories
+                                  ? "Requires Business Owner role or accounting:edit permission"
+                                  : category.isSystem
+                                    ? `System ${category.group.toLowerCase()} accounts cannot be deleted`
+                                    : `Delete ${category.group.toLowerCase()} category`
+                              }
+                              disabled={
+                                !canEditCategories ||
+                                category.isSystem ||
+                                deletingCategoryId === category.id
+                              }
+                              onClick={() => setDeletingCategory(category)}
+                              icon={
+                                <Trash2
+                                  className={`h-6 w-6 text-rose-500 ${
+                                    !canEditCategories || category.isSystem
+                                      ? "opacity-40"
+                                      : ""
+                                  }`}
+                                />
+                              }
+                            />
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </section>
           ) : kind === "INCOME" && incomeView === "RECURRING" ? (
             <RecurringIncomeView
               records={recurringIncomes}
@@ -1348,65 +2152,6 @@ export function ExpenseIncomeModule({
               canEdit={canManageCategories}
               onRefresh={load}
             />
-          ) : kind === "EXPENSE" && expenseView === "CATEGORIES" ? (
-            <section className="overflow-hidden rounded-lg border border-border bg-surface shadow-subtle">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-3">
-                <div>
-                  <h2 className="text-sm font-semibold text-text-primary">
-                    Expense categories
-                  </h2>
-                  <p className="mt-0.5 text-[11px] text-text-tertiary">
-                    Add and manage the categories used to record your expenses.
-                  </p>
-                </div>
-                <Input
-                  aria-label="Search expense categories"
-                  placeholder="Search categories..."
-                  value={categorySearch}
-                  onChange={(event) => setCategorySearch(event.target.value)}
-                  prefixIcon={<Search className="h-3.5 w-3.5" />}
-                  className="max-w-xs"
-                />
-              </div>
-              <Table className="min-w-[720px]">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Category</TableHead>
-                    <TableHead>Account code</TableHead>
-                    <TableHead>Description</TableHead>
-                    <TableHead>Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {expenseCategories.length === 0 ? (
-                    <TableEmptyState
-                      message={
-                        categorySearch.trim()
-                          ? "No matching expense categories."
-                          : "No custom expense categories yet. Add one to use it on the expense form."
-                      }
-                    />
-                  ) : (
-                    expenseCategories.map((category) => (
-                      <TableRow key={category.account.id}>
-                        <TableCell className="font-medium">
-                          {category.account.name}
-                        </TableCell>
-                        <TableCell className="font-mono">
-                          {category.account.code}
-                        </TableCell>
-                        <TableCell>
-                          {category.account.description || "—"}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="success">Active</Badge>
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </section>
           ) : kind === "EXPENSE" && expenseView === "RECURRING" ? (
             <div className="rounded-lg border border-warning/30 bg-warning/5 px-4 py-4">
               <h2 className="text-sm font-semibold text-text-primary">
@@ -1567,14 +2312,14 @@ export function ExpenseIncomeModule({
                 </div>
 
                 {(isExpenseTransactions || isIncomeTransactions) && (
-                  <div className="grid grid-cols-1 gap-2 border-b border-border bg-surface-secondary/30 p-3 sm:grid-cols-2 xl:grid-cols-6">
+                  <div className="grid grid-cols-1 gap-2 border-b border-border bg-surface-secondary/30 p-3 sm:grid-cols-2 lg:grid-cols-5">
                     <Input
                       aria-label="Search transactions"
                       placeholder="Search title, ID, vendor, account..."
                       value={search}
                       onChange={(event) => setSearch(event.target.value)}
                       prefixIcon={<Search className="h-3.5 w-3.5" />}
-                      className="xl:col-span-2"
+                      className="lg:col-span-2"
                     />
                     <Select
                       aria-label="Filter by category"
@@ -1606,18 +2351,13 @@ export function ExpenseIncomeModule({
                       <option value="PARTIALLY_PAID">Partially settled</option>
                       <option value="PENDING">Pending</option>
                     </Select>
-                    <Input
-                      type="date"
-                      aria-label="From date"
-                      value={fromDate}
-                      onChange={(event) => setFromDate(event.target.value)}
-                    />
-                    <Input
-                      type="date"
-                      aria-label="To date"
-                      value={toDate}
-                      min={fromDate || undefined}
-                      onChange={(event) => setToDate(event.target.value)}
+                    <DateRangeFilter
+                      from={fromDate}
+                      to={toDate}
+                      onChange={({ from, to }) => {
+                        setFromDate(from);
+                        setToDate(to);
+                      }}
                     />
                   </div>
                 )}
@@ -1661,8 +2401,7 @@ export function ExpenseIncomeModule({
                         </TableHead>
                         <TableHead>Payment status</TableHead>
                         <TableHead className="text-right">Amount</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead className="text-right">Actions</TableHead>
+                        <TableHead className="text-center">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -1724,20 +2463,80 @@ export function ExpenseIncomeModule({
                             <TableCell className="whitespace-nowrap text-right font-mono font-semibold">
                               {formatINR(row.amount)}
                             </TableCell>
-                            <TableCell>
-                              <Badge variant="success">Posted</Badge>
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <div className="flex justify-end gap-1">
+                            <TableCell className="text-center">
+                              <div className="flex justify-center gap-1">
                                 <Button
                                   type="button"
                                   size="sm"
                                   variant="ghost"
+                                  className="h-10 w-10 p-0 disabled:!opacity-100"
+                                  aria-label={`Edit ${kind.toLowerCase()}`}
+                                  title={
+                                    !canEditTransactions
+                                      ? "Requires accounting:edit permission"
+                                      : isEditableManualTransaction(row)
+                                        ? "Edit transaction"
+                                        : "Only manual transactions can be edited here"
+                                  }
+                                  disabled={
+                                    !canEditTransactions ||
+                                    !isEditableManualTransaction(row) ||
+                                    saving
+                                  }
+                                  onClick={() => openEditTransaction(row)}
+                                  icon={
+                                    <Pencil
+                                      className={`h-6 w-6 text-text-secondary ${
+                                        !canEditTransactions ||
+                                        !isEditableManualTransaction(row)
+                                          ? "opacity-40"
+                                          : ""
+                                      }`}
+                                    />
+                                  }
+                                />
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-10 w-10 p-0 disabled:!opacity-100"
+                                  aria-label={`Delete ${kind.toLowerCase()}`}
+                                  title={
+                                    !canEditTransactions
+                                      ? "Requires accounting:edit permission"
+                                      : isEditableManualTransaction(row)
+                                        ? "Delete transaction"
+                                        : "Only manual transactions can be deleted here"
+                                  }
+                                  disabled={
+                                    !canEditTransactions ||
+                                    !isEditableManualTransaction(row) ||
+                                    saving
+                                  }
+                                  onClick={() => setDeletingTransaction(row)}
+                                  icon={
+                                    <Trash2
+                                      className={`h-6 w-6 text-rose-500 ${
+                                        !canEditTransactions ||
+                                        !isEditableManualTransaction(row)
+                                          ? "opacity-40"
+                                          : ""
+                                      }`}
+                                    />
+                                  }
+                                />
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-10 w-10 p-0"
+                                  aria-label={`View ${kind.toLowerCase()}`}
+                                  title={`View ${kind.toLowerCase()}`}
                                   onClick={() => setViewing(row)}
-                                  icon={<Eye className="h-3.5 w-3.5" />}
-                                >
-                                  View
-                                </Button>
+                                  icon={
+                                    <Eye className="h-6 w-6 text-text-secondary" />
+                                  }
+                                />
                               </div>
                             </TableCell>
                           </TableRow>
@@ -1804,9 +2603,16 @@ export function ExpenseIncomeModule({
         onClose={() => {
           if (!saving) {
             setFormOpen(false);
+            setEditingTransaction(null);
           }
         }}
-        title={kind === "EXPENSE" ? "Add Expense" : "Add New Income"}
+        title={
+          editingTransaction
+            ? `Edit ${kind === "EXPENSE" ? "Expense" : "Income"}`
+            : kind === "EXPENSE"
+              ? "Add Expense"
+              : "Add New Income"
+        }
         maxWidth="2xl"
       >
         <form
@@ -1817,7 +2623,12 @@ export function ExpenseIncomeModule({
             <Input
               label={kind === "EXPENSE" ? "Expense name *" : "Income title *"}
               required
-              maxLength={180}
+              maxLength={30}
+              error={
+                form.title.length >= 30
+                  ? "Maximum 30 characters reached."
+                  : undefined
+              }
               value={form.title}
               onChange={(event) =>
                 setForm((current) => ({
@@ -1835,7 +2646,12 @@ export function ExpenseIncomeModule({
               <Input
                 label="Paid To / Vendor *"
                 required
-                maxLength={180}
+                maxLength={30}
+                error={
+                  form.paidTo.length >= 30
+                    ? "Maximum 30 characters reached."
+                    : undefined
+                }
                 value={form.paidTo}
                 onChange={(event) =>
                   setForm((current) => ({
@@ -1846,78 +2662,26 @@ export function ExpenseIncomeModule({
                 placeholder="Who received this payment?"
               />
             )}
-            <div className="flex items-end gap-2">
-              <div className="min-w-0 flex-1">
-                <Select
-                  label={`${kind === "EXPENSE" ? "Expense" : "Income"} category *`}
-                  required
-                  value={form.categoryAccountId}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      categoryAccountId: event.target.value,
-                    }))
-                  }
-                >
-                  <option value="" disabled>
-                    Select a category
-                  </option>
-                  {categoryOptions.map((option) => (
-                    <option key={option.account.id} value={option.account.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              {kind === "EXPENSE" && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0"
-                  onClick={() => {
-                    if (!canManageCategories) {
-                      toast({
-                        type: "error",
-                        title: "Permission required",
-                        message: "You need accounting:create permission to add an expense category.",
-                      });
-                      return;
-                    }
-                    setCategoryName("");
-                    setCategoryDescription("");
-                    setCategoryFormOpen(true);
-                  }}
-                  icon={<Plus className="h-3.5 w-3.5" />}
-                >
-                  Add Category
-                </Button>
-              )}
-              {kind === "INCOME" && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0"
-                  onClick={() => {
-                    if (!canManageCategories) {
-                      toast({
-                        type: "error",
-                        title: "Permission required",
-                        message: "You need accounting:create permission to add an income category.",
-                      });
-                      return;
-                    }
-                    setCategoryName("");
-                    setCategoryDescription("");
-                    setCategoryFormOpen(true);
-                  }}
-                  icon={<Plus className="h-3.5 w-3.5" />}
-                >
-                  Add Category
-                </Button>
-              )}
-            </div>
+            <Select
+              label={`${kind === "EXPENSE" ? "Expense" : "Income"} category *`}
+              required
+              value={form.categoryAccountId}
+              onChange={(event) =>
+                setForm((current) => ({
+                  ...current,
+                  categoryAccountId: event.target.value,
+                }))
+              }
+            >
+              <option value="" disabled>
+                Select a category
+              </option>
+              {categoryOptions.map((option) => (
+                <option key={option.account.id} value={option.account.id}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
             <Input
               label={`${kind === "EXPENSE" ? "Expense" : "Income"} date *`}
               type="date"
@@ -1954,30 +2718,46 @@ export function ExpenseIncomeModule({
                   ...current,
                   paymentMode: paymentOption?.id || "",
                   paymentAccountId: paymentOption?.account.id || "",
+                  reference:
+                    paymentOption?.id === current.paymentMode
+                      ? current.reference
+                      : "",
                 }));
               }}
             >
               <option value="" disabled>
                 Select a payment method
               </option>
-              {PAYMENT_METHODS.map((method) => (
+              {PAYMENT_METHODS.filter((method) =>
+                paymentOptions.some((option) => option.id === method.id),
+              ).map((method) => (
                 <option key={method.id} value={method.id}>
                   {method.label}
                 </option>
               ))}
             </Select>
-            <Input
-              label="Payment reference"
-              maxLength={100}
-              value={form.reference}
-              onChange={(event) =>
-                setForm((current) => ({
-                  ...current,
-                  reference: event.target.value,
-                }))
-              }
-              placeholder="Optional"
-            />
+            <div>
+              <label
+                htmlFor="payment-reference"
+                className="mb-1 block text-xs font-medium text-text-secondary"
+              >
+                {paymentReferenceLabel(form.paymentMode)}{" "}
+                <span className="text-danger">*</span>
+              </label>
+              <Input
+                id="payment-reference"
+                required
+                maxLength={100}
+                value={form.reference}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    reference: event.target.value,
+                  }))
+                }
+                placeholder={`Enter ${paymentReferenceLabel(form.paymentMode).toLowerCase()}`}
+              />
+            </div>
           </div>
 
           <label className="block">
@@ -1993,10 +2773,15 @@ export function ExpenseIncomeModule({
                 }))
               }
               rows={3}
-              maxLength={1000}
+              maxLength={50}
               className="w-full rounded-sm border border-border bg-surface px-2.5 py-2 text-xs text-text-primary placeholder:text-text-tertiary focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/35"
               placeholder="Optional transaction details"
             />
+            {form.description.length >= 50 && (
+              <span className="mt-1 block text-[11px] text-danger">
+                Maximum 50 characters reached.
+              </span>
+            )}
           </label>
 
           {(availableCategoryOptions.length === 0 ||
@@ -2024,13 +2809,20 @@ export function ExpenseIncomeModule({
             <Button
               type="button"
               variant="outline"
-              onClick={() => setFormOpen(false)}
+              onClick={() => {
+                setFormOpen(false);
+                setEditingTransaction(null);
+              }}
               disabled={saving}
             >
               Cancel
             </Button>
             <Button type="submit" loading={saving} disabled={submitDisabled}>
-              {kind === "EXPENSE" ? "Save Expense" : "Post Income"}
+              {editingTransaction
+                ? `Update ${kind === "EXPENSE" ? "Expense" : "Income"}`
+                : kind === "EXPENSE"
+                  ? "Save Expense"
+                  : "Post Income"}
             </Button>
           </div>
         </form>
@@ -2041,20 +2833,33 @@ export function ExpenseIncomeModule({
         onClose={() => {
           if (!categorySaving) setCategoryFormOpen(false);
         }}
-        title={kind === "EXPENSE" ? "Add expense category" : "Add income category"}
+        title={
+          categoryKind === "EXPENSE"
+            ? "Add expense category"
+            : "Add income category"
+        }
         description={
-          kind === "EXPENSE"
+          categoryKind === "EXPENSE"
             ? "Create a category for organizing your business expenses."
             : "Create a category for classifying your business income."
         }
         maxWidth="md"
       >
         <form
-          onSubmit={
-            kind === "EXPENSE" ? createExpenseCategory : createIncomeCategory
-          }
+          onSubmit={categoryKind === "EXPENSE" ? createExpenseCategory : createIncomeCategory}
           className="space-y-4"
         >
+          <Select
+            label="Category type *"
+            required
+            value={categoryKind}
+            onChange={(event) =>
+              setCategoryKind(event.target.value as TransactionKind)
+            }
+          >
+            <option value="EXPENSE">Expense</option>
+            <option value="INCOME">Income</option>
+          </Select>
           <Input
             label="Category name *"
             required
@@ -2072,8 +2877,9 @@ export function ExpenseIncomeModule({
             placeholder="Optional details about this category"
           />
           <p className="text-xs text-text-secondary">
-            This category will be available on the {kind.toLowerCase()} form
-            and added to your {kind.toLowerCase()} accounts.
+            This category will be available on the{" "}
+            {categoryKind.toLowerCase()} form and added to your{" "}
+            {categoryKind.toLowerCase()} accounts.
           </p>
           <div className="flex justify-end gap-2">
             <Button
@@ -2097,6 +2903,86 @@ export function ExpenseIncomeModule({
       </Modal>
 
       <Modal
+        isOpen={Boolean(deletingTransaction)}
+        onClose={() => {
+          if (!saving) setDeletingTransaction(null);
+        }}
+        title={`Delete ${deletingTransaction?.kind.toLowerCase() || "transaction"}?`}
+        description="This permanently removes the manual transaction and its journal lines."
+        maxWidth="sm"
+      >
+        {deletingTransaction && (
+          <div className="space-y-4">
+            <p className="text-sm text-text-secondary">
+              Delete{" "}
+              <span className="font-medium text-text-primary">
+                {deletingTransaction.entry.entryNumber}
+              </span>
+              ? This action cannot be undone.
+            </p>
+            <div className="flex justify-end gap-2 border-t border-border pt-3">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={saving}
+                onClick={() => setDeletingTransaction(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                loading={saving}
+                onClick={() => void confirmDeleteTransaction()}
+              >
+                Delete
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(deletingCategory)}
+        onClose={() => {
+          if (!deletingCategoryId) setDeletingCategory(null);
+        }}
+        title={`Delete ${deletingCategory?.group.toLowerCase() || ""} category?`}
+        description="Categories with transaction history cannot be deleted."
+        maxWidth="sm"
+      >
+        {deletingCategory && (
+          <div className="space-y-4">
+            <p className="text-sm text-text-secondary">
+              Delete{" "}
+              <span className="font-medium text-text-primary">
+                {deletingCategory.name}
+              </span>
+              ?
+            </p>
+            <div className="flex justify-end gap-2 border-t border-border pt-3">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={Boolean(deletingCategoryId)}
+                onClick={() => setDeletingCategory(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                loading={deletingCategoryId === deletingCategory.id}
+                onClick={() => void confirmDeleteCategory()}
+              >
+                Delete
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
         isOpen={Boolean(viewing)}
         onClose={() => setViewing(null)}
         title={
@@ -2104,7 +2990,7 @@ export function ExpenseIncomeModule({
             ? `${viewing.entry.entryNumber} — Transaction details`
             : "Transaction details"
         }
-        description="Posted accounting entries are read-only."
+        description="Edit or delete manual entries from the transaction list when permitted."
         maxWidth="xl"
       >
         {viewing && <TransactionDetails transaction={viewing} />}
@@ -2123,6 +3009,7 @@ function TransactionDetails({ transaction }: { transaction: TransactionRow }) {
     0,
   );
   const isBalanced = Math.abs(totalDebit - totalCredit) <= 0.01;
+  const paymentMode = transactionPaymentMode(transaction);
 
   return (
     <div className="space-y-4">
@@ -2154,7 +3041,9 @@ function TransactionDetails({ transaction }: { transaction: TransactionRow }) {
           </p>
         </div>
         <div>
-          <p className="text-text-tertiary">Reference</p>
+          <p className="text-text-tertiary">
+            {paymentReferenceLabel(paymentMode)}
+          </p>
           <p className="mt-1 font-medium text-text-primary">
             {transaction.entry.reference || "—"}
           </p>

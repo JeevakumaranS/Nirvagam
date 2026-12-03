@@ -197,6 +197,250 @@ describe('AccountingService income invoice payment history', () => {
   });
 });
 
+describe('AccountingService manual transaction mutation guards', () => {
+  const manualExpense = (date = new Date('2026-12-03T00:00:00.000Z')) => ({
+    id: 'expense-1',
+    entryNumber: 'JRN-MANUAL-000001',
+    status: 'POSTED',
+    sourceType: 'MANUAL_JOURNAL',
+    date,
+    reversalOfId: null,
+    salesInvoices: [],
+    purchaseInvoices: [],
+    reversals: [],
+    openingBalanceBatch: null,
+    lines: [
+      {
+        accountId: 'expense-account',
+        debit: '50.00',
+        credit: '0.00',
+        account: { group: 'EXPENSE', isCash: false, isBank: false },
+      },
+      {
+        accountId: 'cash-account',
+        debit: '0.00',
+        credit: '50.00',
+        account: { group: 'ASSET', isCash: true, isBank: false },
+      },
+    ],
+  });
+
+  const makeEditableTransaction = (
+    options: { date?: Date; allowBackdatedPosting?: boolean } = {},
+  ) => {
+    const tx = {
+      journalEntry: {
+        findFirst: jest.fn().mockResolvedValue(manualExpense(options.date)),
+        update: jest.fn(),
+        delete: jest.fn(),
+        findUnique: jest.fn().mockResolvedValue({ id: 'expense-1' }),
+      },
+      journalLine: {
+        deleteMany: jest.fn(),
+        createMany: jest.fn(),
+      },
+      bankStatementLine: { findFirst: jest.fn().mockResolvedValue(null) },
+      fiscalPeriod: { findFirst: jest.fn().mockResolvedValue({ isLocked: false }) },
+      accountingSettings: {
+        findUnique: jest.fn().mockResolvedValue(
+          options.allowBackdatedPosting === undefined
+            ? null
+            : { allowBackdatedPosting: options.allowBackdatedPosting },
+        ),
+      },
+      chartOfAccount: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'expense-account',
+            group: 'EXPENSE',
+            isCash: false,
+            isBank: false,
+            children: [],
+          },
+          {
+            id: 'cash-account',
+            group: 'ASSET',
+            isCash: true,
+            isBank: false,
+            children: [],
+          },
+        ]),
+      },
+    };
+    const service = new AccountingService({
+      $transaction: (callback: (transaction: typeof tx) => unknown) => callback(tx),
+    } as any);
+    return { service, tx };
+  };
+
+  it('updates a manual expense and replaces its balanced ledger lines', async () => {
+    const { service, tx } = makeEditableTransaction();
+
+    await service.updateExpenseTransaction('business-1', 'expense-1', {
+      narration: 'Updated office supplies',
+      date: '2026-12-03',
+      lines: [
+        { accountId: 'expense-account', debit: 75, credit: 0 },
+        { accountId: 'cash-account', debit: 0, credit: 75 },
+      ],
+    });
+
+    expect(tx.journalEntry.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'expense-1' },
+        data: expect.objectContaining({ narration: 'Updated office supplies' }),
+      }),
+    );
+    expect(tx.journalLine.createMany).toHaveBeenCalledWith({
+      data: expect.arrayContaining([
+        expect.objectContaining({ debit: '75.00', credit: '0.00' }),
+        expect.objectContaining({ debit: '0.00', credit: '75.00' }),
+      ]),
+    });
+  });
+
+  it('allows editing a historical expense without changing its date when backdating is disabled', async () => {
+    const today = new Date();
+    const todayUtc = Date.UTC(
+      today.getUTCFullYear(),
+      today.getUTCMonth(),
+      today.getUTCDate(),
+    );
+    const yesterday = new Date(todayUtc - 24 * 60 * 60 * 1000);
+    const dateKey = yesterday.toISOString().slice(0, 10);
+    const { service, tx } = makeEditableTransaction({
+      date: yesterday,
+      allowBackdatedPosting: false,
+    });
+
+    await service.updateExpenseTransaction('business-1', 'expense-1', {
+      narration: 'Updated office supplies',
+      date: dateKey,
+      lines: [
+        { accountId: 'expense-account', debit: 75, credit: 0 },
+        { accountId: 'cash-account', debit: 0, credit: 75 },
+      ],
+    });
+
+    expect(tx.accountingSettings.findUnique).not.toHaveBeenCalled();
+    expect(tx.journalEntry.update).toHaveBeenCalled();
+  });
+
+  it('still blocks changing an expense date to a backdated date when disabled', async () => {
+    const today = new Date();
+    const todayUtc = Date.UTC(
+      today.getUTCFullYear(),
+      today.getUTCMonth(),
+      today.getUTCDate(),
+    );
+    const todayDate = new Date(todayUtc);
+    const yesterday = new Date(todayUtc - 24 * 60 * 60 * 1000);
+    const { service, tx } = makeEditableTransaction({
+      date: todayDate,
+      allowBackdatedPosting: false,
+    });
+
+    await expect(
+      service.updateExpenseTransaction('business-1', 'expense-1', {
+        narration: 'Updated office supplies',
+        date: yesterday.toISOString().slice(0, 10),
+        lines: [
+          { accountId: 'expense-account', debit: 75, credit: 0 },
+          { accountId: 'cash-account', debit: 0, credit: 75 },
+        ],
+      }),
+    ).rejects.toThrow('Backdated posting is disabled');
+    expect(tx.journalEntry.update).not.toHaveBeenCalled();
+  });
+
+  it('deletes a manual expense after validating it is not linked or reconciled', async () => {
+    const { service, tx } = makeEditableTransaction();
+
+    await expect(
+      service.deleteExpenseTransaction('business-1', 'expense-1'),
+    ).resolves.toEqual({ deleted: true });
+
+    expect(tx.journalLine.deleteMany).toHaveBeenCalledWith({
+      where: { journalEntryId: 'expense-1' },
+    });
+    expect(tx.journalEntry.delete).toHaveBeenCalledWith({
+      where: { id: 'expense-1' },
+    });
+  });
+
+  it('does not delete an expense journal created by another accounting workflow', async () => {
+    const tx = {
+      journalEntry: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'expense-1',
+          status: 'POSTED',
+          sourceType: 'PURCHASE_INVOICE',
+        }),
+      },
+      journalLine: { deleteMany: jest.fn() },
+    };
+    const service = new AccountingService({
+      $transaction: (callback: (transaction: typeof tx) => unknown) => callback(tx),
+    } as any);
+
+    await expect(
+      service.deleteExpenseTransaction('business-1', 'expense-1'),
+    ).rejects.toThrow('Only posted manual transactions can be changed here');
+    expect(tx.journalLine.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('does not edit an income journal created by another accounting workflow', async () => {
+    const tx = {
+      journalEntry: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'income-1',
+          status: 'POSTED',
+          sourceType: 'SALES_INVOICE',
+        }),
+      },
+      journalLine: { deleteMany: jest.fn() },
+    };
+    const service = new AccountingService({
+      $transaction: (callback: (transaction: typeof tx) => unknown) => callback(tx),
+    } as any);
+
+    await expect(
+      service.updateIncomeTransaction('business-1', 'income-1', {
+        narration: 'Updated income',
+        lines: [],
+      } as any),
+    ).rejects.toThrow('Only posted manual transactions can be changed here');
+    expect(tx.journalLine.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('AccountingService category deletion scope', () => {
+  it('prevents owner-scoped category deletion from deleting non-category accounts', async () => {
+    const tx = {
+      chartOfAccount: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'bank-account',
+          group: 'ASSET',
+          isSystem: false,
+        }),
+      },
+    };
+    const service = new AccountingService({
+      $transaction: (callback: (transaction: typeof tx) => unknown) =>
+        callback(tx),
+    } as any);
+
+    await expect(
+      service.deleteAccount('business-1', 'bank-account', 'owner-1', true),
+    ).rejects.toThrow(
+      'Business owners can only delete income or expense categories',
+    );
+    expect(tx.chartOfAccount.findFirst).toHaveBeenCalledWith({
+      where: { id: 'bank-account', businessId: 'business-1' },
+    });
+  });
+});
+
 describe('AccountingService posting invariants', () => {
   const makeTransaction = (settings?: { allowBackdatedPosting: boolean }, accounts: Array<{ id: string; isCash?: boolean; isBank?: boolean }> = [{ id: 'cash' }, { id: 'sales' }]) => ({
     fiscalPeriod: { findFirst: jest.fn().mockResolvedValue({ name: 'FY 2026-2027', isLocked: false }) },

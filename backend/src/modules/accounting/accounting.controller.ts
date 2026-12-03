@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Query, UseGuards, Param, Patch, Delete, UploadedFile, UseInterceptors, BadRequestException, Res } from '@nestjs/common';
+import { Controller, Get, Post, Body, Query, UseGuards, Param, Patch, Delete, UploadedFile, UseInterceptors, BadRequestException, ForbiddenException, Res } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Response } from 'express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
@@ -12,7 +12,7 @@ import { CreateOpeningBalanceDto } from './dto/opening-balance.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { AuthUser, PaginationParams } from '@nirvagam/shared';
+import { AuthUser, PaginationParams, UserRoleName } from '@nirvagam/shared';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 
@@ -22,6 +22,30 @@ import { RequirePermissions } from '../../common/decorators/permissions.decorato
 @Controller('accounting')
 export class AccountingController {
   constructor(private readonly accountingService: AccountingService) {}
+
+  private assertCanEditManualTransactions(user: AuthUser) {
+    if (
+      user.roles.includes(UserRoleName.SUPER_ADMIN) ||
+      user.roles.includes(UserRoleName.BUSINESS_OWNER) ||
+      user.permissions.includes('accounting:edit')
+    ) {
+      return;
+    }
+    throw new ForbiddenException('Missing required permissions: accounting:edit');
+  }
+
+  private assertCanDeleteCategories(user: AuthUser): boolean {
+    if (
+      user.roles.includes(UserRoleName.SUPER_ADMIN) ||
+      user.permissions.includes('accounting:edit')
+    ) {
+      return false;
+    }
+    if (user.roles.includes(UserRoleName.BUSINESS_OWNER)) {
+      return true;
+    }
+    throw new ForbiddenException('Missing required permissions: accounting:edit');
+  }
 
   @Get('chart-of-accounts')
   @RequirePermissions('accounting:view')
@@ -73,9 +97,14 @@ export class AccountingController {
   }
 
   @Delete('chart-of-accounts/:id')
-  @RequirePermissions('accounting:edit')
   async deleteAccount(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.accountingService.deleteAccount(user.businessId, id, user.id);
+    const categoryOnly = this.assertCanDeleteCategories(user);
+    return this.accountingService.deleteAccount(
+      user.businessId,
+      id,
+      user.id,
+      categoryOnly,
+    );
   }
 
   @Post('chart-of-accounts/:id/deactivate')
@@ -348,19 +377,35 @@ export class AccountingController {
     return this.accountingService.finalizeOpeningBalance(user.businessId, id, user.id);
   }
 
+  @Patch('expense-transactions/:id')
+  async updateExpenseTransaction(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: CreateJournalDto,
+  ) {
+    this.assertCanEditManualTransactions(user);
+    return this.accountingService.updateExpenseTransaction(user.businessId, id, dto, user.id);
+  }
+
+  @Delete('expense-transactions/:id')
+  async deleteExpenseTransaction(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    this.assertCanEditManualTransactions(user);
+    return this.accountingService.deleteExpenseTransaction(user.businessId, id, user.id);
+  }
+
   @Patch('income-transactions/:id')
-  @RequirePermissions('accounting:edit')
   async updateIncomeTransaction(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
     @Body() dto: CreateJournalDto,
   ) {
+    this.assertCanEditManualTransactions(user);
     return this.accountingService.updateIncomeTransaction(user.businessId, id, dto, user.id);
   }
 
   @Delete('income-transactions/:id')
-  @RequirePermissions('accounting:edit')
   async deleteIncomeTransaction(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    this.assertCanEditManualTransactions(user);
     return this.accountingService.deleteIncomeTransaction(user.businessId, id, user.id);
   }
 
