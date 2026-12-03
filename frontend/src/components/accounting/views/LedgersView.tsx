@@ -14,6 +14,7 @@ interface LedgersViewProps {
   state: AccountingState;
   branchId: string;
   initialAccountId?: string;
+  initialPartyId?: string;
   onSelectVoucherId: (voucherId: string) => void;
 }
 
@@ -22,6 +23,7 @@ export function LedgersView({
   state,
   branchId,
   initialAccountId,
+  initialPartyId,
   onSelectVoucherId,
 }: LedgersViewProps) {
   const bankAccounts = useMemo(() => state.accounts.filter((a) => a.isBank), [state.accounts]);
@@ -30,7 +32,7 @@ export function LedgersView({
     initialAccountId || (mode === 'BANK_BOOK' ? bankAccounts[0]?.id || '' : ''),
   );
   const [partyId, setPartyId] = useState(
-    mode === 'CUSTOMER' ? state.customers[0]?.id || '' : state.suppliers[0]?.id || '',
+    initialPartyId || (mode === 'CUSTOMER' ? state.customers[0]?.id || '' : state.suppliers[0]?.id || ''),
   );
   const [fromDate, setFromDate] = useState(state.financialYears.find((year) => year.isActive)?.startDate?.slice(0, 10) || new Date(new Date().getFullYear(), 3, 1).toISOString().slice(0, 10));
   const [toDate, setToDate] = useState(new Date().toISOString().slice(0, 10));

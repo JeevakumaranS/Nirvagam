@@ -128,6 +128,13 @@
     gap: 0.5rem;
   }
 
+  .accounting-shell .accounting-action-bar > button,
+  .accounting-shell .accounting-action-bar button {
+    flex-shrink: 0;
+    min-width: max-content;
+    white-space: nowrap !important;
+  }
+
   /* macOS Floating Overlay Scrollbars */
   ::-webkit-scrollbar {
     width: 6px;
@@ -194,6 +201,10 @@
   }
 
   @media print {
+    @page {
+      margin: 12mm;
+    }
+
     body * {
       visibility: hidden !important;
     }
@@ -223,6 +234,70 @@
       width: 100% !important;
       padding: 8mm !important;
       background: #ffffff !important;
+      color: #000000 !important;
+    }
+
+    .financial-statement-printable,
+    .financial-statement-printable * {
+      visibility: visible !important;
+    }
+
+    .financial-statement-printable {
+      position: absolute !important;
+      left: 0 !important;
+      top: 0 !important;
+      width: 100% !important;
+      min-width: 0 !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #ffffff !important;
+      color: #000000 !important;
+      box-shadow: none !important;
+      border: none !important;
+    }
+
+    .financial-statement-printable .financial-statement-print-toolbar {
+      display: none !important;
+    }
+
+    .financial-statement-printable .financial-statement-print-period {
+      display: block !important;
+      margin: 0 0 5mm !important;
+      color: #444444 !important;
+    }
+
+    .financial-statement-printable table {
+      width: 100% !important;
+      min-width: 0 !important;
+      table-layout: fixed !important;
+      border-collapse: collapse !important;
+      color: #000000 !important;
+    }
+
+    .financial-statement-printable th,
+    .financial-statement-printable td {
+      border-color: #d1d5db !important;
+      color: #000000 !important;
+      overflow-wrap: anywhere;
+    }
+
+    .financial-statement-printable th {
+      background: #f3f4f6 !important;
+    }
+
+    .financial-statement-printable .rounded-xl,
+    .financial-statement-printable .rounded-lg {
+      border-radius: 0 !important;
+      box-shadow: none !important;
+    }
+
+    .financial-statement-printable tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .financial-statement-printable h2,
+    .financial-statement-printable h3 {
       color: #000000 !important;
     }
   }

@@ -274,7 +274,7 @@ export class AccountingController {
   @Post('bank-statements/validate-file')
   @RequirePermissions('accounting:edit')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
-  async validateBankStatementFile(@CurrentUser() user: AuthUser, @UploadedFile() file: { originalname: string; size: number; buffer: Buffer }, @Body() body: { branchId: string; bankAccountId: string; openingBalance: string; closingBalance: string; statementStart: string; statementEnd: string }) {
+  async validateBankStatementFile(@CurrentUser() user: AuthUser, @UploadedFile() file: { originalname: string; size: number; buffer: Buffer }, @Body() body: { branchId: string; bankAccountId: string; openingBalance?: string; closingBalance?: string; statementStart?: string; statementEnd?: string }) {
     if (!file) throw new BadRequestException('An .xlsx bank statement file is required');
     return this.accountingService.validateBankStatementFile(user.businessId, file, body);
   }
@@ -282,7 +282,7 @@ export class AccountingController {
   @Post('bank-statements/import-file')
   @RequirePermissions('accounting:edit')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
-  async importBankStatementFile(@CurrentUser() user: AuthUser, @UploadedFile() file: { originalname: string; size: number; buffer: Buffer }, @Body() body: { branchId: string; bankAccountId: string; openingBalance: string; closingBalance: string; mapping?: string; statementStart?: string; statementEnd?: string }) {
+  async importBankStatementFile(@CurrentUser() user: AuthUser, @UploadedFile() file: { originalname: string; size: number; buffer: Buffer }, @Body() body: { branchId: string; bankAccountId: string; openingBalance?: string; closingBalance?: string; mapping?: string; statementStart?: string; statementEnd?: string }) {
     if (!file) throw new BadRequestException('An Excel bank statement file is required');
     return this.accountingService.importBankStatementFile(user.businessId, file, body, user.id);
   }

@@ -82,13 +82,13 @@ export function ReconciliationMatcher({
                       : 'cursor-pointer hover:bg-surface-secondary/40'
                 }`}
               >
-                <div className="space-y-0.5">
-                  <div className="font-medium text-text-primary">{line.description}</div>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="truncate font-medium text-text-primary" title={line.description}>{line.description}</div>
                   <div className="text-text-tertiary">
                     {line.date} • Ref: {line.reference}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                   <span
                     className={`font-mono font-semibold ${
                       amount >= 0 ? 'text-emerald-600' : 'text-rose-500'
@@ -143,13 +143,13 @@ export function ReconciliationMatcher({
                   isMatched ? 'bg-emerald-500/5' : ''
                 }`}
               >
-                <div className="space-y-0.5">
-                  <div className="font-medium text-text-primary">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="truncate font-medium text-text-primary" title={`${entry.voucherNumber} — ${entry.narration}`}>
                     {entry.voucherNumber} — {entry.narration}
                   </div>
                   <div className="text-text-tertiary">{entry.date}</div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                   <span className="font-mono font-semibold text-text-primary">
                     {net >= 0 ? `+${formatINR(net)}` : formatINR(net)}
                   </span>

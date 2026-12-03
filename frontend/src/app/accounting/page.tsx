@@ -143,6 +143,9 @@ export default function AccountingPage() {
   const [ledgerAccountId, setLedgerAccountId] = useState<string | undefined>(
     undefined,
   );
+  const [ledgerPartyId, setLedgerPartyId] = useState<string | undefined>(
+    undefined,
+  );
 
   const [voucherFormOpen, setVoucherFormOpen] = useState(false);
   const [voucherFormType, setVoucherFormType] =
@@ -164,37 +167,44 @@ export default function AccountingPage() {
 
   useEffect(() => {
     void refresh();
-    const requestedMenu = new URLSearchParams(window.location.search).get(
-      "menu",
-    );
-    if (
-      requestedMenu === "expense-vouchers" ||
-      requestedMenu === "income-management"
-    ) {
-      const type = requestedMenu === "income-management" ? "income" : "expense";
-      router.replace(`/expense-income?type=${type}`);
-      return;
-    }
-
-    const menu = requestedMenu as AccountingMenuId | null;
     const validMenuIds: AccountingMenuId[] = MENU_GROUPS.flatMap((group) =>
       group.items.map((item) => item.id),
     );
-    if (menu && validMenuIds.includes(menu)) {
-      setActiveMenu(menu);
-    }
+
+    const syncMenuFromUrl = () => {
+      const requestedMenu = new URLSearchParams(window.location.search).get("menu");
+      if (requestedMenu === "expense-vouchers" || requestedMenu === "income-management") {
+        const type = requestedMenu === "income-management" ? "income" : "expense";
+        router.replace(`/expense-income?type=${type}`);
+        return;
+      }
+      const menu = requestedMenu as AccountingMenuId | null;
+      setLedgerAccountId(new URLSearchParams(window.location.search).get("account") || undefined);
+      setLedgerPartyId(new URLSearchParams(window.location.search).get("party") || undefined);
+      setActiveMenu(menu && validMenuIds.includes(menu) ? menu : "coa");
+    };
+
+    syncMenuFromUrl();
+    window.addEventListener("popstate", syncMenuFromUrl);
+    return () => window.removeEventListener("popstate", syncMenuFromUrl);
   }, [router]);
 
-  const selectMenu = (menu: AccountingMenuId) => {
+  const selectMenu = (menu: AccountingMenuId, selection?: { accountId?: string; partyId?: string }) => {
     setActiveMenu(menu);
     const url = new URL(window.location.href);
     url.searchParams.set("menu", menu);
-    window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+    url.searchParams.delete("account");
+    url.searchParams.delete("party");
+    if (selection?.accountId) url.searchParams.set("account", selection.accountId);
+    if (selection?.partyId) url.searchParams.set("party", selection.partyId);
+    if (window.location.search !== url.search) {
+      window.history.pushState({}, "", `${url.pathname}${url.search}`);
+    }
   };
 
   if (!state) {
     return (
-      <div className="space-y-4 p-6">
+      <div className="space-y-4">
         <Skeleton className="h-10 w-64" />
         <Skeleton className="h-96 w-full" />
       </div>
@@ -217,12 +227,17 @@ export default function AccountingPage() {
 
   const openLedgerForAccount = (accountId: string) => {
     setLedgerAccountId(accountId);
-    setActiveMenu("general-ledger");
+    selectMenu("general-ledger", { accountId });
+  };
+
+  const openLedgerForParty = (partyType: "CUSTOMER" | "SUPPLIER", partyId: string) => {
+    setLedgerPartyId(partyId);
+    selectMenu(partyType === "CUSTOMER" ? "customer-ledger" : "supplier-ledger", { partyId });
   };
 
   return (
-    <div className="accounting-shell min-h-screen bg-background px-3 py-4 sm:px-6 sm:py-6">
-      <div className="mx-auto max-w-[1600px] space-y-4">
+    <div className="accounting-shell flex h-full min-h-0 flex-col bg-background">
+      <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-4">
         <header className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4 shadow-subtle sm:flex-row sm:items-center sm:justify-between sm:p-5">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -231,9 +246,6 @@ export default function AccountingPage() {
               </h1>
               <Badge variant="outline">{state.settings.inventoryMethod}</Badge>
             </div>
-            <p className="text-xs text-text-secondary">
-              {t("page_accountingSub")}
-            </p>
           </div>
 
           <div className="grid w-full grid-cols-1 gap-2 sm:w-auto sm:grid-cols-2">
@@ -265,9 +277,9 @@ export default function AccountingPage() {
           </div>
         </header>
 
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-          <aside className="w-full shrink-0 lg:sticky lg:top-4 lg:w-64">
-            <nav className="accounting-navigation grid grid-cols-1 gap-4 rounded-xl border border-border bg-surface p-3 shadow-subtle sm:grid-cols-2 lg:max-h-[calc(100vh-2rem)] lg:grid-cols-1 lg:overflow-y-auto">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row lg:items-stretch">
+          <aside className="min-h-0 w-full shrink-0 lg:w-64">
+            <nav className="accounting-navigation grid max-h-[calc(100dvh-12rem)] grid-cols-1 gap-4 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-3 shadow-subtle sm:grid-cols-2 lg:h-full lg:max-h-none lg:grid-cols-1">
               {MENU_GROUPS.map((grp) => (
                 <div key={grp.label}>
                   <div className="mb-1.5 px-2 text-[11px] font-bold uppercase tracking-wider text-text-tertiary">
@@ -299,7 +311,7 @@ export default function AccountingPage() {
             </nav>
           </aside>
 
-          <main className="accounting-content min-w-0 flex-1 rounded-xl border border-border bg-surface p-4 shadow-subtle sm:p-5">
+          <main className="accounting-content min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-4 shadow-subtle sm:p-5">
             {activeMenu === "coa" && (
               <CoaView
                 state={state}
@@ -340,6 +352,7 @@ export default function AccountingPage() {
                 mode="CUSTOMER"
                 state={state}
                 branchId={branchId}
+                initialPartyId={ledgerPartyId}
                 onSelectVoucherId={openVoucherById}
               />
             )}
@@ -348,6 +361,7 @@ export default function AccountingPage() {
                 mode="SUPPLIER"
                 state={state}
                 branchId={branchId}
+                initialPartyId={ledgerPartyId}
                 onSelectVoucherId={openVoucherById}
               />
             )}
@@ -432,6 +446,7 @@ export default function AccountingPage() {
                 actor={actor}
                 canPost={canPerform(role, "POST_VOUCHER")}
                 onRefresh={refresh}
+                onOpenPartyLedger={(partyId) => openLedgerForParty("CUSTOMER", partyId)}
               />
             )}
             {activeMenu === "accounts-payable" && (
@@ -442,6 +457,7 @@ export default function AccountingPage() {
                 actor={actor}
                 canPost={canPerform(role, "POST_VOUCHER")}
                 onRefresh={refresh}
+                onOpenPartyLedger={(partyId) => openLedgerForParty("SUPPLIER", partyId)}
               />
             )}
 

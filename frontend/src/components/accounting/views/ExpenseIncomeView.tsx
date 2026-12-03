@@ -11,7 +11,7 @@ import { Modal } from '@/components/ui/modal';
 import { ApprovalTimeline } from '../ApprovalTimeline';
 import { AttachmentUploader } from '../AttachmentUploader';
 import { useToast } from '@/components/ui/toast';
-import { formatINR, exportToCsv } from '../format';
+import { formatINR, exportToExcel } from '../format';
 import { Plus, Download, Check, X, Play, Pause, AlertTriangle, ExternalLink } from 'lucide-react';
 
 interface ExpenseIncomeViewProps {
@@ -151,8 +151,8 @@ export function ExpenseIncomeView({
             variant="outline"
             size="sm"
             onClick={() =>
-              exportToCsv(
-                `${kind.toLowerCase()}-list.csv`,
+              exportToExcel(
+                `${kind.toLowerCase()}-list.xlsx`,
                 ['Voucher #', 'Date', 'Category', 'Party', 'Base', 'GST', 'Total', 'Status'],
                 records.map((r) => [
                   r.voucherNumber,
@@ -167,7 +167,7 @@ export function ExpenseIncomeView({
               )
             }
           >
-            <Download className="mr-1.5 h-4 w-4" /> CSV
+            <Download className="mr-1.5 h-4 w-4" /> Excel
           </Button>
           <Button type="button" size="sm" onClick={() => setShowNew(true)}>
             <Plus className="mr-1.5 h-4 w-4" /> New {kind === 'EXPENSE' ? 'Expense' : 'Income'}

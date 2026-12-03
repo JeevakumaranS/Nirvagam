@@ -18,6 +18,7 @@ interface ReceivablesPayablesViewProps {
   actor: string;
   canPost: boolean;
   onRefresh: () => void;
+  onOpenPartyLedger: (partyId: string) => void;
 }
 
 export function ReceivablesPayablesView({
@@ -27,6 +28,7 @@ export function ReceivablesPayablesView({
   actor,
   canPost,
   onRefresh,
+  onOpenPartyLedger,
 }: ReceivablesPayablesViewProps) {
   const { toast } = useToast();
   const [settlingBill, setSettlingBill] = useState<OpenBillRecord | null>(null);
@@ -132,7 +134,16 @@ export function ReceivablesPayablesView({
                     <td className="px-3 py-2 font-mono text-xs font-semibold text-text-primary">
                       {b.billNumber}
                     </td>
-                    <td className="px-3 py-2 text-text-primary">{partyName}</td>
+                    <td className="px-3 py-2 text-text-primary">
+                      <button
+                        type="button"
+                        onClick={() => onOpenPartyLedger(b.partyId)}
+                        title={`Open ${mode === 'AR' ? 'customer' : 'supplier'} ledger`}
+                        className="text-left text-text-primary hover:underline"
+                      >
+                        {partyName}
+                      </button>
+                    </td>
                     <td className="px-3 py-2 text-xs text-text-secondary">{b.date}</td>
                     <td className="px-3 py-2 text-xs text-text-secondary">{b.dueDate}</td>
                     <td className="px-3 py-2 text-right font-mono">{formatINR(b.total)}</td>

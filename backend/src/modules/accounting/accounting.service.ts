@@ -1521,7 +1521,51 @@ export class AccountingService {
       ...(query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {}),
       ...(from || to ? { statementEnd: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
     };
-    return this.prisma.bankStatement.findMany({ where, include: { lines: { orderBy: [{ transactionDate: 'asc' }, { id: 'asc' }] }, bankAccount: { select: { id: true, code: true, name: true } } }, orderBy: [{ statementEnd: 'desc' }, { createdAt: 'desc' }] });
+    const statements = await this.prisma.bankStatement.findMany({ where, include: { lines: { orderBy: [{ transactionDate: 'asc' }, { id: 'asc' }] }, bankAccount: { select: { id: true, code: true, name: true } } }, orderBy: [{ statementEnd: 'desc' }, { createdAt: 'desc' }] });
+    return Promise.all(statements.map(async (statement) => ({
+      ...statement,
+      reconciliation: await this.getBankStatementReconciliation(this.prisma, statement, businessId),
+    })));
+  }
+
+  private async getBankStatementReconciliation(tx: any, statement: any, businessId: string) {
+    const statementMovement = statement.lines.reduce(
+      (sum: Prisma.Decimal, line: any) => sum.add(this.decimal(line.credit)).sub(this.decimal(line.debit)),
+      this.decimal(0),
+    );
+    const periodStart = new Date(statement.statementStart);
+    periodStart.setHours(0, 0, 0, 0);
+    const periodEnd = new Date(statement.statementEnd);
+    periodEnd.setHours(23, 59, 59, 999);
+    const bookLines = await tx.journalLine.findMany({
+      where: {
+        accountId: statement.bankAccountId,
+        journalEntry: {
+          businessId,
+          branchId: statement.branchId,
+          status: 'POSTED',
+          date: { gte: periodStart, lte: periodEnd },
+          OR: [{ sourceType: null }, { sourceType: { not: 'OPENING_BALANCE' } }],
+        },
+      },
+      select: { debit: true, credit: true },
+    });
+    const bookMovement = bookLines.reduce(
+      (sum: Prisma.Decimal, line: any) => sum.add(this.decimal(line.debit)).sub(this.decimal(line.credit)),
+      this.decimal(0),
+    );
+    const difference = statementMovement.sub(bookMovement);
+    const matchedCount = statement.lines.filter((line: any) => line.isMatched).length;
+    const unmatchedCount = statement.lines.length - matchedCount;
+    return {
+      statementMovement: this.money(statementMovement),
+      bookMovement: this.money(bookMovement),
+      difference: this.money(difference),
+      matchedCount,
+      unmatchedCount,
+      isBalanced: difference.abs().lte(this.decimal('0.005')),
+      canFinalize: unmatchedCount === 0 && difference.abs().lte(this.decimal('0.005')),
+    };
   }
 
   async importBankStatement(businessId: string, dto: ImportBankStatementDto, createdById?: string) {
@@ -1555,8 +1599,8 @@ export class AccountingService {
       if (!branch) throw new BadRequestException('Statement branch does not belong to this business');
       const account = await tx.chartOfAccount.findFirst({ where: { id: dto.bankAccountId, businessId, isActive: true, isBank: true } });
       if (!account) throw new BadRequestException('Statement account must be an active configured bank account');
-      const duplicate = await tx.bankStatement.findFirst({ where: { businessId, bankAccountId: dto.bankAccountId, statementStart: start, statementEnd: end, importHash: dto.importHash } });
-      if (duplicate) return duplicate;
+      const duplicate = await tx.bankStatement.findFirst({ where: { businessId, bankAccountId: dto.bankAccountId, statementStart: start, statementEnd: end, importHash: dto.importHash }, select: { id: true } });
+      if (duplicate) throw new BadRequestException('This bank statement has already been imported for the selected account and period');
       const overlap = await tx.bankStatement.findFirst({ where: { businessId, bankAccountId: dto.bankAccountId, statementStart: { lte: end }, statementEnd: { gte: start } }, select: { id: true, statementStart: true, statementEnd: true } });
       if (overlap) throw new BadRequestException(`Statement period overlaps ${overlap.statementStart.toISOString().slice(0, 10)} to ${overlap.statementEnd.toISOString().slice(0, 10)}`);
       const statement = await tx.bankStatement.create({ data: { businessId, branchId: dto.branchId, bankAccountId: dto.bankAccountId, statementStart: start, statementEnd: end, openingBalance: this.money(openingBalance), closingBalance: this.money(closingBalance), importHash: dto.importHash, createdById: createdById || null } });
@@ -1575,25 +1619,29 @@ export class AccountingService {
   async importBankStatementFile(
     businessId: string,
     file: { originalname: string; size: number; buffer: Buffer },
-    body: { branchId: string; bankAccountId: string; openingBalance: string | number; closingBalance: string | number; mapping?: string; statementStart?: string; statementEnd?: string },
+    body: { branchId: string; bankAccountId: string; openingBalance?: string | number; closingBalance?: string | number; mapping?: string; statementStart?: string; statementEnd?: string },
     createdById?: string,
   ) {
     if (!body.branchId) throw new BadRequestException('Branch is required before importing a bank statement');
     if (!body.bankAccountId) throw new BadRequestException('Bank account is required before importing a bank statement');
-    if (!body.statementStart || !body.statementEnd) throw new BadRequestException('Statement start date and end date are required before importing');
-    if (String(body.openingBalance ?? '').trim() === '' || String(body.closingBalance ?? '').trim() === '') throw new BadRequestException('Opening balance and closing balance are required before importing; enter 0 explicitly when applicable');
     const parsed = this.parseBankStatementWorkbook(file);
     if (parsed.errors.length) throw new BadRequestException(parsed.errors.map((error) => `Excel row ${error.row}: ${error.message}`).join('; '));
     const lines = parsed.lines;
     if (!lines.length) throw new BadRequestException('The worksheet contains no bank statement rows');
-    const dates = lines.map((line) => line.transactionDate).sort();
+    const statementStart = body.statementStart || parsed.statementStart;
+    const statementEnd = body.statementEnd || parsed.statementEnd;
+    const openingBalance = String(body.openingBalance ?? '').trim() === '' ? parsed.openingBalance : Number(body.openingBalance);
+    const closingBalance = String(body.closingBalance ?? '').trim() === '' ? parsed.closingBalance : Number(body.closingBalance);
+    if (!statementStart || !statementEnd || openingBalance === undefined || closingBalance === undefined) {
+      throw new BadRequestException('Statement dates and balances could not be derived; review and provide the statement metadata');
+    }
     const dto: ImportBankStatementDto = {
       branchId: body.branchId,
       bankAccountId: body.bankAccountId,
-      openingBalance: Number(body.openingBalance),
-      closingBalance: Number(body.closingBalance),
-      statementStart: body.statementStart,
-      statementEnd: body.statementEnd,
+      openingBalance: Number(openingBalance),
+      closingBalance: Number(closingBalance),
+      statementStart,
+      statementEnd,
       importHash: `sha256:${createHash('sha256').update(file.buffer).digest('hex')}`,
       lines,
     };
@@ -1604,25 +1652,27 @@ export class AccountingService {
   async validateBankStatementFile(
     businessId: string,
     file: { originalname: string; size: number; buffer: Buffer },
-    body: { branchId: string; bankAccountId: string; openingBalance: string | number; closingBalance: string | number; statementStart: string; statementEnd: string },
+    body: { branchId: string; bankAccountId: string; openingBalance?: string | number; closingBalance?: string | number; statementStart?: string; statementEnd?: string },
   ) {
     const parsed = this.parseBankStatementWorkbook(file);
     const openingText = String(body.openingBalance ?? '').trim();
     const closingText = String(body.closingBalance ?? '').trim();
-    const opening = openingText === '' ? NaN : Number(openingText);
-    const closing = closingText === '' ? NaN : Number(closingText);
+    const opening = openingText === '' ? Number(parsed.openingBalance) : Number(openingText);
+    const closing = closingText === '' ? Number(parsed.closingBalance) : Number(closingText);
+    const statementStart = body.statementStart || parsed.statementStart || '';
+    const statementEnd = body.statementEnd || parsed.statementEnd || '';
     const errors = [...parsed.errors];
     if (!body.branchId) errors.push({ row: 0, message: 'Branch is required' });
     if (!body.bankAccountId) errors.push({ row: 0, message: 'Bank account is required' });
-    if (!body.statementStart) errors.push({ row: 0, message: 'Statement start date is required' });
-    if (!body.statementEnd) errors.push({ row: 0, message: 'Statement end date is required' });
-    const start = body.statementStart ? new Date(body.statementStart) : null;
-    const end = body.statementEnd ? new Date(body.statementEnd) : null;
+    if (!statementStart) errors.push({ row: 0, message: 'Statement start date is required and could not be derived' });
+    if (!statementEnd) errors.push({ row: 0, message: 'Statement end date is required and could not be derived' });
+    const start = statementStart ? new Date(statementStart) : null;
+    const end = statementEnd ? new Date(statementEnd) : null;
     if (start && Number.isNaN(start.getTime())) errors.push({ row: 0, message: 'Statement start date is invalid' });
     if (end && Number.isNaN(end.getTime())) errors.push({ row: 0, message: 'Statement end date is invalid' });
     if (start && end && !Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime()) && end < start) errors.push({ row: 0, message: 'Statement end date must not precede the start date' });
-    if (!Number.isFinite(opening)) errors.push({ row: 0, message: 'Opening balance is required' });
-    if (!Number.isFinite(closing)) errors.push({ row: 0, message: 'Closing balance is required' });
+    if (!Number.isFinite(opening)) errors.push({ row: 0, message: 'Opening balance is required or could not be derived from running balances' });
+    if (!Number.isFinite(closing)) errors.push({ row: 0, message: 'Closing balance is required or could not be derived from running balances' });
     const [branch, account] = await Promise.all([
       body.branchId ? this.prisma.branch.findFirst({ where: { id: body.branchId, businessId, isActive: true }, select: { id: true } }) : null,
       body.bankAccountId ? this.prisma.chartOfAccount.findFirst({ where: { id: body.bankAccountId, businessId, isActive: true, isBank: true }, select: { id: true } }) : null,
@@ -1630,18 +1680,37 @@ export class AccountingService {
     if (body.branchId && !branch) errors.push({ row: 0, message: 'Selected branch is not active or does not belong to this business' });
     if (body.bankAccountId && !account) errors.push({ row: 0, message: 'Selected bank account is not active or eligible for reconciliation' });
     if (start && end && !Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime())) {
-      parsed.lines.forEach((line, index) => { const date = new Date(line.transactionDate); if (date < start || date > end) errors.push({ row: index + 2, message: 'Transaction date is outside the statement period' }); });
+      parsed.lines.forEach((line) => { const date = new Date(line.transactionDate); if (date < start || date > end) errors.push({ row: line.rowNumber, message: 'Transaction date is outside the statement period' }); });
+      if (body.bankAccountId) {
+        const importHash = `sha256:${createHash('sha256').update(file.buffer).digest('hex')}`;
+        const duplicate = await this.prisma.bankStatement.findFirst({ where: { businessId, bankAccountId: body.bankAccountId, statementStart: start, statementEnd: end, importHash }, select: { id: true } });
+        if (duplicate) errors.push({ row: 0, message: 'This bank statement has already been imported for the selected account and period' });
+        const overlap = await this.prisma.bankStatement.findFirst({ where: { businessId, bankAccountId: body.bankAccountId, statementStart: { lte: end }, statementEnd: { gte: start } }, select: { statementStart: true, statementEnd: true } });
+        if (overlap && !duplicate) errors.push({ row: 0, message: `Statement period overlaps an existing import from ${overlap.statementStart.toISOString().slice(0, 10)} to ${overlap.statementEnd.toISOString().slice(0, 10)}` });
+      }
     }
     if (Number.isFinite(opening) && Number.isFinite(closing) && parsed.lines.length) {
       const movement = parsed.lines.reduce((sum, line) => sum + Number(line.credit) - Number(line.debit), 0);
-      if (Math.abs(opening + movement - closing) > 0.005) errors.push({ row: 0, message: `Opening balance plus movements must equal closing balance (${(opening + movement).toFixed(2)})` });
+      const expectedClosing = opening + movement;
+      if (Math.abs(expectedClosing - closing) > 0.005) errors.push({ row: 0, message: `Opening balance + deposits − withdrawals should be ${expectedClosing.toFixed(2)}, but closing balance is ${closing.toFixed(2)}` });
       let running = opening;
-      [...parsed.lines].sort((a, b) => a.transactionDate.localeCompare(b.transactionDate)).forEach((line, index) => {
+      [...parsed.lines].sort((a, b) => a.transactionDate.localeCompare(b.transactionDate) || a.rowNumber - b.rowNumber).forEach((line) => {
         running += Number(line.credit) - Number(line.debit);
-        if (Number.isFinite(Number(line.runningBalance)) && Math.abs(running - Number(line.runningBalance)) > 0.005) errors.push({ row: index + 2, message: `Running balance should be ${running.toFixed(2)}` });
+        if (Number.isFinite(Number(line.runningBalance)) && Math.abs(running - Number(line.runningBalance)) > 0.005) errors.push({ row: line.rowNumber, message: `Running balance should be ${running.toFixed(2)}, but the file contains ${Number(line.runningBalance).toFixed(2)}` });
       });
     }
-    return { valid: errors.length === 0, errors, totalRows: parsed.lines.length, preview: parsed.lines.slice(0, 100), statementStart: body.statementStart, statementEnd: body.statementEnd, openingBalance: openingText, closingBalance: closingText };
+    return {
+      valid: errors.length === 0,
+      errors,
+      totalRows: parsed.lines.length,
+      preview: parsed.lines.slice(0, 100),
+      statementStart,
+      statementEnd,
+      openingBalance: Number.isFinite(opening) ? opening.toFixed(2) : '',
+      closingBalance: Number.isFinite(closing) ? closing.toFixed(2) : '',
+      totalWithdrawals: parsed.lines.reduce((sum, line) => sum + Number(line.debit || 0), 0).toFixed(2),
+      totalDeposits: parsed.lines.reduce((sum, line) => sum + Number(line.credit || 0), 0).toFixed(2),
+    };
   }
 
   async downloadBankStatementTemplate() {
@@ -1725,23 +1794,34 @@ export class AccountingService {
     };
     const errors: Array<{ row: number; message: string }> = [];
     const lines: any[] = [];
+    const duplicateKeys = new Map<string, number>();
     rows.slice(1).forEach((row, index) => {
       const rowNumber = index + 2;
       if (!row.some((value) => value !== null && value !== '')) return;
       const transactionDate = parseDate(row[indexes[0]]);
       const debit = parseAmount(row[indexes[3]]);
       const credit = parseAmount(row[indexes[4]]);
-      const runningBalance = parseAmount(row[indexes[5]]);
+      const runningRaw = row[indexes[5]];
+      const runningBalance = runningRaw === null || runningRaw === undefined || runningRaw === '' ? undefined : parseAmount(runningRaw);
       if (!transactionDate) errors.push({ row: rowNumber, message: 'Transaction Date is invalid' });
-      if (!Number.isFinite(debit) || !Number.isFinite(credit) || !Number.isFinite(runningBalance)) errors.push({ row: rowNumber, message: 'Debit, Credit and Running Balance must be numeric' });
+      if (!Number.isFinite(debit) || !Number.isFinite(credit) || runningBalance === undefined || !Number.isFinite(runningBalance)) errors.push({ row: rowNumber, message: 'Debit, Credit and Running Balance must be numeric and Running Balance is required' });
       if (debit < 0 || credit < 0 || (debit > 0 && credit > 0) || (debit <= 0 && credit <= 0)) errors.push({ row: rowNumber, message: 'Enter exactly one positive Debit or Credit amount' });
       if (!String(row[indexes[2]] ?? '').trim()) errors.push({ row: rowNumber, message: 'Description is required' });
-      lines.push({ transactionDate, reference: String(row[indexes[1]] ?? '').trim() || undefined, description: String(row[indexes[2]] ?? '').trim(), debit, credit, runningBalance });
+      const reference = String(row[indexes[1]] ?? '').trim() || undefined;
+      const duplicateKey = `${transactionDate}|${reference || ''}|${String(row[indexes[2]] ?? '').trim().toLowerCase()}|${debit}|${credit}`;
+      const previousRow = duplicateKeys.get(duplicateKey);
+      if (previousRow) errors.push({ row: rowNumber, message: `Duplicate transaction; it is also present on Excel row ${previousRow}` });
+      else duplicateKeys.set(duplicateKey, rowNumber);
+      lines.push({ rowNumber, transactionDate, reference, description: String(row[indexes[2]] ?? '').trim(), debit, credit, runningBalance });
     });
-    const ordered = [...lines].sort((a, b) => a.transactionDate.localeCompare(b.transactionDate));
+    const ordered = [...lines].filter((line) => line.transactionDate).sort((a, b) => a.transactionDate.localeCompare(b.transactionDate) || a.rowNumber - b.rowNumber);
     const statementStart = ordered[0]?.transactionDate;
     const statementEnd = ordered[ordered.length - 1]?.transactionDate;
-    return { lines, errors, statementStart, statementEnd };
+    const first = ordered[0];
+    const last = ordered[ordered.length - 1];
+    const openingBalance = first && Number.isFinite(Number(first.runningBalance)) ? Number(first.runningBalance) - Number(first.credit) + Number(first.debit) : undefined;
+    const closingBalance = last && Number.isFinite(Number(last.runningBalance)) ? Number(last.runningBalance) : undefined;
+    return { lines, errors, statementStart, statementEnd, openingBalance, closingBalance };
   }
 
   async matchBankStatementLine(businessId: string, lineId: string, journalEntryId: string, actorId?: string) {
@@ -1752,7 +1832,7 @@ export class AccountingService {
       if (line.isMatched) throw new BadRequestException('This statement line is already matched');
       const journal = await tx.journalEntry.findFirst({ where: { id: journalEntryId, businessId, status: 'POSTED' }, include: { lines: true } });
       if (!journal) throw new BadRequestException('Posted journal entry not found');
-      if (line.statement.branchId && journal.branchId && line.statement.branchId !== journal.branchId) throw new BadRequestException('Statement and journal branch do not match');
+      if (line.statement.branchId !== journal.branchId) throw new BadRequestException('Statement and journal branch do not match');
       const statementAmount = this.decimal(line.credit).sub(this.decimal(line.debit)).abs();
       const journalAmount = journal.lines.filter((item) => item.accountId === line.statement.bankAccountId).reduce((sum, item) => sum.add(this.decimal(item.debit).sub(this.decimal(item.credit))), this.decimal(0)).abs();
       const existingMatches = await tx.bankStatementLine.findMany({ where: { matchedJournalEntryId: journalEntryId, isMatched: true, id: { not: lineId }, statement: { businessId, bankAccountId: line.statement.bankAccountId } }, select: { debit: true, credit: true } });
@@ -1780,10 +1860,9 @@ export class AccountingService {
       const statement = await tx.bankStatement.findFirst({ where: { id: statementId, businessId }, include: { lines: true } });
       if (!statement) throw new BadRequestException('Bank statement not found');
       if (status === 'FINALIZED') {
-        if (statement.lines.some((line) => !line.isMatched)) throw new BadRequestException('All bank statement lines must be matched before finalization');
-        const bookLines = await tx.journalLine.findMany({ where: { accountId: statement.bankAccountId, journalEntry: { businessId, status: 'POSTED', branchId: statement.branchId, date: { lte: statement.statementEnd } } } });
-        const bookBalance = bookLines.reduce((sum, line) => sum.add(this.decimal(line.debit).sub(this.decimal(line.credit))), this.decimal(0));
-        if (!bookBalance.eq(this.decimal(statement.closingBalance))) throw new BadRequestException(`Statement cannot be finalized while the adjusted difference is ${this.money(this.decimal(statement.closingBalance).sub(bookBalance))}`);
+        const reconciliation = await this.getBankStatementReconciliation(tx, statement, businessId);
+        if (reconciliation.unmatchedCount > 0) throw new BadRequestException(`Statement cannot be finalized while ${reconciliation.unmatchedCount} bank transaction(s) remain unmatched`);
+        if (!reconciliation.isBalanced) throw new BadRequestException(`Statement cannot be finalized while the adjusted difference is ${reconciliation.difference}`);
       }
       const updated = await tx.bankStatement.update({ where: { id: statementId }, data: { status } });
       await tx.bankStatementLine.updateMany({ where: { statementId }, data: { isLocked: status === 'FINALIZED' } });
