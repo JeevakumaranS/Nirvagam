@@ -2,6 +2,7 @@
 
 import React, { useId, useMemo, useState } from "react";
 import { clsx } from "clsx";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { ChartPoint, ExpenseCategoryItem } from "./types";
 
 export interface TrendChartProps {
@@ -406,8 +407,17 @@ export function ExpenseCategoryBreakdown({
   emptyMessage: string;
   formatCurrency: (value: number) => string;
 }) {
+  const [page, setPage] = useState(1);
+  const pageSize = 5;
+  const totalPages = Math.max(1, Math.ceil(categories.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const visibleCategories = categories.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize,
+  );
+
   return (
-    <div className="h-full rounded-lg border border-border bg-surface p-4 shadow-subtle">
+    <div className="flex h-full flex-col rounded-lg border border-border bg-surface p-4 shadow-subtle">
       <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
         {title}
       </h3>
@@ -416,31 +426,64 @@ export function ExpenseCategoryBreakdown({
           {emptyMessage}
         </div>
       ) : (
-        <div className="mt-3 space-y-2.5">
-          {categories.map((item) => (
-            <div key={item.category} className="space-y-1">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="truncate font-medium text-text-primary">
-                  {item.category}
-                </span>
-                <span className="shrink-0 font-mono text-text-secondary">
-                  {formatCurrency(item.amount)}{" "}
-                  <span className="text-[10px] text-text-tertiary">
-                    ({item.percentage}%)
+        <>
+          <div className="mt-3 flex-1 space-y-2.5">
+            {visibleCategories.map((item) => (
+              <div key={item.category} className="space-y-1">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate font-medium text-text-primary">
+                    {item.category}
                   </span>
-                </span>
+                  <span className="shrink-0 font-mono text-text-secondary">
+                    {formatCurrency(item.amount)}{" "}
+                    <span className="text-[10px] text-text-tertiary">
+                      ({item.percentage}%)
+                    </span>
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-secondary">
+                  <div
+                    className="h-full rounded-full bg-danger/80 transition-all duration-base"
+                    style={{
+                      width: `${Math.min(100, Math.max(2, item.percentage))}%`,
+                    }}
+                  />
+                </div>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-secondary">
-                <div
-                  className="h-full rounded-full bg-danger/80 transition-all duration-base"
-                  style={{
-                    width: `${Math.min(100, Math.max(2, item.percentage))}%`,
-                  }}
-                />
+            ))}
+          </div>
+          {categories.length > 0 && (
+            <div className="mt-3 flex items-center justify-between border-t border-border pt-2">
+              <span className="text-[11px] text-text-secondary">
+                Page {currentPage} of {totalPages}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="Previous expense category page"
+                  onClick={() =>
+                    setPage((current) => Math.max(1, current - 1))
+                  }
+                  disabled={currentPage <= 1}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-secondary hover:text-text-primary disabled:pointer-events-none disabled:!opacity-100"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next expense category page"
+                  onClick={() =>
+                    setPage((current) => Math.min(totalPages, current + 1))
+                  }
+                  disabled={currentPage >= totalPages}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-secondary hover:text-text-primary disabled:pointer-events-none disabled:!opacity-100"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
               </div>
             </div>
-          ))}
-        </div>
+          )}
+        </>
       )}
     </div>
   );

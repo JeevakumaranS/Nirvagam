@@ -68,14 +68,19 @@ function formatDate(value?: string | null): string {
 export function IncomeCategoriesView({
   categories,
   canManage,
+  canDelete,
   onRefresh,
 }: {
   categories: IncomeCategoryRecord[];
   canManage: boolean;
+  canDelete: boolean;
   onRefresh: () => Promise<void>;
 }) {
   const { toast } = useToast();
   const [search, setSearch] = useState('');
+  const [deleteTarget, setDeleteTarget] =
+    useState<IncomeCategoryRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -116,7 +121,41 @@ export function IncomeCategoriesView({
     }
   };
 
+  const handleDelete = async () => {
+    const cat = deleteTarget;
+    if (!cat || !canDelete) return;
+    if (cat.isSystem) {
+      toast({
+        type: 'warning',
+        title: 'System category is protected',
+        message: 'System income accounts cannot be deleted.',
+      });
+      return;
+    }
+
+    setDeleting(true);
+    try {
+      await apiFetch(`/accounting/chart-of-accounts/${cat.id}`, { method: 'DELETE' });
+      toast({
+        type: 'success',
+        title: 'Income category deleted',
+        message: cat.name,
+      });
+      setDeleteTarget(null);
+      await onRefresh();
+    } catch (err) {
+      toast({
+        type: 'error',
+        title: 'Unable to delete income category',
+        message: err instanceof Error ? err.message : 'Please try again.',
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
+    <>
       <section className="overflow-hidden rounded-lg border border-border bg-surface shadow-subtle">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-3">
           <div>
@@ -145,7 +184,7 @@ export function IncomeCategoriesView({
               <TableHead>Description</TableHead>
               <TableHead className="text-right">Transactions</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+              <TableHead className="text-center">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -176,10 +215,10 @@ export function IncomeCategoriesView({
                       {cat.isActive ? 'Active' : 'Inactive'}
                     </Badge>
                   </TableCell>
-                  <TableCell className="text-right">
-                    {canManage ? (
-                      <div className="flex justify-end">
-                        {cat.isSystem && cat.isActive ? (
+                  <TableCell className="text-center">
+                    <div className="flex items-center justify-center gap-1">
+                      {canManage &&
+                        (cat.isSystem && cat.isActive ? (
                           <span
                             className="text-xs text-text-tertiary"
                             title="System income accounts cannot be deactivated"
@@ -195,11 +234,33 @@ export function IncomeCategoriesView({
                           >
                             {cat.isActive ? 'Deactivate' : 'Activate'}
                           </Button>
-                        )}
-                      </div>
-                    ) : (
-                      <span className="text-xs text-text-tertiary">View only</span>
-                    )}
+                        ))}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-10 w-10 p-0"
+                        aria-label={`Delete income category ${cat.name}`}
+                        title={
+                          !canDelete
+                            ? 'Requires Business Owner role or accounting:edit permission'
+                            : cat.isSystem
+                              ? 'System income accounts cannot be deleted'
+                              : 'Delete income category'
+                        }
+                        disabled={!canDelete || cat.isSystem || deleting}
+                        onClick={() => setDeleteTarget(cat)}
+                        icon={
+                          <Trash2
+                            className={`h-6 w-6 text-rose-500 ${
+                              !canDelete || cat.isSystem
+                                ? 'opacity-40'
+                                : ''
+                            }`}
+                          />
+                        }
+                      />
+                    </div>
                   </TableCell>
                 </TableRow>
               ))
@@ -207,6 +268,46 @@ export function IncomeCategoriesView({
           </TableBody>
         </Table>
       </section>
+      <Modal
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+        title="Delete income category?"
+        description="Categories with transaction history cannot be deleted."
+        maxWidth="sm"
+      >
+        {deleteTarget && (
+          <div className="space-y-4">
+            <p className="text-sm text-text-secondary">
+              Delete{" "}
+              <span className="font-medium text-text-primary">
+                {deleteTarget.name}
+              </span>
+              ?
+            </p>
+            <div className="flex justify-end gap-2 border-t border-border pt-3">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                loading={deleting}
+                onClick={() => void handleDelete()}
+              >
+                Delete
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </>
   );
 }
 
