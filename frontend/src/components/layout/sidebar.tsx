@@ -62,7 +62,8 @@ export function Sidebar({
       items: [
         { label: t("nav_inventory"), href: "/inventory", icon: Layers },
         { label: t("nav_partners"), href: "/partners", icon: Users2 },
-        { label: t("nav_accounting"), href: "/accounting", icon: BookOpen },
+        { label: "Accounting", href: "/books", icon: BookOpen },
+        { label: "Double-Entry Ledger", href: "/accounting", icon: ScrollText },
         {
           label: "Income & Expense",
           href: "/expense-income",
@@ -85,6 +86,11 @@ export function Sidebar({
         },
         { label: t("nav_users"), href: "/team/users", icon: Users2 },
         { label: t("nav_roles"), href: "/settings/roles", icon: ShieldCheck },
+        {
+          label: "Accounting Setup",
+          href: "/settings/accounting-setup",
+          icon: BookOpen,
+        },
         {
           label: t("nav_settings"),
           href: "/settings/customization",
