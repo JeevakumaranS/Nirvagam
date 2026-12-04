@@ -4,7 +4,7 @@ import { Response } from 'express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { AccountingService } from './accounting.service';
 import { CreateJournalDto } from './dto/create-journal.dto';
-import { CreateAccountDto, CreateExpenseCategoryDto, CreateIncomeCategoryDto, UpdateAccountDto } from './dto/account.dto';
+import { CreateAccountDto, CreateExpenseCategoryDto, CreateIncomeCategoryDto, UpdateAccountDto, UpdateCategoryNameDto } from './dto/account.dto';
 import { CreateFiscalPeriodDto } from './dto/fiscal-period.dto';
 import { ImportBankStatementDto } from './dto/bank-reconciliation.dto';
 import { UpdateAccountingSettingsDto } from './dto/accounting-settings.dto';
@@ -47,6 +47,28 @@ export class AccountingController {
     throw new ForbiddenException('Missing required permissions: accounting:edit');
   }
 
+  private assertCanCreateCategories(user: AuthUser) {
+    if (
+      user.roles.includes(UserRoleName.SUPER_ADMIN) ||
+      user.roles.includes(UserRoleName.BUSINESS_OWNER) ||
+      user.permissions.includes('accounting:create')
+    ) {
+      return;
+    }
+    throw new ForbiddenException('Missing required permissions: accounting:create');
+  }
+
+  private assertCanEditCategories(user: AuthUser) {
+    if (
+      user.roles.includes(UserRoleName.SUPER_ADMIN) ||
+      user.roles.includes(UserRoleName.BUSINESS_OWNER) ||
+      user.permissions.includes('accounting:edit')
+    ) {
+      return;
+    }
+    throw new ForbiddenException('Missing required permissions: accounting:edit');
+  }
+
   @Get('chart-of-accounts')
   @RequirePermissions('accounting:view')
   @ApiOperation({ summary: 'Get Chart of Accounts with real-time net balances' })
@@ -67,8 +89,8 @@ export class AccountingController {
   }
 
   @Post('income-categories')
-  @RequirePermissions('accounting:create')
   async createIncomeCategory(@CurrentUser() user: AuthUser, @Body() dto: CreateIncomeCategoryDto) {
+    this.assertCanCreateCategories(user);
     return this.accountingService.createIncomeCategory(user.businessId, dto.name, user.id, dto.description);
   }
 
@@ -85,8 +107,8 @@ export class AccountingController {
   }
 
   @Post('expense-categories')
-  @RequirePermissions('accounting:create')
   async createExpenseCategory(@CurrentUser() user: AuthUser, @Body() dto: CreateExpenseCategoryDto) {
+    this.assertCanCreateCategories(user);
     return this.accountingService.createExpenseCategory(user.businessId, dto.name, user.id, dto.description);
   }
 
@@ -94,6 +116,21 @@ export class AccountingController {
   @RequirePermissions('accounting:edit')
   async updateAccount(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateAccountDto) {
     return this.accountingService.updateAccount(user.businessId, id, dto, user.id);
+  }
+
+  @Patch('categories/:id')
+  async updateCategoryName(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateCategoryNameDto,
+  ) {
+    this.assertCanEditCategories(user);
+    return this.accountingService.updateCategoryName(
+      user.businessId,
+      id,
+      dto.name,
+      user.id,
+    );
   }
 
   @Delete('chart-of-accounts/:id')
@@ -104,6 +141,17 @@ export class AccountingController {
       id,
       user.id,
       categoryOnly,
+    );
+  }
+
+  @Delete('categories/:id')
+  async deleteCategory(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    this.assertCanDeleteCategories(user);
+    return this.accountingService.deleteAccount(
+      user.businessId,
+      id,
+      user.id,
+      true,
     );
   }
 
@@ -163,9 +211,10 @@ export class AccountingController {
     const requestedStatus = dto.status || 'POSTED';
     const canApprove = user.permissions.includes('accounting:approve') || user.roles.includes('SUPER_ADMIN');
     const settings = await this.accountingService.getAccountingSettings(user.businessId);
+    const branchScopedDto = { ...dto, branchId: user.branchId || dto.branchId };
     const effectiveDto = requestedStatus === 'POSTED' && settings.approvalRequired && !canApprove
-      ? { ...dto, status: 'PENDING_APPROVAL' as const }
-      : dto;
+      ? { ...branchScopedDto, status: 'PENDING_APPROVAL' as const }
+      : branchScopedDto;
     return this.accountingService.createJournal(user.businessId, effectiveDto, user.id);
   }
 

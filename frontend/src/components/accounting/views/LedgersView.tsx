@@ -6,6 +6,7 @@ import { loadLedger } from '@/services/accounting/accounting-api';
 import { AccountSelect } from '../AccountSelect';
 import { LedgerTable } from '../LedgerTable';
 import { Input } from '@/components/ui/input';
+import { CalendarPicker } from '@/components/ui/calendar-picker';
 
 export type LedgerMode = 'GENERAL' | 'CASH_BOOK' | 'BANK_BOOK' | 'CUSTOMER' | 'SUPPLIER';
 
@@ -128,14 +129,16 @@ export function LedgersView({
             </select>
           </div>
         )}
-        <div>
-          <label className="mb-1 block text-xs font-medium text-text-secondary">From Date</label>
-          <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-medium text-text-secondary">To Date</label>
-          <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
-        </div>
+        <CalendarPicker
+          mode="range"
+          from={fromDate}
+          to={toDate}
+          onChange={({ from, to }) => {
+            setFromDate(from);
+            setToDate(to);
+          }}
+          label="Ledger date range"
+        />
       </div>
 
       {loading ? <div className="rounded-xl border border-border bg-surface p-6 text-sm text-text-secondary">Loading ledger transactions…</div> : error ? <div className="rounded-xl border border-danger/30 bg-danger/5 p-6 text-sm text-danger">{error}</div> : <LedgerTable

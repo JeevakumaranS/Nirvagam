@@ -158,7 +158,7 @@ export const ReportsService = {
         rows: jrn.lines.map((l) => {
           const acc = ds.accounts.find((a) => a.id === l.accountId);
           return {
-            label: `${acc?.code || ''} ${acc?.name || ''}`.trim(),
+            label: `${l.account?.code || acc?.code || ''} ${l.account?.name || acc?.name || ''}`.trim(),
             value: l.debit > 0 ? `Dr ${formatCurrency(l.debit)}` : `Cr ${formatCurrency(l.credit)}`,
           };
         }),
@@ -1326,7 +1326,67 @@ export const ReportsService = {
 
   getExpenseSummary(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
-    const rows = filterByBranchAndDate(ds.expenses, filters);
+    const journalExpenseRows = filterByBranchAndDate(ds.journalEntries, filters)
+      .flatMap((entry) => {
+        const expenseLines = entry.lines.filter((line) => {
+          const account =
+            line.account || ds.accounts.find((item) => item.id === line.accountId);
+          return account?.group === 'EXPENSE' && line.debit > 0;
+        });
+        if (expenseLines.length === 0) return [];
+
+        const paymentMethod = entry.narration.match(
+          /Payment method:\s*(UPI|CHEQUE)/i,
+        )?.[1]?.toUpperCase();
+        const settlementAccounts = entry.lines
+          .filter((line) => line.credit > 0)
+          .map(
+            (line) =>
+              line.account ||
+              ds.accounts.find((account) => account.id === line.accountId),
+          )
+          .filter((account) => account?.group === 'ASSET');
+        const mode = paymentMethod
+          ? paymentMethod
+          : settlementAccounts.some((account) =>
+                `${account?.subGroup || ''} ${account?.name || ''}`
+                  .toLowerCase()
+                  .includes('cash'),
+              )
+            ? 'CASH'
+            : settlementAccounts.some((account) =>
+                  `${account?.subGroup || ''} ${account?.name || ''}`
+                    .toLowerCase()
+                    .includes('bank'),
+                )
+              ? 'BANK_TRANSFER'
+              : 'CREDIT';
+
+        return expenseLines.map((line) => {
+          const account =
+            line.account ||
+            ds.accounts.find((item) => item.id === line.accountId);
+          return {
+            id: `${entry.id}-${line.accountId}`,
+            voucherNo: entry.voucherNo,
+            date: entry.date,
+            branchId: entry.branchId,
+            category: account?.name || line.accountId,
+            amount: round2(line.debit),
+            mode,
+            notes:
+              [entry.narration, entry.reference && `Reference: ${entry.reference}`]
+                .filter(Boolean)
+                .join(' • ') ||
+              line.notes ||
+              '',
+          };
+        });
+      });
+    const rows = [
+      ...filterByBranchAndDate(ds.expenses, filters),
+      ...journalExpenseRows,
+    ];
     const catMap = new Map<string, number>();
     let cash = 0;
     let upi = 0;
@@ -1342,11 +1402,12 @@ export const ReportsService = {
     }
 
     const total = round2(rows.reduce((s, r) => s + r.amount, 0));
+    const voucherCount = new Set(rows.map((row) => row.voucherNo)).size;
     return {
       title: 'Expense Summary',
       subtitle: `Payment Modes — Cash: ${formatCurrency(cash)} • UPI: ${formatCurrency(upi)} • Card: ${formatCurrency(card)} • Other: ${formatCurrency(other)}`,
       summaryCards: [
-        { label: 'Expense Vouchers', value: String(rows.length) },
+        { label: 'Expense Vouchers', value: String(voucherCount) },
         { label: 'Total Expenses', value: formatCurrency(total), tone: 'danger' },
         { label: 'Cash Paid', value: formatCurrency(cash) },
         { label: 'Non-cash', value: formatCurrency(upi + card + other) },
@@ -1367,6 +1428,8 @@ export const ReportsService = {
       ],
       rows,
       totalsRow: { date: 'TOTAL', voucherNo: '', category: '', mode: '', amount: total, notes: '' },
+      emptyMessage: 'No expenses found for the selected filters.',
+      emptyHint: 'Posted expenses from Expense & Income and recorded expense entries appear here.',
     };
   },
 

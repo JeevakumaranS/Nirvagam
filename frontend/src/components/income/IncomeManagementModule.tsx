@@ -21,6 +21,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { Modal } from '@/components/ui/modal';
 import { Select } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -669,8 +670,16 @@ export function IncomeManagementModule() {
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
         <div className="flex flex-wrap items-end gap-3">
-          <TextField label="From" type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} />
-          <TextField label="To" type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} />
+          <CalendarPicker
+            mode="range"
+            from={dateFrom}
+            to={dateTo}
+            onChange={({ from, to }) => {
+              setDateFrom(from);
+              setDateTo(to);
+            }}
+            label="Income date range"
+          />
         </div>
         <p className="pb-2 text-xs text-text-tertiary">Figures use invoice dates and exclude drafts, cancelled documents, and recurring templates.</p>
       </div>
@@ -794,7 +803,13 @@ export function IncomeManagementModule() {
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1.5"><span className="text-xs font-medium text-text-secondary">Customer *</span><Select value={form.customerId} onChange={(event) => setForm({ ...form, customerId: event.target.value })}><option value="">Select customer</option>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}{customer.phone ? ` · ${customer.phone}` : ''}</option>)}</Select></label>
             <label className="space-y-1.5"><span className="text-xs font-medium text-text-secondary">Document type</span><Select value={form.invoiceType} onChange={(event) => setForm({ ...form, invoiceType: event.target.value })}>{invoiceTypes.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</Select></label>
-            <TextField label="Invoice date" type="date" required value={form.invoiceDate} onChange={(event) => setForm({ ...form, invoiceDate: event.target.value })} />
+            <CalendarPicker
+              mode="date"
+              label="Invoice date"
+              required
+              value={form.invoiceDate}
+              onChange={(invoiceDate) => setForm({ ...form, invoiceDate })}
+            />
             <div className="space-y-1.5">
               <TextField label="Income category *" list="income-category-suggestions" required value={form.categoryName} onChange={(event) => setForm({ ...form, categoryName: event.target.value })} placeholder="Type or choose an income category" />
               <datalist id="income-category-suggestions">{categories.filter((category) => category.isActive).map((category) => <option key={category.id} value={category.name} />)}</datalist>

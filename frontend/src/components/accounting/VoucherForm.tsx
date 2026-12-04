@@ -14,6 +14,7 @@ import { apiFetch } from '@/lib/api';
 import { Modal } from '@/components/ui/modal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { JournalLinesGrid } from './JournalLinesGrid';
 import { useToast } from '@/components/ui/toast';
 
@@ -152,7 +153,12 @@ export function VoucherForm({
             <label className="mb-1 block text-xs font-medium text-text-secondary">
               Accounting Date *
             </label>
-            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <CalendarPicker
+              mode="date"
+              value={date}
+              onChange={setDate}
+              aria-label="Accounting date"
+            />
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-text-secondary">Branch *</label>

@@ -7,6 +7,7 @@ import { apiFetch } from '@/lib/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { Switch } from '@/components/ui/switch';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/components/ui/toast';
@@ -314,18 +315,18 @@ export default function SuperAdminTenantDetailPage() {
               <option value="ENTERPRISE">Enterprise</option>
             </select>
           </div>
-          <Input
-            label="Access Start Date"
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-          />
-          <Input
-            label="Access Expiry Date"
-            type="date"
-            value={expiryDate}
-            onChange={(e) => setExpiryDate(e.target.value)}
-          />
+          <div className="lg:col-span-2">
+            <CalendarPicker
+              mode="range"
+              from={startDate}
+              to={expiryDate}
+              onChange={({ from, to }) => {
+                setStartDate(from);
+                setExpiryDate(to);
+              }}
+              label="Access period"
+            />
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">

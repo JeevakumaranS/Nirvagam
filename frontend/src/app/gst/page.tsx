@@ -23,6 +23,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { Modal } from '@/components/ui/modal';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/components/ui/toast';
@@ -258,10 +259,11 @@ export default function GstManagementPage() {
               </option>
             ))}
           </select>
-          <Input
-            type="month"
+          <CalendarPicker
+            mode="month"
             value={selectedPeriod}
-            onChange={(e) => setSelectedPeriod(e.target.value)}
+            onChange={setSelectedPeriod}
+            aria-label="GST return period"
             className="w-40"
           />
         </div>
@@ -413,7 +415,7 @@ export default function GstManagementPage() {
               Evaluates active versioned rules on the selected supply date without hardcoding rates.
             </p>
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <Input label="Supply Date" type="date" value={simSupplyDate} onChange={(e) => setSimSupplyDate(e.target.value)} />
+              <CalendarPicker mode="date" label="Supply Date" value={simSupplyDate} onChange={setSimSupplyDate} />
               <Input label="Place of Supply State Code" value={simPos} onChange={(e) => setSimPos(e.target.value)} />
               <div>
                 <label className="mb-1 block font-medium text-text-secondary">Supply Type</label>
@@ -973,7 +975,7 @@ export default function GstManagementPage() {
             </div>
             <Input label="Party Name *" value={txParty} onChange={(e) => setTxParty(e.target.value)} />
             <Input label="Party GSTIN (Optional)" value={txPartyGstin} onChange={(e) => setTxPartyGstin(e.target.value.toUpperCase())} />
-            <Input label="Supply Date" type="date" value={txDate} onChange={(e) => setTxDate(e.target.value)} />
+            <CalendarPicker mode="date" label="Supply Date" value={txDate} onChange={setTxDate} />
             <Input label="Place of Supply Code" value={txPos} onChange={(e) => setTxPos(e.target.value)} />
             <Input label="HSN / SAC" value={txHsn} onChange={(e) => setTxHsn(e.target.value)} />
             <Input label="Taxable Value (₹)" type="number" value={txValue} onChange={(e) => setTxValue(e.target.value)} />
@@ -1055,7 +1057,7 @@ export default function GstManagementPage() {
             <Input label="Title" value={ruleTitle} onChange={(e) => setRuleTitle(e.target.value)} placeholder="Updated GST Rate" />
             <Input label="HSN/SAC Pattern" value={ruleHsn} onChange={(e) => setRuleHsn(e.target.value)} />
             <Input label="Rate (%) / Threshold" type="number" value={ruleRate} onChange={(e) => setRuleRate(e.target.value)} />
-            <Input label="Effective From" type="date" value={ruleFrom} onChange={(e) => setRuleFrom(e.target.value)} />
+            <CalendarPicker mode="date" label="Effective From" value={ruleFrom} onChange={setRuleFrom} />
           </div>
           <Input label="CBIC Notification Reference" value={ruleNotif} onChange={(e) => setRuleNotif(e.target.value)} placeholder="Notif 14/2026-CT(R)" />
           <div className="flex justify-end gap-2 pt-2">

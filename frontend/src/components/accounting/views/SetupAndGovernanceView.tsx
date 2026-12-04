@@ -7,6 +7,7 @@ import { createOpeningBalance, finalizeOpeningBalance, loadOpeningBalanceBatches
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { Modal } from '@/components/ui/modal';
 import { useToast } from '@/components/ui/toast';
 import { formatINR } from '../format';
@@ -242,12 +243,15 @@ export function SetupAndGovernanceView({
         <div className="flex flex-col gap-4 border-b border-border pb-4 lg:flex-row lg:items-end lg:justify-between">
           <div className="min-w-0">
             <h2 className="text-lg font-bold text-text-primary">Opening Balance Management</h2>
-            <label className="mt-3 block w-full max-w-[12rem] text-xs font-medium text-text-secondary"><span className="mb-1 block">Opening date</span>
-            <Input
-              type="date"
+          </div>
+          <div className="flex flex-wrap items-end justify-end gap-2">
+            <label className="min-w-[9rem] text-xs font-medium text-text-secondary"><span className="mb-1 block">Opening date</span>
+            <CalendarPicker
+              mode="date"
               value={openingDate}
-              onChange={(e) => setOpeningDate(e.target.value)}
-              className="h-10 w-full rounded-lg text-sm"
+              onChange={setOpeningDate}
+              aria-label="Opening date"
+              className="w-full"
             />
             </label>
           </div>
@@ -343,13 +347,95 @@ export function SetupAndGovernanceView({
         .catch((err) => toast({ title: 'Unable to create financial year', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
     };
     return (
-      <>
-        <div className="min-w-0 space-y-5">
-          <div className="accounting-action-bar justify-between">
-            <div className="min-w-0">
-              <h2 className="text-lg font-bold text-text-primary">Financial Years & Period Locking</h2>
-            </div>
-            {canLockPeriod && <Button type="button" size="sm" variant="primary" className="min-w-max shrink-0 whitespace-nowrap" onClick={() => setFinancialYearModalOpen(true)}><Plus className="mr-1.5 h-4 w-4" /> Add Financial Year</Button>}
+      <div className="space-y-4">
+        <div>
+          <h2 className="text-lg font-bold text-text-primary">
+            Financial Years & Period Locking
+          </h2>
+          <p className="text-xs text-text-secondary">
+            Posting into locked periods or closed financial years is blocked by the accounting engine.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
+            <h3 className="text-sm font-bold text-text-primary">Financial Years</h3>
+            {state.financialYears.map((fy) => (
+              <div
+                key={fy.id}
+                className="flex items-center justify-between rounded-lg border border-border p-3 text-sm"
+              >
+                <div>
+                  <div className="font-semibold text-text-primary">{fy.name}</div>
+                  <div className="text-xs text-text-secondary">
+                    {fy.startDate} to {fy.endDate}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Badge variant={fy.isClosed ? 'danger' : fy.isActive ? 'success' : 'outline'}>
+                    {fy.isClosed ? 'Closed' : fy.isActive ? 'Active' : 'Open'}
+                  </Badge>
+                  {canLockPeriod && !fy.isClosed && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        if (!window.confirm(`Close ${fy.name}? This locks all periods.`)) return;
+                        const yearPeriod = state.periods.find((period) => period.financialYearId === fy.id && period.name === fy.name)
+                          || state.periods.find((period) => period.financialYearId === fy.id);
+                        if (!yearPeriod) {
+                          toast({ title: 'Unable to close financial year', message: 'The financial year period could not be found.', type: 'error' });
+                          return;
+                        }
+                        void apiFetch(`/accounting/fiscal-periods/${yearPeriod.id}/close`, { method: 'POST' })
+                          .then(() => { toast({ title: `${fy.name} closed`, type: 'success' }); onRefresh(); })
+                          .catch((err) => toast({ title: 'Unable to close financial year', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
+                      }}
+                    >
+                      Close FY
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+            {canLockPeriod && (
+              <div className="flex flex-wrap gap-2 pt-2">
+                <Input value={fyName} onChange={(e) => setFyName(e.target.value)} className="w-32" />
+                <CalendarPicker
+                  mode="range"
+                  from={fyStart}
+                  to={fyEnd}
+                  onChange={({ from, to }) => {
+                    setFyStart(from);
+                    setFyEnd(to);
+                  }}
+                  aria-label="Financial year date range"
+                  className="w-64"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={requestedPeriodOverlaps || !fyName.trim() || fyStart > fyEnd}
+                  onClick={() => {
+                    if (requestedPeriodOverlaps) {
+                      toast({ title: 'Period overlaps an existing financial year', message: 'Use the existing period or choose a non-overlapping date range.', type: 'error' });
+                      return;
+                    }
+                    void apiFetch('/accounting/fiscal-periods', { method: 'POST', body: JSON.stringify({ name: fyName, startDate: fyStart, endDate: fyEnd }) })
+                      .then(() => { toast({ title: 'Financial year period created', type: 'success' }); onRefresh(); })
+                      .catch((err) => toast({ title: 'Unable to create period', message: err instanceof Error ? err.message : 'Request failed', type: 'error' }));
+                  }}
+                >
+                  Add FY
+                </Button>
+              </div>
+            )}
+            {requestedPeriodOverlaps && canLockPeriod && (
+              <p className="text-xs text-text-secondary">
+                The selected dates overlap an existing accounting period. Use that period or choose dates after its end.
+              </p>
+            )}
           </div>
 
           <section className="overflow-hidden rounded-xl border border-border bg-surface">

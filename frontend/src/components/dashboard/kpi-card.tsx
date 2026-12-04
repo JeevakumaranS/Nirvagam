@@ -53,7 +53,9 @@ export function KpiCard({
             </span>
           )}
         </div>
-        <Icon className="h-4 w-4 shrink-0 text-text-tertiary" />
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border/70 bg-surface-secondary text-text-secondary">
+          <Icon className="h-3.5 w-3.5" />
+        </div>
       </div>
 
       <p

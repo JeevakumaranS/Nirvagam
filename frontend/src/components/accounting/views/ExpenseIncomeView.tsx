@@ -7,6 +7,7 @@ import { AccountingState, accountingService } from '@/services/accounting/accoun
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { Modal } from '@/components/ui/modal';
 import { ApprovalTimeline } from '../ApprovalTimeline';
 import { AttachmentUploader } from '../AttachmentUploader';
@@ -460,7 +461,12 @@ export function ExpenseIncomeView({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-text-secondary">Date</label>
-              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              <CalendarPicker
+                mode="date"
+                value={date}
+                onChange={setDate}
+                aria-label="Voucher date"
+              />
             </div>
             {kind === 'EXPENSE' && (
               <div>

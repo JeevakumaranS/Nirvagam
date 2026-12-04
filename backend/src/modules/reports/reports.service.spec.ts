@@ -295,6 +295,9 @@ describe('ReportsService', () => {
     expect(prisma.payment.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ branchId: 'branch-id' }) }),
     );
+    expect(prisma.journalEntry.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ branchId: 'branch-id' }) }),
+    );
     expect(result.salesBills).toEqual([]);
     expect(result.purchaseBills).toEqual([]);
     expect(result.payments).toEqual([]);

@@ -4,6 +4,7 @@ import React from 'react';
 import { clsx } from 'clsx';
 import { resolvePresetRange } from '@/services/reports/date-utils';
 import { DateRangePreset } from '@/services/reports/types';
+import { CalendarPicker } from '@/components/ui/calendar-picker';
 
 export type ReportPeriodMode = 'DAILY' | 'WEEKLY' | 'YEARLY' | 'CUSTOM';
 
@@ -40,18 +41,6 @@ export function DateRangePicker({ preset, from, to, onChange }: DateRangePickerP
     onChange({ preset: mode.preset, ...range });
   };
 
-  const handleFromChange = (nextFrom: string) => {
-    if (!nextFrom) return;
-    const safeTo = to && nextFrom > to ? nextFrom : to;
-    onChange({ preset: 'CUSTOM', from: nextFrom, to: safeTo });
-  };
-
-  const handleToChange = (nextTo: string) => {
-    if (!nextTo) return;
-    const safeFrom = from && nextTo < from ? nextTo : from;
-    onChange({ preset: 'CUSTOM', from: safeFrom, to: nextTo });
-  };
-
   return (
     <div className="flex flex-wrap items-center gap-2">
       <div
@@ -76,23 +65,13 @@ export function DateRangePicker({ preset, from, to, onChange }: DateRangePickerP
         ))}
       </div>
 
-      <div className="flex items-center gap-1.5">
-        <input
-          type="date"
-          value={from}
-          aria-label="Start date"
-          onChange={(e) => handleFromChange(e.target.value)}
-          className="h-8 rounded-sm border border-border bg-surface px-2 font-mono text-[11px] text-text-primary transition-colors hover:border-text-tertiary/50 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
-        />
-        <span className="text-[11px] text-text-tertiary">to</span>
-        <input
-          type="date"
-          value={to}
-          aria-label="End date"
-          onChange={(e) => handleToChange(e.target.value)}
-          className="h-8 rounded-sm border border-border bg-surface px-2 font-mono text-[11px] text-text-primary transition-colors hover:border-text-tertiary/50 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
-        />
-      </div>
+      <CalendarPicker
+        mode="range"
+        from={from}
+        to={to}
+        onChange={(range) => onChange({ preset: 'CUSTOM', ...range })}
+        aria-label="Report date range"
+      />
     </div>
   );
 }
