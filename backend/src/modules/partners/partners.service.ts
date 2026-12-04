@@ -19,6 +19,9 @@ export class PartnersService {
     const where: any = {
       businessId,
       isActive: true,
+      NOT: {
+        AND: [{ name: 'Walk-in Customer' }, { phone: '0000000000' }],
+      },
       ...(params.search && {
         OR: [
           { name: { contains: params.search, mode: 'insensitive' } },
@@ -189,6 +192,9 @@ export class PartnersService {
     const where: any = {
       businessId,
       isActive: true,
+      NOT: {
+        AND: [{ name: 'Walk-in Customer' }, { phone: '0000000000' }],
+      },
       ...(params.search && {
         OR: [
           { name: { contains: params.search, mode: 'insensitive' } },

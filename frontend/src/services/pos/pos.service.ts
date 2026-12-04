@@ -132,19 +132,21 @@ export const PosService = {
       }
     }
 
-    return mapped;
+    return mapped.filter((item) => item.stock > 0);
   },
 
   async getCustomers(): Promise<PosCustomer[]> {
     try {
       const res = await apiFetch('/customers?limit=200');
       const list: any[] = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-      const mapped: PosCustomer[] = list.map((c) => ({
-        id: c.id,
-        name: c.name,
-        phone: c.phone || '',
-        balanceDue: Number(c.outstandingBalance ?? c.balanceDue ?? 0),
-      }));
+      const mapped: PosCustomer[] = list
+        .filter((c) => !(c.name === 'Walk-in Customer' && c.phone === '0000000000'))
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          phone: c.phone || '',
+          balanceDue: Number(c.outstandingBalance ?? c.balanceDue ?? 0),
+        }));
       return [WALK_IN_CUSTOMER, ...mapped];
     } catch {
       return [WALK_IN_CUSTOMER];

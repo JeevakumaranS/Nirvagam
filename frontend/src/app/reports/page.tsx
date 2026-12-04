@@ -152,6 +152,28 @@ function ReportsHomeContent() {
 
   return (
     <div className="space-y-6">
+      {/* Quick Module Links */}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="text-text-tertiary font-medium">Linked Modules:</span>
+        {[
+          { label: 'Dashboard Analytics', href: '/dashboard' },
+          { label: 'Sales & Billing', href: '/sales' },
+          { label: 'POS', href: '/pos' },
+          { label: 'Inventory & Stock', href: '/inventory' },
+          { label: 'Accounting', href: '/books' },
+          { label: 'Double-Entry Ledger', href: '/accounting' },
+          { label: 'GST Compliance', href: '/gst' },
+        ].map((link) => (
+          <Link
+            key={link.href}
+            href={link.href}
+            className="rounded-lg border border-border bg-surface px-2.5 py-1 text-text-secondary hover:border-accent hover:text-accent transition-colors"
+          >
+            {link.label}
+          </Link>
+        ))}
+      </div>
+
       {/* Header & Search */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>

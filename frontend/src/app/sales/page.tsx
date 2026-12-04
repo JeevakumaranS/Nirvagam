@@ -431,6 +431,7 @@ export default function SalesPage() {
       prevDeliveredQty?: number;
       remainingQty?: number;
       origDiscount?: number;
+      availableStock?: number;
     }>
   >([]);
 
@@ -549,10 +550,37 @@ export default function SalesPage() {
     }
     setBlockedTaxablePrompt(false);
 
+    const variantStock = Array.isArray(variant.stockBalances)
+      ? variant.stockBalances.reduce((sum: number, b: any) => sum + Number(b.quantity || 0), 0)
+      : Number(variant.totalStock ?? prod.totalStock ?? 0);
+    const isStockOutDoc = [
+      InvoiceType.TAX_INVOICE,
+      InvoiceType.BILL_OF_SUPPLY,
+      InvoiceType.NON_GST,
+      InvoiceType.POS_RECEIPT,
+      InvoiceType.DELIVERY_CHALLAN,
+    ].includes(invoiceType);
+    if (isStockOutDoc && variantStock <= 0) {
+      toast({
+        type: "warning",
+        title: "Out of Stock",
+        message: `${prod.name} is currently out of stock.`,
+      });
+      return;
+    }
+
     const existingIdx = items.findIndex((i) => i.variantId === variant.id);
     if (existingIdx >= 0) {
       const copy = [...items];
       const quantity = copy[existingIdx].quantity + 1;
+      if (isStockOutDoc && quantity > variantStock) {
+        toast({
+          type: "warning",
+          title: "Stock Limit Reached",
+          message: `Only ${variantStock} ${prod.unit?.symbol || ""} available for ${prod.name}.`,
+        });
+        return;
+      }
       const discountAmount =
         (quantity *
           copy[existingIdx].unitPrice *
@@ -588,6 +616,7 @@ export default function SalesPage() {
           discountAmount: 0,
           discountAmountInput: "",
           description: "",
+          availableStock: variantStock,
         },
       ]);
     }
@@ -680,13 +709,31 @@ export default function SalesPage() {
 
   const updateQuantity = (index: number, input: string) => {
     const copy = [...items];
-    const quantity = Math.max(0, parseNumericInput(input));
+    let quantity = Math.max(0, parseNumericInput(input));
+    let nextInput = input;
+    const isStockOutDoc = [
+      InvoiceType.TAX_INVOICE,
+      InvoiceType.BILL_OF_SUPPLY,
+      InvoiceType.NON_GST,
+      InvoiceType.POS_RECEIPT,
+      InvoiceType.DELIVERY_CHALLAN,
+    ].includes(invoiceType);
+    const maxAvail = copy[index].availableStock;
+    if (isStockOutDoc && maxAvail !== undefined && quantity > maxAvail) {
+      quantity = maxAvail;
+      nextInput = formatNumericInput(maxAvail);
+      toast({
+        type: "warning",
+        title: "Stock Limit Reached",
+        message: `Maximum available stock for ${copy[index].name} is ${maxAvail}.`,
+      });
+    }
     const discountAmount =
       (quantity * copy[index].unitPrice * copy[index].discountPercent) / 100;
     copy[index] = {
       ...copy[index],
       quantity,
-      quantityInput: input,
+      quantityInput: nextInput,
       discountAmount,
       discountAmountInput: formatItemNumericInput(discountAmount),
     };
@@ -781,6 +828,7 @@ export default function SalesPage() {
   const productOptions = productSearchTerm
     ? products
         .filter((product) => {
+          if (Number(product.totalStock || 0) <= 0) return false;
           if (isRegularBillOfSupply) {
             const rate = Number(product.variants?.[0]?.taxRate?.rate ?? 18);
             if (rate > 0) return false;

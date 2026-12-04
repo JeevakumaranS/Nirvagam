@@ -485,7 +485,7 @@ export function SetupAndGovernanceView({
             <div className="flex justify-end gap-2 border-t border-border pt-4"><Button type="button" size="sm" variant="secondary" className="h-10 px-4" onClick={() => setFinancialYearModalOpen(false)}>Cancel</Button><Button type="button" size="sm" className="h-10 px-4" disabled={requestedPeriodOverlaps || !fyName.trim() || fyStart >= fyEnd} onClick={createFinancialYear}>Create Financial Year</Button></div>
           </div>
         </Modal>
-      </>
+      </div>
     );
   }
 

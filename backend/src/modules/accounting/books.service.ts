@@ -81,7 +81,7 @@ export class BooksService {
       where: {
         businessId,
         OR: [
-          { sourceType: { in: ['BOOKS_RECEIPT_CUSTOMER', 'BOOKS_RECEIPT_INCOME', 'CUSTOMER_RECEIPT'] } },
+          { sourceType: { in: ['BOOKS_RECEIPT_CUSTOMER', 'BOOKS_RECEIPT_INCOME'] } },
           { entryNumber: { startsWith: 'RCT-' } },
         ],
         ...(from || to

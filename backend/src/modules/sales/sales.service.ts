@@ -1234,6 +1234,15 @@ export class SalesService {
             },
           });
 
+          if (STOCK_OUT_DOCUMENT_TYPES.has(invoiceType)) {
+            const available = Number(balance?.quantity || 0);
+            if (item.quantity > available) {
+              throw new BadRequestException(
+                `Insufficient stock for ${item.name} (available: ${available}, requested: ${item.quantity})`,
+              );
+            }
+          }
+
           if (balance) {
             await tx.stockBalance.update({
               where: { id: balance.id },

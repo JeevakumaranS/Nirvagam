@@ -332,12 +332,20 @@ export default function PosBillingPage() {
       const nextQty = currentInCart + 1;
       if (product.stock <= 0 || nextQty > product.stock) {
         playPosBeep('error', settings.soundEnabled);
-        setStockConfirm({ product, nextQty });
+        toast({
+          type: 'error',
+          title: 'Stock Limit Reached',
+          message:
+            product.stock <= 0
+              ? `${product.name} is out of stock.`
+              : `Only ${product.stock} ${product.unit} available for ${product.name}.`,
+          duration: 2400,
+        });
         return;
       }
       commitAddToCart(product);
     },
-    [cart, commitAddToCart, settings.soundEnabled],
+    [cart, commitAddToCart, settings.soundEnabled, toast],
   );
 
   const handleBarcodeEnter = useCallback(
@@ -385,12 +393,18 @@ export default function PosBillingPage() {
       if (!item) return;
       const prod = products.find((p) => p.id === item.productId);
       if (prod && nextQty > prod.stock && nextQty > item.qty) {
-        setStockConfirm({ product: prod, nextQty });
+        playPosBeep('error', settings.soundEnabled);
+        toast({
+          type: 'error',
+          title: 'Stock Limit Reached',
+          message: `Cannot exceed available stock (${prod.stock} ${prod.unit}) for ${prod.name}.`,
+          duration: 2400,
+        });
         return;
       }
       setCart((prev) => prev.map((c, i) => (i === idx ? { ...c, qty: nextQty } : c)));
     },
-    [cart, products],
+    [cart, products, settings.soundEnabled, toast],
   );
 
   const handleRemoveItem = useCallback(
