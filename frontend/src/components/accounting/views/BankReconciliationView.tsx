@@ -32,6 +32,8 @@ export function BankReconciliationView({ state, branchId, canReconcile, canAppro
   const [preview, setPreview] = useState<any | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({});
+  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { if (branchId !== 'ALL') setStatementBranchId(branchId); }, [branchId]);
@@ -53,6 +55,7 @@ export function BankReconciliationView({ state, branchId, canReconcile, canAppro
   const adjustedDifference = selectedStatement?.reconciliation ? Number(selectedStatement.reconciliation.difference) : null;
 
   const validateRequiredFields = () => {
+    setAttemptedSubmit(true);
     const errors: Record<string, string> = {};
     if (!bankAccountId) errors.bankAccount = 'Select a bank account';
     if (!activeBranchId) errors.branch = 'Select a branch';
@@ -68,6 +71,7 @@ export function BankReconciliationView({ state, branchId, canReconcile, canAppro
   };
 
   const handleImport = async (file: File) => {
+    setAttemptedSubmit(true);
     const errors: Record<string, string> = {};
     if (!bankAccountId) errors.bankAccount = 'Select a bank account';
     if (!activeBranchId) errors.branch = 'Select a branch';
@@ -97,6 +101,8 @@ export function BankReconciliationView({ state, branchId, canReconcile, canAppro
     toast({ title: 'Excel bank statement imported', type: 'success' }); setPendingFile(null); setPreview(null); setSelectedStatementId(imported?.id || null); setRefreshKey((key) => key + 1); onRefresh();
   };
   const downloadTemplate = async () => { const file = await downloadBankStatementTemplate(); const url = URL.createObjectURL(file.blob); const link = document.createElement('a'); link.href = url; link.download = file.fileName; link.click(); URL.revokeObjectURL(url); };
+  const showFieldError = (field: string) => attemptedSubmit || touchedFields[field] ? fieldErrors[field] : '';
+  const touchField = (field: string) => setTouchedFields((current) => ({ ...current, [field]: true }));
 
   return <div className="space-y-5">
     <div>
@@ -110,55 +116,41 @@ export function BankReconciliationView({ state, branchId, canReconcile, canAppro
           <p className="mt-0.5 text-xs text-text-secondary">Select the account and statement period before importing.</p>
         </div>
       </div>
-      <div className="grid grid-cols-1 items-end gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <div className="min-w-0">
+      <div className="grid grid-cols-1 items-start gap-x-4 gap-y-3 md:grid-cols-2 xl:grid-cols-4">
+        <div className="min-h-[92px] min-w-0">
           <label className="mb-1 block text-xs font-medium text-text-secondary">Bank Account *</label>
-          <AccountSelect accounts={state.accounts} value={bankAccountId} includeInactive accountPredicate={(account) => Boolean(account.isBank)} onChange={(value) => { setBankAccountId(value); setFieldErrors((errors) => ({ ...errors, bankAccount: '' })); }} placeholder="Select bank account..." />
-          {fieldErrors.bankAccount && <div className="mt-1 text-[11px] text-danger">{fieldErrors.bankAccount}</div>}
+          <AccountSelect accounts={state.accounts} value={bankAccountId} includeInactive accountPredicate={(account) => Boolean(account.isBank)} onChange={(value) => { setBankAccountId(value); touchField('bankAccount'); setFieldErrors((errors) => ({ ...errors, bankAccount: '' })); }} placeholder="Select bank account..." className="h-9" />
+          <div className="mt-1 min-h-8 text-[11px] leading-4 text-danger">{showFieldError('bankAccount') || '\u00a0'}</div>
         </div>
         {canReconcile && <>
-          <div className="min-w-0">
+          <div className="min-h-[92px] min-w-0">
             <label className="mb-1 block text-xs font-medium text-text-secondary">Branch *</label>
             <select value={statementBranchId} disabled={branchId !== 'ALL'} onChange={(event) => { setStatementBranchId(event.target.value); setFieldErrors((errors) => ({ ...errors, branch: '' })); }} aria-label="Statement branch" className="accounting-native-select h-9 w-full rounded-lg border border-border bg-surface px-3 text-xs font-medium text-text-primary"><option value="">Select branch</option>{state.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select>
-            {fieldErrors.branch && <div className="mt-1 text-[11px] text-danger">{fieldErrors.branch}</div>}
+            <div className="mt-1 min-h-8 text-[11px] leading-4 text-danger">{showFieldError('branch') || '\u00a0'}</div>
           </div>
-          <div className="min-w-0">
-            <CalendarPicker
-              mode="range"
-              from={statementStart}
-              to={statementEnd}
-              onChange={({ from, to }) => {
-                setStatementStart(from);
-                setStatementEnd(to);
-                setFieldErrors((errors) => ({
-                  ...errors,
-                  statementStart: '',
-                  statementEnd: '',
-                }));
-              }}
-              label="Statement Period *"
-              required
-              className="w-full"
-            />
-            {(fieldErrors.statementStart || fieldErrors.statementEnd) && (
-              <div className="mt-1 text-[11px] text-danger">
-                {fieldErrors.statementStart || fieldErrors.statementEnd}
-              </div>
-            )}
+          <div className="min-h-[92px] min-w-0">
+            <label className="mb-1 block text-xs font-medium text-text-secondary">Statement Start *</label>
+            <Input type="date" value={statementStart} onChange={(event) => { setStatementStart(event.target.value); setFieldErrors((errors) => ({ ...errors, statementStart: '' })); }} aria-label="Statement start date" className="h-9 w-full" />
+            <div className="mt-1 min-h-8 text-[11px] leading-4 text-danger">{showFieldError('statementStart') || '\u00a0'}</div>
           </div>
-          <div className="min-w-0">
+          <div className="min-h-[92px] min-w-0">
+            <label className="mb-1 block text-xs font-medium text-text-secondary">Statement End *</label>
+            <Input type="date" value={statementEnd} onChange={(event) => { setStatementEnd(event.target.value); setFieldErrors((errors) => ({ ...errors, statementEnd: '' })); }} aria-label="Statement end date" className="h-9 w-full" />
+            <div className="mt-1 min-h-8 text-[11px] leading-4 text-danger">{showFieldError('statementEnd') || '\u00a0'}</div>
+          </div>
+          <div className="min-h-[92px] min-w-0">
             <label className="mb-1 block text-xs font-medium text-text-secondary">Opening Balance *</label>
-            <Input type="number" step="0.01" value={openingBalance} onChange={(event) => { setOpeningBalance(event.target.value); setFieldErrors((errors) => ({ ...errors, openingBalance: '' })); }} placeholder="0.00" className="w-full" aria-label="Statement opening balance" />
-            {fieldErrors.openingBalance && <div className="mt-1 text-[11px] text-danger">{fieldErrors.openingBalance}</div>}
+            <Input type="number" step="0.01" value={openingBalance} onChange={(event) => { setOpeningBalance(event.target.value); setFieldErrors((errors) => ({ ...errors, openingBalance: '' })); }} placeholder="0.00" className="h-9 w-full" aria-label="Statement opening balance" />
+            <div className="mt-1 min-h-8 text-[11px] leading-4 text-danger">{showFieldError('openingBalance') || '\u00a0'}</div>
           </div>
-          <div className="min-w-0">
+          <div className="min-h-[92px] min-w-0">
             <label className="mb-1 block text-xs font-medium text-text-secondary">Closing Balance *</label>
-            <Input type="number" step="0.01" value={closingBalance} onChange={(event) => { setClosingBalance(event.target.value); setFieldErrors((errors) => ({ ...errors, closingBalance: '' })); }} placeholder="0.00" className="w-full" aria-label="Statement closing balance" />
-            {fieldErrors.closingBalance && <div className="mt-1 text-[11px] text-danger">{fieldErrors.closingBalance}</div>}
+            <Input type="number" step="0.01" value={closingBalance} onChange={(event) => { setClosingBalance(event.target.value); setFieldErrors((errors) => ({ ...errors, closingBalance: '' })); }} placeholder="0.00" className="h-9 w-full" aria-label="Statement closing balance" />
+            <div className="mt-1 min-h-8 text-[11px] leading-4 text-danger">{showFieldError('closingBalance') || '\u00a0'}</div>
           </div>
-          <div className="flex min-w-0 gap-2 md:col-span-2 xl:col-span-2">
-            <Button type="button" size="sm" variant="secondary" className="flex-1" icon={<Download className="h-3.5 w-3.5" />} onClick={() => void downloadTemplate().catch((error) => toast({ title: 'Template download failed', message: error.message, type: 'error' }))}>Download Template</Button>
-            <Button type="button" size="sm" variant="primary" className="flex-1" icon={<FileSpreadsheet className="h-4 w-4" />} onClick={() => { if (validateRequiredFields()) fileInputRef.current?.click(); }}>Import Excel</Button>
+          <div className="flex min-w-0 items-start gap-2 pt-6 md:col-span-2 xl:col-span-2 xl:col-start-3">
+            <Button type="button" size="sm" variant="secondary" className="h-9 min-w-0 flex-1 whitespace-nowrap" icon={<Download className="h-3.5 w-3.5" />} onClick={() => void downloadTemplate().catch((error) => toast({ title: 'Template download failed', message: error.message, type: 'error' }))}>Download Template</Button>
+            <Button type="button" size="sm" variant="primary" className="h-9 min-w-0 flex-1 whitespace-nowrap" icon={<FileSpreadsheet className="h-4 w-4" />} onClick={() => { if (validateRequiredFields()) fileInputRef.current?.click(); }}>Import Excel</Button>
             <input ref={fileInputRef} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void handleImport(file).catch((error) => toast({ title: 'Validation failed', message: error.message, type: 'error' })); event.currentTarget.value = ''; }} />
           </div>
         </>}

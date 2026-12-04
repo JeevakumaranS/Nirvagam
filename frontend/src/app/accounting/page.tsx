@@ -511,6 +511,7 @@ export default function AccountingPage() {
                 branchId={branchId}
                 actor={actor}
                 canManageOpening={canPerform(role, "MANAGE_OPENING")}
+                canApproveOpening={canPerform(role, "POST_VOUCHER")}
                 canLockPeriod={canPerform(role, "LOCK_PERIOD")}
                 canEditSettings={canPerform(role, "EDIT_SETTINGS")}
                 onRefresh={refresh}

@@ -73,7 +73,6 @@ export function LedgersView({
       <div className="accounting-action-bar border-b border-border pb-4">
         <h2 className="text-lg font-bold leading-tight text-text-primary">{titleMap[mode]}</h2>
         <p className="text-xs text-text-secondary">
-          Running balance ledger with drill-down to source vouchers and CSV export.
         </p>
       </div>
 

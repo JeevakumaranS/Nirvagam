@@ -392,20 +392,20 @@ export class AccountingController {
 
   @Post('fiscal-periods/:id/lock')
   @RequirePermissions('accounting:edit')
-  async lockFiscalPeriod(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.accountingService.setFiscalPeriodLock(user.businessId, id, true, user.id);
+  async lockFiscalPeriod(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: { reason?: string }) {
+    return this.accountingService.setFiscalPeriodLock(user.businessId, id, true, user.id, body?.reason);
   }
 
   @Post('fiscal-periods/:id/close')
   @RequirePermissions('accounting:edit')
-  async closeFiscalYear(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.accountingService.closeFiscalYear(user.businessId, id, user.id);
+  async closeFiscalYear(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: { reason?: string }) {
+    return this.accountingService.closeFiscalYear(user.businessId, id, user.id, body?.reason);
   }
 
   @Post('fiscal-periods/:id/reopen')
   @RequirePermissions('accounting:edit')
-  async reopenFiscalPeriod(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.accountingService.setFiscalPeriodLock(user.businessId, id, false, user.id);
+  async reopenFiscalPeriod(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: { reason?: string }) {
+    return this.accountingService.setFiscalPeriodLock(user.businessId, id, false, user.id, body?.reason);
   }
 
   @Get('opening-balances')
