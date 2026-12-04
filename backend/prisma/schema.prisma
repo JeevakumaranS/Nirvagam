@@ -811,7 +811,6 @@ model OpeningBalanceLine {
   accountId String   @map("account_id") @db.Uuid
   debit     Decimal  @default(0) @db.Decimal(15, 2)
   credit    Decimal  @default(0) @db.Decimal(15, 2)
-  notes     String?
   partyType String?  @map("party_type")
   partyId   String?  @map("party_id") @db.Uuid
 

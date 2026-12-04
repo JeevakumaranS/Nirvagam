@@ -97,7 +97,6 @@ export function VouchersView({
         <div>
           <h2 className="text-lg font-bold text-text-primary">{title}</h2>
           <p className="text-xs text-text-secondary">
-            Double-entry vouchers • Posted entries are locked and corrected via Reversal.
           </p>
         </div>
         <div className="flex items-center gap-2">

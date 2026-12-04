@@ -64,12 +64,20 @@ export async function loadAccountingSnapshot(): Promise<AccountingState> {
   context.fiscalPeriods.forEach((period) => {
     const start = new Date(period.startDate);
     const end = new Date(period.endDate);
-    const yearKey = `${start.getUTCFullYear()}-${end.getUTCFullYear()}`;
-    if (!years.has(yearKey)) years.set(yearKey, {
-      id: `fy-${yearKey}`, name: period.name, startDate: period.startDate, endDate: period.endDate,
+    const yearKey = period.name.includes(' · ') ? period.name.split(' · ')[0] : `${start.getUTCFullYear()}-${end.getUTCFullYear()}`;
+    const yearId = `fy-${yearKey}`;
+    const existing = years.get(yearKey);
+    years.set(yearKey, existing ? {
+      ...existing,
+      startDate: start < new Date(existing.startDate) ? period.startDate : existing.startDate,
+      endDate: end > new Date(existing.endDate) ? period.endDate : existing.endDate,
+      isClosed: existing.isClosed && period.isLocked,
+      isActive: existing.isActive || !period.isLocked,
+    } : {
+      id: yearId, name: yearKey, startDate: period.startDate, endDate: period.endDate,
       isClosed: period.isLocked, isActive: !period.isLocked,
     });
-    state.periods.push({ id: period.id, financialYearId: `fy-${yearKey}`, name: period.name, startDate: period.startDate, endDate: period.endDate, isLocked: period.isLocked });
+    state.periods.push({ id: period.id, financialYearId: yearId, name: period.name, startDate: period.startDate, endDate: period.endDate, isLocked: period.isLocked });
   });
   state.financialYears = [...years.values()];
   state.customers = customers.map((party) => ({ id: party.id, name: party.name, phone: party.phone || '', gstin: party.gstin || undefined }));
@@ -251,6 +259,14 @@ export async function updateAccountingSettings(settings: { inventoryMethod?: 'PE
   return apiFetch('/accounting/settings', { method: 'PATCH', body: JSON.stringify(settings) });
 }
 
-export async function createOpeningBalance(payload: { branchId: string; openingDate: string; finalize: boolean; lines: Array<{ accountId: string; debit: number; credit: number; notes?: string }> }) {
+export async function createOpeningBalance(payload: { branchId: string; openingDate: string; finalize: boolean; lines: Array<{ accountId: string; debit: number; credit: number }> }) {
   return apiFetch('/accounting/opening-balances', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export async function loadOpeningBalanceBatches() {
+  return apiFetch<any[]>('/accounting/opening-balances');
+}
+
+export async function finalizeOpeningBalance(batchId: string) {
+  return apiFetch(`/accounting/opening-balances/${batchId}/finalize`, { method: 'POST' });
 }

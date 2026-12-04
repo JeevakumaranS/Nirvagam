@@ -19,11 +19,6 @@ export class OpeningBalanceLineDto {
   @IsOptional()
   credit?: number;
 
-  @ApiPropertyOptional()
-  @IsString()
-  @IsOptional()
-  notes?: string;
-
   @ApiPropertyOptional({ enum: ['CUSTOMER', 'SUPPLIER'] })
   @IsString()
   @IsOptional()
