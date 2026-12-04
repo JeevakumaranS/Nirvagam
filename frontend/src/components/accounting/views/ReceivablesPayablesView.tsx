@@ -88,7 +88,6 @@ export function ReceivablesPayablesView({
             {mode === 'AR' ? 'Accounts Receivable' : 'Accounts Payable'}
           </h2>
           <p className="text-xs text-text-secondary">
-            Ageing analysis (reusing shared AgeingTable) & open bill settlements.
           </p>
         </div>
         <div className="rounded-lg border border-border bg-surface px-4 py-2 text-right">

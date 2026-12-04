@@ -134,9 +134,6 @@ export function FinancialStatementsView({
       <div className="accounting-action-bar financial-statement-print-toolbar justify-between">
         <div>
           <h2 className="text-lg font-bold text-text-primary">{titleMap[mode]}</h2>
-          <p className="text-xs text-text-secondary">
-            Computed directly from double-entry ledger postings.
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {(mode === 'PROFIT_LOSS' || mode === 'CASH_FLOW') && (
