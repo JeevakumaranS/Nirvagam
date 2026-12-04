@@ -13,6 +13,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/components/ui/toast';
 import {
@@ -355,7 +356,7 @@ export function EmployeeProfileTabs({
 
       {tab === 'leaves' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {profile.leaveBalances.map((lb) => (
               <div key={lb.type} className="rounded-lg border border-border bg-surface p-3">
                 <div className="text-[11px] font-medium text-text-secondary">{lb.label}</div>
@@ -384,8 +385,16 @@ export function EmployeeProfileTabs({
                 <option value="EARNED">Earned Leave</option>
                 <option value="UNPAID">Unpaid Leave</option>
               </select>
-              <Input type="date" value={leaveFrom} onChange={(e) => setLeaveFrom(e.target.value)} />
-              <Input type="date" value={leaveTo} onChange={(e) => setLeaveTo(e.target.value)} />
+              <CalendarPicker
+                mode="range"
+                from={leaveFrom}
+                to={leaveTo}
+                onChange={({ from, to }) => {
+                  setLeaveFrom(from);
+                  setLeaveTo(to);
+                }}
+                aria-label="Leave date range"
+              />
             </div>
             <div className="flex gap-2">
               <Input

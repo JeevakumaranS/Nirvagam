@@ -8,6 +8,7 @@ import { formatSupplierDisplayName } from '@/lib/formatters';
 import { Modal } from '@/components/ui/modal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { Select } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/toast';
@@ -1287,7 +1288,7 @@ export function PurchaseDocumentDrawer({
                   </div>
                 )}
               </div>
-              <Input label="Request Date *" type="date" value={docDate} onChange={(e) => setDocDate(e.target.value)} required />
+              <CalendarPicker mode="date" label="Request Date *" value={docDate} onChange={setDocDate} required />
               <Input label="Notes (Optional)" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Internal requirement notes..." />
             </div>
           ) : (
@@ -1319,7 +1320,7 @@ export function PurchaseDocumentDrawer({
               </div>
 
               <div className="space-y-2">
-                <Input label="Document Date *" type="date" value={docDate} onChange={(e) => setDocDate(e.target.value)} required />
+                <CalendarPicker mode="date" label="Document Date *" value={docDate} onChange={setDocDate} required />
               </div>
             </div>
           )}
@@ -1461,7 +1462,7 @@ export function PurchaseDocumentDrawer({
               placeholder="e.g. MILL-INV-104"
               required
             />
-            <Input label="Due Date" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+            <CalendarPicker mode="date" label="Due Date" value={dueDate} onChange={setDueDate} />
             <label className="flex items-center gap-2 text-xs font-medium text-text-primary pt-5 cursor-pointer">
               <input
                 type="checkbox"

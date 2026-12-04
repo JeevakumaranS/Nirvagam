@@ -7,6 +7,7 @@ import { createOpeningBalance, loadReconciliationHealth, updateAccountingSetting
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { useToast } from '@/components/ui/toast';
 import { formatINR } from '../format';
 import { AccountSelect } from '../AccountSelect';
@@ -186,10 +187,11 @@ export function SetupAndGovernanceView({
           </div>
           <div className="flex flex-wrap items-end justify-end gap-2">
             <label className="min-w-[9rem] text-xs font-medium text-text-secondary"><span className="mb-1 block">Opening date</span>
-            <Input
-              type="date"
+            <CalendarPicker
+              mode="date"
               value={openingDate}
-              onChange={(e) => setOpeningDate(e.target.value)}
+              onChange={setOpeningDate}
+              aria-label="Opening date"
               className="w-full"
             />
             </label>
@@ -268,8 +270,17 @@ export function SetupAndGovernanceView({
             {canLockPeriod && (
               <div className="flex flex-wrap gap-2 pt-2">
                 <Input value={fyName} onChange={(e) => setFyName(e.target.value)} className="w-32" />
-                <Input type="date" value={fyStart} onChange={(e) => setFyStart(e.target.value)} className="w-36" />
-                <Input type="date" value={fyEnd} onChange={(e) => setFyEnd(e.target.value)} className="w-36" />
+                <CalendarPicker
+                  mode="range"
+                  from={fyStart}
+                  to={fyEnd}
+                  onChange={({ from, to }) => {
+                    setFyStart(from);
+                    setFyEnd(to);
+                  }}
+                  aria-label="Financial year date range"
+                  className="w-64"
+                />
                 <Button
                   type="button"
                   size="sm"

@@ -6,6 +6,7 @@ import { loadFinancialStatement } from '@/services/accounting/accounting-api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { Download, Printer, CheckCircle2, AlertTriangle, Search } from 'lucide-react';
 import { exportToExcel, formatINR } from '../format';
 
@@ -139,20 +140,27 @@ export function FinancialStatementsView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {(mode === 'PROFIT_LOSS' || mode === 'CASH_FLOW') && (
-            <Input
-              type="date"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
+          {(mode === 'PROFIT_LOSS' || mode === 'CASH_FLOW') ? (
+            <CalendarPicker
+              mode="range"
+              from={fromDate}
+              to={toDate}
+              onChange={({ from, to }) => {
+                setFromDate(from);
+                setToDate(to);
+              }}
+              aria-label="Financial statement date range"
+              className="w-64"
+            />
+          ) : (
+            <CalendarPicker
+              mode="date"
+              value={toDate}
+              onChange={setToDate}
+              aria-label="Financial statement date"
               className="w-36"
             />
           )}
-          <Input
-            type="date"
-            value={toDate}
-            onChange={(e) => setToDate(e.target.value)}
-            className="w-36"
-          />
           <Button type="button" variant="outline" size="sm" onClick={handleExcel}>
             <Download className="mr-1.5 h-4 w-4" /> Excel
           </Button>

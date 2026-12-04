@@ -7,6 +7,7 @@ import { ReconciliationMatcher } from '../ReconciliationMatcher';
 import { AccountSelect } from '../AccountSelect';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { useToast } from '@/components/ui/toast';
 import { formatINR } from '../format';
 import { Download, FileSpreadsheet } from 'lucide-react';
@@ -122,14 +123,28 @@ export function BankReconciliationView({ state, branchId, canReconcile, canAppro
             {fieldErrors.branch && <div className="mt-1 text-[11px] text-danger">{fieldErrors.branch}</div>}
           </div>
           <div className="min-w-0">
-            <label className="mb-1 block text-xs font-medium text-text-secondary">Statement Start *</label>
-            <Input type="date" value={statementStart} onChange={(event) => { setStatementStart(event.target.value); setFieldErrors((errors) => ({ ...errors, statementStart: '' })); }} aria-label="Statement start date" className="w-full" />
-            {fieldErrors.statementStart && <div className="mt-1 text-[11px] text-danger">{fieldErrors.statementStart}</div>}
-          </div>
-          <div className="min-w-0">
-            <label className="mb-1 block text-xs font-medium text-text-secondary">Statement End *</label>
-            <Input type="date" value={statementEnd} onChange={(event) => { setStatementEnd(event.target.value); setFieldErrors((errors) => ({ ...errors, statementEnd: '' })); }} aria-label="Statement end date" className="w-full" />
-            {fieldErrors.statementEnd && <div className="mt-1 text-[11px] text-danger">{fieldErrors.statementEnd}</div>}
+            <CalendarPicker
+              mode="range"
+              from={statementStart}
+              to={statementEnd}
+              onChange={({ from, to }) => {
+                setStatementStart(from);
+                setStatementEnd(to);
+                setFieldErrors((errors) => ({
+                  ...errors,
+                  statementStart: '',
+                  statementEnd: '',
+                }));
+              }}
+              label="Statement Period *"
+              required
+              className="w-full"
+            />
+            {(fieldErrors.statementStart || fieldErrors.statementEnd) && (
+              <div className="mt-1 text-[11px] text-danger">
+                {fieldErrors.statementStart || fieldErrors.statementEnd}
+              </div>
+            )}
           </div>
           <div className="min-w-0">
             <label className="mb-1 block text-xs font-medium text-text-secondary">Opening Balance *</label>

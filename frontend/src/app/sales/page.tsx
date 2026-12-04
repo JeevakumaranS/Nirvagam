@@ -5,6 +5,7 @@ import { apiFetch } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CalendarPicker } from "@/components/ui/calendar-picker";
 import { Select } from "@/components/ui/select";
 import {
   DateRangeCalendar,
@@ -3392,7 +3393,8 @@ export default function SalesPage() {
                 : ""
             }
           >
-            <Input
+            <CalendarPicker
+              mode="date"
               label={
                 invoiceType === InvoiceType.TAX_INVOICE
                   ? "Issue Date *"
@@ -3408,17 +3410,10 @@ export default function SalesPage() {
                             ? "Debit Note Date *"
                             : "Document Date"
               }
-              type="date"
               min="1900-01-01"
               max="9999-12-31"
               value={invoiceDate}
-              onChange={(e) => {
-                const raw = e.target.value;
-                const parts = raw.split("-");
-                const next =
-                  parts[0] && parts[0].length > 4
-                    ? [parts[0].slice(0, 4), ...parts.slice(1)].join("-")
-                    : raw;
+              onChange={(next) => {
                 setInvoiceDate(next);
                 if (next && dueDate && next > dueDate) {
                   setDueDate(next);
@@ -3428,25 +3423,17 @@ export default function SalesPage() {
             />
             {(invoiceType === InvoiceType.TAX_INVOICE ||
               invoiceType === InvoiceType.SALES_ORDER) && (
-              <Input
+              <CalendarPicker
+                mode="date"
                 label={
                   invoiceType === InvoiceType.SALES_ORDER
                     ? "Expected Delivery Date *"
                     : "Due Date *"
                 }
-                type="date"
                 min={invoiceDate || "1900-01-01"}
                 max="9999-12-31"
                 value={dueDate}
-                onChange={(e) => {
-                  const raw = e.target.value;
-                  const parts = raw.split("-");
-                  const next =
-                    parts[0] && parts[0].length > 4
-                      ? [parts[0].slice(0, 4), ...parts.slice(1)].join("-")
-                      : raw;
-                  setDueDate(next);
-                }}
+                onChange={setDueDate}
                 required
               />
             )}
@@ -4879,15 +4866,13 @@ export default function SalesPage() {
                       { value: "Courier", label: "Courier" },
                     ]}
                   />
-                  <Input
+                  <CalendarPicker
+                    mode="date"
                     label="Expected Delivery Date"
-                    type="date"
                     min={invoiceDate || "1900-01-01"}
                     max="9999-12-31"
                     value={challanExpectedDeliveryDate}
-                    onChange={(e) =>
-                      setChallanExpectedDeliveryDate(e.target.value)
-                    }
+                    onChange={setChallanExpectedDeliveryDate}
                   />
                   <Input
                     label="Transporter Name"
@@ -5031,13 +5016,13 @@ export default function SalesPage() {
                 Payment Terms & Notes
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <Input
+                <CalendarPicker
+                  mode="date"
                   label="Due Date"
-                  type="date"
                   min={invoiceDate || "1900-01-01"}
                   max="9999-12-31"
                   value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
+                  onChange={setDueDate}
                 />
                 <Input
                   label="Settlement Terms"
@@ -5471,11 +5456,11 @@ export default function SalesPage() {
             quotationTargetType === InvoiceType.BILL_OF_SUPPLY) && (
             <div className="space-y-3 rounded-lg border border-border bg-surface-secondary/20 p-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Input
+                <CalendarPicker
+                  mode="date"
                   label="Due Date *"
-                  type="date"
                   value={quotationDueDate}
-                  onChange={(e) => setQuotationDueDate(e.target.value)}
+                  onChange={setQuotationDueDate}
                   required
                 />
                 {quotationTargetType === InvoiceType.TAX_INVOICE ? (
@@ -5782,11 +5767,11 @@ export default function SalesPage() {
             required
           />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
+            <CalendarPicker
+              mode="date"
               label="Received Date *"
-              type="date"
               value={ackReceivedDate}
-              onChange={(e) => setAckReceivedDate(e.target.value)}
+              onChange={setAckReceivedDate}
               required
             />
             <Input

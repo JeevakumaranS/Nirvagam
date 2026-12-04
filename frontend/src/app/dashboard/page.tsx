@@ -32,6 +32,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { CalendarPicker } from "@/components/ui/calendar-picker";
 import { KpiCard } from "@/components/dashboard/kpi-card";
 import {
   ExpenseCategoryBreakdown,
@@ -361,155 +362,144 @@ export default function DashboardPage() {
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-4">
-      {/* Workspace Header & Quick Actions */}
-      <div className="flex flex-col justify-between gap-3 rounded-lg border border-border bg-surface-secondary p-4 shadow-subtle sm:flex-row sm:items-center">
-        <div>
-          <h2 className="text-base font-semibold text-text-primary">
-            {t("welcomeBack")}, {user?.firstName} {user?.lastName}
-          </h2>
-          <p className="mt-0.5 text-xs text-text-secondary">
-            {t("businessLabel")}:{" "}
-            <span className="font-medium text-text-primary">
-              {activeBusiness?.legalName || tenant?.name || "Your workspace"}
-            </span>
-            {" · "}
-            {t("branchLabel")}:{" "}
-            <span className="font-mono text-text-secondary">
-              {activeBusiness?.branchName || t("noBranchAssigned")}
-            </span>
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Link href="/team/users">
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={<Users className="h-3.5 w-3.5" />}
-            >
-              {t("teamMembers")}
-            </Button>
-          </Link>
-          <Link href="/settings/business">
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={<Building className="h-3.5 w-3.5" />}
-            >
-              {t("configureEntity")}
-            </Button>
-          </Link>
-          <Link href="/sales">
-            <Button
-              size="sm"
-              variant="primary"
-              icon={<Plus className="h-3.5 w-3.5" />}
-            >
-              {t("newTaxInvoice")}
-            </Button>
-          </Link>
-        </div>
-      </div>
-
-      {/* Dashboard Title & Reporting Period Filter */}
-      <div className="flex flex-col justify-between gap-3 rounded-lg border border-border bg-surface p-3.5 shadow-subtle lg:flex-row lg:items-center">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
-            {t("financialDashboard")}
-          </h1>
-          {dashboard?.period && (
-            <Badge size="sm" variant="accent">
-              <Calendar className="mr-1 h-3 w-3" />
-              {formatDate(dashboard.period.startDate)} —{" "}
-              {formatDate(dashboard.period.endDate)}
-            </Badge>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Segmented Day / Week / Month / Custom Selector */}
-          <div
-            role="group"
-            aria-label={t("reportingPeriod")}
-            className="inline-flex h-8 items-center rounded-sm border border-border bg-surface-secondary p-0.5 text-xs"
-          >
-            {(["day", "week", "month", "custom"] as PeriodViewMode[]).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => handleModeChange(mode)}
-                className={`h-7 rounded-[4px] px-2.5 font-medium transition-colors ${
-                  viewMode === mode
-                    ? "bg-surface text-text-primary shadow-subtle"
-                    : "text-text-secondary hover:text-text-primary"
-                }`}
-              >
-                {t(`viewMode_${mode}`)}
-              </button>
-            ))}
+      {/* Unified Workspace & Reporting Period Header */}
+      <div className="rounded-lg border border-border bg-surface p-4 shadow-subtle">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="text-base font-semibold text-text-primary">
+              {t("welcomeBack")}, {user?.firstName} {user?.lastName}
+            </h2>
+            <p className="mt-0.5 text-xs text-text-secondary">
+              {t("businessLabel")}:{" "}
+              <span className="font-medium text-text-primary">
+                {activeBusiness?.legalName || tenant?.name || "Your workspace"}
+              </span>
+              {" · "}
+              {t("branchLabel")}:{" "}
+              <span className="font-mono text-text-secondary">
+                {activeBusiness?.branchName || t("noBranchAssigned")}
+              </span>
+            </p>
           </div>
 
-          {viewMode === "custom" ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <input
-                type="date"
-                aria-label={t("fromDate")}
-                value={customStart}
-                max={toUtcDateString(getTodayUtc())}
-                onChange={(e) => {
-                  if (e.target.value) setCustomStart(e.target.value);
-                }}
-                className="h-8 rounded-sm border border-border bg-surface px-2 font-mono text-[11px] text-text-primary focus:border-accent focus:outline-none"
-              />
-              <span className="text-xs text-text-tertiary">–</span>
-              <input
-                type="date"
-                aria-label={t("toDate")}
-                value={customEnd}
-                max={toUtcDateString(getTodayUtc())}
-                onChange={(e) => {
-                  if (e.target.value) setCustomEnd(e.target.value);
-                }}
-                className="h-8 rounded-sm border border-border bg-surface px-2 font-mono text-[11px] text-text-primary focus:border-accent focus:outline-none"
-              />
-            </div>
-          ) : (
-            /* Previous / Next Date Navigation */
-            <div className="inline-flex h-8 items-center rounded-sm border border-border bg-surface text-xs">
-              <button
-                type="button"
-                onClick={() => handleStepPeriod(-1)}
-                aria-label={t("previousPeriodNav")}
-                title={t("previousPeriodNav")}
-                className="flex h-full w-7 items-center justify-center border-r border-border text-text-secondary transition-colors hover:bg-surface-secondary hover:text-text-primary"
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href="/team/users">
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<Users className="h-3.5 w-3.5" />}
               >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </button>
-              <span className="min-w-[130px] px-2.5 text-center font-mono text-[11px] font-medium text-text-primary">
-                {periodDisplayLabel}
-              </span>
-              <button
-                type="button"
-                onClick={() => handleStepPeriod(1)}
-                disabled={!canGoNext}
-                aria-label={t("nextPeriodNav")}
-                title={t("nextPeriodNav")}
-                className="flex h-full w-7 items-center justify-center border-l border-border text-text-secondary transition-colors hover:bg-surface-secondary hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40"
+                {t("teamMembers")}
+              </Button>
+            </Link>
+            <Link href="/settings/business">
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<Building className="h-3.5 w-3.5" />}
               >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
+                {t("configureEntity")}
+              </Button>
+            </Link>
+            <Link href="/sales">
+              <Button
+                size="sm"
+                variant="primary"
+                icon={<Plus className="h-3.5 w-3.5" />}
+              >
+                {t("newTaxInvoice")}
+              </Button>
+            </Link>
+          </div>
+        </div>
 
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => void loadDashboard()}
-            loading={loading}
-            icon={<RefreshCw className="h-3.5 w-3.5" />}
-          >
-            {t("refresh")}
-          </Button>
+        <div className="mt-3.5 flex flex-col justify-between gap-3 border-t border-border/70 pt-3.5 lg:flex-row lg:items-center">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
+              {t("financialDashboard")}
+            </h1>
+            {dashboard?.period && (
+              <Badge size="sm" variant="accent">
+                <Calendar className="mr-1 h-3 w-3" />
+                {formatDate(dashboard.period.startDate)} —{" "}
+                {formatDate(dashboard.period.endDate)}
+              </Badge>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Segmented Day / Week / Month / Custom Selector */}
+            <div
+              role="group"
+              aria-label={t("reportingPeriod")}
+              className="inline-flex h-8 items-center rounded-sm border border-border bg-surface-secondary p-0.5 text-xs"
+            >
+              {(["day", "week", "month", "custom"] as PeriodViewMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => handleModeChange(mode)}
+                  className={`h-7 rounded-[4px] px-2.5 font-medium transition-colors ${
+                    viewMode === mode
+                      ? "bg-surface text-text-primary shadow-subtle"
+                      : "text-text-secondary hover:text-text-primary"
+                  }`}
+                >
+                  {t(`viewMode_${mode}`)}
+                </button>
+              ))}
+            </div>
+
+            {viewMode === "custom" ? (
+              <CalendarPicker
+                mode="range"
+                from={customStart}
+                to={customEnd}
+                onChange={({ from, to }) => {
+                  setCustomStart(from);
+                  setCustomEnd(to);
+                }}
+                max={toUtcDateString(getTodayUtc())}
+                aria-label={`${t("fromDate")} – ${t("toDate")}`}
+              />
+            ) : (
+              /* Previous / Next Date Navigation */
+              <div className="inline-flex h-8 items-center rounded-sm border border-border bg-surface text-xs">
+                <button
+                  type="button"
+                  onClick={() => handleStepPeriod(-1)}
+                  aria-label={t("previousPeriodNav")}
+                  title={t("previousPeriodNav")}
+                  className="flex h-full w-7 items-center justify-center border-r border-border text-text-secondary transition-colors hover:bg-surface-secondary hover:text-text-primary"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <span className="min-w-[130px] px-2.5 text-center font-mono text-[11px] font-medium text-text-primary">
+                  {periodDisplayLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleStepPeriod(1)}
+                  disabled={!canGoNext}
+                  aria-label={t("nextPeriodNav")}
+                  title={t("nextPeriodNav")}
+                  className="flex h-full w-7 items-center justify-center border-l border-border text-text-secondary transition-colors hover:bg-surface-secondary hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void loadDashboard()}
+              loading={loading}
+              icon={<RefreshCw className="h-3.5 w-3.5" />}
+            >
+              {t("refresh")}
+            </Button>
+          </div>
         </div>
       </div>
 

@@ -1,5 +1,5 @@
-import { ExpenseIncomeModule } from '@/components/accounting/views/ExpenseIncomeModule';
+import { redirect } from 'next/navigation';
 
 export default function ExpenseManagementCategoriesPage() {
-  return <ExpenseIncomeModule initialExpenseView="CATEGORIES" />;
+  redirect('/expense-management/overview');
 }

@@ -56,18 +56,18 @@ export function TopSellingProductsSection({
   formatCurrency: (val: number) => string;
 }) {
   return (
-    <div className="space-y-2.5">
-      <div className="flex items-center justify-between">
+    <section className="overflow-hidden rounded-lg border border-border bg-surface shadow-subtle">
+      <div className="flex items-center justify-between border-b border-border px-4 py-3">
         <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
           {t('topSellingProducts')}
         </h3>
-        <Link href="/inventory" className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
+        <Link href="/inventory" className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">
           {t('viewInventory')}
           <ArrowRight className="h-3 w-3" />
         </Link>
       </div>
 
-      <Table>
+      <Table className="border-0 rounded-none shadow-none">
         <TableHeader>
           <TableRow>
             <TableHead className="w-10">{t('rank')}</TableHead>
@@ -115,7 +115,7 @@ export function TopSellingProductsSection({
           )}
         </TableBody>
       </Table>
-    </div>
+    </section>
   );
 }
 
@@ -131,18 +131,18 @@ export function RecentInvoicesSection({
   formatDate: (val: string) => string;
 }) {
   return (
-    <div className="space-y-2.5">
-      <div className="flex items-center justify-between">
+    <section className="overflow-hidden rounded-lg border border-border bg-surface shadow-subtle">
+      <div className="flex items-center justify-between border-b border-border px-4 py-3">
         <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
           {t('recentInvoices')}
         </h3>
-        <Link href="/sales" className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
+        <Link href="/sales" className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">
           {t('viewInvoices')}
           <ArrowRight className="h-3 w-3" />
         </Link>
       </div>
 
-      <Table>
+      <Table className="border-0 rounded-none shadow-none">
         <TableHeader>
           <TableRow>
             <TableHead>{t('invoiceNo')}</TableHead>
@@ -202,7 +202,7 @@ export function RecentInvoicesSection({
           )}
         </TableBody>
       </Table>
-    </div>
+    </section>
   );
 }
 
@@ -218,18 +218,18 @@ export function RecentTransactionsSection({
   formatDate: (val: string) => string;
 }) {
   return (
-    <div className="space-y-2.5">
-      <div className="flex items-center justify-between">
+    <section className="overflow-hidden rounded-lg border border-border bg-surface shadow-subtle">
+      <div className="flex items-center justify-between border-b border-border px-4 py-3">
         <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
           {t('recentTransactions')}
         </h3>
-        <Link href="/accounting" className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
+        <Link href="/accounting" className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">
           Ledger
           <ArrowRight className="h-3 w-3" />
         </Link>
       </div>
 
-      <Table>
+      <Table className="border-0 rounded-none shadow-none">
         <TableHeader>
           <TableRow>
             <TableHead>{t('reference')}</TableHead>
@@ -279,7 +279,7 @@ export function RecentTransactionsSection({
           )}
         </TableBody>
       </Table>
-    </div>
+    </section>
   );
 }
 
@@ -301,8 +301,8 @@ export function PendingPaymentsSection({
   const activeSummary = tab === 'receivables' ? receivables : payables;
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <section className="overflow-hidden rounded-lg border border-border bg-surface shadow-subtle">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
         <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
           {t('pendingPayments')}
         </h3>
@@ -335,8 +335,8 @@ export function PendingPaymentsSection({
       </div>
 
       {/* Due vs Overdue Summary Strip */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <div className="rounded-md border border-border bg-surface-secondary px-3 py-2">
+      <div className="grid grid-cols-2 gap-2.5 border-b border-border bg-surface-secondary/40 px-4 py-2.5">
+        <div className="rounded-md border border-border bg-surface px-3 py-2">
           <p className="font-mono text-[10px] uppercase tracking-wider text-text-tertiary">{t('totalDue')}</p>
           <p className="mt-0.5 font-mono text-sm font-semibold text-text-primary">
             {formatCurrency(activeSummary.totalDue)}
@@ -351,7 +351,7 @@ export function PendingPaymentsSection({
       </div>
 
       {tab === 'receivables' ? (
-        <Table>
+        <Table className="border-0 rounded-none shadow-none">
           <TableHeader>
             <TableRow>
               <TableHead>{t('customer')}</TableHead>
@@ -399,7 +399,7 @@ export function PendingPaymentsSection({
           </TableBody>
         </Table>
       ) : (
-        <Table>
+        <Table className="border-0 rounded-none shadow-none">
           <TableHeader>
             <TableRow>
               <TableHead>{t('supplier')}</TableHead>
@@ -447,7 +447,7 @@ export function PendingPaymentsSection({
           </TableBody>
         </Table>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -461,8 +461,8 @@ export function LowStockAlertsSection({
   t: Translator;
 }) {
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between">
+    <section className="overflow-hidden rounded-lg border border-border bg-surface shadow-subtle">
+      <div className="flex items-center justify-between border-b border-border px-4 py-3">
         <div className="flex items-center gap-2">
           <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
             {t('lowStockAlerts')}
@@ -474,13 +474,13 @@ export function LowStockAlertsSection({
             </Badge>
           )}
         </div>
-        <Link href="/inventory" className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
+        <Link href="/inventory" className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">
           {t('manageStock')}
           <ArrowRight className="h-3 w-3" />
         </Link>
       </div>
 
-      <Table>
+      <Table className="border-0 rounded-none shadow-none">
         <TableHeader>
           <TableRow>
             <TableHead>{t('product')}</TableHead>
@@ -527,6 +527,6 @@ export function LowStockAlertsSection({
           )}
         </TableBody>
       </Table>
-    </div>
+    </section>
   );
 }

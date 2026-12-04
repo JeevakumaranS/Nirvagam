@@ -140,6 +140,66 @@ describe('AccountingService income category creation', () => {
   });
 });
 
+describe('AccountingService category updates', () => {
+  it('renames only income and expense accounts through the category operation', async () => {
+    const category = {
+      id: 'expense-category-1',
+      name: 'Old name',
+      group: 'EXPENSE',
+    };
+    const updatedCategory = { ...category, name: 'New name' };
+    const tx = {
+      chartOfAccount: {
+        findFirst: jest.fn().mockResolvedValue(category),
+        update: jest.fn().mockResolvedValue(updatedCategory),
+      },
+      business: { findUnique: jest.fn().mockResolvedValue({ tenantId: 'tenant-1' }) },
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const service = new AccountingService({
+      $transaction: (callback: (transaction: typeof tx) => unknown) => callback(tx),
+    } as any);
+
+    await expect(
+      service.updateCategoryName('business-1', category.id, ' New name ', 'user-1'),
+    ).resolves.toEqual(updatedCategory);
+    expect(tx.chartOfAccount.update).toHaveBeenCalledWith({
+      where: { id: category.id },
+      data: { name: 'New name' },
+    });
+    expect(tx.auditLog.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: 'UPDATE',
+          entityId: category.id,
+          entityType: 'ExpenseCategory',
+        }),
+      }),
+    );
+  });
+
+  it('rejects renaming accounts outside the income and expense groups', async () => {
+    const tx = {
+      chartOfAccount: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'cash-account',
+          name: 'Cash',
+          group: 'ASSET',
+        }),
+        update: jest.fn(),
+      },
+    };
+    const service = new AccountingService({
+      $transaction: (callback: (transaction: typeof tx) => unknown) => callback(tx),
+    } as any);
+
+    await expect(
+      service.updateCategoryName('business-1', 'cash-account', 'New name'),
+    ).rejects.toThrow('Income or expense category not found');
+    expect(tx.chartOfAccount.update).not.toHaveBeenCalled();
+  });
+});
+
 describe('AccountingService income invoice payment history', () => {
   it('returns actual payment allocations for an invoice in the requested business', async () => {
     const allocation = {
@@ -438,6 +498,41 @@ describe('AccountingService category deletion scope', () => {
     expect(tx.chartOfAccount.findFirst).toHaveBeenCalledWith({
       where: { id: 'bank-account', businessId: 'business-1' },
     });
+  });
+
+  it('deactivates a category with transaction history instead of deleting it', async () => {
+    const tx = {
+      chartOfAccount: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'expense-category',
+          code: '5100',
+          name: 'Staff Meals',
+          group: 'EXPENSE',
+          isSystem: false,
+          isActive: true,
+        }),
+        count: jest.fn().mockResolvedValue(0),
+        update: jest.fn().mockResolvedValue({}),
+        delete: jest.fn(),
+      },
+      journalLine: { count: jest.fn().mockResolvedValue(2) },
+      salesInvoice: { count: jest.fn().mockResolvedValue(0) },
+      business: { findUnique: jest.fn().mockResolvedValue({ tenantId: 'tenant-1' }) },
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const service = new AccountingService({
+      $transaction: (callback: (transaction: typeof tx) => unknown) =>
+        callback(tx),
+    } as any);
+
+    await expect(
+      service.deleteAccount('business-1', 'expense-category', 'owner-1', true),
+    ).resolves.toEqual({ deleted: false, deactivated: true });
+    expect(tx.chartOfAccount.update).toHaveBeenCalledWith({
+      where: { id: 'expense-category' },
+      data: { isActive: false },
+    });
+    expect(tx.chartOfAccount.delete).not.toHaveBeenCalled();
   });
 });
 

@@ -6,6 +6,7 @@ import { useToast } from '@/components/ui/toast';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { Modal } from '@/components/ui/modal';
 import { Select } from '@/components/ui/select';
 import {
@@ -690,12 +691,12 @@ export function RecurringIncomeView({
                 </option>
               ))}
             </Select>
-            <Input
+            <CalendarPicker
+              mode="date"
               label="Start date *"
-              type="date"
               required
               value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
+              onChange={setStartDate}
             />
             <Input
               label="Reference"

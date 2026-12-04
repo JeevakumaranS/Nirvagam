@@ -213,9 +213,23 @@ export class ReportsService {
         orderBy: { code: 'asc' },
       }),
       this.prisma.journalEntry.findMany({
-        where: { businessId, isPosted: true },
+        where: {
+          businessId,
+          isPosted: true,
+          ...(branchId ? { branchId } : {}),
+        },
         include: {
-          lines: { select: { accountId: true, debit: true, credit: true } },
+          lines: {
+            select: {
+              accountId: true,
+              debit: true,
+              credit: true,
+              notes: true,
+              account: {
+                select: { code: true, name: true, group: true, subGroup: true },
+              },
+            },
+          },
           salesInvoices: { select: { branchId: true }, take: 1 },
           purchaseInvoices: { select: { branchId: true }, take: 1 },
         },
@@ -422,12 +436,21 @@ export class ReportsService {
         id: entry.id,
         voucherNo: entry.entryNumber,
         date: entry.date.toISOString().slice(0, 10),
-        branchId: entry.salesInvoices[0]?.branchId || entry.purchaseInvoices[0]?.branchId || '',
+        branchId: entry.branchId || entry.salesInvoices[0]?.branchId || entry.purchaseInvoices[0]?.branchId || '',
         narration: entry.narration,
+        reference: entry.reference,
+        sourceType: entry.sourceType,
         lines: entry.lines.map((line) => ({
           accountId: line.accountId,
           debit: Number(line.debit || 0),
           credit: Number(line.credit || 0),
+          notes: line.notes,
+          account: {
+            code: line.account.code,
+            name: line.account.name,
+            group: line.account.group,
+            subGroup: line.account.subGroup,
+          },
         })),
       })),
       shifts: [],

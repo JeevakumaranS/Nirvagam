@@ -596,6 +596,42 @@ export class AccountingService {
     });
   }
 
+  async updateCategoryName(
+    businessId: string,
+    id: string,
+    name: string,
+    actorId?: string,
+  ) {
+    const categoryName = name.trim();
+    if (!categoryName) {
+      throw new BadRequestException('Category name is required');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const account = await tx.chartOfAccount.findFirst({
+        where: { id, businessId },
+      });
+      if (!account || (account.group !== 'EXPENSE' && account.group !== 'INCOME')) {
+        throw new BadRequestException('Income or expense category not found');
+      }
+
+      const updated = await tx.chartOfAccount.update({
+        where: { id },
+        data: { name: categoryName },
+      });
+      await this.recordAudit(
+        tx,
+        businessId,
+        'UPDATE',
+        id,
+        actorId,
+        { changed: ['name'], from: account.name, to: categoryName },
+        account.group === 'INCOME' ? 'IncomeCategory' : 'ExpenseCategory',
+      );
+      return updated;
+    });
+  }
+
   async deleteAccount(
     businessId: string,
     id: string,
@@ -615,8 +651,28 @@ export class AccountingService {
         tx.salesInvoice.count({ where: { incomeAccountId: id } }),
       ]);
       if (children > 0) throw new BadRequestException('Move or delete child accounts before deleting this account');
-      if (journalLines > 0) throw new BadRequestException('Accounts with transaction history cannot be deleted; deactivate them instead');
-      if (salesInvoices > 0) throw new BadRequestException('Accounts assigned to invoices cannot be deleted; deactivate them instead');
+      if (journalLines > 0 || salesInvoices > 0) {
+        if (!categoryOnly) {
+          if (journalLines > 0) throw new BadRequestException('Accounts with transaction history cannot be deleted; deactivate them instead');
+          throw new BadRequestException('Accounts assigned to invoices cannot be deleted; deactivate them instead');
+        }
+        if (account.isActive) {
+          await tx.chartOfAccount.update({
+            where: { id },
+            data: { isActive: false },
+          });
+          await this.recordAudit(
+            tx,
+            businessId,
+            'DEACTIVATE',
+            id,
+            actorId,
+            { from: true, to: false, reason: 'Category has transaction history' },
+            account.group === 'INCOME' ? 'IncomeCategory' : 'ExpenseCategory',
+          );
+        }
+        return { deleted: false, deactivated: true };
+      }
       await tx.chartOfAccount.delete({ where: { id } });
       await this.recordAudit(tx, businessId, 'DELETE', id, actorId, { code: account.code, name: account.name }, 'ChartOfAccount');
       return { deleted: true };

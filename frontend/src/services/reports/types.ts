@@ -152,10 +152,19 @@ export interface JournalEntryRecord {
   date: string; // YYYY-MM-DD
   branchId: string;
   narration: string;
+  reference?: string | null;
+  sourceType?: string | null;
   lines: Array<{
     accountId: string;
     debit: number;
     credit: number;
+    notes?: string | null;
+    account?: {
+      code: string;
+      name: string;
+      group: AccountRecord['group'];
+      subGroup?: string | null;
+    };
   }>;
 }
 

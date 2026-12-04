@@ -25,6 +25,13 @@ export class CreateIncomeCategoryDto {
   description?: string;
 }
 
+export class UpdateCategoryNameDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  name!: string;
+}
+
 export class CreateAccountDto {
   @ApiProperty({ example: '5200' })
   @IsString()
