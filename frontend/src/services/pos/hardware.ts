@@ -3,7 +3,7 @@ import { PosBill, PosSettings } from './types';
 /**
  * Plays a lightweight Web Audio API beep for barcode scans and errors.
  */
-export function playPosBeep(kind: 'success' | 'error', enabled: boolean) {
+export function playPosBeep(kind: 'success' | 'error' | 'duplicate', enabled: boolean) {
   if (!enabled || typeof window === 'undefined') return;
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -20,6 +20,13 @@ export function playPosBeep(kind: 'success' | 'error', enabled: boolean) {
       gain.gain.setValueAtTime(0.08, ctx.currentTime);
       osc.start();
       osc.stop(ctx.currentTime + 0.08);
+    } else if (kind === 'duplicate') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(620, ctx.currentTime);
+      osc.frequency.setValueAtTime(420, ctx.currentTime + 0.09);
+      gain.gain.setValueAtTime(0.09, ctx.currentTime);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.18);
     } else {
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(220, ctx.currentTime);

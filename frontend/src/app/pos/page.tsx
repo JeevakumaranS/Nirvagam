@@ -364,6 +364,7 @@ export default function PosBillingPage() {
         if (existingIdx >= 0) {
           setSelectedCartIdx(existingIdx);
           setSearchQuery('');
+          playPosBeep('duplicate', settings.soundEnabled);
           toast({
             type: 'info',
             title: 'Already added',
