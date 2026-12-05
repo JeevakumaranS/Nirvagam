@@ -64,7 +64,8 @@ export function ReceivablesPayablesView({
       const amount = Number(settleAmount || 0);
       const outstanding = settlingBill.total - settlingBill.paid;
       if (!Number.isFinite(amount) || amount <= 0 || amount > outstanding) throw new Error('Settlement amount exceeds the outstanding balance');
-      await settleBill({ billId: settlingBill.id, partyType: settlingBill.partyType, amount, method, date: new Date().toISOString().slice(0, 10) });
+      if (method !== 'CASH' && !bankAccountId) throw new Error('Select a bank account');
+      await settleBill({ billId: settlingBill.id, partyType: settlingBill.partyType, partyId: settlingBill.partyId, amount, method, bankAccountId, idempotencyKey: typeof crypto !== 'undefined' ? crypto.randomUUID() : undefined, date: new Date().toISOString().slice(0, 10) });
       toast({
         title: mode === 'AR' ? 'Receipt posted to ledger' : 'Payment posted to ledger',
         type: 'success',
@@ -161,6 +162,7 @@ export function ReceivablesPayablesView({
                           onClick={() => {
                             setSettlingBill(b);
                             setSettleAmount(String(bal));
+                            setBankAccountId(bankAccounts[0]?.id || '');
                           }}
                         >
                           {mode === 'AR' ? 'Record Receipt' : 'Record Payment'}

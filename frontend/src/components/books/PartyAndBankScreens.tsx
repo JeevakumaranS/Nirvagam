@@ -549,7 +549,6 @@ export function BankReconciliationScreen({ canEdit }: { canEdit: boolean }) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-text-primary">Statement vs accounting books</h3>
-              <p className="text-xs text-text-tertiary">Select a statement line to review or manually match it to one eligible book entry.</p>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {(["ALL", "MATCHED", "UNMATCHED", "DISCREPANCIES"] as ComparisonFilter[]).map((filter) => (

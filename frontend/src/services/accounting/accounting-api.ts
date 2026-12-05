@@ -1,6 +1,6 @@
 import { apiDownload, apiFetch } from '@/lib/api';
 import { AccountingState } from './accounting.service';
-import { AccountType, FinancialYear, VoucherType, VoucherStatus } from './types';
+import { AccountType, FinancialYear, Voucher, VoucherType, VoucherStatus } from './types';
 
 type BackendAccount = {
   id: string; code: string; name: string; group: AccountType; subGroup?: string | null;
@@ -15,8 +15,31 @@ type BackendBill = {
 type AccountingContext = { branches: Array<{ id: string; name: string }>; fiscalPeriods: Array<{ id: string; name: string; startDate: string; endDate: string; isLocked: boolean }> };
 type Paged<T> = { data: T[]; meta?: unknown };
 
+export function mapBackendJournal(journal: any): Voucher {
+  return {
+    id: journal.id, voucherNumber: journal.entryNumber,
+    voucherType: (['CUSTOMER_RECEIPT', 'BOOKS_RECEIPT_CUSTOMER', 'MANUAL_RECEIPT'].includes(journal.sourceType) ? 'RECEIPT' : ['SUPPLIER_PAYMENT', 'BOOKS_PAYMENT_SUPPLIER', 'MANUAL_PAYMENT'].includes(journal.sourceType) ? 'PAYMENT' : journal.sourceType === 'BOOKS_FUND_TRANSFER' || journal.sourceType === 'MANUAL_CONTRA' ? 'CONTRA' : journal.sourceType === 'OPENING_BALANCE' ? 'OPENING' : journal.sourceType === 'REVERSAL' ? 'REVERSAL' : journal.sourceType === 'MANUAL_ADJUSTMENT' ? 'ADJUSTMENT' : 'JOURNAL') as VoucherType,
+    date: new Date(journal.date).toISOString().slice(0, 10), financialYearId: '', branchId: journal.branchId || 'ALL',
+    narration: journal.narration, sourceDocType: journal.sourceType || undefined, sourceDocNumber: journal.reference || undefined,
+    status: (journal.status === 'REVERSED' ? 'REVERSED' : journal.status === 'DRAFT' ? 'DRAFT' : journal.status === 'PENDING_APPROVAL' ? 'PENDING_APPROVAL' : 'POSTED') as VoucherStatus,
+    lines: (journal.lines || []).map((line: any) => ({ id: line.id, accountId: line.accountId, debit: Number(line.debit || 0), credit: Number(line.credit || 0), partyType: line.partyType, partyId: line.partyId, narration: line.notes })),
+    auditLog: [], createdBy: journal.createdById || '', createdAt: journal.createdAt,
+    postedAt: journal.status === 'POSTED' ? journal.createdAt : undefined,
+    reversesVoucherId: journal.reversalOfId || undefined,
+    reversedByVoucherId: journal.reversedById || undefined,
+  };
+}
+
+export async function loadVoucherPage(params: { page: number; limit?: number; status?: string; search?: string; branchId?: string; sourceTypes?: string[] }) {
+  const response = await apiFetch<{ data: any[]; meta: { total: number; totalPages: number; hasNextPage: boolean } }>('/accounting/journals', {
+    params: { ...params, limit: params.limit || 15, branchId: params.branchId === 'ALL' ? undefined : params.branchId, sourceType: params.sourceTypes?.join(',') },
+  });
+  return { data: (response.data || []).map(mapBackendJournal), meta: response.meta };
+}
+
 function emptyState(): AccountingState {
   return {
+    loadWarnings: [],
     accountGroups: [], accounts: [], vouchers: [], financialYears: [], periods: [], departments: [],
     expenseCategories: [], expenseIncomeRecords: [], recurringRules: [], approvalRules: [],
     bankStatements: [], openBills: [], customers: [], suppliers: [], branches: [],
@@ -32,8 +55,9 @@ export async function loadAccountingSnapshot(): Promise<AccountingState> {
   const initializedSettings = await apiFetch<any>('/accounting/settings');
   const [accounts, journals] = await Promise.all([
     apiFetch<BackendAccount[]>('/accounting/chart-of-accounts', { params: { includeInactive: true } }),
-    apiFetch<{ data: any[] }>('/accounting/journals', { params: { page: 1, limit: 500, status: 'ALL' } }),
+    loadVoucherPage({ page: 1, limit: 15, status: 'ALL' }),
   ]);
+  const optionalNames = ['customers', 'suppliers', 'receivables', 'payables', 'accounting context'];
   const optional = await Promise.allSettled([
     apiFetch<Paged<BackendParty>>('/customers', { params: { page: 1, limit: 500 } }),
     apiFetch<Paged<BackendParty>>('/suppliers', { params: { page: 1, limit: 500 } }),
@@ -42,6 +66,7 @@ export async function loadAccountingSnapshot(): Promise<AccountingState> {
     apiFetch<AccountingContext>('/accounting/context'),
   ]);
   const state = emptyState();
+  state.loadWarnings = optional.flatMap((result, index) => result.status === 'rejected' ? [`Unable to load ${optionalNames[index]}.`] : []);
   const customers = optional[0].status === 'fulfilled' ? optional[0].value.data || [] : [];
   const suppliers = optional[1].status === 'fulfilled' ? optional[1].value.data || [] : [];
   const receivables = optional[2].status === 'fulfilled' ? optional[2].value : [];
@@ -101,18 +126,7 @@ export async function loadAccountingSnapshot(): Promise<AccountingState> {
     openingBalance: 0, balance: Number(account.netBalance || 0), isActive: account.isActive !== false, isSystem: Boolean(account.isSystem),
     isCash: Boolean(account.isCash), isBank: Boolean(account.isBank),
   }));
-  state.vouchers = (journals?.data || []).map((journal) => ({
-    id: journal.id, voucherNumber: journal.entryNumber,
-    voucherType: (journal.sourceType === 'CUSTOMER_RECEIPT' || journal.sourceType === 'MANUAL_RECEIPT' ? 'RECEIPT' : journal.sourceType === 'SUPPLIER_PAYMENT' || journal.sourceType === 'MANUAL_PAYMENT' ? 'PAYMENT' : journal.sourceType === 'MANUAL_CONTRA' ? 'CONTRA' : journal.sourceType === 'OPENING_BALANCE' ? 'OPENING' : journal.sourceType === 'REVERSAL' ? 'REVERSAL' : journal.sourceType === 'MANUAL_ADJUSTMENT' ? 'ADJUSTMENT' : 'JOURNAL') as VoucherType,
-    date: new Date(journal.date).toISOString().slice(0, 10), financialYearId: '', branchId: journal.branchId || 'ALL',
-    narration: journal.narration, sourceDocType: journal.sourceType || undefined, sourceDocNumber: journal.reference || undefined,
-    status: (journal.status === 'REVERSED' ? 'REVERSED' : journal.status === 'DRAFT' ? 'DRAFT' : journal.status === 'PENDING_APPROVAL' ? 'PENDING_APPROVAL' : 'POSTED') as VoucherStatus,
-    lines: (journal.lines || []).map((line: any) => ({ id: line.id, accountId: line.accountId, debit: Number(line.debit || 0), credit: Number(line.credit || 0), partyType: line.partyType, partyId: line.partyId, narration: line.notes })),
-    auditLog: [], createdBy: journal.createdById || '', createdAt: journal.createdAt,
-    postedAt: journal.status === 'POSTED' ? journal.createdAt : undefined,
-    reversesVoucherId: journal.reversalOfId || undefined,
-    reversedByVoucherId: journal.reversedById || undefined,
-  }));
+  state.vouchers = journals?.data || [];
   return state;
 }
 
@@ -190,10 +204,13 @@ export async function loadFinancialStatement(mode: 'TRIAL_BALANCE' | 'PROFIT_LOS
   return { kind: mode, openingCash: Number(payload.openingCash || 0), operatingInflow: Number(payload.operatingInflow || 0), operatingOutflow: Number(payload.operatingOutflow || 0), netOperating: Number(payload.netOperating || 0), investingFlow: Number(payload.investing || 0), financingFlow: Number(payload.financing || 0), closingCash: Number(payload.closingCash || 0) };
 }
 
-export async function settleBill(params: { billId: string; partyType: 'CUSTOMER' | 'SUPPLIER'; amount: number; method: string; date: string }) {
-  const mode = params.method === 'CASH' ? 'CASH' : params.method === 'UPI' ? 'UPI' : params.method === 'CHEQUE' ? 'CHEQUE' : 'BANK_TRANSFER';
-  const endpoint = params.partyType === 'CUSTOMER' ? `/sales/invoices/${params.billId}/payments` : `/purchases/invoices/${params.billId}/payments`;
-  return apiFetch(endpoint, { method: 'POST', body: JSON.stringify({ amount: params.amount, mode, paymentDate: params.date }) });
+export async function settleBill(params: { billId: string; partyType: 'CUSTOMER' | 'SUPPLIER'; partyId: string; amount: number; method: string; date: string; bankAccountId?: string; idempotencyKey?: string }) {
+  const mode = params.method === 'CASH' ? 'CASH' : params.method === 'UPI' ? 'UPI' : params.method === 'CHEQUE' ? 'CHEQUE' : params.method === 'CARD' ? 'CARD' : 'BANK_TRANSFER';
+  const endpoint = params.partyType === 'CUSTOMER' ? '/books/receipts' : '/books/payments';
+  const body = params.partyType === 'CUSTOMER'
+    ? { receiptType: 'CUSTOMER_PAYMENT', date: params.date, amount: params.amount, mode, accountId: params.method === 'CASH' ? undefined : params.bankAccountId, customerId: params.partyId, allocations: [{ invoiceId: params.billId, amount: params.amount }], idempotencyKey: params.idempotencyKey }
+    : { paymentType: 'SUPPLIER_PAYMENT', date: params.date, amount: params.amount, mode, fromAccountId: params.method === 'CASH' ? undefined : params.bankAccountId, supplierId: params.partyId, allocations: [{ billId: params.billId, amount: params.amount }], idempotencyKey: params.idempotencyKey };
+  return apiFetch(endpoint, { method: 'POST', body: JSON.stringify(body) });
 }
 
 export async function loadBankReconciliation(params: { bankAccountId?: string; branchId?: string; from?: string; to?: string }) {

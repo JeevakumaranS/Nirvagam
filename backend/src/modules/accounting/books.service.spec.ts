@@ -70,7 +70,7 @@ describe('BooksService', () => {
   };
 
   it('posts balanced Debit Cash / Credit AR entries for Customer Receipt (RCT-0001)', async () => {
-    const { service, mockAccounting } = createHarness();
+    const { service, mockAccounting, mockTx } = createHarness();
     const res: any = await service.createReceipt('biz-1', 'br-1', 'user-1', {
       receiptType: 'CUSTOMER_PAYMENT',
       date: '2026-12-04',
@@ -81,6 +81,9 @@ describe('BooksService', () => {
     });
 
     expect(res.entryNumber).toBe('RCT-0001');
+    expect(mockTx.documentSequence.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { businessId_branchId_documentType: { businessId: 'biz-1', branchId: 'br-1', documentType: 'BOOKS_RECEIPT' } },
+    }));
     const lines = mockAccounting.createBalancedJournal.mock.calls[0][1].lines;
     const totalDebit = lines.reduce((s: number, l: any) => s + Number(l.debit), 0);
     const totalCredit = lines.reduce((s: number, l: any) => s + Number(l.credit), 0);
@@ -106,6 +109,34 @@ describe('BooksService', () => {
         targetAccountId: 'acc-cash',
       }),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('preserves a non-cash receipt method and posts it to the selected bank account', async () => {
+    const { service, mockPrisma, mockTx } = createHarness();
+    mockPrisma.chartOfAccount.findFirst.mockResolvedValueOnce({
+      id: 'acc-bank', name: 'HDFC Bank', isCash: false, isBank: true,
+    });
+    mockTx.customer.findFirst.mockResolvedValueOnce({ id: 'cust-1', name: 'Acme Corp' });
+    mockTx.salesInvoice.findFirst.mockResolvedValue(null);
+
+    await service.createReceipt('biz-1', 'br-1', 'user-1', {
+      receiptType: 'CUSTOMER_PAYMENT', date: '2026-12-04', amount: 800,
+      mode: 'CARD', accountId: 'acc-bank', customerId: 'cust-1',
+    });
+
+    expect(mockTx.payment.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ mode: 'CARD', amount: 800 }),
+    }));
+  });
+
+  it('rejects reversal from a different authenticated branch', async () => {
+    const { service, mockPrisma, mockAccounting } = createHarness();
+    mockPrisma.journalEntry.findFirst.mockResolvedValueOnce({
+      id: 'jrn-1', entryNumber: 'RCT-0001', status: 'POSTED', branchId: 'br-2',
+    });
+
+    await expect(service.reverseVoucher('biz-1', 'br-1', 'user-1', 'jrn-1')).rejects.toThrow('another branch');
+    expect(mockAccounting.reverseJournal).not.toHaveBeenCalled();
   });
 
   it('reverses a posted voucher without deleting it', async () => {

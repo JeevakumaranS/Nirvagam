@@ -58,7 +58,7 @@ const SECTIONS: NavSection[] = [
     id: "transactions",
     label: "Transactions",
     items: [
-      { id: "receipts", label: "Receipts" },
+      { id: "receipts", label: "Income" },
       { id: "payments", label: "Payments" },
       { id: "journals", label: "Journal Entries", tag: "Advanced" },
     ],

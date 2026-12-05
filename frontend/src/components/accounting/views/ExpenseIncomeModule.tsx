@@ -1322,7 +1322,7 @@ export function ExpenseIncomeModule({
             <p className="mt-1 text-sm text-text-secondary">
               {kind === "EXPENSE"
                 ? "Review spending and posted expense activity."
-                : "Review revenue, receipts, and outstanding income."}
+                : "Review revenue, income, and outstanding balances."}
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap gap-2 self-start sm:self-auto">
