@@ -182,6 +182,7 @@ export class SalesService {
     const taxSettings = (branch.business.taxSettings || {}) as Record<string, any>;
 
     return {
+      branchId: branch.id,
       stateCode: branch.stateCode,
       registered: Boolean(
         resolvedGstin ||
