@@ -236,8 +236,8 @@ export default function AccountingPage() {
   };
 
   return (
-    <div className="accounting-shell flex h-full min-h-0 flex-col bg-background">
-      <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-4">
+    <div className="accounting-shell flex min-h-full flex-col bg-background">
+      <div className="mx-auto flex min-h-full w-full max-w-[1600px] flex-col gap-4">
         <header className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4 shadow-subtle sm:flex-row sm:items-center sm:justify-between sm:p-5">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -277,9 +277,9 @@ export default function AccountingPage() {
           </div>
         </header>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row lg:items-stretch">
-          <aside className="min-h-0 w-full shrink-0 lg:w-64">
-            <nav className="accounting-navigation grid max-h-[calc(100dvh-12rem)] grid-cols-1 gap-4 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-3 shadow-subtle sm:grid-cols-2 lg:h-full lg:max-h-none lg:grid-cols-1">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row lg:items-start">
+          <aside className="w-full shrink-0 lg:sticky lg:top-0 lg:w-64">
+            <nav className="accounting-navigation grid grid-cols-1 gap-4 overflow-visible rounded-xl border border-border bg-surface p-3 shadow-subtle sm:grid-cols-2 lg:max-h-[calc(100dvh-9rem)] lg:grid-cols-1 lg:overflow-y-auto lg:overscroll-contain">
               {MENU_GROUPS.map((grp) => (
                 <div key={grp.label}>
                   <div className="mb-1.5 px-2 text-[11px] font-bold uppercase tracking-wider text-text-tertiary">
@@ -311,7 +311,7 @@ export default function AccountingPage() {
             </nav>
           </aside>
 
-          <main className="accounting-content min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-4 shadow-subtle sm:p-5">
+          <main className="accounting-content min-w-0 flex-1 rounded-xl border border-border bg-surface p-4 shadow-subtle sm:p-5">
             {activeMenu === "coa" && (
               <CoaView
                 state={state}

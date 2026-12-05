@@ -9,8 +9,10 @@ import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
-import { exportToCsv, formatINR } from "@/components/accounting/format";
-import { Download, Pencil, Plus, Printer, RefreshCw, Shield } from "lucide-react";
+import { exportToExcel, formatINR } from "@/components/accounting/format";
+import { AccountSelect } from "@/components/accounting/AccountSelect";
+import { CalendarPicker } from "@/components/ui/calendar-picker";
+import { Download, Pencil, Plus, Power, Printer, RefreshCw, Trash2 } from "lucide-react";
 
 const GROUP_ORDER = [
   { key: "ASSET", label: "Assets" },
@@ -20,7 +22,7 @@ const GROUP_ORDER = [
   { key: "EXPENSE", label: "Expenses" },
 ];
 
-export function ChartOfAccountsScreen({ canEdit }: { canEdit: boolean }) {
+export function ChartOfAccountsScreen({ canEdit, onOpenLedger }: { canEdit: boolean; onOpenLedger: (accountId: string) => void }) {
   const { toast } = useToast();
   const [accounts, setAccounts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -42,7 +44,9 @@ export function ChartOfAccountsScreen({ canEdit }: { canEdit: boolean }) {
   const loadAccounts = async () => {
     setLoading(true);
     try {
-      const res = await apiFetch("/accounting/chart-of-accounts");
+      const res = await apiFetch("/accounting/chart-of-accounts", {
+        params: { includeInactive: "true" },
+      });
       setAccounts(Array.isArray(res) ? res : res?.data || []);
     } catch (err: any) {
       toast({ type: "error", title: "Failed to load accounts", message: err.message });
@@ -151,14 +155,22 @@ export function ChartOfAccountsScreen({ canEdit }: { canEdit: boolean }) {
     }
   };
 
+  const deleteAccount = async (acc: any) => {
+    if (!window.confirm(`Delete ${acc.name}? Only unused custom accounts can be deleted.`)) return;
+    try {
+      await apiFetch(`/accounting/chart-of-accounts/${acc.id}`, { method: "DELETE" });
+      toast({ type: "success", title: "Account deleted" });
+      loadAccounts();
+    } catch (err: any) {
+      toast({ type: "error", title: "Cannot delete account", message: err.message });
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
         <div>
           <h2 className="text-base font-semibold text-text-primary">Chart of Accounts</h2>
-          <p className="text-xs text-text-secondary">
-            Grouped account hierarchy for Assets, Liabilities, Equity, Income, and Expenses.
-          </p>
         </div>
         <div className="flex items-center gap-2">
           <Button size="sm" variant="secondary" onClick={loadAccounts} icon={<RefreshCw className="h-3.5 w-3.5" />}>
@@ -216,7 +228,6 @@ export function ChartOfAccountsScreen({ canEdit }: { canEdit: boolean }) {
                     <tr>
                       <th className="w-24 px-4 py-2">Code</th>
                       <th className="px-4 py-2">Account Name</th>
-                      <th className="w-28 px-4 py-2">Flags</th>
                       <th className="w-32 px-4 py-2 text-right">Balance</th>
                       <th className="w-24 px-4 py-2 text-center">Status</th>
                       {canEdit && <th className="w-32 px-4 py-2 text-right">Actions</th>}
@@ -227,22 +238,12 @@ export function ChartOfAccountsScreen({ canEdit }: { canEdit: boolean }) {
                       <tr key={acc.id} className="hover:bg-slate-50/60 dark:hover:bg-surface-secondary/20">
                         <td className="px-4 py-2 font-mono text-accent">{acc.code}</td>
                         <td className="px-4 py-2 font-medium text-text-primary">
-                          <span className={acc.parentId ? "pl-4 text-text-secondary" : ""}>
+                          <button type="button" onClick={() => onOpenLedger(acc.id)} className={`text-inherit transition-transform duration-150 hover:-translate-y-0.5 focus:outline-none ${acc.parentId ? "pl-4 text-text-secondary" : ""}`} title="View account ledger">
                             {acc.parentId ? "↳ " : ""}
                             {acc.name}
-                          </span>
-                        </td>
-                        <td className="px-4 py-2">
-                          <div className="flex items-center gap-1">
-                            {acc.isSystem && (
-                              <Badge size="sm" variant="neutral">
-                                <Shield className="mr-1 inline h-2.5 w-2.5" />
-                                System
-                              </Badge>
-                            )}
-                            {acc.isCash && <Badge size="sm" variant="accent">Cash</Badge>}
-                            {acc.isBank && <Badge size="sm" variant="accent">Bank</Badge>}
-                          </div>
+                            {acc.isBank && <span className="ml-1 inline-flex items-center rounded-full border border-accent/20 bg-accent/5 px-2 py-0.5 text-[11px] font-medium text-accent">Bank</span>}
+                            {!acc.isBank && acc.isCash && <span className="ml-1 inline-flex items-center rounded-full border border-accent/20 bg-accent/5 px-2 py-0.5 text-[11px] font-medium text-accent">Cash</span>}
+                          </button>
                         </td>
                         <td className="px-4 py-2 text-right font-mono font-medium">
                           {formatINR(acc.balance ?? acc.netBalance ?? 0)}
@@ -255,18 +256,32 @@ export function ChartOfAccountsScreen({ canEdit }: { canEdit: boolean }) {
                         {canEdit && (
                           <td className="px-4 py-2 text-right">
                             <div className="inline-flex items-center gap-1">
-                              <Button size="sm" variant="ghost" onClick={() => openEdit(acc)} className="h-7 px-2 text-xs">
-                                <Pencil className="h-3 w-3" />
+                              <Button size="sm" variant="ghost" onClick={() => openEdit(acc)} className="h-7 w-7 p-0 text-accent hover:text-accent/80" title="Edit account" aria-label="Edit account">
+                                <Pencil className="h-3.5 w-3.5 text-accent" />
                               </Button>
                               {!acc.isSystem && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => toggleActive(acc)}
-                                  className="h-7 px-2 text-xs"
-                                >
-                                  {acc.isActive ? "Deactivate" : "Activate"}
-                                </Button>
+                                <>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => toggleActive(acc)}
+                                    className={`h-7 w-7 p-0 ${acc.isActive ? "text-amber-600 hover:text-amber-700" : "text-emerald-600 hover:text-emerald-700"}`}
+                                    title={acc.isActive ? "Deactivate account" : "Activate account"}
+                                    aria-label={acc.isActive ? "Deactivate account" : "Activate account"}
+                                  >
+                                    <Power className={`h-3.5 w-3.5 ${acc.isActive ? "text-amber-600" : "text-emerald-600"}`} />
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => deleteAccount(acc)}
+                                    className="h-7 w-7 p-0 text-rose-600 hover:text-rose-700"
+                                    title="Delete account"
+                                    aria-label="Delete account"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5 text-rose-600" />
+                                  </Button>
+                                </>
                               )}
                             </div>
                           </td>
@@ -357,7 +372,7 @@ export function ChartOfAccountsScreen({ canEdit }: { canEdit: boolean }) {
   );
 }
 
-export function GeneralLedgerScreen() {
+export function GeneralLedgerScreen({ initialAccountId }: { initialAccountId?: string } = {}) {
   const { toast } = useToast();
   const [accounts, setAccounts] = useState<any[]>([]);
   const [accountId, setAccountId] = useState("");
@@ -372,14 +387,20 @@ export function GeneralLedgerScreen() {
   const [selectedVoucher, setSelectedVoucher] = useState<any | null>(null);
 
   useEffect(() => {
-    apiFetch("/accounting/chart-of-accounts")
+    apiFetch("/accounting/chart-of-accounts", {
+      params: { includeInactive: "true" },
+    })
       .then((res) => {
         const list = Array.isArray(res) ? res : res?.data || [];
         setAccounts(list);
-        if (list[0]?.id) setAccountId(list[0].id);
+        if (initialAccountId && list.some((account: any) => account.id === initialAccountId)) {
+          setAccountId(initialAccountId);
+        } else if (list[0]?.id) {
+          setAccountId(list[0].id);
+        }
       })
       .catch(() => {});
-  }, []);
+  }, [initialAccountId]);
 
   const loadLedger = async (targetAccountId = accountId) => {
     if (!targetAccountId) return;
@@ -411,13 +432,15 @@ export function GeneralLedgerScreen() {
 
   const handleExport = () => {
     if (!ledger?.entries?.length) return;
-    exportToCsv(
-      `general-ledger-${ledger.account?.code || "account"}.csv`,
-      ["Date", "Voucher No", "Description", "Debit", "Credit", "Running Balance"],
+    exportToExcel(
+      `general-ledger-${ledger.account?.code || "account"}.xlsx`,
+      ["Date", "Voucher", "Type", "Narration", "Source Doc", "Debit", "Credit", "Running Balance"],
       ledger.entries.map((e: any) => [
-        new Date(e.date).toLocaleDateString(),
+        e.date,
         e.voucherNumber,
+        e.voucherType,
         e.narration,
+        e.sourceDocNumber || "",
         Number(e.debit || 0),
         Number(e.credit || 0),
         Number(e.runningBalance || 0),
@@ -426,35 +449,34 @@ export function GeneralLedgerScreen() {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
+    <div className="financial-statement-printable space-y-4">
+      <div className="financial-statement-print-toolbar flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
         <div>
           <h2 className="text-base font-semibold text-text-primary">General Ledger</h2>
-          <p className="text-xs text-text-secondary">
-            Account-wise chronological transactions with running balance.
-          </p>
         </div>
         <div className="flex items-center gap-2">
           <Button size="sm" variant="secondary" onClick={handleExport} icon={<Download className="h-3.5 w-3.5" />}>
-            Export Excel/CSV
+            Export Excel
           </Button>
           <Button size="sm" variant="secondary" onClick={() => window.print()} icon={<Printer className="h-3.5 w-3.5" />}>
-            Print / PDF
+            Print
           </Button>
         </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
         <div className="sm:col-span-2">
-          <Select
-            label="Account"
+          <label className="mb-1 block text-xs font-medium text-text-secondary">Account</label>
+          <AccountSelect
+            accounts={accounts}
+            includeInactive
             value={accountId}
-            onChange={(e) => setAccountId(e.target.value)}
-            options={accounts.map((a) => ({ value: a.id, label: `${a.code} · ${a.name}` }))}
+            onChange={setAccountId}
+            placeholder="Search or select account..."
           />
         </div>
-        <Input label="From Date" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-        <Input label="To Date" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+        <CalendarPicker mode="date" label="From Date" value={from} onChange={setFrom} className="h-9" />
+        <CalendarPicker mode="date" label="To Date" value={to} onChange={setTo} className="h-9" />
       </div>
 
       {ledger && (
@@ -616,9 +638,6 @@ export function CashBankBookScreen() {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
         <div>
           <h2 className="text-base font-semibold text-text-primary">Cash &amp; Bank Book</h2>
-          <p className="text-xs text-text-secondary">
-            Filtered view of General Ledger for Cash and Bank accounts.
-          </p>
         </div>
       </div>
 
@@ -634,8 +653,8 @@ export function CashBankBookScreen() {
             }))}
           />
         </div>
-        <Input label="From Date" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-        <Input label="To Date" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+        <CalendarPicker mode="date" label="From Date" value={from} onChange={setFrom} className="h-9" />
+        <CalendarPicker mode="date" label="To Date" value={to} onChange={setTo} className="h-9" />
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

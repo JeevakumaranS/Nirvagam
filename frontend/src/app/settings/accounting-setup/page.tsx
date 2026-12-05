@@ -5,6 +5,7 @@ import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CalendarPicker } from "@/components/ui/calendar-picker";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
@@ -176,12 +177,14 @@ export default function AccountingSetupPage() {
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-        <Input
+        <CalendarPicker
+          mode="date"
           label="As of Date *"
-          type="date"
           disabled={isLocked || !canEdit}
           value={asOfDate}
-          onChange={(e) => setAsOfDate(e.target.value)}
+          onChange={setAsOfDate}
+          className="h-9 w-full"
+          required
         />
         <div className="rounded-lg border border-border bg-white p-3 dark:bg-surface">
           <div className="text-[11px] uppercase text-text-tertiary">Total Debit</div>

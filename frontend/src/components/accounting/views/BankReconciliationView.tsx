@@ -130,12 +130,12 @@ export function BankReconciliationView({ state, branchId, canReconcile, canAppro
           </div>
           <div className="min-h-[92px] min-w-0">
             <label className="mb-1 block text-xs font-medium text-text-secondary">Statement Start *</label>
-            <Input type="date" value={statementStart} onChange={(event) => { setStatementStart(event.target.value); setFieldErrors((errors) => ({ ...errors, statementStart: '' })); }} aria-label="Statement start date" className="h-9 w-full" />
+            <CalendarPicker mode="date" value={statementStart} onChange={(value) => { setStatementStart(value); setFieldErrors((errors) => ({ ...errors, statementStart: '' })); }} aria-label="Statement start date" className="h-9 w-full" />
             <div className="mt-1 min-h-8 text-[11px] leading-4 text-danger">{showFieldError('statementStart') || '\u00a0'}</div>
           </div>
           <div className="min-h-[92px] min-w-0">
             <label className="mb-1 block text-xs font-medium text-text-secondary">Statement End *</label>
-            <Input type="date" value={statementEnd} onChange={(event) => { setStatementEnd(event.target.value); setFieldErrors((errors) => ({ ...errors, statementEnd: '' })); }} aria-label="Statement end date" className="h-9 w-full" />
+            <CalendarPicker mode="date" value={statementEnd} onChange={(value) => { setStatementEnd(value); setFieldErrors((errors) => ({ ...errors, statementEnd: '' })); }} aria-label="Statement end date" className="h-9 w-full" />
             <div className="mt-1 min-h-8 text-[11px] leading-4 text-danger">{showFieldError('statementEnd') || '\u00a0'}</div>
           </div>
           <div className="min-h-[92px] min-w-0">
