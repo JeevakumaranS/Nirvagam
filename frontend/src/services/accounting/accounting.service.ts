@@ -33,6 +33,7 @@ import {
 const STORAGE_KEY = 'nirvagam_accounting_state_v2';
 
 export interface AccountingState {
+  loadWarnings?: string[];
   accountGroups: AccountGroup[];
   accounts: Account[];
   vouchers: Voucher[];

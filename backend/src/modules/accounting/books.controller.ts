@@ -19,7 +19,7 @@ export class BooksController {
   @RequirePermissions('accounting:view')
   @ApiOperation({ summary: 'List money-in receipt vouchers' })
   async listReceipts(@CurrentUser() user: AuthUser, @Query() query: any) {
-    return this.booksService.listReceipts(user.businessId, query);
+    return this.booksService.listReceipts(user.businessId, user.branchId, query);
   }
 
   @Post('receipts')
@@ -33,7 +33,7 @@ export class BooksController {
   @RequirePermissions('accounting:view')
   @ApiOperation({ summary: 'List money-out payment & transfer vouchers' })
   async listPayments(@CurrentUser() user: AuthUser, @Query() query: any) {
-    return this.booksService.listPayments(user.businessId, query);
+    return this.booksService.listPayments(user.businessId, user.branchId, query);
   }
 
   @Post('payments')

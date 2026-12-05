@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Voucher, VoucherStatus, VoucherType } from '@/services/accounting/types';
 import { AccountingState } from '@/services/accounting/accounting.service';
 import { apiFetch } from '@/lib/api';
-import { approveJournal } from '@/services/accounting/accounting-api';
+import { approveJournal, loadVoucherPage } from '@/services/accounting/accounting-api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -43,28 +43,52 @@ export function VouchersView({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<VoucherStatus | 'ALL'>('ALL');
   const [page, setPage] = useState(1);
+  const [serverRows, setServerRows] = useState<Voucher[]>(state.vouchers);
+  const [serverTotalPages, setServerTotalPages] = useState(1);
+  const [loadError, setLoadError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
   const pageSize = 15;
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return state.vouchers.filter((v) => {
-      if (allowedTypes && !allowedTypes.includes(v.voucherType)) return false;
-      if (branchId !== 'ALL' && v.branchId !== branchId) return false;
-      if (statusFilter !== 'ALL' && v.status !== statusFilter) return false;
-      if (
-        q &&
-        !v.voucherNumber.toLowerCase().includes(q) &&
-        !v.narration.toLowerCase().includes(q) &&
-        !(v.sourceDocNumber || '').toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [state.vouchers, allowedTypes, branchId, statusFilter, search]);
+  const sourceTypes = useMemo(() => {
+    if (!allowedTypes) return undefined;
+    const map: Record<VoucherType, string[]> = {
+      RECEIPT: ['CUSTOMER_RECEIPT', 'BOOKS_RECEIPT_CUSTOMER', 'BOOKS_RECEIPT_INCOME', 'MANUAL_RECEIPT'],
+      PAYMENT: ['SUPPLIER_PAYMENT', 'BOOKS_PAYMENT_SUPPLIER', 'BOOKS_PAYMENT_EXPENSE', 'BOOKS_PAYMENT_OTHER', 'MANUAL_PAYMENT'],
+      CONTRA: ['MANUAL_CONTRA', 'BOOKS_FUND_TRANSFER'],
+      JOURNAL: ['MANUAL_JOURNAL'],
+      ADJUSTMENT: ['MANUAL_ADJUSTMENT'],
+      OPENING: ['OPENING_BALANCE'],
+      REVERSAL: ['REVERSAL'],
+      EXPENSE: [], SALES: [], SALES_RETURN: [], PURCHASE: [], PURCHASE_RETURN: [], INCOME: [],
+    };
+    return allowedTypes.flatMap((type) => map[type]).filter(Boolean);
+  }, [allowedTypes]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
+  useEffect(() => {
+    let cancelled = false;
+    void loadVoucherPage({ page, limit: pageSize, status: statusFilter, search, branchId, sourceTypes })
+      .then((result) => {
+        if (!cancelled) {
+          setLoadError('');
+          setServerRows(result.data);
+          setServerTotalPages(Math.max(1, result.meta?.totalPages || 1));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setServerRows([]);
+          setLoadError('Unable to load vouchers.');
+        }
+      });
+    return () => { cancelled = true; };
+  }, [branchId, page, pageSize, retryKey, search, sourceTypes, statusFilter]);
+
+  const filtered = useMemo(() => {
+    return serverRows.filter((v) => !allowedTypes || allowedTypes.includes(v.voucherType));
+  }, [allowedTypes, serverRows]);
+
+  const totalPages = serverTotalPages;
+  const paged = filtered;
 
   const handleDeleteDraft = async (id: string) => {
     if (!window.confirm('Delete this draft voucher?')) return;
@@ -162,6 +186,13 @@ export function VouchersView({
           <option value="REVERSED">Reversed</option>
         </select>
       </div>
+
+      {loadError && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+          <span>{loadError}</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => setRetryKey((key) => key + 1)}>Retry</Button>
+        </div>
+      )}
 
       <div className="w-full min-w-0 overflow-x-auto rounded-xl border border-border bg-surface">
         <table className="w-full min-w-[900px] table-auto text-left text-sm">
