@@ -87,8 +87,18 @@ function writeStorage<T>(key: string, value: T): void {
 
 export const PosService = {
   async getProducts(): Promise<PosProduct[]> {
-    const res = await apiFetch('/products?limit=200');
-    const rawProducts: any[] = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+    const firstRes = await apiFetch('/products?limit=200&page=1');
+    const rawProducts: any[] = Array.isArray(firstRes?.data)
+      ? [...firstRes.data]
+      : Array.isArray(firstRes)
+        ? [...firstRes]
+        : [];
+    const totalPages = Math.max(1, Number(firstRes?.meta?.totalPages) || 1);
+    for (let page = 2; page <= totalPages; page++) {
+      const pageRes = await apiFetch(`/products?limit=200&page=${page}`);
+      const pageItems = Array.isArray(pageRes?.data) ? pageRes.data : [];
+      rawProducts.push(...pageItems);
+    }
     const mapped: PosProduct[] = [];
 
     for (const p of rawProducts) {
@@ -100,8 +110,8 @@ export const PosService = {
         mapped.push({
           id: p.id,
           name: p.name,
-          sku: p.sku || '',
-          barcode: p.barcode || p.sku || '',
+          sku: (p.sku || '').trim(),
+          barcode: (p.barcode || p.sku || '').trim(),
           category: categoryName,
           price: Number(p.retailPrice ?? p.mrp ?? 0),
           taxRate: Number(p.taxRate?.rate ?? 0),
@@ -119,8 +129,8 @@ export const PosService = {
           mapped.push({
             id: v.id,
             name: displayName,
-            sku: v.sku || p.sku || '',
-            barcode: v.barcode || p.barcode || v.sku || p.sku || '',
+            sku: (v.sku || p.sku || '').trim(),
+            barcode: (v.barcode || p.barcode || v.sku || p.sku || '').trim(),
             category: categoryName,
             price: Number(v.retailPrice ?? v.salesPrice ?? p.retailPrice ?? p.mrp ?? 0),
             taxRate: Number(v.taxRate?.rate ?? p.taxRate?.rate ?? 0),
@@ -133,6 +143,72 @@ export const PosService = {
     }
 
     return mapped.filter((item) => item.stock > 0);
+  },
+
+  async findProductByBarcode(code: string): Promise<PosProduct | null> {
+    const q = code.trim();
+    if (!q) return null;
+    try {
+      const res = await apiFetch(`/products?search=${encodeURIComponent(q)}&limit=50`);
+      const rawProducts: any[] = Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res)
+          ? res
+          : [];
+      const lowerQ = q.toLowerCase();
+      for (const p of rawProducts) {
+        const variants: any[] = Array.isArray(p.variants) ? p.variants : [];
+        const categoryName = p.category?.name || 'General';
+        const unitSymbol = p.unit?.symbol || 'PCS';
+        if (variants.length === 0) {
+          const b = (p.barcode || '').trim().toLowerCase();
+          const s = (p.sku || '').trim().toLowerCase();
+          if (b === lowerQ || s === lowerQ) {
+            return {
+              id: p.id,
+              name: p.name,
+              sku: (p.sku || '').trim(),
+              barcode: (p.barcode || p.sku || '').trim(),
+              category: categoryName,
+              price: Number(p.retailPrice ?? p.mrp ?? 0),
+              taxRate: Number(p.taxRate?.rate ?? 0),
+              stock: 0,
+              lowStockThreshold: Number(p.minStockLevel ?? 5),
+              unit: unitSymbol,
+            };
+          }
+        } else {
+          for (const v of variants) {
+            const vb = (v.barcode || '').trim().toLowerCase();
+            const pb = (p.barcode || '').trim().toLowerCase();
+            const vs = (v.sku || '').trim().toLowerCase();
+            const ps = (p.sku || '').trim().toLowerCase();
+            if (vb === lowerQ || pb === lowerQ || vs === lowerQ || ps === lowerQ) {
+              const stock = Array.isArray(v.stockBalances)
+                ? v.stockBalances.reduce((sum: number, b: any) => sum + Number(b.quantity || 0), 0)
+                : 0;
+              const displayName =
+                v.name && v.name !== 'Standard' ? `${p.name} — ${v.name}` : p.name;
+              return {
+                id: v.id,
+                name: displayName,
+                sku: (v.sku || p.sku || '').trim(),
+                barcode: (v.barcode || p.barcode || v.sku || p.sku || '').trim(),
+                category: categoryName,
+                price: Number(v.retailPrice ?? v.salesPrice ?? p.retailPrice ?? p.mrp ?? 0),
+                taxRate: Number(v.taxRate?.rate ?? p.taxRate?.rate ?? 0),
+                stock: round2(stock),
+                lowStockThreshold: Number(v.minStockLevel ?? p.minStockLevel ?? 5),
+                unit: unitSymbol,
+              };
+            }
+          }
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
   },
 
   async getCustomers(): Promise<PosCustomer[]> {

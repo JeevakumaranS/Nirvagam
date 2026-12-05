@@ -1,47 +1,70 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
-import { BrowserMultiFormatReader, IScannerControls } from '@zxing/browser';
-import { Camera, RefreshCw } from 'lucide-react';
-import { Modal } from '@/components/ui/modal';
-import { Button } from '@/components/ui/button';
+import React, { useEffect, useRef } from 'react';
+import {
+  BarcodeFormat,
+  BinaryBitmap,
+  DecodeHintType,
+  GlobalHistogramBinarizer,
+  HTMLCanvasElementLuminanceSource,
+  HybridBinarizer,
+  MultiFormatOneDReader,
+  MultiFormatReader,
+} from '@zxing/library';
 
 interface BarcodeScannerModalProps {
   isOpen: boolean;
   onClose: () => void;
   onDetected: (code: string) => void;
+  onError?: (message: string) => void;
 }
+
+const SAME_CODE_COOLDOWN_MS = 2000;
+const ANY_SCAN_COOLDOWN_MS = 900;
+
+const ONE_D_FORMATS = [
+  BarcodeFormat.CODE_128,
+  BarcodeFormat.EAN_13,
+  BarcodeFormat.EAN_8,
+  BarcodeFormat.UPC_A,
+  BarcodeFormat.UPC_E,
+  BarcodeFormat.CODE_39,
+  BarcodeFormat.CODE_93,
+  BarcodeFormat.ITF,
+  BarcodeFormat.CODABAR,
+];
+
+const ALL_FORMATS = [...ONE_D_FORMATS, BarcodeFormat.QR_CODE];
 
 export function BarcodeScannerModal({
   isOpen,
   onClose,
   onDetected,
+  onError,
 }: BarcodeScannerModalProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const controlsRef = useRef<IScannerControls | null>(null);
+  const scanLoopTimerRef = useRef<number | null>(null);
+  const nativeTimerRef = useRef<number | null>(null);
   const onDetectedRef = useRef(onDetected);
   const onCloseRef = useRef(onClose);
-  const continuousRef = useRef(false);
+  const onErrorRef = useRef(onError);
   const lastScanTimeRef = useRef(0);
-
-  const [error, setError] = useState('');
-  const [starting, setStarting] = useState(false);
-  const [continuous, setContinuous] = useState(false);
-  const [lastScanned, setLastScanned] = useState('');
-  const [manualCode, setManualCode] = useState('');
+  const lastScannedCodeRef = useRef('');
 
   onDetectedRef.current = onDetected;
   onCloseRef.current = onClose;
-  continuousRef.current = continuous;
+  onErrorRef.current = onError;
 
   const stopCamera = () => {
-    try {
-      controlsRef.current?.stop();
-    } catch {
-      // Ignore stop errors
+    if (scanLoopTimerRef.current !== null) {
+      window.clearInterval(scanLoopTimerRef.current);
+      scanLoopTimerRef.current = null;
     }
-    controlsRef.current = null;
+    if (nativeTimerRef.current !== null) {
+      window.clearInterval(nativeTimerRef.current);
+      nativeTimerRef.current = null;
+    }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -51,149 +74,291 @@ export function BarcodeScannerModal({
     }
   };
 
-  const startScanner = async () => {
-    setError('');
-    setStarting(true);
-    stopCamera();
-
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('Camera access is not supported in this browser or requires HTTPS / localhost.');
-      }
-
-      let stream: MediaStream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-          audio: false,
-        });
-      } catch {
-        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      }
-
-      streamRef.current = stream;
-      const videoEl = videoRef.current;
-      if (!videoEl) {
-        stopCamera();
-        return;
-      }
-
-      const reader = new BrowserMultiFormatReader();
-      controlsRef.current = await reader.decodeFromStream(stream, videoEl, (result) => {
-        if (!result) return;
-        const code = result.getText()?.trim();
-        if (!code) return;
-
-        const now = Date.now();
-        if (now - lastScanTimeRef.current < 1400) return;
-        lastScanTimeRef.current = now;
-        setLastScanned(code);
-        onDetectedRef.current(code);
-        if (!continuousRef.current) {
-          stopCamera();
-          onCloseRef.current();
-        }
-      });
-    } catch (err: any) {
-      setError(err?.message || 'Unable to access system camera. Check camera permissions.');
-      stopCamera();
-    } finally {
-      setStarting(false);
-    }
-  };
-
   useEffect(() => {
     if (!isOpen) {
       stopCamera();
-      setLastScanned('');
-      setManualCode('');
-      setError('');
+      lastScanTimeRef.current = 0;
+      lastScannedCodeRef.current = '';
       return;
     }
-    startScanner();
+
+    let cancelled = false;
+
+    const emitDetected = (raw: string) => {
+      if (cancelled) return;
+      const code = raw.trim();
+      if (!code) return;
+
+      const now = Date.now();
+      const isSameCode = code === lastScannedCodeRef.current;
+      const elapsed = now - lastScanTimeRef.current;
+
+      if (isSameCode && elapsed < SAME_CODE_COOLDOWN_MS) return;
+      if (!isSameCode && elapsed < ANY_SCAN_COOLDOWN_MS) return;
+
+      lastScanTimeRef.current = now;
+      lastScannedCodeRef.current = code;
+      onDetectedRef.current(code);
+    };
+
+    const startScanner = async () => {
+      stopCamera();
+
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error(
+            'Camera access is not supported in this browser or requires HTTPS / localhost.',
+          );
+        }
+
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+              frameRate: { ideal: 30 },
+            },
+            audio: false,
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false,
+          });
+        }
+
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
+        const videoTrack = stream.getVideoTracks()[0];
+        if (videoTrack?.applyConstraints) {
+          videoTrack
+            .applyConstraints({ advanced: [{ focusMode: 'continuous' } as any] })
+            .catch(() => {
+              // Ignore if focusMode is unsupported
+            });
+        }
+
+        streamRef.current = stream;
+        const videoEl = videoRef.current;
+        if (!videoEl) {
+          stopCamera();
+          return;
+        }
+
+        videoEl.srcObject = stream;
+        await videoEl.play();
+
+        const oneDHints = new Map();
+        oneDHints.set(DecodeHintType.TRY_HARDER, true);
+        oneDHints.set(DecodeHintType.POSSIBLE_FORMATS, ONE_D_FORMATS);
+
+        const oneDReader = new MultiFormatOneDReader(oneDHints);
+
+        const qrHints = new Map();
+        qrHints.set(DecodeHintType.TRY_HARDER, true);
+        qrHints.set(DecodeHintType.POSSIBLE_FORMATS, ALL_FORMATS);
+        const multiReader = new MultiFormatReader();
+        multiReader.setHints(qrHints);
+
+        const roiCanvas = document.createElement('canvas');
+        const roiCtx = roiCanvas.getContext('2d', { willReadFrequently: true });
+        const zoomCanvas = document.createElement('canvas');
+        const zoomCtx = zoomCanvas.getContext('2d', { willReadFrequently: true });
+        const qrCanvas = document.createElement('canvas');
+        const qrCtx = qrCanvas.getContext('2d', { willReadFrequently: true });
+
+        const tryDecode1D = (canvas: HTMLCanvasElement): string | null => {
+          const source = new HTMLCanvasElementLuminanceSource(canvas);
+          try {
+            const res = oneDReader.decode(new BinaryBitmap(new HybridBinarizer(source)));
+            if (res?.getText()) return res.getText();
+          } catch {
+            // Try GlobalHistogramBinarizer
+          }
+          try {
+            const res = oneDReader.decode(new BinaryBitmap(new GlobalHistogramBinarizer(source)));
+            if (res?.getText()) return res.getText();
+          } catch {
+            // Try inverted (dark-mode screens)
+          }
+          try {
+            const res = oneDReader.decode(
+              new BinaryBitmap(new GlobalHistogramBinarizer(source.invert())),
+            );
+            if (res?.getText()) return res.getText();
+          } catch {
+            // Not found in this canvas
+          }
+          return null;
+        };
+
+        let scanning = false;
+        let tick = 0;
+
+        scanLoopTimerRef.current = window.setInterval(() => {
+          if (cancelled || scanning || !videoEl || videoEl.readyState < 2) return;
+          const vw = videoEl.videoWidth;
+          const vh = videoEl.videoHeight;
+          if (!vw || !vh) return;
+
+          scanning = true;
+          tick++;
+          try {
+            // Pass 1: Raw center ROI (75% x 55%) — preserves thin Code 128 bar edges
+            if (roiCtx) {
+              const sw = Math.max(160, Math.floor(vw * 0.75));
+              const sh = Math.max(100, Math.floor(vh * 0.55));
+              const sx = Math.floor((vw - sw) / 2);
+              const sy = Math.floor((vh - sh) / 2);
+              if (roiCanvas.width !== sw || roiCanvas.height !== sh) {
+                roiCanvas.width = sw;
+                roiCanvas.height = sh;
+              }
+              roiCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, sw, sh);
+              const found = tryDecode1D(roiCanvas);
+              if (found) {
+                emitDetected(found);
+                return;
+              }
+            }
+
+            // Pass 2 (alternate ticks): 1.6x upscaled inner ROI for smaller/distant barcodes
+            if (zoomCtx && tick % 2 === 0) {
+              const sw = Math.max(120, Math.floor(vw * 0.55));
+              const sh = Math.max(80, Math.floor(vh * 0.4));
+              const sx = Math.floor((vw - sw) / 2);
+              const sy = Math.floor((vh - sh) / 2);
+              const dw = Math.floor(sw * 1.6);
+              const dh = Math.floor(sh * 1.6);
+              if (zoomCanvas.width !== dw || zoomCanvas.height !== dh) {
+                zoomCanvas.width = dw;
+                zoomCanvas.height = dh;
+              }
+              zoomCtx.imageSmoothingEnabled = true;
+              zoomCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, dw, dh);
+              const found = tryDecode1D(zoomCanvas);
+              if (found) {
+                emitDetected(found);
+                return;
+              }
+            }
+
+            // Pass 2.5 (every 3rd tick): Horizontally flipped ROI in case webcam driver mirrors the feed
+            if (roiCtx && tick % 3 === 0) {
+              const sw = roiCanvas.width;
+              const sh = roiCanvas.height;
+              const sx = Math.floor((vw - sw) / 2);
+              const sy = Math.floor((vh - sh) / 2);
+              roiCtx.save();
+              roiCtx.translate(sw, 0);
+              roiCtx.scale(-1, 1);
+              roiCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, sw, sh);
+              roiCtx.restore();
+              const found = tryDecode1D(roiCanvas);
+              if (found) {
+                emitDetected(found);
+                return;
+              }
+            }
+
+            // Pass 3 (every 5th tick): Downscaled full frame for QR / other formats
+            if (qrCtx && tick % 5 === 0) {
+              const dw = Math.min(640, vw);
+              const dh = Math.round((vh / vw) * dw);
+              if (qrCanvas.width !== dw || qrCanvas.height !== dh) {
+                qrCanvas.width = dw;
+                qrCanvas.height = dh;
+              }
+              qrCtx.drawImage(videoEl, 0, 0, vw, vh, 0, 0, dw, dh);
+              try {
+                const source = new HTMLCanvasElementLuminanceSource(qrCanvas);
+                const res = multiReader.decode(new BinaryBitmap(new HybridBinarizer(source)));
+                if (res?.getText()) {
+                  emitDetected(res.getText());
+                }
+              } catch {
+                // Not found
+              }
+            }
+          } finally {
+            scanning = false;
+          }
+        }, 90);
+
+        // Parallel native BarcodeDetector (Chrome/Edge) when supported
+        const BarcodeDetectorCtor = (window as any).BarcodeDetector;
+        if (BarcodeDetectorCtor) {
+          try {
+            const detector = new BarcodeDetectorCtor({
+              formats: [
+                'code_128',
+                'ean_13',
+                'ean_8',
+                'upc_a',
+                'upc_e',
+                'code_39',
+                'code_93',
+                'itf',
+                'codabar',
+                'qr_code',
+              ],
+            });
+            let detecting = false;
+            nativeTimerRef.current = window.setInterval(async () => {
+              if (cancelled || detecting || !videoEl || videoEl.readyState < 2) return;
+              detecting = true;
+              try {
+                const barcodes = await detector.detect(videoEl);
+                if (Array.isArray(barcodes) && barcodes.length > 0 && barcodes[0]?.rawValue) {
+                  emitDetected(String(barcodes[0].rawValue));
+                }
+              } catch {
+                // Ignore transient errors
+              } finally {
+                detecting = false;
+              }
+            }, 100);
+          } catch {
+            // Native BarcodeDetector not supported
+          }
+        }
+      } catch (err: any) {
+        if (cancelled) return;
+        stopCamera();
+        onErrorRef.current?.(
+          err?.message || 'Unable to access system camera. Check camera permissions.',
+        );
+        onCloseRef.current();
+      }
+    };
+
+    void startScanner();
+
     return () => {
+      cancelled = true;
       stopCamera();
     };
   }, [isOpen]);
 
+  if (!isOpen) return null;
+
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Camera Barcode Scanner" maxWidth="md">
-      <div className="space-y-3">
-        <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black flex items-center justify-center">
-          <video
-            ref={videoRef}
-            playsInline
-            muted
-            className="w-full h-full object-cover -scale-x-100"
-          />
-          {!error && !starting && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <div className="w-2/3 h-28 rounded-xl border-2 border-accent/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
-            </div>
-          )}
-          {starting && (
-            <div className="absolute inset-0 flex items-center justify-center bg-black/60 text-white text-xs">
-              Starting system camera...
-            </div>
-          )}
-          {error && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/85 text-white p-4 text-center gap-2">
-              <Camera className="w-8 h-8 text-danger" />
-              <p className="text-xs text-red-300">{error}</p>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={startScanner}
-                icon={<RefreshCw className="w-3.5 h-3.5" />}
-              >
-                Retry Camera
-              </Button>
-            </div>
-          )}
-        </div>
-
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <label className="flex items-center gap-2 cursor-pointer text-text-secondary">
-            <input
-              type="checkbox"
-              checked={continuous}
-              onChange={(e) => setContinuous(e.target.checked)}
-              className="rounded border-border"
-            />
-            Keep camera open for multiple scans
-          </label>
-          {lastScanned && (
-            <span className="font-mono text-success font-semibold">Last: {lastScanned}</span>
-          )}
-        </div>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!manualCode.trim()) return;
-            onDetected(manualCode.trim());
-            setManualCode('');
-            if (!continuous) onClose();
-          }}
-          className="flex gap-2 pt-1 border-t border-border"
-        >
-          <input
-            type="text"
-            value={manualCode}
-            onChange={(e) => setManualCode(e.target.value)}
-            placeholder="Or type barcode manually (e.g. 890100000101)"
-            className="flex-1 min-h-[44px] px-3 rounded-xl border border-border bg-surface text-xs font-mono"
-          />
-          <Button type="submit" variant="primary" className="min-h-[44px]">
-            Add
-          </Button>
-        </form>
-      </div>
-    </Modal>
+    <div
+      aria-label="Live barcode camera preview"
+      className="pointer-events-none fixed left-1/2 top-2.5 z-40 aspect-video w-80 -translate-x-1/2 overflow-hidden rounded-lg bg-black shadow-lg sm:w-96"
+    >
+      <video
+        ref={videoRef}
+        playsInline
+        muted
+        autoPlay
+        className="h-full w-full object-cover"
+      />
+    </div>
   );
 }
