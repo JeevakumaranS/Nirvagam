@@ -1,5 +1,5 @@
 "use client";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
@@ -34,6 +34,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { ImportExportActions } from "@/components/import-export/import-export-actions";
 import { ProductsCatalogView } from "@/components/inventory/products-catalog-view";
+import { gstService } from "@/services/gst/gst.service";
 
 type Tab =
   | "overview"
@@ -1028,6 +1029,54 @@ function ProductModal({
   editing,
 }: any) {
   const { toast } = useToast();
+  const [gstRules, setGstRules] = useState<any[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void gstService.loadFromApi().then((loaded) => {
+      if (active) setGstRules(loaded.rules || []);
+    }).catch(() => {
+      if (active) setGstRules([]);
+    });
+    return () => { active = false; };
+  }, [open]);
+  const hsnTaxRate = useMemo(() => {
+    const code = String(form.hsnCode || '').trim();
+    if (!code) return null;
+    const rule = gstRules
+      .filter((item: any) => item.ruleType === 'TAX_RATE' && item.status === 'ACTIVE' && item.hsnOrSacPattern && item.taxRatePercent != null && code.startsWith(String(item.hsnOrSacPattern)))
+      .sort((a: any, b: any) => String(b.hsnOrSacPattern).length - String(a.hsnOrSacPattern).length)[0];
+    if (!rule) return null;
+    const tax = taxes.find((item: any) => Math.abs(Number(item.rate) - Number(rule.taxRatePercent)) < 0.001);
+    return tax ? { tax, rule } : null;
+  }, [form.hsnCode, gstRules, taxes]);
+  useEffect(() => {
+    const taxRateId = hsnTaxRate?.tax.id;
+    if (!taxRateId) return;
+    setForm((current: any) => ({
+      ...current,
+      taxRateId,
+      variantDefaults: { ...(current.variantDefaults || current.variants?.[0] || {}), taxRateId },
+      variants: (current.variants || []).map((variant: any) => ({ ...variant, taxRateId })),
+    }));
+  }, [hsnTaxRate?.tax.id, setForm]);
+  const updateHsnCode = (hsnCode: string) => {
+    setForm((current: any) => {
+      const next = { ...current, hsnCode };
+      const code = hsnCode.trim();
+      const rule = gstRules
+        .filter((item: any) => item.ruleType === 'TAX_RATE' && item.status === 'ACTIVE' && item.hsnOrSacPattern && item.taxRatePercent != null && code.startsWith(String(item.hsnOrSacPattern)))
+        .sort((a: any, b: any) => String(b.hsnOrSacPattern).length - String(a.hsnOrSacPattern).length)[0];
+      const tax = rule ? taxes.find((item: any) => Math.abs(Number(item.rate) - Number(rule.taxRatePercent)) < 0.001) : null;
+      if (!tax) return next;
+      return {
+        ...next,
+        taxRateId: tax.id,
+        variantDefaults: { ...(current.variantDefaults || current.variants?.[0] || {}), taxRateId: tax.id },
+        variants: (current.variants || []).map((variant: any) => ({ ...variant, taxRateId: tax.id })),
+      };
+    });
+  };
   const handleImageUpload = (file?: File) => {
     if (!file) return;
     if (
@@ -1078,15 +1127,12 @@ function ProductModal({
         className="flex max-h-[calc(100dvh-12rem)] flex-col"
       >
         <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-          <div className="space-y-4">
-            <section className="space-y-4 rounded-lg border border-border bg-surface-secondary/20 p-4">
+          <div className="space-y-3">
+            <section className="space-y-3 rounded-xl border border-border bg-surface p-4">
               <div>
                 <h4 className="text-sm font-semibold text-text-primary">
                   Product details
                 </h4>
-                <p className="mt-0.5 text-[11px] text-text-tertiary">
-                  Name, identifiers and measurement unit.
-                </p>
               </div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="sm:col-span-2">
@@ -1106,12 +1152,12 @@ function ProductModal({
                     label="Barcode"
                   />
                 )}
-                <Field
-                  form={form}
-                  setForm={setForm}
-                  k="hsnCode"
-                  label="HSN code"
-                />
+                <div>
+                  <Input label="HSN code" value={form.hsnCode || ""} onChange={(event) => updateHsnCode(event.target.value)} placeholder="Enter HSN code" />
+                  <p className={`mt-1 text-[11px] ${hsnTaxRate ? "text-success" : "text-text-tertiary"}`}>
+                    {hsnTaxRate ? `GST ${Number(hsnTaxRate.tax.rate)}% selected from HSN rule.` : "Leave blank or use a code without a rule to choose GST manually."}
+                  </p>
+                </div>
                 <UnitPicker
                   units={units}
                   value={form.unitId}
@@ -1122,14 +1168,11 @@ function ProductModal({
               </div>
             </section>
 
-            <section className="space-y-4 rounded-lg border border-border bg-surface-secondary/20 p-4">
+            <section className="space-y-3 rounded-xl border border-border bg-surface p-4">
               <div>
                 <h4 className="text-sm font-semibold text-text-primary">
                   Product variants
                 </h4>
-                <p className="mt-0.5 text-[11px] text-text-tertiary">
-                  Prices and GST are configured for each variant.
-                </p>
               </div>
               <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-surface px-4 py-3">
                 <p className="text-xs text-text-secondary">
@@ -1166,6 +1209,7 @@ function ProductModal({
                   product={product}
                   branches={branches}
                   taxes={taxes}
+                  hsnTaxRateId={hsnTaxRate?.tax.id}
                 />
               )}
               {!form.hasVariants && (
@@ -1173,19 +1217,19 @@ function ProductModal({
                   form={form}
                   setForm={setForm}
                   taxes={taxes}
+                  hsnTaxRateId={hsnTaxRate?.tax.id}
                 />
               )}
             </section>
 
-            <div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2">
-              <section className="space-y-4 rounded-lg border border-border bg-surface-secondary/20 p-4">
+            <details open={editing} className="rounded-xl border border-border bg-surface">
+              <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-text-primary marker:hidden">Optional product settings <span className="ml-1 text-xs font-normal text-text-tertiary">Stock, image and description</span></summary>
+              <div className="grid grid-cols-1 items-stretch gap-3 border-t border-border p-4 md:grid-cols-2">
+              <section className="space-y-3 rounded-lg border border-border bg-surface-secondary/20 p-3">
                 <div>
                   <h4 className="text-sm font-semibold text-text-primary">
                     Stock threshold
                   </h4>
-                  <p className="mt-0.5 text-[11px] text-text-tertiary">
-                    Used to flag products that need replenishment.
-                  </p>
                 </div>
                 {!form.hasVariants && (
                   <Field
@@ -1203,14 +1247,11 @@ function ProductModal({
                 )}
               </section>
 
-              <section className="space-y-4 rounded-lg border border-border bg-surface-secondary/20 p-4">
+              <section className="space-y-3 rounded-lg border border-border bg-surface-secondary/20 p-3">
                 <div>
                   <h4 className="text-sm font-semibold text-text-primary">
                     Product image
                   </h4>
-                  <p className="mt-0.5 text-[11px] text-text-tertiary">
-                    Optional image for quick identification.
-                  </p>
                 </div>
                 <div className="flex min-h-[104px] flex-col gap-3 rounded-lg border border-border bg-surface p-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-3">
@@ -1261,24 +1302,18 @@ function ProductModal({
                   )}
                 </div>
               </section>
-            </div>
-
-            <section className="space-y-4 rounded-lg border border-border bg-surface-secondary/20 p-4">
-              <div>
-                <h4 className="text-sm font-semibold text-text-primary">
-                  Description
-                </h4>
-                <p className="mt-0.5 text-[11px] text-text-tertiary">
-                  Optional details about the product.
-                </p>
+              <section className="space-y-3 rounded-lg border border-border bg-surface-secondary/20 p-3 md:col-span-2">
+                <h4 className="text-sm font-semibold text-text-primary">Description</h4>
+                <Field
+                  form={form}
+                  setForm={setForm}
+                  k="description"
+                  label="Product description"
+                />
+              </section>
               </div>
-              <Field
-                form={form}
-                setForm={setForm}
-                k="description"
-                label="Product description"
-              />
-            </section>
+
+            </details>
           </div>
         </div>
         <div className="mt-4 flex shrink-0 justify-end gap-2 border-t border-border bg-surface pt-3">
@@ -1294,7 +1329,7 @@ function ProductModal({
   );
 }
 
-function VariantPriceTaxFields({ variant, update, taxes }: any) {
+function VariantPriceTaxFields({ variant, update, taxes, hsnTaxRateId }: any) {
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -1337,9 +1372,9 @@ function VariantPriceTaxFields({ variant, update, taxes }: any) {
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Select
-          label="GST rate *"
-          value={variant.taxRateId || ""}
-          disabled={!taxes.length}
+          label={hsnTaxRateId ? "GST rate (from HSN)" : "GST rate *"}
+          value={hsnTaxRateId || variant.taxRateId || ""}
+          disabled={!taxes.length || Boolean(hsnTaxRateId)}
           onChange={(event) => update("taxRateId", event.target.value)}
         >
           <option value="">
@@ -1375,7 +1410,7 @@ function VariantPriceTaxFields({ variant, update, taxes }: any) {
   );
 }
 
-function StandardVariantFields({ form, setForm, taxes }: any) {
+function StandardVariantFields({ form, setForm, taxes, hsnTaxRateId }: any) {
   const variant = form.variants?.[0] || emptyVariant(form.taxRateId);
   const update = (key: string, value: any) =>
     setForm((current: any) => {
@@ -1400,6 +1435,7 @@ function StandardVariantFields({ form, setForm, taxes }: any) {
         variant={variant}
         update={update}
         taxes={taxes}
+        hsnTaxRateId={hsnTaxRateId}
       />
     </div>
   );
@@ -1412,6 +1448,7 @@ function VariantBuilder({
   product,
   branches,
   taxes,
+  hsnTaxRateId,
 }: any) {
   const { toast } = useToast();
   const definitions = form.attributeDefinitions || [];
@@ -1676,6 +1713,7 @@ function VariantBuilder({
                   updateVariant(index, key, value)
                 }
                 taxes={taxes}
+                hsnTaxRateId={hsnTaxRateId}
               />
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <Input
