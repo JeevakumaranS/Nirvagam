@@ -1,3 +1,4 @@
+import { calculateGstInvoice } from '@nirvagam/shared';
 import { PosCartItem, PosDiscountType } from './types';
 
 export interface CartTotals {
@@ -37,14 +38,10 @@ export function calculateCartTotals(
   let subtotal = 0;
   let itemDiscountTotal = 0;
 
-  const lineNets = items.map((item) => {
-    const gross = round2(item.qty * item.price);
-    const disc = computeLineDiscount(item);
-    const net = round2(Math.max(0, gross - disc));
-    subtotal += gross;
-    itemDiscountTotal += disc;
-    return { net, taxRate: item.taxRate };
-  });
+  for (const item of items) {
+    subtotal += round2(item.qty * item.price);
+    itemDiscountTotal += computeLineDiscount(item);
+  }
 
   subtotal = round2(subtotal);
   itemDiscountTotal = round2(itemDiscountTotal);
@@ -60,19 +57,25 @@ export function calculateCartTotals(
     }
   }
 
-  let taxTotal = 0;
-  if (afterItemDiscounts > 0) {
-    const billDiscountRatio = 1 - billDiscountAmount / afterItemDiscounts;
-    for (const line of lineNets) {
-      const taxable = line.net * billDiscountRatio;
-      taxTotal += (taxable * line.taxRate) / 100;
-    }
-  }
-  taxTotal = round2(taxTotal);
-
-  const rawTotal = round2(afterItemDiscounts - billDiscountAmount + taxTotal);
-  const grandTotal = Math.round(rawTotal);
-  const roundOff = round2(grandTotal - rawTotal);
+  const invoiceTotals = calculateGstInvoice(
+    '',
+    '',
+    items.map((item) => ({
+      id: item.productId,
+      name: item.name,
+      quantity: item.qty,
+      unitPrice: item.price,
+      discountAmount: computeLineDiscount(item),
+      gstRate: item.taxRate,
+      isTaxInclusive: false,
+    })),
+    billDiscountAmount,
+    { pricesIncludeTax: false },
+  );
+  const taxTotal = invoiceTotals.totalTax;
+  const grandTotal = invoiceTotals.netTotal;
+  const roundOff = invoiceTotals.roundOffAmount;
+  const rawTotal = round2(grandTotal - roundOff);
 
   return {
     subtotal,

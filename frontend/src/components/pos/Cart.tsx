@@ -72,124 +72,117 @@ export function Cart({
               <div
                 key={item.productId}
                 onClick={() => onSelectIndex(idx)}
-                className={`p-2.5 transition-colors cursor-pointer ${
+                className={`px-2.5 py-1.5 transition-colors duration-150 cursor-pointer ${
                   isSelected
-                    ? 'bg-accent/10 border-l-4 border-l-accent'
+                    ? 'bg-[#EAF4FF] dark:bg-sky-950/40 border-l-2 border-l-[#3B82F6]'
                     : isRecentlyAdded
                     ? 'bg-success/10'
                     : 'hover:bg-surface-secondary/50'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center justify-between gap-2.5 min-w-0 flex-nowrap">
+                  {/* Left: Name + unit price & tax */}
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold text-text-primary leading-snug truncate">
+                    <div
+                      className="text-[14.5px] font-semibold text-text-primary leading-tight truncate"
+                      title={item.name}
+                    >
                       {item.name}
                     </div>
-                    <div className="text-xs font-mono text-text-tertiary mt-0.5">
+                    <div className="text-xs font-mono text-text-tertiary leading-tight truncate mt-0.5">
                       ₹{item.price} / {item.unit} • GST {item.taxRate}%
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-base font-bold font-mono text-text-primary">
-                      ₹{lineNet.toFixed(2)}
-                    </div>
-                    {lineDisc > 0 && (
-                      <div className="text-[11px] font-mono text-success">
-                        -₹{lineDisc.toFixed(2)}
-                      </div>
-                    )}
-                  </div>
-                </div>
 
-                <div className="flex items-center justify-between gap-2 mt-2">
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onUpdateQty(idx, item.qty - 1);
-                      }}
-                      aria-label={`Decrease quantity for ${item.name}`}
-                      className="min-w-[44px] min-h-[44px] rounded-xl border border-border bg-surface hover:bg-surface-secondary flex items-center justify-center text-text-primary active:scale-95"
-                    >
-                      <Minus className="w-4 h-4" />
-                    </button>
-                    <input
-                      type="number"
-                      min="1"
-                      max="9999"
-                      step="1"
-                      value={item.qty}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        e.currentTarget.select();
-                      }}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        if (raw === '') return;
-                        const val = Math.floor(Number(raw));
-                        if (!Number.isNaN(val)) {
-                          onUpdateQty(idx, Math.min(9999, Math.max(1, val)));
-                        }
-                      }}
-                      aria-label={`Quantity for ${item.name}`}
-                      className="w-14 min-h-[44px] px-1 text-center font-mono text-sm font-bold rounded-xl border border-border bg-surface text-text-primary focus:outline-none focus:border-accent"
-                    />
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onUpdateQty(idx, item.qty + 1);
-                      }}
-                      aria-label={`Increase quantity for ${item.name}`}
-                      className="min-w-[44px] min-h-[44px] rounded-xl border border-border bg-surface hover:bg-surface-secondary flex items-center justify-center text-text-primary active:scale-95"
-                    >
-                      <Plus className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-1">
+                  {/* Right: [Discount] [-] [Qty] [+] [Item Total] */}
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         setEditingDiscountIdx(editingDiscountIdx === idx ? null : idx);
                       }}
+                      title="Item discount"
                       aria-label={`Discount for ${item.name}`}
-                      className={`min-h-[44px] px-2.5 rounded-xl border text-xs font-medium flex items-center gap-1 ${
+                      className={`w-8 h-8 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
                         item.discountValue > 0
                           ? 'border-success/40 bg-success/10 text-success'
-                          : 'border-border bg-surface text-text-secondary hover:text-text-primary'
+                          : 'border-border bg-surface text-text-secondary hover:text-text-primary hover:bg-surface-secondary'
                       }`}
                     >
                       <Tag className="w-3.5 h-3.5" />
-                      <span>Disc</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemoveItem(idx);
-                      }}
-                      aria-label={`Remove ${item.name}`}
-                      className="min-w-[44px] min-h-[44px] rounded-xl border border-border bg-surface hover:bg-danger/10 text-danger flex items-center justify-center"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+
+                    <div className="inline-flex items-center rounded-md border border-border bg-surface overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onUpdateQty(idx, item.qty - 1);
+                        }}
+                        aria-label={`Decrease quantity for ${item.name}`}
+                        className="w-8 h-8 hover:bg-surface-secondary flex items-center justify-center text-text-primary active:scale-95 transition-colors"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <input
+                        type="number"
+                        min="1"
+                        max="9999"
+                        step="1"
+                        value={item.qty}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          e.currentTarget.select();
+                        }}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === '') return;
+                          const val = Math.floor(Number(raw));
+                          if (!Number.isNaN(val)) {
+                            onUpdateQty(idx, Math.min(9999, Math.max(1, val)));
+                          }
+                        }}
+                        aria-label={`Quantity for ${item.name}`}
+                        className="w-8 h-8 px-0.5 text-center font-mono text-xs font-bold border-x border-border bg-surface text-text-primary focus:outline-none focus:bg-accent/5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onUpdateQty(idx, item.qty + 1);
+                        }}
+                        aria-label={`Increase quantity for ${item.name}`}
+                        className="w-8 h-8 hover:bg-surface-secondary flex items-center justify-center text-text-primary active:scale-95 transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="min-w-[74px] text-right shrink-0">
+                      <div className="text-[18px] font-bold font-mono text-text-primary tabular-nums leading-none">
+                        ₹{lineNet.toFixed(2)}
+                      </div>
+                      {lineDisc > 0 && (
+                        <div className="text-[11px] font-mono text-success tabular-nums leading-tight mt-0.5">
+                          -₹{lineDisc.toFixed(2)}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 
                 {showDiscEditor && (
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="mt-2 pt-2 border-t border-border/50 flex items-center gap-2"
+                    className="mt-1.5 pt-1.5 border-t border-border/50 flex items-center gap-2"
                   >
                     <span className="text-[11px] font-medium text-text-secondary">Item Disc:</span>
-                    <div className="inline-flex rounded-lg border border-border bg-surface overflow-hidden">
+                    <div className="inline-flex rounded-md border border-border bg-surface overflow-hidden">
                       <button
                         type="button"
                         onClick={() => onUpdateItemDiscount(idx, 'PERCENT', item.discountValue)}
-                        className={`px-2 py-1 text-xs font-semibold ${
+                        className={`px-2 py-0.5 text-[11px] font-semibold ${
                           item.discountType === 'PERCENT' ? 'bg-accent text-white' : 'text-text-secondary'
                         }`}
                       >
@@ -198,7 +191,7 @@ export function Cart({
                       <button
                         type="button"
                         onClick={() => onUpdateItemDiscount(idx, 'FLAT', item.discountValue)}
-                        className={`px-2 py-1 text-xs font-semibold ${
+                        className={`px-2 py-0.5 text-[11px] font-semibold ${
                           item.discountType === 'FLAT' ? 'bg-accent text-white' : 'text-text-secondary'
                         }`}
                       >
@@ -218,7 +211,7 @@ export function Cart({
                         const v = Math.min(maxVal, Math.max(0, Number(e.target.value) || 0));
                         onUpdateItemDiscount(idx, item.discountType, v);
                       }}
-                      className="w-20 h-8 px-2 rounded-lg border border-border bg-surface text-right font-mono text-xs"
+                      className="w-20 h-7 px-2 rounded-md border border-border bg-surface text-right font-mono text-xs"
                     />
                   </div>
                 )}
