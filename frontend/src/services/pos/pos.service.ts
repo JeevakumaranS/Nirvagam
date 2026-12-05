@@ -86,9 +86,28 @@ function writeStorage<T>(key: string, value: T): void {
 }
 
 export const PosService = {
+  async getTaxContext(): Promise<{ branchId: string; registered: boolean }> {
+    return apiFetch('/sales/tax-context');
+  },
+
   async getProducts(): Promise<PosProduct[]> {
-    const res = await apiFetch('/products?limit=200');
-    const rawProducts: any[] = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+    const [firstRes, taxContext] = await Promise.all([
+      apiFetch('/products?limit=200&page=1'),
+      this.getTaxContext(),
+    ]);
+    const taxRate = (rate: unknown) =>
+      taxContext.registered ? Number(rate ?? 0) : 0;
+    const rawProducts: any[] = Array.isArray(firstRes?.data)
+      ? [...firstRes.data]
+      : Array.isArray(firstRes)
+        ? [...firstRes]
+        : [];
+    const totalPages = Math.max(1, Number(firstRes?.meta?.totalPages) || 1);
+    for (let page = 2; page <= totalPages; page++) {
+      const pageRes = await apiFetch(`/products?limit=200&page=${page}`);
+      const pageItems = Array.isArray(pageRes?.data) ? pageRes.data : [];
+      rawProducts.push(...pageItems);
+    }
     const mapped: PosProduct[] = [];
 
     for (const p of rawProducts) {
@@ -100,11 +119,11 @@ export const PosService = {
         mapped.push({
           id: p.id,
           name: p.name,
-          sku: p.sku || '',
-          barcode: p.barcode || p.sku || '',
+          sku: (p.sku || '').trim(),
+          barcode: (p.barcode || p.sku || '').trim(),
           category: categoryName,
           price: Number(p.retailPrice ?? p.mrp ?? 0),
-          taxRate: Number(p.taxRate?.rate ?? 0),
+          taxRate: taxRate(p.taxRate?.rate),
           stock: 0,
           lowStockThreshold: Number(p.minStockLevel ?? 5),
           unit: unitSymbol,
@@ -112,18 +131,25 @@ export const PosService = {
       } else {
         for (const v of variants) {
           const stock = Array.isArray(v.stockBalances)
-            ? v.stockBalances.reduce((sum: number, b: any) => sum + Number(b.quantity || 0), 0)
+            ? v.stockBalances.reduce(
+                (sum: number, balance: any) =>
+                  sum +
+                  (balance.branchId === taxContext.branchId
+                    ? Number(balance.quantity || 0)
+                    : 0),
+                0,
+              )
             : 0;
           const displayName =
             v.name && v.name !== 'Standard' ? `${p.name} — ${v.name}` : p.name;
           mapped.push({
             id: v.id,
             name: displayName,
-            sku: v.sku || p.sku || '',
-            barcode: v.barcode || p.barcode || v.sku || p.sku || '',
+            sku: (v.sku || p.sku || '').trim(),
+            barcode: (v.barcode || p.barcode || v.sku || p.sku || '').trim(),
             category: categoryName,
             price: Number(v.retailPrice ?? v.salesPrice ?? p.retailPrice ?? p.mrp ?? 0),
-            taxRate: Number(v.taxRate?.rate ?? p.taxRate?.rate ?? 0),
+            taxRate: taxRate(v.taxRate?.rate ?? p.taxRate?.rate),
             stock: round2(stock),
             lowStockThreshold: Number(v.minStockLevel ?? p.minStockLevel ?? 5),
             unit: unitSymbol,
@@ -132,7 +158,85 @@ export const PosService = {
       }
     }
 
-    return mapped.filter((item) => item.stock > 0);
+    return mapped;
+  },
+
+  async findProductByBarcode(code: string): Promise<PosProduct | null> {
+    const q = code.trim();
+    if (!q) return null;
+    try {
+      const [res, taxContext] = await Promise.all([
+        apiFetch(`/products?search=${encodeURIComponent(q)}&limit=50`),
+        this.getTaxContext(),
+      ]);
+      const taxRate = (rate: unknown) =>
+        taxContext.registered ? Number(rate ?? 0) : 0;
+      const rawProducts: any[] = Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res)
+          ? res
+          : [];
+      const lowerQ = q.toLowerCase();
+      for (const p of rawProducts) {
+        const variants: any[] = Array.isArray(p.variants) ? p.variants : [];
+        const categoryName = p.category?.name || 'General';
+        const unitSymbol = p.unit?.symbol || 'PCS';
+        if (variants.length === 0) {
+          const b = (p.barcode || '').trim().toLowerCase();
+          const s = (p.sku || '').trim().toLowerCase();
+          if (b === lowerQ || s === lowerQ) {
+            return {
+              id: p.id,
+              name: p.name,
+              sku: (p.sku || '').trim(),
+              barcode: (p.barcode || p.sku || '').trim(),
+              category: categoryName,
+              price: Number(p.retailPrice ?? p.mrp ?? 0),
+              taxRate: taxRate(p.taxRate?.rate),
+              stock: 0,
+              lowStockThreshold: Number(p.minStockLevel ?? 5),
+              unit: unitSymbol,
+            };
+          }
+        } else {
+          for (const v of variants) {
+            const vb = (v.barcode || '').trim().toLowerCase();
+            const pb = (p.barcode || '').trim().toLowerCase();
+            const vs = (v.sku || '').trim().toLowerCase();
+            const ps = (p.sku || '').trim().toLowerCase();
+            if (vb === lowerQ || pb === lowerQ || vs === lowerQ || ps === lowerQ) {
+              const stock = Array.isArray(v.stockBalances)
+                ? v.stockBalances.reduce(
+                    (sum: number, balance: any) =>
+                      sum +
+                      (balance.branchId === taxContext.branchId
+                        ? Number(balance.quantity || 0)
+                        : 0),
+                    0,
+                  )
+                : 0;
+              const displayName =
+                v.name && v.name !== 'Standard' ? `${p.name} — ${v.name}` : p.name;
+              return {
+                id: v.id,
+                name: displayName,
+                sku: (v.sku || p.sku || '').trim(),
+                barcode: (v.barcode || p.barcode || v.sku || p.sku || '').trim(),
+                category: categoryName,
+                price: Number(v.retailPrice ?? v.salesPrice ?? p.retailPrice ?? p.mrp ?? 0),
+                taxRate: taxRate(v.taxRate?.rate ?? p.taxRate?.rate),
+                stock: round2(stock),
+                lowStockThreshold: Number(v.minStockLevel ?? p.minStockLevel ?? 5),
+                unit: unitSymbol,
+              };
+            }
+          }
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
   },
 
   async getCustomers(): Promise<PosCustomer[]> {
@@ -222,8 +326,37 @@ export const PosService = {
     changeReturned: number;
     balanceDue: number;
   }): Promise<{ bill: PosBill; products: PosProduct[]; customers: PosCustomer[] }> {
+    const productsById = new Map<string, PosProduct>();
+    payload.products.forEach((product) =>
+      productsById.set(product.id, product),
+    );
+    const unavailableItems = payload.items.filter(
+      (item) => !productsById.has(item.productId),
+    );
+    if (unavailableItems.length > 0) {
+      const itemNames = [...new Set(unavailableItems.map((item) => item.name))].join(', ');
+      throw new Error(
+        `Cannot checkout ${itemNames}: it is not available at this branch. Remove it or select another branch.`,
+      );
+    }
+    const insufficientStockItems = payload.items.filter((item) => {
+      const product = productsById.get(item.productId);
+      return product && item.qty > product.stock;
+    });
+    if (insufficientStockItems.length > 0) {
+      const stockMessages = insufficientStockItems.map((item) => {
+        const available = productsById.get(item.productId)?.stock || 0;
+        return `${item.name} (available: ${available}, requested: ${item.qty})`;
+      });
+      throw new Error(`Insufficient branch stock: ${stockMessages.join(', ')}.`);
+    }
+
     let remainingToApply = payload.grandTotal;
-    const payments = payload.payments.map((payment) => {
+    // Apply non-cash (UPI/CARD) payments first so any cash overage is treated as change returned
+    const orderedForAllocation = [...payload.payments].sort((a, b) =>
+      a.mode === 'CASH' && b.mode !== 'CASH' ? 1 : a.mode !== 'CASH' && b.mode === 'CASH' ? -1 : 0,
+    );
+    const payments = orderedForAllocation.map((payment) => {
       const applied = round2(Math.min(payment.amount, Math.max(0, remainingToApply)));
       remainingToApply = round2(remainingToApply - applied);
       return {
@@ -243,6 +376,7 @@ export const PosService = {
           unitPrice: item.price,
           discountAmount: computeLineDiscount(item),
           gstRate: item.taxRate,
+          isTaxInclusive: false,
           unitName: item.unit,
         })),
         discountAmount: payload.billDiscountAmount,
@@ -348,12 +482,12 @@ export const PosService = {
     return { refundBill, products: await this.getProducts(), bills: allBills };
   },
 
-  getHeldBills(): PosHeldBill[] {
-    return readStorage<PosHeldBill[]>(STORAGE_KEYS.heldBills, []);
+  getHeldBills(businessId: string): PosHeldBill[] {
+    return readStorage<PosHeldBill[]>(`${STORAGE_KEYS.heldBills}_${businessId}`, []);
   },
 
-  saveHeldBills(heldBills: PosHeldBill[]): void {
-    writeStorage(STORAGE_KEYS.heldBills, heldBills);
+  saveHeldBills(businessId: string, heldBills: PosHeldBill[]): void {
+    writeStorage(`${STORAGE_KEYS.heldBills}_${businessId}`, heldBills);
   },
 
   getActiveShift(): PosShift | null {

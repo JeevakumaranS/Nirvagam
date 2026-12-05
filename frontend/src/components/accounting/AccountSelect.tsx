@@ -43,10 +43,13 @@ export function AccountSelect({
 
   const selected = accounts.find((account) => account.id === value);
   const normalizedSearch = search.trim().toLowerCase();
-  const filtered = eligible.filter((account) => !normalizedSearch
-    || account.code.toLowerCase().includes(normalizedSearch)
-    || account.name.toLowerCase().includes(normalizedSearch)
-    || account.groupName.toLowerCase().includes(normalizedSearch));
+  const filtered = eligible.filter((account) => {
+    if (!normalizedSearch) return true;
+    const code = String(account.code || '').toLowerCase();
+    const name = String(account.name || '').toLowerCase();
+    const group = String(account.groupName || account.type || '').toLowerCase();
+    return code.includes(normalizedSearch) || name.includes(normalizedSearch) || group.includes(normalizedSearch);
+  });
   const groups = Array.from(new Set(filtered.map((a) => a.groupName || a.type)));
 
   useEffect(() => {

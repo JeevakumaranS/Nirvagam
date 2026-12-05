@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { Badge } from "@/components/ui/badge";
@@ -19,6 +19,7 @@ import {
   PayablesScreen,
   ReceivablesScreen,
 } from "@/components/books/PartyAndBankScreens";
+import { AccountingWorkspaceLayout } from "@/components/books/AccountingWorkspaceLayout";
 
 type SectionId = "accounts" | "transactions" | "cash_bank" | "parties";
 type ScreenId =
@@ -57,7 +58,7 @@ const SECTIONS: NavSection[] = [
     id: "transactions",
     label: "Transactions",
     items: [
-      { id: "receipts", label: "Receipts" },
+      { id: "receipts", label: "Income" },
       { id: "payments", label: "Payments" },
       { id: "journals", label: "Journal Entries", tag: "Advanced" },
     ],
@@ -92,6 +93,7 @@ export default function AccountingWorkspacePage() {
   const [activeScreenId, setActiveScreenId] = useState<ScreenId>("coa");
   const [prefillCustomerId, setPrefillCustomerId] = useState<string | null>(null);
   const [prefillSupplierId, setPrefillSupplierId] = useState<string | null>(null);
+  const [ledgerAccountId, setLedgerAccountId] = useState<string | null>(null);
 
   const isAdminOrOwner = Boolean(
     user?.roles?.some((r) =>
@@ -108,33 +110,84 @@ export default function AccountingWorkspacePage() {
   const activeSection =
     SECTIONS.find((s) => s.id === activeSectionId) || SECTIONS[0];
 
-  const toggleSection = (id: SectionId) => {
-    setExpandedSections((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
-    setActiveSectionId(id);
-    const sec = SECTIONS.find((s) => s.id === id);
-    if (sec && !sec.items.some((i) => i.id === activeScreenId)) {
-      setActiveScreenId(sec.items[0].id);
-    }
-  };
-
   const selectScreen = (sectionId: SectionId, screenId: ScreenId) => {
     setActiveSectionId(sectionId);
     setActiveScreenId(screenId);
     if (!expandedSections.includes(sectionId)) {
       setExpandedSections((prev) => [...prev, sectionId]);
     }
+
+    const url = new URL(window.location.href);
+    url.searchParams.set("screen", screenId);
+    if (screenId !== "general_ledger") {
+      url.searchParams.delete("account");
+      setLedgerAccountId(null);
+    }
+    if (window.location.search !== url.search) {
+      window.history.pushState({}, "", `${url.pathname}${url.search}`);
+    }
   };
 
+  const toggleSection = (id: SectionId) => {
+    const section = SECTIONS.find((item) => item.id === id);
+    const nextScreen = section?.items.find((item) => item.id === activeScreenId)
+      ? activeScreenId
+      : section?.items[0]?.id;
+
+    setExpandedSections((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+
+    if (nextScreen && nextScreen !== activeScreenId) {
+      selectScreen(id, nextScreen);
+    } else {
+      setActiveSectionId(id);
+    }
+  };
+
+  const openLedgerForAccount = (accountId: string) => {
+    setLedgerAccountId(accountId);
+    selectScreen("accounts", "general_ledger");
+    const url = new URL(window.location.href);
+    url.searchParams.set("screen", "general_ledger");
+    url.searchParams.set("account", accountId);
+    window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+  };
+
+  useEffect(() => {
+    const syncScreenFromUrl = () => {
+      const params = new URLSearchParams(window.location.search);
+      const requestedScreen = params.get("screen") as ScreenId | null;
+      const screen = SECTIONS.flatMap((section) => section.items).find(
+        (item) => item.id === requestedScreen,
+      );
+      const nextScreen = screen?.id || "coa";
+      const nextSection = SECTIONS.find((section) =>
+        section.items.some((item) => item.id === nextScreen),
+      ) || SECTIONS[0];
+
+      setActiveSectionId(nextSection.id);
+      setActiveScreenId(nextScreen);
+      setLedgerAccountId(params.get("account"));
+      setExpandedSections((current) =>
+        current.includes(nextSection.id) ? current : [...current, nextSection.id],
+      );
+    };
+
+    syncScreenFromUrl();
+    window.addEventListener("popstate", syncScreenFromUrl);
+    return () => window.removeEventListener("popstate", syncScreenFromUrl);
+  }, []);
+
   return (
-    <div className="flex min-h-[calc(100vh-5.5rem)] flex-col overflow-hidden rounded-xl border border-border/80 bg-white shadow-sm lg:flex-row dark:bg-surface">
+    <AccountingWorkspaceLayout
+      navigation={
+        <>
       {/* Pane 1: Expandable Accounting Subsections (Ref Image Left Column) */}
-      <aside className="w-full shrink-0 border-b border-border/80 bg-[#FAFAFC] p-2.5 lg:w-60 lg:border-b-0 lg:border-r dark:bg-surface-secondary/20">
         <div className="px-2.5 pb-2 pt-1 text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
           Accounting
         </div>
-        <nav className="space-y-1" aria-label="Accounting sections">
+        <nav className="min-h-0 space-y-1 overflow-visible p-2.5 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain" aria-label="Accounting sections">
           {SECTIONS.map((section) => {
             const isExpanded = expandedSections.includes(section.id);
             const isSectionActive = activeSectionId === section.id;
@@ -193,12 +246,17 @@ export default function AccountingWorkspacePage() {
             );
           })}
         </nav>
-      </aside>
-
+        </>
+      }
+    >
       {/* Pane 2: Active Screen Content */}
-      <main className="min-w-0 flex-1 overflow-x-auto bg-white p-5 dark:bg-surface">
-        {activeScreenId === "coa" && <ChartOfAccountsScreen canEdit={canEdit} />}
-        {activeScreenId === "general_ledger" && <GeneralLedgerScreen />}
+      <div className="p-5">
+        {activeScreenId === "coa" && (
+          <ChartOfAccountsScreen canEdit={canEdit} onOpenLedger={openLedgerForAccount} />
+        )}
+        {activeScreenId === "general_ledger" && (
+          <GeneralLedgerScreen initialAccountId={ledgerAccountId || undefined} />
+        )}
         {activeScreenId === "receipts" && (
           <ReceiptsScreen
             canCreate={canCreate}
@@ -236,7 +294,7 @@ export default function AccountingWorkspacePage() {
             }}
           />
         )}
-      </main>
-    </div>
+      </div>
+    </AccountingWorkspaceLayout>
   );
 }

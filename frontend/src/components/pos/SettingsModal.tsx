@@ -12,8 +12,6 @@ interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   settings: PosSettings;
-  theme: 'light' | 'dark';
-  onToggleTheme: () => void;
   onSave: (next: PosSettings) => void;
 }
 
@@ -21,8 +19,6 @@ export function SettingsModal({
   isOpen,
   onClose,
   settings,
-  theme,
-  onToggleTheme,
   onSave,
 }: SettingsModalProps) {
   const [form, setForm] = useState<PosSettings>(settings);
@@ -100,13 +96,6 @@ export function SettingsModal({
         </div>
 
         <div className="space-y-2.5 p-3.5 rounded-xl border border-border bg-surface-secondary/40 text-xs">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="font-semibold text-text-primary">Dark Mode</div>
-              <div className="text-text-tertiary">Switch between light and dark POS appearance</div>
-            </div>
-            <Switch checked={theme === 'dark'} onChange={onToggleTheme} />
-          </div>
           <div className="flex items-center justify-between">
             <div>
               <div className="font-semibold text-text-primary">Scanner Sound Effects</div>

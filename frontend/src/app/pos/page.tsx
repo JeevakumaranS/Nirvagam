@@ -8,12 +8,10 @@ import {
   HelpCircle,
   Lock,
   Menu,
-  Moon,
   RotateCcw,
   Settings as SettingsIcon,
   ShoppingBag,
   Store,
-  Sun,
   Wifi,
   WifiOff,
   X,
@@ -54,7 +52,7 @@ import { SettingsModal } from '@/components/pos/SettingsModal';
 import { BarcodeScannerModal } from '@/components/pos/BarcodeScannerModal';
 
 export default function PosBillingPage() {
-  const { user, theme, toggleTheme } = useAuth();
+  const { user, activeBusiness } = useAuth();
   const { toast } = useToast();
 
   // Core data state
@@ -124,15 +122,32 @@ export default function PosBillingPage() {
     closeShiftOpen ||
     shortcutsOpen ||
     settingsOpen ||
-    scannerOpen ||
     Boolean(stockConfirm) ||
     Boolean(recallConfirm);
 
   // Initial load
   useEffect(() => {
     let mounted = true;
+    if (!activeBusiness?.branchId) {
+      setProducts([]);
+      setCustomers([]);
+      setBills([]);
+      setHeldBills([]);
+      setCart([]);
+      setSelectedCustomerId('cust-walkin');
+      setLoadingProducts(false);
+      return () => {
+        mounted = false;
+      };
+    }
+
     async function init() {
       setLoadingProducts(true);
+      setProducts([]);
+      setCustomers([]);
+      setBills([]);
+      setCart([]);
+      setSelectedCustomerId('cust-walkin');
       const [prods, custs, pastBills] = await Promise.all([
         PosService.getProducts(),
         PosService.getCustomers(),
@@ -142,7 +157,6 @@ export default function PosBillingPage() {
       setProducts(prods);
       setCustomers(custs);
       setBills(pastBills);
-      setHeldBills(PosService.getHeldBills());
       setShift(PosService.getActiveShift());
       setSettings(PosService.getSettings());
       try {
@@ -159,7 +173,13 @@ export default function PosBillingPage() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [activeBusiness?.branchId]);
+
+  useEffect(() => {
+    setHeldBills(
+      activeBusiness?.id ? PosService.getHeldBills(activeBusiness.id) : [],
+    );
+  }, [activeBusiness?.id]);
 
   // Clock & network status
   useEffect(() => {
@@ -349,19 +369,34 @@ export default function PosBillingPage() {
   );
 
   const handleBarcodeEnter = useCallback(
-    (rawQuery: string) => {
+    async (rawQuery: string) => {
       const q = rawQuery.trim();
       if (!q) return;
-      const exactMatch = products.find(
-        (p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase(),
-      );
-      if (exactMatch) {
-        handleSelectProduct(exactMatch);
-        setSearchQuery('');
-        return;
-      }
-      if (filteredProducts.length === 1) {
-        handleSelectProduct(filteredProducts[0]);
+
+      const matched =
+        products.find(
+          (p) =>
+            p.barcode.trim().toLowerCase() === q.toLowerCase() ||
+            p.sku.trim().toLowerCase() === q.toLowerCase(),
+        ) ??
+        (filteredProducts.length === 1 ? filteredProducts[0] : undefined) ??
+        (await PosService.findProductByBarcode(q));
+
+      if (matched) {
+        const existingIdx = cart.findIndex((i) => i.productId === matched.id);
+        if (existingIdx >= 0) {
+          setSelectedCartIdx(existingIdx);
+          setSearchQuery('');
+          playPosBeep('duplicate', settings.soundEnabled);
+          toast({
+            type: 'info',
+            title: 'Already added',
+            message: `${matched.name} is already in the cart.`,
+            duration: 1800,
+          });
+          return;
+        }
+        handleSelectProduct(matched);
         setSearchQuery('');
         return;
       }
@@ -376,7 +411,7 @@ export default function PosBillingPage() {
         duration: 2200,
       });
     },
-    [products, filteredProducts, handleSelectProduct, settings.soundEnabled, toast],
+    [cart, products, filteredProducts, handleSelectProduct, settings.soundEnabled, toast],
   );
 
   const handleUpdateQty = useCallback(
@@ -428,6 +463,12 @@ export default function PosBillingPage() {
     setUndoState(null);
   };
 
+  useEffect(() => {
+    if (!undoState) return;
+    const timer = window.setTimeout(() => setUndoState(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [undoState]);
+
   const resetCurrentBill = useCallback(() => {
     setCart([]);
     setSelectedCartIdx(0);
@@ -441,6 +482,10 @@ export default function PosBillingPage() {
 
   const holdCurrentBill = useCallback(() => {
     if (cart.length === 0) return;
+    if (!activeBusiness?.id) {
+      toast({ type: 'error', title: 'Business Unavailable', message: 'Select an active business before holding a bill.' });
+      return;
+    }
     const label = selectedCustomer.isWalkIn
       ? `Hold #${heldBills.length + 1}`
       : selectedCustomer.name.split(' ')[0];
@@ -456,12 +501,16 @@ export default function PosBillingPage() {
     };
     const next = [...heldBills, held];
     setHeldBills(next);
-    PosService.saveHeldBills(next);
+    PosService.saveHeldBills(activeBusiness.id, next);
     resetCurrentBill();
     toast({ type: 'info', title: 'Bill Held', message: `${label} saved to held bills.` });
-  }, [cart, selectedCustomer, heldBills, selectedCustomerId, billDiscountType, billDiscountValue, totals.grandTotal, resetCurrentBill, toast]);
+  }, [cart, selectedCustomer, heldBills, selectedCustomerId, billDiscountType, billDiscountValue, totals.grandTotal, activeBusiness, resetCurrentBill, toast]);
 
   const loadHeldBill = (hb: PosHeldBill) => {
+    if (!activeBusiness?.id) {
+      toast({ type: 'error', title: 'Business Unavailable', message: 'Select an active business before recalling a bill.' });
+      return;
+    }
     setCart(hb.items);
     setSelectedCustomerId(hb.customerId || 'cust-walkin');
     setBillDiscountType(hb.billDiscountType);
@@ -469,7 +518,7 @@ export default function PosBillingPage() {
     setSelectedCartIdx(0);
     const next = heldBills.filter((x) => x.id !== hb.id);
     setHeldBills(next);
-    PosService.saveHeldBills(next);
+    PosService.saveHeldBills(activeBusiness.id, next);
   };
 
   const handleRecallHeldBill = (hb: PosHeldBill) => {
@@ -633,6 +682,8 @@ export default function PosBillingPage() {
               </Badge>
             </div>
             <div className="text-[11px] text-text-secondary flex items-center gap-2 flex-wrap">
+              <span>Branch: <strong>{activeBusiness?.branchName || '—'}</strong></span>
+              <span>•</span>
               <span>Cashier: <strong>{shift?.cashierName || '—'}</strong></span>
               <span>•</span>
               <span className="font-mono">
@@ -653,15 +704,6 @@ export default function PosBillingPage() {
             {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
             <span className="hidden sm:inline">{isOnline ? 'Online' : 'Offline'}</span>
           </div>
-
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label="Toggle theme"
-            className="min-w-[44px] min-h-[44px] rounded-xl border border-border bg-surface hover:bg-surface-secondary flex items-center justify-center text-text-secondary"
-          >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
 
           <button
             type="button"
@@ -762,7 +804,7 @@ export default function PosBillingPage() {
             value={searchQuery}
             onChange={setSearchQuery}
             onEnterSubmit={handleBarcodeEnter}
-            onOpenCameraScanner={() => setScannerOpen(true)}
+            onOpenCameraScanner={() => setScannerOpen((prev) => !prev)}
             shaking={searchShaking}
           />
           <CategoryChips
@@ -867,9 +909,13 @@ export default function PosBillingPage() {
           heldBills={heldBills}
           onRecall={handleRecallHeldBill}
           onDiscard={(id) => {
+             if (!activeBusiness?.id) {
+               toast({ type: 'error', title: 'Business Unavailable', message: 'Select an active business before discarding a held bill.' });
+               return;
+             }
             const next = heldBills.filter((x) => x.id !== id);
             setHeldBills(next);
-            PosService.saveHeldBills(next);
+             PosService.saveHeldBills(activeBusiness.id, next);
           }}
         />
       </footer>
@@ -1134,14 +1180,15 @@ export default function PosBillingPage() {
         isOpen={scannerOpen}
         onClose={() => setScannerOpen(false)}
         onDetected={handleBarcodeEnter}
+        onError={(message) =>
+          toast({ type: 'error', title: 'Camera Unavailable', message })
+        }
       />
 
       <SettingsModal
         isOpen={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         settings={settings}
-        theme={theme}
-        onToggleTheme={toggleTheme}
         onSave={(next) => {
           setSettings(PosService.saveSettings(next));
           toast({ type: 'success', title: 'Settings Saved', message: 'POS preferences updated.' });

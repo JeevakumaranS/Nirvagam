@@ -996,6 +996,10 @@ export class AccountingService {
   async createBalancedJournal(tx: any, params: AccountingJournalInput) {
     const lines = params.lines as CreateJournalDto['lines'];
     this.validateLines(lines);
+    if (!(params.date instanceof Date) || Number.isNaN(params.date.getTime())) {
+      throw new BadRequestException('A valid journal date is required');
+    }
+    await this.assertManualPostingDate(tx, params.businessId, params.date);
     await this.assertOpenFiscalPeriod(tx, params.businessId, params.date);
     await this.assertAccounts(tx, params.businessId, lines);
     await this.assertVoucherSemantics(tx, params.businessId, params.sourceType, lines);
@@ -1168,6 +1172,8 @@ export class AccountingService {
 
     const where: any = {
       businessId,
+      ...((params as any).branchId ? { branchId: (params as any).branchId } : {}),
+      ...((params as any).sourceType ? { sourceType: { in: String((params as any).sourceType).split(',').filter(Boolean) } } : {}),
       ...((params as any).status && (params as any).status !== 'ALL' ? { status: (params as any).status } : !(params as any).status ? { status: 'POSTED' } : {}),
       ...(params.search && {
         OR: [
@@ -1916,10 +1922,11 @@ export class AccountingService {
     return { lines, errors, statementStart, statementEnd, openingBalance, closingBalance };
   }
 
-  async matchBankStatementLine(businessId: string, lineId: string, journalEntryId: string, actorId?: string) {
+  async matchBankStatementLine(businessId: string, lineId: string, journalEntryId: string, actorId?: string, branchId?: string) {
     return this.prisma.$transaction(async (tx) => {
       const line = await tx.bankStatementLine.findFirst({ where: { id: lineId, statement: { businessId } }, include: { statement: true } });
       if (!line) throw new BadRequestException('Bank statement line not found');
+      if (branchId && line.statement.branchId !== branchId) throw new BadRequestException('Bank statement belongs to another branch');
       if (line.isLocked) throw new BadRequestException('Locked statement lines cannot be changed');
       if (line.isMatched) throw new BadRequestException('This statement line is already matched');
       const journal = await tx.journalEntry.findFirst({ where: { id: journalEntryId, businessId, status: 'POSTED' }, include: { lines: true } });
@@ -1936,10 +1943,11 @@ export class AccountingService {
     });
   }
 
-  async unmatchBankStatementLine(businessId: string, lineId: string, actorId?: string) {
+  async unmatchBankStatementLine(businessId: string, lineId: string, actorId?: string, branchId?: string) {
     return this.prisma.$transaction(async (tx) => {
-      const line = await tx.bankStatementLine.findFirst({ where: { id: lineId, statement: { businessId } } });
+      const line = await tx.bankStatementLine.findFirst({ where: { id: lineId, statement: { businessId } }, include: { statement: true } });
       if (!line) throw new BadRequestException('Bank statement line not found');
+      if (branchId && line.statement.branchId !== branchId) throw new BadRequestException('Bank statement belongs to another branch');
       if (line.isLocked) throw new BadRequestException('Locked statement lines cannot be changed');
       const updated = await tx.bankStatementLine.update({ where: { id: lineId }, data: { matchedJournalEntryId: null, isMatched: false } });
       await this.recordAudit(tx, businessId, 'UNMATCH', line.statementId, actorId, { lineId }, 'BankStatementLine');
@@ -1947,10 +1955,11 @@ export class AccountingService {
     });
   }
 
-  async setBankStatementStatus(businessId: string, statementId: string, status: 'FINALIZED' | 'REOPENED', actorId?: string) {
+  async setBankStatementStatus(businessId: string, statementId: string, status: 'FINALIZED' | 'REOPENED', actorId?: string, branchId?: string) {
     return this.prisma.$transaction(async (tx) => {
       const statement = await tx.bankStatement.findFirst({ where: { id: statementId, businessId }, include: { lines: true } });
       if (!statement) throw new BadRequestException('Bank statement not found');
+      if (branchId && statement.branchId !== branchId) throw new BadRequestException('Bank statement belongs to another branch');
       if (status === 'FINALIZED') {
         const reconciliation = await this.getBankStatementReconciliation(tx, statement, businessId);
         if (reconciliation.unmatchedCount > 0) throw new BadRequestException(`Statement cannot be finalized while ${reconciliation.unmatchedCount} bank transaction(s) remain unmatched`);

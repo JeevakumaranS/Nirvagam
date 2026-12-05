@@ -7,9 +7,10 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
+import { CalendarPicker } from "@/components/ui/calendar-picker";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
-import { exportToCsv, formatINR } from "@/components/accounting/format";
+import { exportToExcel, formatINR } from "@/components/accounting/format";
 import { Download, Info, Plus, RotateCcw, Trash2 } from "lucide-react";
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -90,7 +91,7 @@ export function ReceiptsScreen({
         accountId: prev.accountId || defaultCash,
       }));
     } catch (err: any) {
-      toast({ type: "error", title: "Failed to load receipts", message: err.message });
+      toast({ type: "error", title: "Failed to load income", message: err.message });
     } finally {
       setLoading(false);
     }
@@ -149,22 +150,22 @@ export function ReceiptsScreen({
           allocations,
         }),
       });
-      toast({ type: "success", title: "Receipt posted", message: "Ledger entries updated automatically." });
+      toast({ type: "success", title: "Income posted", message: "Ledger entries updated automatically." });
       setModalOpen(false);
       setForm((prev) => ({ ...prev, amount: "", notes: "", selectedInvoices: {} }));
       loadData();
     } catch (err: any) {
-      toast({ type: "error", title: "Unable to save receipt", message: err.message });
+      toast({ type: "error", title: "Unable to save income", message: err.message });
     } finally {
       setSaving(false);
     }
   };
 
   const handleReverse = async (row: any) => {
-    if (!window.confirm(`Reverse receipt ${row.voucherNo}? A reversing ledger entry will be created.`)) return;
+    if (!window.confirm(`Reverse income ${row.voucherNo}? A reversing ledger entry will be created.`)) return;
     try {
       await apiFetch(`/books/vouchers/${row.id}/reverse`, { method: "POST" });
-      toast({ type: "success", title: "Receipt reversed" });
+      toast({ type: "success", title: "Income reversed" });
       loadData();
     } catch (err: any) {
       toast({ type: "error", title: "Reversal failed", message: err.message });
@@ -172,22 +173,19 @@ export function ReceiptsScreen({
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
+    <div className="min-w-0 space-y-5">
+      <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3">
         <div>
-          <h2 className="text-base font-semibold text-text-primary">Receipts (Money In)</h2>
-          <p className="text-xs text-text-secondary">
-            Record customer payments and other income into Cash or Bank.
-          </p>
+          <h2 className="text-base font-semibold text-text-primary">Income (Money In)</h2>
         </div>
         <div className="flex items-center gap-2">
           <Button
             size="sm"
             variant="secondary"
             onClick={() =>
-              exportToCsv(
-                "receipts.csv",
-                ["Receipt No", "Date", "Received From", "Account", "Mode", "Amount", "Status"],
+              exportToExcel(
+                "income.xlsx",
+                ["Income No", "Date", "Received From", "Account", "Mode", "Amount", "Status"],
                 rows.map((r) => [
                   r.voucherNo,
                   new Date(r.date).toLocaleDateString(),
@@ -201,7 +199,7 @@ export function ReceiptsScreen({
             }
             icon={<Download className="h-3.5 w-3.5" />}
           >
-            Export
+            Export Excel
           </Button>
           {canCreate && (
             <Button
@@ -210,52 +208,37 @@ export function ReceiptsScreen({
               onClick={() => setModalOpen(true)}
               icon={<Plus className="h-3.5 w-3.5" />}
             >
-              Add Receipt
+              Add Income
             </Button>
           )}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-        <Input placeholder="Search receipt # or notes..." value={search} onChange={(e) => setSearch(e.target.value)} />
-        <Select
-          value={customerFilter}
-          onChange={(e) => setCustomerFilter(e.target.value)}
-          options={[
-            { value: "", label: "All Customers" },
-            ...customers.map((c) => ({ value: c.id, label: c.name })),
-          ]}
-        />
-        <Select
-          value={modeFilter}
-          onChange={(e) => setModeFilter(e.target.value)}
-          options={[
-            { value: "ALL", label: "All Modes" },
-            { value: "CASH", label: "Cash" },
-            { value: "BANK", label: "Bank" },
-          ]}
-        />
-        <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-        <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+      <div className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border/70 bg-surface-secondary/30 p-3 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="min-w-0"><label className="mb-1 block text-xs font-medium text-text-secondary">Search</label><Input placeholder="Income # or notes..." value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+        <div className="min-w-0"><label className="mb-1 block text-xs font-medium text-text-secondary">Customer</label><Select value={customerFilter} onChange={(e) => setCustomerFilter(e.target.value)} options={[{ value: "", label: "All Customers" }, ...customers.map((c) => ({ value: c.id, label: c.name }))]} /></div>
+        <div className="min-w-0"><label className="mb-1 block text-xs font-medium text-text-secondary">Mode</label><Select value={modeFilter} onChange={(e) => setModeFilter(e.target.value)} options={[{ value: "ALL", label: "All Modes" }, { value: "CASH", label: "Cash" }, { value: "BANK", label: "Bank" }]} /></div>
+        <CalendarPicker mode="date" label="From Date" value={from} onChange={setFrom} className="h-9" />
+        <CalendarPicker mode="date" label="To Date" value={to} onChange={setTo} className="h-9" />
       </div>
 
       {loading ? (
         <Skeleton className="h-44 w-full" />
       ) : rows.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border p-8 text-center">
-          <p className="text-xs text-text-secondary">No receipts recorded yet.</p>
+          <p className="text-xs text-text-secondary">No income recorded yet.</p>
           {canCreate && (
             <Button size="sm" variant="primary" className="mt-3" onClick={() => setModalOpen(true)}>
-              Add your first receipt
+              Add your first income entry
             </Button>
           )}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-border/80 bg-white dark:bg-surface">
-          <table className="w-full text-left text-xs">
+        <div className="min-w-0 overflow-x-auto rounded-xl border border-border/80 bg-white dark:bg-surface">
+          <table className="w-full min-w-[900px] text-left text-xs">
             <thead className="border-b border-border bg-slate-50 text-[11px] uppercase text-text-secondary dark:bg-surface-secondary">
-              <tr>
-                <th className="px-4 py-2.5">Receipt No</th>
+                <tr className="h-11">
+                <th className="px-4 py-2.5">Income No</th>
                 <th className="px-4 py-2.5">Date</th>
                 <th className="px-4 py-2.5">Received From</th>
                 <th className="px-4 py-2.5">Deposit Account</th>
@@ -268,21 +251,21 @@ export function ReceiptsScreen({
             <tbody className="divide-y divide-border/50">
               {rows.map((r) => (
                 <tr key={r.id} className="hover:bg-slate-50/60 dark:hover:bg-surface-secondary/20">
-                  <td className="px-4 py-2 font-mono text-accent">{r.voucherNo}</td>
-                  <td className="px-4 py-2 whitespace-nowrap">{new Date(r.date).toLocaleDateString()}</td>
-                  <td className="px-4 py-2 font-medium text-text-primary">{r.partyName}</td>
-                  <td className="px-4 py-2 text-text-secondary">{r.accountName}</td>
-                  <td className="px-4 py-2">{r.mode}</td>
-                  <td className="px-4 py-2 text-right font-mono font-semibold">{formatINR(r.amount)}</td>
-                  <td className="px-4 py-2 text-center">
+                  <td className="px-4 py-3 font-mono text-accent">{r.voucherNo}</td>
+                  <td className="whitespace-nowrap px-4 py-3">{new Date(r.date).toLocaleDateString()}</td>
+                  <td className="px-4 py-3 font-medium text-text-primary">{r.partyName}</td>
+                  <td className="px-4 py-3 text-text-secondary">{r.accountName}</td>
+                  <td className="px-4 py-3">{r.mode}</td>
+                  <td className="px-4 py-3 text-right font-mono font-semibold">{formatINR(r.amount)}</td>
+                  <td className="px-4 py-3 text-center">
                     <Badge size="sm" variant={r.status === "REVERSED" ? "danger" : "success"}>
                       {r.status}
                     </Badge>
                   </td>
                   {canReverse && (
-                    <td className="px-4 py-2 text-right">
+                    <td className="px-4 py-3 text-right">
                       {r.status !== "REVERSED" && (
-                        <Button size="sm" variant="ghost" onClick={() => handleReverse(r)} title="Reverse Receipt">
+                        <Button size="sm" variant="ghost" onClick={() => handleReverse(r)} title="Reverse Income">
                           <RotateCcw className="h-3.5 w-3.5 text-danger" />
                         </Button>
                       )}
@@ -295,7 +278,7 @@ export function ReceiptsScreen({
         </div>
       )}
 
-      <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Add Receipt (Money In)" maxWidth="lg">
+      <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Add Income (Money In)" maxWidth="lg">
         <form onSubmit={handleSave} className="space-y-3">
           <div className="flex gap-2">
             {(["CUSTOMER_PAYMENT", "OTHER_INCOME"] as const).map((t) => (
@@ -315,7 +298,7 @@ export function ReceiptsScreen({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input label="Date *" type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />
+            <CalendarPicker mode="date" label="Date *" value={form.date} onChange={(date) => setForm({ ...form, date })} required className="h-9" />
             <Input
               label="Amount (₹) *"
               type="number"
@@ -434,7 +417,7 @@ export function ReceiptsScreen({
               Cancel
             </Button>
             <Button type="submit" variant="primary" loading={saving}>
-              Save Receipt
+              Save Income
             </Button>
           </div>
         </form>
@@ -590,21 +573,18 @@ export function PaymentsScreen({
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
+    <div className="min-w-0 space-y-5">
+      <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3">
         <div>
           <h2 className="text-base font-semibold text-text-primary">Payments (Money Out)</h2>
-          <p className="text-xs text-text-secondary">
-            Supplier payments, direct expenses, fund transfers, and other payouts.
-          </p>
         </div>
         <div className="flex items-center gap-2">
           <Button
             size="sm"
             variant="secondary"
             onClick={() =>
-              exportToCsv(
-                "payments.csv",
+              exportToExcel(
+                "payments.xlsx",
                 ["Payment No", "Date", "Type", "Paid To", "Paid From", "Amount", "Status"],
                 rows.map((r) => [
                   r.voucherNo,
@@ -619,7 +599,7 @@ export function PaymentsScreen({
             }
             icon={<Download className="h-3.5 w-3.5" />}
           >
-            Export
+            Export Excel
           </Button>
           {canCreate && (
             <Button size="sm" variant="primary" onClick={() => setModalOpen(true)} icon={<Plus className="h-3.5 w-3.5" />}>
@@ -629,21 +609,11 @@ export function PaymentsScreen({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-        <Input placeholder="Search payment # or notes..." value={search} onChange={(e) => setSearch(e.target.value)} />
-        <Select
-          value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value)}
-          options={[
-            { value: "ALL", label: "All Types" },
-            { value: "SUPPLIER_PAYMENT", label: "Supplier Payment" },
-            { value: "EXPENSE", label: "Expense" },
-            { value: "FUND_TRANSFER", label: "Fund Transfer" },
-            { value: "OTHER", label: "Other" },
-          ]}
-        />
-        <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-        <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+      <div className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border/70 bg-surface-secondary/30 p-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="min-w-0"><label className="mb-1 block text-xs font-medium text-text-secondary">Search</label><Input placeholder="Payment # or notes..." value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+        <div className="min-w-0"><label className="mb-1 block text-xs font-medium text-text-secondary">Payment type</label><Select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} options={[{ value: "ALL", label: "All Types" }, { value: "SUPPLIER_PAYMENT", label: "Supplier Payment" }, { value: "EXPENSE", label: "Expense" }, { value: "FUND_TRANSFER", label: "Fund Transfer" }, { value: "OTHER", label: "Other" }]} /></div>
+        <CalendarPicker mode="date" label="From Date" value={from} onChange={setFrom} className="h-9" />
+        <CalendarPicker mode="date" label="To Date" value={to} onChange={setTo} className="h-9" />
       </div>
 
       {loading ? (
@@ -658,10 +628,10 @@ export function PaymentsScreen({
           )}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-border/80 bg-white dark:bg-surface">
-          <table className="w-full text-left text-xs">
+        <div className="min-w-0 overflow-x-auto rounded-xl border border-border/80 bg-white dark:bg-surface">
+          <table className="w-full min-w-[900px] text-left text-xs">
             <thead className="border-b border-border bg-slate-50 text-[11px] uppercase text-text-secondary dark:bg-surface-secondary">
-              <tr>
+                <tr className="h-11">
                 <th className="px-4 py-2.5">Payment No</th>
                 <th className="px-4 py-2.5">Date</th>
                 <th className="px-4 py-2.5">Type</th>
@@ -675,19 +645,19 @@ export function PaymentsScreen({
             <tbody className="divide-y divide-border/50">
               {rows.map((r) => (
                 <tr key={r.id} className="hover:bg-slate-50/60 dark:hover:bg-surface-secondary/20">
-                  <td className="px-4 py-2 font-mono text-accent">{r.voucherNo}</td>
-                  <td className="px-4 py-2 whitespace-nowrap">{new Date(r.date).toLocaleDateString()}</td>
-                  <td className="px-4 py-2">{String(r.paymentType).replace(/_/g, " ")}</td>
-                  <td className="px-4 py-2 font-medium text-text-primary">{r.paidTo}</td>
-                  <td className="px-4 py-2 text-text-secondary">{r.fromAccountName}</td>
-                  <td className="px-4 py-2 text-right font-mono font-semibold">{formatINR(r.amount)}</td>
-                  <td className="px-4 py-2 text-center">
+                  <td className="px-4 py-3 font-mono text-accent">{r.voucherNo}</td>
+                  <td className="whitespace-nowrap px-4 py-3">{new Date(r.date).toLocaleDateString()}</td>
+                  <td className="px-4 py-3">{String(r.paymentType).replace(/_/g, " ")}</td>
+                  <td className="px-4 py-3 font-medium text-text-primary">{r.paidTo}</td>
+                  <td className="px-4 py-3 text-text-secondary">{r.fromAccountName}</td>
+                  <td className="px-4 py-3 text-right font-mono font-semibold">{formatINR(r.amount)}</td>
+                  <td className="px-4 py-3 text-center">
                     <Badge size="sm" variant={r.status === "REVERSED" ? "danger" : "success"}>
                       {r.status}
                     </Badge>
                   </td>
                   {canReverse && (
-                    <td className="px-4 py-2 text-right">
+                    <td className="px-4 py-3 text-right">
                       {r.status !== "REVERSED" && (
                         <Button size="sm" variant="ghost" onClick={() => handleReverse(r)} title="Reverse Payment">
                           <RotateCcw className="h-3.5 w-3.5 text-danger" />
@@ -733,7 +703,7 @@ export function PaymentsScreen({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input label="Date *" type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />
+            <CalendarPicker mode="date" label="Date *" value={form.date} onChange={(date) => setForm({ ...form, date })} required className="h-9" />
             <Input
               label="Amount (₹) *"
               type="number"
@@ -953,9 +923,6 @@ export function JournalEntriesScreen({ canEdit }: { canEdit: boolean }) {
             <h2 className="text-base font-semibold text-text-primary">Journal Entries</h2>
             <Badge size="sm" variant="warning">Advanced</Badge>
           </div>
-          <p className="text-xs text-text-secondary">
-            Manual double-entry adjustments and corrections.
-          </p>
         </div>
         {canEdit && (
           <Button size="sm" variant="primary" onClick={() => setModalOpen(true)} icon={<Plus className="h-3.5 w-3.5" />}>
@@ -966,7 +933,7 @@ export function JournalEntriesScreen({ canEdit }: { canEdit: boolean }) {
 
       <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-300">
         <Info className="h-4 w-4 shrink-0" />
-        <span>Use only for manual corrections and adjustments. Regular sales, purchases, receipts, and payments post automatically.</span>
+        <span>Use only for manual corrections and adjustments. Regular sales, purchases, income, and payments post automatically.</span>
       </div>
 
       {!canEdit && (
@@ -1024,7 +991,7 @@ export function JournalEntriesScreen({ canEdit }: { canEdit: boolean }) {
       <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="New Journal Entry (Advanced)" maxWidth="2xl">
         <form onSubmit={handleSave} className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <Input label="Date *" type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+            <CalendarPicker mode="date" label="Date *" value={date} onChange={setDate} required className="h-9" />
             <div className="sm:col-span-2">
               <Input label="Narration *" value={narration} onChange={(e) => setNarration(e.target.value)} placeholder="Reason for adjustment" required />
             </div>

@@ -23,7 +23,8 @@ export class BooksService {
   ): Promise<string> {
     const seq = await tx.documentSequence.upsert({
       where: {
-        branchId_documentType: {
+        businessId_branchId_documentType: {
+          businessId,
           branchId,
           documentType,
         },
@@ -72,7 +73,7 @@ export class BooksService {
     return branch;
   }
 
-  async listReceipts(businessId: string, query: any = {}) {
+  async listReceipts(businessId: string, branchId: string | undefined, query: any = {}) {
     const from = query.from ? new Date(query.from) : undefined;
     const to = query.to ? new Date(query.to) : undefined;
     const search = String(query.search || '').trim();
@@ -80,6 +81,7 @@ export class BooksService {
     const entries = await this.prisma.journalEntry.findMany({
       where: {
         businessId,
+        ...(branchId ? { branchId } : {}),
         OR: [
           { sourceType: { in: ['BOOKS_RECEIPT_CUSTOMER', 'BOOKS_RECEIPT_INCOME'] } },
           { entryNumber: { startsWith: 'RCT-' } },
@@ -169,12 +171,13 @@ export class BooksService {
       receiptType: 'CUSTOMER_PAYMENT' | 'OTHER_INCOME';
       date: string;
       amount: number;
-      mode: 'CASH' | 'BANK';
+      mode?: PaymentMode | 'BANK' | 'CASH' | 'UPI' | 'CARD' | 'CHEQUE';
       accountId: string;
       customerId?: string;
       incomeAccountId?: string;
       notes?: string;
       allocations?: Array<{ invoiceId: string; amount: number }>;
+      idempotencyKey?: string;
     },
   ) {
     const amount = Number(dto.amount);
@@ -183,10 +186,11 @@ export class BooksService {
     }
     const branch = await this.resolveBranch(businessId, branchId);
     const receiptDate = dto.date ? new Date(dto.date) : new Date();
+    if (Number.isNaN(receiptDate.getTime())) throw new BadRequestException('A valid receipt date is required');
 
     const depositAccount = await this.prisma.chartOfAccount.findFirst({
       where: {
-        id: dto.accountId,
+        ...(dto.accountId ? { id: dto.accountId } : { systemKey: 'CASH_DEFAULT' }),
         businessId,
         isActive: true,
         OR: [{ isCash: true }, { isBank: true }],
@@ -195,8 +199,16 @@ export class BooksService {
     if (!depositAccount) {
       throw new BadRequestException('Select an active Cash or Bank account');
     }
+    const receiptMode: PaymentMode = dto.mode === 'CASH' ? PaymentMode.CASH : dto.mode === 'BANK' ? PaymentMode.BANK_TRANSFER : (dto.mode ? dto.mode as PaymentMode : (depositAccount.isCash ? PaymentMode.CASH : PaymentMode.BANK_TRANSFER));
+    if (receiptMode === PaymentMode.CREDIT) throw new BadRequestException('Credit is not a valid receipt mode');
+    if (receiptMode === PaymentMode.CASH && !depositAccount.isCash) throw new BadRequestException('Cash receipts must use a Cash account');
+    if (receiptMode !== PaymentMode.CASH && !depositAccount.isBank) throw new BadRequestException('Non-cash receipts must use a Bank account');
 
     return this.prisma.$transaction(async (tx) => {
+      if (dto.idempotencyKey) {
+        const existing = await tx.journalEntry.findFirst({ where: { businessId, idempotencyKey: dto.idempotencyKey } });
+        if (existing) return existing;
+      }
       const voucherNo = await this.nextVoucherNumber(
         tx,
         businessId,
@@ -232,6 +244,7 @@ export class BooksService {
           narration: dto.notes?.trim() || `Receipt ${voucherNo} from ${customer.name}`,
           reference: voucherNo,
           sourceType: 'BOOKS_RECEIPT_CUSTOMER',
+          idempotencyKey: dto.idempotencyKey,
           createdById: userId,
           lines: [
             {
@@ -256,11 +269,12 @@ export class BooksService {
             branchId: branch.id,
             type: 'CUSTOMER_RECEIPT',
             customerId: customer.id,
-            mode: dto.mode === 'CASH' ? PaymentMode.CASH : PaymentMode.BANK_TRANSFER,
+            mode: receiptMode,
             amount,
             paymentDate: receiptDate,
             reference: voucherNo,
             notes: dto.notes?.trim() || undefined,
+            idempotencyKey: dto.idempotencyKey,
           },
         });
 
@@ -275,6 +289,7 @@ export class BooksService {
             where: {
               id: alloc.invoiceId,
               customerId: customer.id,
+              branchId: branch.id,
               documentStatus: 'POSTED',
             },
           });
@@ -338,6 +353,7 @@ export class BooksService {
         narration: dto.notes?.trim() || `Other income ${voucherNo} (${incomeAccount.name})`,
         reference: voucherNo,
         sourceType: 'BOOKS_RECEIPT_INCOME',
+        idempotencyKey: dto.idempotencyKey,
         createdById: userId,
         lines: [
           {
@@ -369,7 +385,7 @@ export class BooksService {
     });
   }
 
-  async listPayments(businessId: string, query: any = {}) {
+  async listPayments(businessId: string, branchId: string | undefined, query: any = {}) {
     const from = query.from ? new Date(query.from) : undefined;
     const to = query.to ? new Date(query.to) : undefined;
     const search = String(query.search || '').trim();
@@ -377,6 +393,7 @@ export class BooksService {
     const entries = await this.prisma.journalEntry.findMany({
       where: {
         businessId,
+        ...(branchId ? { branchId } : {}),
         OR: [
           {
             sourceType: {
@@ -486,10 +503,12 @@ export class BooksService {
       date: string;
       amount: number;
       fromAccountId: string;
+      mode?: PaymentMode;
       supplierId?: string;
       targetAccountId?: string;
       notes?: string;
       allocations?: Array<{ billId: string; amount: number }>;
+      idempotencyKey?: string;
     },
   ) {
     const amount = Number(dto.amount);
@@ -498,10 +517,11 @@ export class BooksService {
     }
     const branch = await this.resolveBranch(businessId, branchId);
     const paymentDate = dto.date ? new Date(dto.date) : new Date();
+    if (Number.isNaN(paymentDate.getTime())) throw new BadRequestException('A valid payment date is required');
 
     const fromAccount = await this.prisma.chartOfAccount.findFirst({
       where: {
-        id: dto.fromAccountId,
+        ...(dto.fromAccountId ? { id: dto.fromAccountId } : { systemKey: 'CASH_DEFAULT' }),
         businessId,
         isActive: true,
         OR: [{ isCash: true }, { isBank: true }],
@@ -510,8 +530,16 @@ export class BooksService {
     if (!fromAccount) {
       throw new BadRequestException('Select an active Paid From (Cash/Bank) account');
     }
+    const paymentMode = dto.mode || (fromAccount.isCash ? PaymentMode.CASH : PaymentMode.BANK_TRANSFER);
+    if (paymentMode === PaymentMode.CREDIT) throw new BadRequestException('Credit is not a valid payment mode');
+    if (paymentMode === PaymentMode.CASH && !fromAccount.isCash) throw new BadRequestException('Cash payments must use a Cash account');
+    if (paymentMode !== PaymentMode.CASH && !fromAccount.isBank) throw new BadRequestException('Non-cash payments must use a Bank account');
 
     return this.prisma.$transaction(async (tx) => {
+      if (dto.idempotencyKey) {
+        const existing = await tx.journalEntry.findFirst({ where: { businessId, idempotencyKey: dto.idempotencyKey } });
+        if (existing) return existing;
+      }
       const isTransfer = dto.paymentType === 'FUND_TRANSFER';
       const voucherNo = await this.nextVoucherNumber(
         tx,
@@ -548,6 +576,7 @@ export class BooksService {
           narration: dto.notes?.trim() || `Payment ${voucherNo} to ${supplier.name}`,
           reference: voucherNo,
           sourceType: 'BOOKS_PAYMENT_SUPPLIER',
+          idempotencyKey: dto.idempotencyKey,
           createdById: userId,
           lines: [
             {
@@ -581,7 +610,7 @@ export class BooksService {
             paymentNumber: voucherNo,
             paymentDate,
             paymentType: 'BILL_PAYMENT',
-            mode: fromAccount.isCash ? PaymentMode.CASH : PaymentMode.BANK_TRANSFER,
+            mode: paymentMode,
             amount,
             allocatedAmount: totalAllocated,
             unallocatedAmount: Math.max(0, amount - totalAllocated),
@@ -591,6 +620,7 @@ export class BooksService {
             reference: voucherNo,
             notes: dto.notes?.trim() || undefined,
             createdById: userId,
+            idempotencyKey: dto.idempotencyKey,
           },
         });
 
@@ -600,6 +630,7 @@ export class BooksService {
               id: alloc.billId,
               businessId,
               supplierId: supplier.id,
+              branchId: branch.id,
               isDeleted: false,
             },
           });
@@ -675,6 +706,7 @@ export class BooksService {
             : `Payment ${voucherNo}: ${targetAccount.name}`),
         reference: voucherNo,
         sourceType,
+        idempotencyKey: dto.idempotencyKey,
         createdById: userId,
         lines: [
           {
@@ -720,16 +752,41 @@ export class BooksService {
     if (entry.status === 'REVERSED') {
       throw new BadRequestException('Voucher is already reversed');
     }
+    if (branchId && entry.branchId && entry.branchId !== branchId) {
+      throw new BadRequestException('Voucher belongs to another branch');
+    }
     return this.prisma.$transaction(async (tx) => {
-      return this.accounting.reverseJournal(
+      const reversal = await this.accounting.reverseJournal(
         tx,
         businessId,
         entry.id,
         `REV-${entry.entryNumber}`,
         `Reversal of ${entry.entryNumber}`,
-        branchId || entry.branchId || undefined,
+        entry.branchId || branchId || undefined,
         userId,
       );
+      if (entry.sourceType === 'BOOKS_RECEIPT_CUSTOMER') {
+        const payment = await tx.payment.findFirst({ where: { branchId: entry.branchId || branchId, reference: entry.entryNumber }, include: { allocations: true } });
+        for (const allocation of payment?.allocations || []) {
+          if (!allocation.salesInvoiceId) continue;
+          const invoice = await tx.salesInvoice.findUnique({ where: { id: allocation.salesInvoiceId } });
+          if (!invoice) continue;
+          const paidAmount = Math.max(0, Number(invoice.paidAmount) - Number(allocation.amount));
+          await tx.salesInvoice.update({ where: { id: invoice.id }, data: { paidAmount, paymentStatus: paidAmount <= 0.01 ? PaymentStatus.UNPAID : paidAmount >= Number(invoice.grandTotal) - 0.005 ? PaymentStatus.PAID : PaymentStatus.PARTIALLY_PAID } });
+        }
+        if (payment) await tx.paymentAllocation.deleteMany({ where: { paymentId: payment.id } });
+      }
+      if (entry.sourceType === 'BOOKS_PAYMENT_SUPPLIER') {
+        const payment = await tx.purchasePayment.findFirst({ where: { branchId: entry.branchId || branchId, journalEntryId: entry.id }, include: { allocations: true } });
+        for (const allocation of payment?.allocations || []) {
+          const bill = await tx.purchaseInvoice.findUnique({ where: { id: allocation.purchaseInvoiceId } });
+          if (!bill) continue;
+          const paidAmount = Math.max(0, Number(bill.paidAmount) - Number(allocation.amount));
+          await tx.purchaseInvoice.update({ where: { id: bill.id }, data: { paidAmount, balanceAmount: Math.max(0, Number(bill.grandTotal) - paidAmount), status: paidAmount >= Number(bill.grandTotal) - 0.01 ? 'PAID' : paidAmount > 0 ? 'PARTIALLY_PAID' : 'APPROVED' } });
+        }
+        if (payment) await tx.purchasePaymentAllocation.deleteMany({ where: { purchasePaymentId: payment.id } });
+      }
+      return reversal;
     });
   }
 

@@ -91,18 +91,32 @@ export function VoucherForm({
       };
       const sourceType = voucherType === 'RECEIPT' ? 'CUSTOMER_RECEIPT' : voucherType === 'PAYMENT' ? 'SUPPLIER_PAYMENT' : `MANUAL_${voucherType}`;
       const endpoint = editingDraft?.id ? `/accounting/journals/${editingDraft.id}` : '/accounting/journals';
-      await apiFetch(endpoint, {
-        method: editingDraft?.id ? 'PATCH' : 'POST',
-        body: JSON.stringify({
-          narration: payload.narration,
-          date: payload.date,
-          branchId: payload.branchId,
-          reference: payload.sourceDocNumber,
-          sourceType,
-          status: mode === 'POST' ? 'POSTED' : 'DRAFT',
-          lines: payload.lines.map((line) => ({ accountId: line.accountId, debit: line.debit, credit: line.credit, notes: line.narration, partyType: line.partyType, partyId: line.partyId })),
-        }),
-      });
+      const idempotencyKey = typeof crypto !== 'undefined' ? crypto.randomUUID() : undefined;
+      const normalizedLines = payload.lines.map((line) => ({ accountId: line.accountId, debit: line.debit, credit: line.credit, notes: line.narration, partyType: line.partyType, partyId: line.partyId }));
+      if (mode === 'POST' && !editingDraft?.id && (voucherType === 'RECEIPT' || voucherType === 'PAYMENT')) {
+        const money = normalizedLines.reduce((sum, line) => sum + Number(line.debit || 0), 0);
+        if (!Number.isFinite(money) || money <= 0) throw new Error('Enter a valid voucher amount');
+        if (voucherType === 'RECEIPT') {
+          const deposit = normalizedLines.find((line) => line.debit > 0 && accounts.find((account) => account.id === line.accountId && (account.isCash || account.isBank)));
+          const counterpart = normalizedLines.find((line) => line.credit > 0 && line.accountId !== deposit?.accountId);
+          const depositAccount = accounts.find((account) => account.id === deposit?.accountId);
+          if (!deposit || !counterpart || !depositAccount) throw new Error('Receipt requires a Cash/Bank debit and a credit account');
+          const customerLine = counterpart.partyType === 'CUSTOMER' ? counterpart : undefined;
+          await apiFetch('/books/receipts', { method: 'POST', body: JSON.stringify({ receiptType: customerLine ? 'CUSTOMER_PAYMENT' : 'OTHER_INCOME', date: payload.date, amount: money, mode: depositAccount.isCash ? 'CASH' : 'BANK_TRANSFER', accountId: deposit.accountId, customerId: customerLine?.partyId, incomeAccountId: customerLine ? undefined : counterpart.accountId, notes: payload.narration, idempotencyKey }) });
+        } else {
+          const source = normalizedLines.find((line) => line.credit > 0 && accounts.find((account) => account.id === line.accountId && (account.isCash || account.isBank)));
+          const target = normalizedLines.find((line) => line.debit > 0 && line.accountId !== source?.accountId);
+          const sourceAccount = accounts.find((account) => account.id === source?.accountId);
+          if (!source || !target || !sourceAccount) throw new Error('Payment requires a debit account and a Cash/Bank credit');
+          const supplierLine = target.partyType === 'SUPPLIER' ? target : undefined;
+          await apiFetch('/books/payments', { method: 'POST', body: JSON.stringify({ paymentType: supplierLine ? 'SUPPLIER_PAYMENT' : 'EXPENSE', date: payload.date, amount: money, mode: sourceAccount.isCash ? 'CASH' : 'BANK_TRANSFER', fromAccountId: source.accountId, supplierId: supplierLine?.partyId, targetAccountId: supplierLine ? undefined : target.accountId, notes: payload.narration, idempotencyKey }) });
+        }
+      } else {
+        await apiFetch(endpoint, {
+          method: editingDraft?.id ? 'PATCH' : 'POST',
+          body: JSON.stringify({ narration: payload.narration, date: payload.date, branchId: payload.branchId, reference: payload.sourceDocNumber, sourceType, status: mode === 'POST' ? 'POSTED' : 'DRAFT', lines: normalizedLines }),
+        });
+      }
       toast({ title: mode === 'DRAFT' ? 'Draft saved' : 'Voucher posted to ledger', type: 'success' });
       onSaved();
       onClose();
@@ -143,7 +157,7 @@ export function VoucherForm({
             >
               <option value="JOURNAL">Journal</option>
               <option value="PAYMENT">Payment</option>
-              <option value="RECEIPT">Receipt</option>
+              <option value="RECEIPT">Income</option>
               <option value="CONTRA">Contra (Cash/Bank)</option>
               <option value="ADJUSTMENT">Adjustment</option>
               <option value="OPENING">Opening</option>
