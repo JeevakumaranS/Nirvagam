@@ -52,28 +52,62 @@ export const INVENTORY_CATALOG_FIELDS: ImportFieldDefinition[] = [
   { key: 'minStockLevel', header: 'Minimum Stock Level', type: 'number', description: 'Non-negative decimal' },
   { key: 'openingStock', header: 'Opening Stock', type: 'number', description: 'Only for new products; never changes existing stock' },
   { key: 'openingStockBranch', header: 'Opening Stock Branch Code', type: 'text', description: 'Required when opening stock is supplied' },
+  { key: 'batchNumber', header: 'Batch Number', type: 'text', description: 'Optional batch number' },
+  { key: 'serialNumber', header: 'Serial Number', type: 'text', description: 'Optional serial number' },
+  { key: 'manufacturingDate', header: 'Manufacturing Date', type: 'text', description: 'Optional date (YYYY-MM-DD)' },
+  { key: 'expiryDate', header: 'Expiry Date', type: 'text', description: 'Optional date (YYYY-MM-DD)' },
 ];
 
 export const INVENTORY_PRODUCT_FIELDS: ImportFieldDefinition[] = INVENTORY_CATALOG_FIELDS.filter((field) => ![
   'variantSku', 'variantBarcode', 'variantAttributes',
 ].includes(field.key));
 
-export const INVENTORY_STANDARD_TEMPLATE_FIELDS = INVENTORY_PRODUCT_FIELDS.filter((field) => field.key !== 'hasVariants');
-// Variant-enabled products have no parent barcode. Barcodes belong to the
-// individual variant rows; the parent HSN remains the shared product value.
-export const INVENTORY_VARIANT_PRODUCT_FIELDS = INVENTORY_PRODUCT_FIELDS.filter((field) => !['hasVariants', 'barcode'].includes(field.key));
-export const INVENTORY_VARIANT_FLAT_TEMPLATE_FIELDS = INVENTORY_CATALOG_FIELDS.filter((field) => field.key !== 'hasVariants');
+export const INVENTORY_STANDARD_TEMPLATE_FIELDS: ImportFieldDefinition[] = [
+  { key: 'name', header: 'Product Name', required: true, type: 'text', description: 'Product display name' },
+  { key: 'sku', header: 'Product SKU', required: true, type: 'text', description: 'Business-scoped parent SKU; keep leading zeros' },
+  { key: 'barcode', header: 'Product Barcode', required: true, type: 'text', description: 'Unique product barcode' },
+  { key: 'hsnCode', header: 'HSN Code', required: true, type: 'text', description: 'Product HSN code; keep leading zeros' },
+  { key: 'unit', header: 'Unit', required: true, type: 'text', description: 'Available unit from Settings' },
+  { key: 'taxRate', header: 'GST Rate', required: true, type: 'number', description: 'Active GST rate percentage' },
+  { key: 'isTaxInclusive', header: 'GST Inclusive', required: true, type: 'boolean', description: 'TRUE or FALSE' },
+  { key: 'purchasePrice', header: 'Purchase Price', required: true, type: 'number', description: 'Non-negative decimal' },
+  { key: 'mrp', header: 'MRP', required: true, type: 'number', description: 'Non-negative decimal' },
+  { key: 'retailPrice', header: 'Retail Price', required: true, type: 'number', description: 'Non-negative decimal' },
+  { key: 'minStockLevel', header: 'Minimum Stock Level', required: true, type: 'number', description: 'Non-negative decimal' },
+  { key: 'openingStock', header: 'Opening Stock', required: true, type: 'number', description: 'Opening stock quantity' },
+  { key: 'openingStockBranch', header: 'Opening Stock Branch Code', required: true, type: 'text', description: 'Active branch code from Admin Settings' },
+  { key: 'batchNumber', header: 'Batch Number', type: 'text', description: 'Optional batch number' },
+  { key: 'serialNumber', header: 'Serial Number', type: 'text', description: 'Optional serial number' },
+  { key: 'manufacturingDate', header: 'Manufacturing Date', type: 'text', description: 'Optional date (YYYY-MM-DD)' },
+  { key: 'expiryDate', header: 'Expiry Date', type: 'text', description: 'Optional date (YYYY-MM-DD)' },
+];
+// Variant-enabled parent products use only the 6 required shared fields.
+// Barcodes, pricing, stock, and optional tax overrides belong to Variants.
+export const INVENTORY_VARIANT_PRODUCT_FIELDS: ImportFieldDefinition[] = [
+  { key: 'name', header: 'Product Name', required: true, type: 'text', description: 'Product display name' },
+  { key: 'sku', header: 'Product SKU', required: true, type: 'text', description: 'Business-scoped parent SKU; keep leading zeros' },
+  { key: 'hsnCode', header: 'HSN Code', required: true, type: 'text', description: 'Parent product HSN shared by all variants; keep leading zeros' },
+  { key: 'unit', header: 'Unit', required: true, type: 'text', description: 'Available unit from Settings' },
+  { key: 'taxRate', header: 'GST Rate', required: true, type: 'number', description: 'Active GST rate percentage' },
+  { key: 'isTaxInclusive', header: 'GST Inclusive', required: true, type: 'boolean', description: 'TRUE or FALSE' },
+];
 
 export const INVENTORY_VARIANT_FIELDS: ImportFieldDefinition[] = [
-  { key: 'sku', header: 'Parent Product SKU', required: true, type: 'text', description: 'Product SKU from the Products sheet' },
+  { key: 'sku', header: 'Parent Product SKU', required: true, type: 'text', description: 'Product SKU from the Variant Products sheet' },
   { key: 'variantSku', header: 'Variant SKU', required: true, type: 'text', description: 'Globally unique variant SKU' },
-  { key: 'variantBarcode', header: 'Variant Barcode', type: 'text', description: 'Optional globally unique barcode' },
-  { key: 'purchasePrice', header: 'Purchase Price', type: 'number', description: 'Non-negative decimal' },
-  { key: 'mrp', header: 'MRP', type: 'number', description: 'Non-negative decimal' },
-  { key: 'retailPrice', header: 'Retail Price', type: 'number', description: 'Non-negative decimal' },
-  { key: 'minStockLevel', header: 'Minimum Stock Level', type: 'number', description: 'Non-negative decimal' },
-  { key: 'taxRate', header: 'GST Rate', type: 'number', description: 'Existing tax rate percentage' },
-  { key: 'isTaxInclusive', header: 'GST Inclusive', type: 'boolean', description: 'TRUE or FALSE' },
+  { key: 'variantBarcode', header: 'Variant Barcode', required: true, type: 'text', description: 'Globally unique variant barcode' },
+  { key: 'purchasePrice', header: 'Purchase Price', required: true, type: 'number', description: 'Non-negative decimal' },
+  { key: 'mrp', header: 'MRP', required: true, type: 'number', description: 'Non-negative decimal' },
+  { key: 'retailPrice', header: 'Retail Price', required: true, type: 'number', description: 'Non-negative decimal' },
+  { key: 'minStockLevel', header: 'Minimum Stock Level', required: true, type: 'number', description: 'Non-negative decimal' },
+  { key: 'taxRate', header: 'GST Rate', type: 'number', description: 'Optional; defaults to parent Product GST Rate if blank' },
+  { key: 'isTaxInclusive', header: 'GST Inclusive', type: 'boolean', description: 'Optional TRUE/FALSE; defaults to parent Product GST Inclusive if blank' },
+  { key: 'openingStock', header: 'Opening Stock', required: true, type: 'number', description: 'Opening stock quantity' },
+  { key: 'openingStockBranch', header: 'Opening Stock Branch Code', required: true, type: 'text', description: 'Active branch code from Admin Settings' },
+  { key: 'batchNumber', header: 'Batch Number', type: 'text', description: 'Optional batch number' },
+  { key: 'serialNumber', header: 'Serial Number', type: 'text', description: 'Optional serial number' },
+  { key: 'manufacturingDate', header: 'Manufacturing Date', type: 'text', description: 'Optional date (YYYY-MM-DD)' },
+  { key: 'expiryDate', header: 'Expiry Date', type: 'text', description: 'Optional date (YYYY-MM-DD)' },
   { key: 'attribute1Name', header: 'Attribute 1 Name', type: 'text', description: 'Dynamic attribute name, e.g. Colour' },
   { key: 'attribute1Value', header: 'Attribute 1 Value', type: 'text', description: 'Dynamic attribute value, e.g. Red' },
   { key: 'attribute2Name', header: 'Attribute 2 Name', type: 'text', description: 'Optional dynamic attribute name' },

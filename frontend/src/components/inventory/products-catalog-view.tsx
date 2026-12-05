@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,8 +14,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronsDownUp,
-  ChevronsUpDown,
   Eye,
   Layers,
   LayoutGrid,
@@ -24,6 +23,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 
@@ -54,6 +54,7 @@ interface ProductsCatalogViewProps {
   onAddProduct: () => void;
   onViewProduct: (product: any) => void;
   onEditProduct: (product: any) => void;
+  onDeleteProduct?: (product: any) => void;
   onViewStockLevels: (skuOrSearch: string) => void;
   onViewStockMovements: (skuOrSearch: string) => void;
 }
@@ -167,6 +168,7 @@ export function ProductsCatalogView({
   onAddProduct,
   onViewProduct,
   onEditProduct,
+  onDeleteProduct,
   onViewStockLevels,
   onViewStockMovements,
 }: ProductsCatalogViewProps) {
@@ -186,13 +188,24 @@ export function ProductsCatalogView({
     | "sku_asc"
   >("name_asc");
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [menuPos, setMenuPos] = useState<{
+    top: number;
+    left: number;
+    openUp: boolean;
+  } | null>(null);
 
-  // Close action menus on outside click
+  // Close action menus on outside click or scroll
   useEffect(() => {
     if (!openMenuId) return;
     const close = () => setOpenMenuId(null);
     window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
   }, [openMenuId]);
 
   // Unique category options derived from loaded catalog
@@ -356,13 +369,8 @@ export function ProductsCatalogView({
     });
   }, [filteredProducts, gstFilter, stockFilter, search, sortBy]);
 
-  const expandableProductIds = useMemo(
-    () => filteredProducts.filter((p) => p.hasVariants).map((p) => p.id),
-    [filteredProducts],
-  );
-
   const hasActiveFilters =
-    Boolean(search) ||
+    Boolean(search.trim()) ||
     categoryFilter !== "ALL" ||
     gstFilter !== "ALL" ||
     stockFilter !== "ALL" ||
@@ -371,6 +379,7 @@ export function ProductsCatalogView({
 
   const clearFilters = () => {
     onSearchChange("");
+    onPageChange(1);
     setCategoryFilter("ALL");
     setGstFilter("ALL");
     setStockFilter("ALL");
@@ -383,9 +392,6 @@ export function ProductsCatalogView({
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
   };
-
-  const expandAll = () => setExpandedIds(expandableProductIds);
-  const collapseAll = () => setExpandedIds([]);
 
   const renderParentActionsMenu = (product: any) => {
     const isOpen = openMenuId === `p-${product.id}`;
@@ -404,113 +410,117 @@ export function ProductsCatalogView({
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            setOpenMenuId(isOpen ? null : `p-${product.id}`);
+            if (isOpen) {
+              setOpenMenuId(null);
+              return;
+            }
+            const rect = e.currentTarget.getBoundingClientRect();
+            const menuWidth = 192;
+            const menuHeight = 220;
+            const openUp =
+              window.innerHeight - rect.bottom < menuHeight &&
+              rect.top > menuHeight;
+            setMenuPos({
+              top: openUp ? rect.top - 6 : rect.bottom + 6,
+              left: Math.max(
+                8,
+                Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth),
+              ),
+              openUp,
+            });
+            setOpenMenuId(`p-${product.id}`);
           }}
           aria-label={`More actions for ${product.name}`}
           className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border/80 bg-white text-text-secondary hover:bg-surface-secondary hover:text-text-primary dark:bg-surface"
         >
           <MoreHorizontal className="h-3.5 w-3.5" />
         </button>
-        {isOpen && (
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="absolute right-0 top-8 z-30 w-48 rounded-lg border border-border bg-white p-1 shadow-lg dark:bg-surface"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setOpenMenuId(null);
-                onViewProduct(product);
+        {isOpen &&
+          menuPos &&
+          typeof document !== "undefined" &&
+          createPortal(
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                top: menuPos.top,
+                left: menuPos.left,
+                transform: menuPos.openUp ? "translateY(-100%)" : undefined,
               }}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
+              className="fixed z-[9999] w-48 rounded-lg border border-border bg-white p-1 shadow-xl dark:bg-surface"
             >
-              <Eye className="h-3.5 w-3.5 text-text-secondary" />
-              View Product
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setOpenMenuId(null);
-                onEditProduct(product);
-              }}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
-            >
-              <Pencil className="h-3.5 w-3.5 text-text-secondary" />
-              {product.hasVariants ? "Edit & Manage Variants" : "Edit Product"}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setOpenMenuId(null);
-                onViewStockLevels(product.sku || product.name);
-              }}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
-            >
-              <Boxes className="h-3.5 w-3.5 text-text-secondary" />
-              View Stock Levels
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setOpenMenuId(null);
-                onViewStockMovements(product.sku || product.name);
-              }}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
-            >
-              <Activity className="h-3.5 w-3.5 text-text-secondary" />
-              View Stock Movements
-            </button>
-          </div>
-        )}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenuId(null);
+                  onViewProduct(product);
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
+              >
+                <Eye className="h-3.5 w-3.5 text-text-secondary" />
+                View Product
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenuId(null);
+                  onEditProduct(product);
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
+              >
+                <Pencil className="h-3.5 w-3.5 text-text-secondary" />
+                {product.hasVariants ? "Edit & Manage Variants" : "Edit Product"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenuId(null);
+                  onViewStockLevels(product.sku || product.name);
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
+              >
+                <Boxes className="h-3.5 w-3.5 text-text-secondary" />
+                View Stock Levels
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenuId(null);
+                  onViewStockMovements(product.sku || product.name);
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
+              >
+                <Activity className="h-3.5 w-3.5 text-text-secondary" />
+                View Stock Movements
+              </button>
+              {onDeleteProduct && (
+                <>
+                  <div className="my-1 border-t border-border/60" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenuId(null);
+                      onDeleteProduct(product);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete Product
+                  </button>
+                </>
+              )}
+            </div>,
+            document.body,
+          )}
       </div>
     );
   };
-
-  if (loading) {
-    return (
-      <div className="space-y-3 rounded-xl border border-border/80 bg-white p-4 dark:bg-surface">
-        <div className="flex flex-wrap gap-2">
-          <Skeleton className="h-9 w-64" />
-          <Skeleton className="h-9 w-36" />
-          <Skeleton className="h-9 w-36" />
-          <Skeleton className="h-9 w-36" />
-        </div>
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-12 w-full" />
-        <Skeleton className="h-12 w-full" />
-        <Skeleton className="h-12 w-full" />
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="flex flex-col items-center justify-center rounded-xl border border-danger/30 bg-white px-6 py-12 text-center dark:bg-surface">
-        <AlertCircle className="h-8 w-8 text-danger" />
-        <h3 className="mt-3 text-sm font-semibold text-text-primary">
-          Unable to load products
-        </h3>
-        <p className="mt-1 max-w-md text-xs text-text-secondary">{error}</p>
-        <Button
-          size="sm"
-          variant="primary"
-          className="mt-4"
-          onClick={onRetry}
-          icon={<RefreshCw className="h-3.5 w-3.5" />}
-        >
-          Retry
-        </Button>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-3">
       {/* Compact ERP Toolbar */}
       <div className="rounded-xl border border-border/80 bg-[#FAFAF8] p-3 dark:bg-surface-secondary/30">
         <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="relative flex-1 min-w-[220px] max-w-md">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-tertiary" />
+          <div className="flex-1 min-w-[220px] max-w-md">
             <Input
               aria-label="Search products by name, SKU, or barcode"
               placeholder="Search by product name, SKU, or barcode..."
@@ -519,7 +529,23 @@ export function ProductsCatalogView({
                 onSearchChange(e.target.value);
                 onPageChange(1);
               }}
-              className="bg-white pl-8 dark:bg-surface"
+              prefixIcon={<Search className="h-3.5 w-3.5" />}
+              suffixIcon={
+                search ? (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      onSearchChange("");
+                      onPageChange(1);
+                    }}
+                    className="rounded p-0.5 text-text-tertiary hover:text-text-primary"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                ) : undefined
+              }
+              className="bg-white dark:bg-surface"
             />
           </div>
 
@@ -555,29 +581,6 @@ export function ProductsCatalogView({
                 Flat
               </button>
             </div>
-
-            {viewMode === "grouped" && expandableProductIds.length > 0 && (
-              <div className="inline-flex items-center gap-1">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={expandAll}
-                  className="h-8 px-2.5 text-xs bg-white dark:bg-surface"
-                >
-                  <ChevronsUpDown className="mr-1 h-3.5 w-3.5" />
-                  Expand All
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={collapseAll}
-                  className="h-8 px-2.5 text-xs bg-white dark:bg-surface"
-                >
-                  <ChevronsDownUp className="mr-1 h-3.5 w-3.5" />
-                  Collapse All
-                </Button>
-              </div>
-            )}
           </div>
         </div>
 
@@ -664,8 +667,32 @@ export function ProductsCatalogView({
         </div>
       </div>
 
-      {/* Empty State */}
-      {(viewMode === "grouped" ? filteredProducts.length === 0 : flatRows.length === 0) ? (
+      {/* Loading / Error / Empty / Table States */}
+      {loading ? (
+        <div className="space-y-3 rounded-xl border border-border/80 bg-white p-4 dark:bg-surface">
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+        </div>
+      ) : error ? (
+        <div className="flex flex-col items-center justify-center rounded-xl border border-danger/30 bg-white px-6 py-12 text-center dark:bg-surface">
+          <AlertCircle className="h-8 w-8 text-danger" />
+          <h3 className="mt-3 text-sm font-semibold text-text-primary">
+            Unable to load products
+          </h3>
+          <p className="mt-1 max-w-md text-xs text-text-secondary">{error}</p>
+          <Button
+            size="sm"
+            variant="primary"
+            className="mt-4"
+            onClick={onRetry}
+            icon={<RefreshCw className="h-3.5 w-3.5" />}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : (viewMode === "grouped" ? filteredProducts.length === 0 : flatRows.length === 0) ? (
         <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-white px-6 py-12 text-center dark:bg-surface">
           <div className="flex h-10 w-10 items-center justify-center rounded-full bg-surface-secondary text-text-tertiary">
             <Package className="h-5 w-5" />
@@ -698,31 +725,43 @@ export function ProductsCatalogView({
         <>
           {/* Desktop & Tablet Table */}
           <div className="hidden md:block overflow-hidden rounded-xl border border-border/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:bg-surface">
-            <div className="max-h-[640px] overflow-x-auto overflow-y-auto">
+            <div className="max-h-[640px] overflow-x-auto overflow-y-auto [scrollbar-gutter:stable]">
               {viewMode === "grouped" ? (
-                <table className="w-full min-w-[1040px] border-collapse text-left text-xs">
+                <table className="w-full min-w-[1120px] table-fixed border-collapse text-left text-xs">
+                  <colgroup>
+                    <col className="w-10" />
+                    <col className="w-[15%]" />
+                    <col className="w-[21%]" />
+                    <col className="w-[10%]" />
+                    <col className="w-[10%]" />
+                    <col className="w-[9%]" />
+                    <col className="w-[10%]" />
+                    <col className="w-[8%]" />
+                    <col className="w-[8%]" />
+                    <col className="w-[9%]" />
+                  </colgroup>
                   <thead className="sticky top-0 z-10 border-b border-border bg-[#F8F8F6] text-[11px] font-semibold uppercase tracking-wider text-text-secondary dark:bg-surface-secondary">
                     <tr>
-                      <th className="w-10 px-3 py-2.5 text-center" aria-label="Expand" />
-                      <th className="w-[13%] px-3 py-2.5 whitespace-nowrap">SKU</th>
-                      <th className="w-[24%] px-3 py-2.5">Product</th>
-                      <th className="w-[11%] px-3 py-2.5 whitespace-nowrap">GST</th>
-                      <th className="w-[10%] px-3 py-2.5 whitespace-nowrap text-right">
+                      <th className="px-3 py-2.5 text-center" aria-label="Expand" />
+                      <th className="px-3 py-2.5 whitespace-nowrap">SKU</th>
+                      <th className="px-3 py-2.5">Product</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">GST</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap text-right">
                         Purchase Price
                       </th>
-                      <th className="w-[9%] px-3 py-2.5 whitespace-nowrap text-right">
+                      <th className="px-3 py-2.5 whitespace-nowrap text-right">
                         MRP
                       </th>
-                      <th className="w-[10%] px-3 py-2.5 whitespace-nowrap text-right">
+                      <th className="px-3 py-2.5 whitespace-nowrap text-right">
                         Retail Price
                       </th>
-                      <th className="w-[9%] px-3 py-2.5 whitespace-nowrap text-right">
+                      <th className="px-3 py-2.5 whitespace-nowrap text-right">
                         Total Stock
                       </th>
-                      <th className="w-[8%] px-3 py-2.5 whitespace-nowrap text-center">
+                      <th className="px-3 py-2.5 whitespace-nowrap text-center">
                         Status
                       </th>
-                      <th className="w-[11%] px-3 py-2.5 whitespace-nowrap text-right">
+                      <th className="px-3 py-2.5 whitespace-nowrap text-right">
                         Actions
                       </th>
                     </tr>
@@ -766,11 +805,12 @@ export function ProductsCatalogView({
                                 <span className="inline-block h-1.5 w-1.5 rounded-full bg-border" />
                               )}
                             </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs font-medium text-accent">
+                            <td className="px-3 py-2.5 font-mono text-xs font-medium text-accent">
                               <button
                                 type="button"
                                 onClick={() => onViewProduct(product)}
-                                className="hover:underline"
+                                title={product.sku}
+                                className="block w-full truncate text-left hover:underline"
                               >
                                 {product.sku}
                               </button>
@@ -831,16 +871,16 @@ export function ProductsCatalogView({
                                 </div>
                               )}
                             </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono text-text-secondary">
+                            <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono tabular-nums text-text-secondary">
                               {formatPriceRange(purchasePrices)}
                             </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono text-text-secondary">
+                            <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono tabular-nums text-text-secondary">
                               {formatPriceRange(mrps)}
                             </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono font-medium text-text-primary">
+                            <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono tabular-nums font-medium text-text-primary">
                               {formatPriceRange(retailPrices)}
                             </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono font-semibold text-text-primary">
+                            <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono tabular-nums font-semibold text-text-primary">
                               {Number(product.totalStock || 0)}{" "}
                               <span className="text-[10px] font-normal text-text-tertiary">
                                 {product.unit?.symbol || ""}
@@ -869,17 +909,26 @@ export function ProductsCatalogView({
                                   <td className="px-3 py-2 text-center">
                                     <div className="mx-auto h-4 w-px bg-border" />
                                   </td>
-                                  <td className="border-l-2 border-l-accent/40 px-3 py-2 whitespace-nowrap font-mono text-[11px] text-accent">
-                                    {variant.sku}
+                                  <td className="border-l-2 border-l-accent/40 px-3 py-2 font-mono text-[11px] text-accent">
+                                    <span className="block truncate" title={variant.sku}>
+                                      {variant.sku}
+                                    </span>
                                   </td>
                                   <td className="px-3 py-2">
-                                    <div className="pl-2">
-                                      <div className="text-xs font-medium text-text-primary">
+                                    <div className="min-w-0 pl-2">
+                                      <div
+                                        className="truncate text-xs font-medium text-text-primary"
+                                        title={
+                                          variant.attributeSearch ||
+                                          variant.name ||
+                                          "Variant"
+                                        }
+                                      >
                                         {variant.attributeSearch ||
                                           variant.name ||
                                           "Variant"}
                                       </div>
-                                      <div className="text-[10px] text-text-tertiary font-mono">
+                                      <div className="truncate font-mono text-[10px] text-text-tertiary">
                                         {variant.barcode
                                           ? `Barcode: ${variant.barcode}`
                                           : "No barcode"}
@@ -887,23 +936,23 @@ export function ProductsCatalogView({
                                     </div>
                                   </td>
                                   <td className="px-3 py-2 whitespace-nowrap text-[11px] text-text-secondary">
-                                    <div>{variant.taxRate?.name || "—"}</div>
+                                    <div className="truncate">{variant.taxRate?.name || "—"}</div>
                                     <div className="text-[10px] text-text-tertiary">
                                       {variant.isTaxInclusive
                                         ? "Inclusive"
                                         : "Exclusive"}
                                     </div>
                                   </td>
-                                  <td className="px-3 py-2 whitespace-nowrap text-right font-mono text-[11px] text-text-secondary">
+                                  <td className="px-3 py-2 whitespace-nowrap text-right font-mono tabular-nums text-[11px] text-text-secondary">
                                     {formatMoney(variant.purchasePrice)}
                                   </td>
-                                  <td className="px-3 py-2 whitespace-nowrap text-right font-mono text-[11px] text-text-secondary">
+                                  <td className="px-3 py-2 whitespace-nowrap text-right font-mono tabular-nums text-[11px] text-text-secondary">
                                     {formatMoney(variant.mrp)}
                                   </td>
-                                  <td className="px-3 py-2 whitespace-nowrap text-right font-mono text-[11px] font-medium text-text-primary">
+                                  <td className="px-3 py-2 whitespace-nowrap text-right font-mono tabular-nums text-[11px] font-medium text-text-primary">
                                     {formatMoney(variant.retailPrice)}
                                   </td>
-                                  <td className="px-3 py-2 whitespace-nowrap text-right font-mono text-[11px] font-semibold text-text-primary">
+                                  <td className="px-3 py-2 whitespace-nowrap text-right font-mono tabular-nums text-[11px] font-semibold text-text-primary">
                                     {Number(variant.totalStock || 0)}{" "}
                                     <span className="text-[10px] font-normal text-text-tertiary">
                                       {product.unit?.symbol || ""}

@@ -263,35 +263,30 @@ export class ProductsService {
 
   async findAll(businessId: string, params: PaginationParams) {
     const { page, limit, skip } = this.getPagination(params);
+    const searchTerm = params.search?.trim();
 
     const where: any = {
       businessId,
       isActive: true,
-      ...(params.search && {
+      ...(searchTerm && {
         OR: [
-          { name: { contains: params.search, mode: "insensitive" } },
-          { sku: { contains: params.search, mode: "insensitive" } },
-          { barcode: { contains: params.search, mode: "insensitive" } },
-          { hsnCode: { contains: params.search, mode: "insensitive" } },
-          {
-            variants: {
-              some: { sku: { contains: params.search, mode: "insensitive" } },
-            },
-          },
+          { name: { contains: searchTerm, mode: "insensitive" } },
+          { sku: { contains: searchTerm, mode: "insensitive" } },
+          { barcode: { contains: searchTerm, mode: "insensitive" } },
+          { hsnCode: { contains: searchTerm, mode: "insensitive" } },
           {
             variants: {
               some: {
-                barcode: { contains: params.search, mode: "insensitive" },
-              },
-            },
-          },
-          {
-            variants: {
-              some: {
-                attributeSearch: {
-                  contains: params.search,
-                  mode: "insensitive",
-                },
+                OR: [
+                  { sku: { contains: searchTerm, mode: "insensitive" } },
+                  { barcode: { contains: searchTerm, mode: "insensitive" } },
+                  {
+                    attributeSearch: {
+                      contains: searchTerm,
+                      mode: "insensitive",
+                    },
+                  },
+                ],
               },
             },
           },
@@ -422,6 +417,10 @@ export class ProductsService {
           sku: dto.sku.trim(),
           barcode: dto.hasVariants ? null : dto.barcode,
           hsnCode: dto.hsnCode,
+          batchNumber: dto.batchNumber?.trim() || null,
+          serialNumber: dto.serialNumber?.trim() || null,
+          manufacturingDate: this.parseOptionalDate(dto.manufacturingDate),
+          expiryDate: this.parseOptionalDate(dto.expiryDate),
           purchasePrice,
           mrp,
           wholesalePrice: Number(dto.wholesalePrice || salesPrice),
@@ -458,6 +457,10 @@ export class ProductsService {
             ),
             isTaxInclusive:
               standard?.isTaxInclusive ?? dto.isTaxInclusive ?? false,
+            batchNumber: standard?.batchNumber?.trim() || dto.batchNumber?.trim() || null,
+            serialNumber: standard?.serialNumber?.trim() || dto.serialNumber?.trim() || null,
+            manufacturingDate: this.parseOptionalDate(standard?.manufacturingDate ?? dto.manufacturingDate),
+            expiryDate: this.parseOptionalDate(standard?.expiryDate ?? dto.expiryDate),
           },
         });
       }
@@ -871,6 +874,10 @@ export class ProductsService {
           sku,
           barcode: hasVariants ? null : dto.barcode,
           hsnCode: dto.hsnCode,
+          batchNumber: dto.batchNumber !== undefined ? dto.batchNumber?.trim() || null : undefined,
+          serialNumber: dto.serialNumber !== undefined ? dto.serialNumber?.trim() || null : undefined,
+          manufacturingDate: dto.manufacturingDate !== undefined ? this.parseOptionalDate(dto.manufacturingDate) : undefined,
+          expiryDate: dto.expiryDate !== undefined ? this.parseOptionalDate(dto.expiryDate) : undefined,
           description: dto.description,
           unitId: dto.unitId,
           taxRateId: dto.taxRateId,
@@ -920,6 +927,22 @@ export class ProductsService {
               )
             : undefined,
           isTaxInclusive: standard?.isTaxInclusive ?? dto.isTaxInclusive,
+          batchNumber:
+            standard?.batchNumber !== undefined || dto.batchNumber !== undefined
+              ? (standard?.batchNumber ?? dto.batchNumber)?.trim() || null
+              : undefined,
+          serialNumber:
+            standard?.serialNumber !== undefined || dto.serialNumber !== undefined
+              ? (standard?.serialNumber ?? dto.serialNumber)?.trim() || null
+              : undefined,
+          manufacturingDate:
+            standard?.manufacturingDate !== undefined || dto.manufacturingDate !== undefined
+              ? this.parseOptionalDate(standard?.manufacturingDate ?? dto.manufacturingDate)
+              : undefined,
+          expiryDate:
+            standard?.expiryDate !== undefined || dto.expiryDate !== undefined
+              ? this.parseOptionalDate(standard?.expiryDate ?? dto.expiryDate)
+              : undefined,
         };
         if (Object.values(variantData).some((value) => value !== undefined)) {
           await tx.productVariant.updateMany({
@@ -931,6 +954,18 @@ export class ProductsService {
 
       return updatedProduct;
     });
+  }
+
+  private parseOptionalDate(value?: string | Date | null): Date | null {
+    if (!value) return null;
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+    const trimmed = String(value).trim();
+    if (!trimmed) return null;
+    const parsed = new Date(trimmed);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new BadRequestException(`Invalid date value "${trimmed}"`);
+    }
+    return parsed;
   }
 
   private normalizeVariantAttributes(attributes: Record<string, string>) {
@@ -1112,6 +1147,10 @@ export class ProductsService {
         isTaxInclusive: input.isTaxInclusive ?? product.isTaxInclusive,
         imageUrl: input.imageUrl || null,
         isActive: input.isActive ?? true,
+        batchNumber: input.batchNumber?.trim() || null,
+        serialNumber: input.serialNumber?.trim() || null,
+        manufacturingDate: this.parseOptionalDate(input.manufacturingDate),
+        expiryDate: this.parseOptionalDate(input.expiryDate),
       };
       const variant = existing
         ? await tx.productVariant.update({ where: { id: existing.id }, data })

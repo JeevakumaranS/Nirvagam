@@ -10,9 +10,11 @@ describe('ImportExportService templates and catalog parsing', () => {
     const prisma: any = {
       category: { findMany: jest.fn().mockResolvedValue([{ name: 'Apparel' }, { name: 'Footwear' }]) },
       brand: { findMany: jest.fn().mockResolvedValue([{ name: 'Acme' }]) },
-      unit: { findMany: jest.fn().mockResolvedValue([{ symbol: 'PCS' }]) },
-      taxRate: { findMany: jest.fn().mockResolvedValue([{ rate: 5 }]) },
-      branch: { findMany: jest.fn().mockResolvedValue([{ code: 'HQ' }]) },
+      unit: { findMany: jest.fn().mockResolvedValue([{ id: 'unit-1', name: 'Pieces', symbol: 'PCS', isDefault: true }]) },
+      taxRate: { findMany: jest.fn().mockResolvedValue([{ id: 'tax-5', rate: 5, isDefault: true }, { id: 'tax-18', rate: 18, isDefault: false }]) },
+      branch: { findMany: jest.fn().mockResolvedValue([{ id: 'branch-1', code: 'HQ' }]) },
+      product: { findMany: jest.fn().mockResolvedValue([]) },
+      productVariant: { findMany: jest.fn().mockResolvedValue([]) },
       $queryRaw: jest.fn().mockResolvedValue([
         { tableName: 'categories', columnName: 'is_active' },
         { tableName: 'brands', columnName: 'is_active' },
@@ -25,23 +27,66 @@ describe('ImportExportService templates and catalog parsing', () => {
     return { instance: new ImportExportService(prisma, {} as any, new ImportExportRegistry()), prisma };
   }
 
-  it('generates a structured workbook with empty entry sheets and an active Products sheet', async () => {
+  it('generates products-import.xlsx with required Standard Products columns and 20-row Example sheet', async () => {
     const { instance } = service();
     const result = await instance.template(user, 'catalog');
+    expect(result.fileName).toBe('products-import.xlsx');
     const workbook = XLSX.read(result.body, { type: 'buffer' });
-    expect(workbook.SheetNames).toEqual(['Instructions', 'Products', 'Variants', 'Examples', 'Reference Data']);
-    expect(XLSX.utils.sheet_to_json(workbook.Sheets.Products, { header: 1 })).toHaveLength(1);
-    expect(XLSX.utils.sheet_to_json(workbook.Sheets.Variants, { header: 1 })).toHaveLength(1);
-    const variantTemplate = await instance.template(user, 'catalog', 'variants');
-    const variantWorkbook = XLSX.read(variantTemplate.body, { type: 'buffer' });
-    expect(XLSX.utils.sheet_to_json(variantWorkbook.Sheets.Products, { header: 1 })[0]).not.toContain('Product Barcode');
-    expect(XLSX.utils.sheet_to_json(variantWorkbook.Sheets.Variants, { header: 1 })[0]).toContain('Variant Barcode');
-    expect(result.fileName).toContain('v2.xlsx');
+    expect(workbook.SheetNames).toEqual([
+      'Instructions',
+      'Standard Products',
+      'Variant Products',
+      'Variants',
+      'Example - Standard Products',
+      'Example - Variant Products',
+      'Example - Variants',
+    ]);
+    const stdHeaders = XLSX.utils.sheet_to_json(workbook.Sheets['Standard Products'], { header: 1 })[0] as string[];
+    expect(stdHeaders).toEqual([
+      'Product Name *',
+      'Product SKU *',
+      'Product Barcode *',
+      'HSN Code *',
+      'Unit *',
+      'GST Rate *',
+      'GST Inclusive *',
+      'Purchase Price *',
+      'MRP *',
+      'Retail Price *',
+      'Minimum Stock Level *',
+      'Opening Stock *',
+      'Opening Stock Branch Code *',
+      'Batch Number',
+      'Serial Number',
+      'Manufacturing Date',
+      'Expiry Date',
+    ]);
+    const exampleRows = XLSX.utils.sheet_to_json(workbook.Sheets['Example - Standard Products'], { header: 1 });
+    expect(exampleRows).toHaveLength(21);
+    const exampleVariantProductRows = XLSX.utils.sheet_to_json(workbook.Sheets['Example - Variant Products'], { header: 1 });
+    expect(exampleVariantProductRows).toHaveLength(21);
+    const exampleVariantRows = XLSX.utils.sheet_to_json(workbook.Sheets['Example - Variants'], { header: 1 });
+    expect(exampleVariantRows).toHaveLength(21);
+    const varProductHeaders = XLSX.utils.sheet_to_json(workbook.Sheets['Variant Products'], { header: 1 })[0] as string[];
+    expect(varProductHeaders).toEqual(['Product Name *', 'Product SKU *', 'HSN Code *', 'Unit *', 'GST Rate *', 'GST Inclusive *']);
+    const variantHeaders = XLSX.utils.sheet_to_json(workbook.Sheets['Variants'], { header: 1 })[0] as string[];
+    expect(variantHeaders).toEqual([
+      'Parent Product SKU *', 'Variant SKU *', 'Variant Barcode *', 'Purchase Price *', 'MRP *', 'Retail Price *',
+      'Minimum Stock Level *', 'GST Rate', 'GST Inclusive', 'Opening Stock *', 'Opening Stock Branch Code *',
+      'Batch Number', 'Serial Number', 'Manufacturing Date', 'Expiry Date',
+      'Attribute 1 Name', 'Attribute 1 Value', 'Attribute 2 Name', 'Attribute 2 Value', 'Attribute 3 Name', 'Attribute 3 Value',
+    ]);
   });
 
-  it('generates an Excel-only template with dynamic attribute columns', async () => {
+  it('generates an Excel-only template with high-contrast header styling', async () => {
     const { instance } = service();
-    await expect(instance.template(user, 'catalog', 'standard')).resolves.toEqual(expect.objectContaining({ contentType: expect.stringContaining('spreadsheetml') }));
+    const res = await instance.template(user, 'catalog');
+    expect(res).toEqual(expect.objectContaining({ contentType: expect.stringContaining('spreadsheetml') }));
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(res.body as Buffer);
+    const cellA1 = wb.getWorksheet('Standard Products')!.getCell('A1');
+    expect((cellA1.fill as any)?.fgColor?.argb).toBe('1E3A5F');
+    expect(cellA1.font?.color?.argb).toBe('FFFFFF');
     await expect(instance.validate(user, 'catalog', { originalname: 'template.csv', size: 1, buffer: Buffer.from('Product SKU') })).rejects.toThrow('Only Excel');
   });
 
@@ -51,18 +96,47 @@ describe('ImportExportService templates and catalog parsing', () => {
     await expect(instance.template(user, 'catalog')).resolves.toEqual(expect.objectContaining({ contentType: expect.stringContaining('spreadsheetml') }));
   });
 
-  it('parses v2 Products and Variants sheets with leading zeros and dynamic attributes', async () => {
+  it('parses separate Standard Products, Variant Products, and Variants sheets with leading zeros and dynamic attributes', async () => {
     const { instance, prisma } = service();
     const template = await instance.template(user, 'catalog');
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(template.body as Buffer);
-    workbook.getWorksheet('Products')!.addRow(['Cotton Shirt', '000123', '', '6205', 'Example', 'Apparel', 'Acme', 'PCS', 5, 'FALSE', 'TRUE', 450, 999, 899, 5, '', '']);
-    workbook.getWorksheet('Variants')!.addRow(['000123', '000123-RED', '', 450, 999, 899, 2, 5, 'FALSE', 'Colour', 'Red', 'Size', 'M', '', '', '']);
+    workbook.getWorksheet('Standard Products')!.addRow(['Plain Tee', '000100', '890000100', '6109', 'PCS', 5, 'FALSE', 250, 499, 449, 5, 25, 'MAIN']);
+    workbook.getWorksheet('Variant Products')!.addRow(['Cotton Shirt', '000123', '6205', 'PCS', 5, 'TRUE']);
+    workbook.getWorksheet('Variants')!.addRow(['000123', '000123-RED', '890000123', 450, '1,299.000', 899, 2, '', '', 10, 'HQ', '', '', '', '', 'Colour', 'Red', 'Size', 'M', '', '']);
     const result = await instance.validate(user, 'catalog', { originalname: 'filled.xlsx', size: 1, buffer: Buffer.from(await workbook.xlsx.writeBuffer()) });
     expect(result.errors).toEqual([]);
     expect(result.validRows).toBe(2);
     expect(prisma.importExportJob.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ validation: expect.objectContaining({ version: 2 }) }) }));
     const rows = prisma.importExportJob.create.mock.calls[0][0].data.validation.rows;
-    expect(rows[1]).toEqual(expect.objectContaining({ sku: '000123', variantSku: '000123-RED', variantAttributes: JSON.stringify({ Colour: 'Red', Size: 'M' }) }));
+    expect(rows[0]).toEqual(expect.objectContaining({ sku: '000100', hasVariants: 'FALSE' }));
+    expect(rows[1]).toEqual(expect.objectContaining({ sku: '000123', hasVariants: 'TRUE' }));
+    expect(rows[2]).toEqual(expect.objectContaining({ sku: '000123', variantSku: '000123-RED', variantAttributes: JSON.stringify({ Colour: 'Red', Size: 'M' }) }));
+
+    const dto = await (instance as any).toProductDto('business-1', [
+      rows[1],
+      rows[2],
+      { ...rows[2], variantSku: '000123-BLU', taxRate: '18', isTaxInclusive: 'FALSE' },
+    ]);
+    expect(dto.variants).toHaveLength(2);
+    expect(dto.variants[0]).toEqual(expect.objectContaining({ sku: '000123-RED', taxRateId: 'tax-5', isTaxInclusive: true }));
+    expect(dto.variants[1]).toEqual(expect.objectContaining({ sku: '000123-BLU', taxRateId: 'tax-18', isTaxInclusive: false }));
+  });
+
+  it('skips duplicate Product SKU and Variant SKU already present in the database and keeps valid rows', async () => {
+    const { instance, prisma } = service();
+    prisma.product.findMany.mockResolvedValueOnce([{ sku: '000100' }]);
+    prisma.productVariant.findMany.mockResolvedValueOnce([{ sku: '000123-RED' }]);
+    const template = await instance.template(user, 'catalog');
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(template.body as Buffer);
+    workbook.getWorksheet('Standard Products')!.addRow(['Plain Tee', '000100', '890000100', '6109', 'PCS', 5, 'FALSE', 250, 499, 449, 5, 25, 'MAIN']);
+    workbook.getWorksheet('Variant Products')!.addRow(['Cotton Shirt', '000123', '6205', 'PCS', 5, 'TRUE']);
+    workbook.getWorksheet('Variants')!.addRow(['000123', '000123-RED', '890000123', 450, 999, 899, 2, '', '', 10, 'HQ', '', '', '', '', 'Colour', 'Red', 'Size', 'M', '', '']);
+    workbook.getWorksheet('Variants')!.addRow(['000123', '000123-BLU', '890000124', 450, 999, 899, 2, '', '', 10, 'HQ', '', '', '', '', 'Colour', 'Blue', 'Size', 'L', '', '']);
+    const result = await instance.validate(user, 'catalog', { originalname: 'dup.xlsx', size: 1, buffer: Buffer.from(await workbook.xlsx.writeBuffer()) });
+    expect(result.errors).toEqual([]);
+    expect(result.skippedRows).toBe(2);
+    expect(result.validRows).toBe(1);
   });
 });

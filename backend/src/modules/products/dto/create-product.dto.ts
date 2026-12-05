@@ -24,6 +24,22 @@ export class CreateProductDto {
   @IsOptional()
   hsnCode?: string;
 
+  @IsString()
+  @IsOptional()
+  batchNumber?: string;
+
+  @IsString()
+  @IsOptional()
+  serialNumber?: string;
+
+  @IsString()
+  @IsOptional()
+  manufacturingDate?: string;
+
+  @IsString()
+  @IsOptional()
+  expiryDate?: string;
+
   @ApiProperty({ example: 450.0, required: false })
   @IsNumber()
   @IsOptional()

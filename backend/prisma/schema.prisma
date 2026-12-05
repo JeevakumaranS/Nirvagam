@@ -486,8 +486,12 @@ model Product {
   name           String
   sku            String
   barcode        String?
-  hsnCode        String?  @map("hsn_code")
-  description    String?
+  hsnCode           String?   @map("hsn_code")
+  batchNumber       String?   @map("batch_number")
+  serialNumber      String?   @map("serial_number")
+  manufacturingDate DateTime? @map("manufacturing_date")
+  expiryDate        DateTime? @map("expiry_date")
+  description       String?
   hasVariants    Boolean  @default(false) @map("has_variants")
   purchasePrice  Decimal  @default(0) @map("purchase_price") @db.Decimal(15, 2)
   mrp            Decimal  @default(0) @db.Decimal(15, 2)
@@ -520,8 +524,12 @@ model ProductVariant {
   barcode         String?  @unique
   attributes      Json?    @db.JsonB
   attributeSearch String?  @map("attribute_search")
-  combinationKey  String?  @map("combination_key")
-  purchasePrice   Decimal  @map("purchase_price") @db.Decimal(15, 2)
+  combinationKey    String?   @map("combination_key")
+  batchNumber       String?   @map("batch_number")
+  serialNumber      String?   @map("serial_number")
+  manufacturingDate DateTime? @map("manufacturing_date")
+  expiryDate        DateTime? @map("expiry_date")
+  purchasePrice     Decimal   @map("purchase_price") @db.Decimal(15, 2)
   mrp             Decimal  @db.Decimal(15, 2)
   retailPrice     Decimal? @map("retail_price") @db.Decimal(15, 2)
   minStockLevel   Decimal? @map("min_stock_level") @db.Decimal(15, 2)

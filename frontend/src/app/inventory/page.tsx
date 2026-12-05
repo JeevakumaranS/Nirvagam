@@ -1,5 +1,5 @@
 "use client";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
@@ -183,18 +183,18 @@ export default function InventoryPage() {
     try {
       const [p, o, b, m, tr, br, u, t] = await Promise.all([
         apiFetch("/products", {
-          params: { search, page: pages.products, limit: productPageSize },
+          params: { search: debouncedSearch, page: pages.products, limit: productPageSize },
         }),
         apiFetch("/products/inventory/overview"),
         apiFetch("/products/inventory/balances", {
-          params: { search, page: pages.levels, limit: PAGE_SIZE },
+          params: { search: debouncedSearch, page: pages.levels, limit: PAGE_SIZE },
         }),
         apiFetch("/products/inventory/movements", {
-          params: { search, page: pages.movements, limit: PAGE_SIZE },
+          params: { search: debouncedSearch, page: pages.movements, limit: PAGE_SIZE },
         }),
         apiFetch("/products/inventory/movements", {
           params: {
-            search,
+            search: debouncedSearch,
             page: pages.transfers,
             limit: PAGE_SIZE,
             transfersOnly: true,
@@ -205,6 +205,14 @@ export default function InventoryPage() {
         apiFetch("/products/meta/tax-rates"),
       ]);
       setProducts(p?.data || []);
+      if (!debouncedSearch) {
+        unfilteredCacheRef.current = {
+          page: pages.products,
+          limit: productPageSize,
+          data: p?.data || [],
+          meta: p?.meta || { ...emptyPaginationMeta },
+        };
+      }
       setOverview(o || {});
       setBalances(b?.data || []);
       setMovements(m?.data || []);
@@ -247,9 +255,120 @@ export default function InventoryPage() {
       setLoading(false);
     }
   };
+  const hasLoadedRef = useRef(false);
+  const fullCatalogLoadedRef = useRef(false);
+  const searchSeqRef = useRef(0);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const unfilteredCacheRef = useRef<{
+    page: number;
+    limit: number;
+    data: any[];
+    meta: PaginationMeta;
+  } | null>(null);
+  const [debouncedSearch, setDebouncedSearch] = useState(search);
   useEffect(() => {
-    load();
-  }, [search, pages, productPageSize]);
+    const trimmed = search.trim();
+    if (
+      !trimmed &&
+      tab === "products" &&
+      unfilteredCacheRef.current &&
+      unfilteredCacheRef.current.page === pages.products &&
+      unfilteredCacheRef.current.limit === productPageSize
+    ) {
+      searchAbortRef.current?.abort();
+      searchSeqRef.current += 1;
+      setProducts(unfilteredCacheRef.current.data);
+      setPageMeta((prev) => ({ ...prev, products: unfilteredCacheRef.current!.meta }));
+      setDebouncedSearch("");
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedSearch(trimmed), 150);
+    return () => clearTimeout(timer);
+  }, [search, tab, pages.products, productPageSize]);
+  useEffect(() => {
+    if (!hasLoadedRef.current) {
+      hasLoadedRef.current = true;
+      load();
+      return;
+    }
+    const query = debouncedSearch.trim();
+    if (tab === "products") {
+      // Only skip the network call if we still hold the complete unfiltered catalog in memory.
+      if (
+        fullCatalogLoadedRef.current &&
+        pages.products === 1 &&
+        pageMeta.products.total <= productPageSize
+      ) {
+        return;
+      }
+      if (
+        !query &&
+        unfilteredCacheRef.current &&
+        unfilteredCacheRef.current.page === pages.products &&
+        unfilteredCacheRef.current.limit === productPageSize
+      ) {
+        searchAbortRef.current?.abort();
+        searchSeqRef.current += 1;
+        setProducts(unfilteredCacheRef.current.data);
+        setPageMeta((prev) => ({ ...prev, products: unfilteredCacheRef.current!.meta }));
+        return;
+      }
+      if (query) fullCatalogLoadedRef.current = false;
+      searchAbortRef.current?.abort();
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+      const seq = ++searchSeqRef.current;
+      apiFetch("/products", {
+        params: { search: query, page: pages.products, limit: productPageSize },
+        signal: controller.signal,
+      })
+        .then((p) => {
+          if (seq !== searchSeqRef.current) return;
+          setProducts(p?.data || []);
+          if (p?.meta) setPageMeta((prev) => ({ ...prev, products: p.meta }));
+          if (!query) {
+            unfilteredCacheRef.current = {
+              page: pages.products,
+              limit: productPageSize,
+              data: p?.data || [],
+              meta: p?.meta || { ...emptyPaginationMeta },
+            };
+          }
+          fullCatalogLoadedRef.current =
+            !query &&
+            pages.products === 1 &&
+            Boolean(p?.meta && p.meta.total <= productPageSize);
+        })
+        .catch(() => undefined);
+      return () => controller.abort();
+    }
+    const endpoint =
+      tab === "levels"
+        ? { url: "/products/inventory/balances", key: "levels" as const, page: pages.levels, extra: {} }
+        : tab === "movements"
+          ? { url: "/products/inventory/movements", key: "movements" as const, page: pages.movements, extra: {} }
+          : tab === "transfers"
+            ? { url: "/products/inventory/movements", key: "transfers" as const, page: pages.transfers, extra: { transfersOnly: true } }
+            : null;
+    if (!endpoint) return;
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    const seq = ++searchSeqRef.current;
+    apiFetch(endpoint.url, {
+      params: { search: query, page: endpoint.page, limit: PAGE_SIZE, ...endpoint.extra },
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (seq !== searchSeqRef.current) return;
+        if (endpoint.key === "levels") setBalances(res?.data || []);
+        else if (endpoint.key === "movements") setMovements(res?.data || []);
+        else setTransferMovements(res?.data || []);
+        if (res?.meta) setPageMeta((prev) => ({ ...prev, [endpoint.key]: res.meta }));
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [debouncedSearch, pages, productPageSize, tab]);
   useEffect(() => {
     loadInventoryVariants();
   }, []);
@@ -393,6 +512,17 @@ export default function InventoryPage() {
       editingProduct ? "Product updated" : "Product created",
       editingProduct ? "PATCH" : "POST",
     );
+  };
+  const handleDeleteProduct = async (product: any) => {
+    if (!window.confirm(`Delete "${product.name}" (${product.sku})?`)) return;
+    try {
+      await apiFetch(`/products/${product.id}`, { method: "DELETE" });
+      if (selectedProduct?.id === product.id) setSelectedProduct(null);
+      toast({ title: "Product deleted", type: "success" });
+      load();
+    } catch (error: any) {
+      toast({ title: "Delete failed", message: error.message, type: "error" });
+    }
   };
   const openEditProduct = (product: any) => {
     setSelectedProduct(null);
@@ -621,7 +751,7 @@ export default function InventoryPage() {
         </div>
       )}
 
-      {loading ? (
+      {loading && tab !== "products" ? (
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Skeleton className="h-[88px] w-full" />
@@ -719,6 +849,7 @@ export default function InventoryPage() {
               }}
               onViewProduct={(product) => setSelectedProduct(product)}
               onEditProduct={(product) => openEditProduct(product)}
+              onDeleteProduct={handleDeleteProduct}
               onViewStockLevels={(q) => {
                 setSearch(q);
                 setTab("levels");
@@ -1885,6 +2016,17 @@ function VariantBuilder({
 
 function ProductDetailsModal({ product, close, edit }: any) {
   const standard = product && standardVariant(product);
+  const formatDate = (value: any) => {
+    if (!value) return "—";
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime())
+      ? String(value)
+      : parsed.toLocaleDateString("en-IN", {
+          year: "numeric",
+          month: "short",
+          day: "2-digit",
+        });
+  };
   const detail = (label: string, value: any) => (
     <div className="min-w-0">
       <dt className="text-[11px] text-text-tertiary">{label}</dt>
@@ -1919,6 +2061,20 @@ function ProductDetailsModal({ product, close, edit }: any) {
             {!product.hasVariants && detail("MRP", money(standard?.mrp))}
             {!product.hasVariants &&
               detail("Retail price", money(standard?.retailPrice))}
+            {!product.hasVariants &&
+              detail("Batch number", standard?.batchNumber || product.batchNumber)}
+            {!product.hasVariants &&
+              detail("Serial number", standard?.serialNumber || product.serialNumber)}
+            {!product.hasVariants &&
+              detail(
+                "Manufacturing date",
+                formatDate(standard?.manufacturingDate || product.manufacturingDate),
+              )}
+            {!product.hasVariants &&
+              detail(
+                "Expiry date",
+                formatDate(standard?.expiryDate || product.expiryDate),
+              )}
             {detail(
               "Minimum stock",
               `${Number(product.minStockLevel || 0)} ${product.unit?.symbol || ""}`,
@@ -1937,6 +2093,52 @@ function ProductDetailsModal({ product, close, edit }: any) {
               </div>
             )}
           </dl>
+          {product.hasVariants && (product.variants || []).length > 0 && (
+            <div className="mt-5 border-t border-border pt-4">
+              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                Variants — Batch &amp; Serial Details
+              </h4>
+              <div className="max-h-56 overflow-x-auto overflow-y-auto rounded-lg border border-border">
+                <table className="w-full min-w-[540px] border-collapse text-left text-xs">
+                  <thead className="border-b border-border bg-surface-secondary text-[11px] font-semibold text-text-secondary">
+                    <tr>
+                      <th className="px-3 py-2">Variant</th>
+                      <th className="px-3 py-2">Batch Number</th>
+                      <th className="px-3 py-2">Serial Number</th>
+                      <th className="px-3 py-2">Mfg Date</th>
+                      <th className="px-3 py-2">Expiry Date</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/70">
+                    {(product.variants || []).map((v: any) => (
+                      <tr key={v.id || v.sku}>
+                        <td className="px-3 py-2">
+                          <div className="font-mono text-[11px] font-medium text-accent">
+                            {v.sku}
+                          </div>
+                          <div className="text-[11px] text-text-tertiary">
+                            {v.attributeSearch || v.name || "Variant"}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-text-primary">
+                          {v.batchNumber || "—"}
+                        </td>
+                        <td className="px-3 py-2 text-text-primary">
+                          {v.serialNumber || "—"}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap text-text-primary">
+                          {formatDate(v.manufacturingDate)}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap text-text-primary">
+                          {formatDate(v.expiryDate)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
           <div className="mt-5 flex justify-end gap-2 border-t border-border pt-3">
             <Button onClick={close}>Close</Button>
             <Button variant="primary" onClick={() => edit(product)}>

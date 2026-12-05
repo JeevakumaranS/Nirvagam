@@ -13,6 +13,22 @@ export class ProductVariantDto {
   @IsOptional()
   barcode?: string;
 
+  @IsString()
+  @IsOptional()
+  batchNumber?: string;
+
+  @IsString()
+  @IsOptional()
+  serialNumber?: string;
+
+  @IsString()
+  @IsOptional()
+  manufacturingDate?: string;
+
+  @IsString()
+  @IsOptional()
+  expiryDate?: string;
+
   @IsObject()
   attributes!: Record<string, string>;
 

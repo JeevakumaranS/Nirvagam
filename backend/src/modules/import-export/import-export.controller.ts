@@ -20,8 +20,8 @@ export class ImportExportController {
 
   @Get('templates/:operation')
   @RequirePermissions('product:view')
-  template(@CurrentUser() user: AuthUser, @Param('operation') operation: string, @Query('templateType') templateType = 'mixed', @Res() response: Response) {
-    const result = this.service.template(user, operation, templateType);
+  template(@CurrentUser() user: AuthUser, @Param('operation') operation: string, @Res() response: Response) {
+    const result = this.service.template(user, operation);
     return result.then((file) => {
       response.setHeader('Content-Type', file.contentType);
       response.setHeader('Content-Disposition', `attachment; filename="${file.fileName}"`);
@@ -32,8 +32,8 @@ export class ImportExportController {
   @Post('inventory/catalog/validate')
   @RequirePermissions('product:create')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
-  validateCatalog(@CurrentUser() user: AuthUser, @UploadedFile() file: { originalname: string; size: number; buffer: Buffer }, @Body() body: { templateType?: string }) {
-    return this.validateFile(user, 'catalog', file, body.templateType);
+  validateCatalog(@CurrentUser() user: AuthUser, @UploadedFile() file: { originalname: string; size: number; buffer: Buffer }) {
+    return this.validateFile(user, 'catalog', file);
   }
 
   @Post('inventory/movements/validate')
@@ -50,9 +50,9 @@ export class ImportExportController {
     return this.validateFile(user, 'transfers', file);
   }
 
-  private validateFile(user: AuthUser, operation: string, file: { originalname: string; size: number; buffer: Buffer }, templateType?: string) {
+  private validateFile(user: AuthUser, operation: string, file: { originalname: string; size: number; buffer: Buffer }) {
     if (!file) throw new BadRequestException('An Excel (.xlsx) file is required');
-    return this.service.validate(user, operation, file, templateType);
+    return this.service.validate(user, operation, file);
   }
 
   @Post(':id/confirm')
