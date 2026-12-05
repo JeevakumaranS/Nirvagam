@@ -8,12 +8,10 @@ import {
   HelpCircle,
   Lock,
   Menu,
-  Moon,
   RotateCcw,
   Settings as SettingsIcon,
   ShoppingBag,
   Store,
-  Sun,
   Wifi,
   WifiOff,
   X,
@@ -54,7 +52,7 @@ import { SettingsModal } from '@/components/pos/SettingsModal';
 import { BarcodeScannerModal } from '@/components/pos/BarcodeScannerModal';
 
 export default function PosBillingPage() {
-  const { user, theme, toggleTheme } = useAuth();
+  const { user } = useAuth();
   const { toast } = useToast();
 
   // Core data state
@@ -124,7 +122,6 @@ export default function PosBillingPage() {
     closeShiftOpen ||
     shortcutsOpen ||
     settingsOpen ||
-    scannerOpen ||
     Boolean(stockConfirm) ||
     Boolean(recallConfirm);
 
@@ -349,19 +346,33 @@ export default function PosBillingPage() {
   );
 
   const handleBarcodeEnter = useCallback(
-    (rawQuery: string) => {
+    async (rawQuery: string) => {
       const q = rawQuery.trim();
       if (!q) return;
-      const exactMatch = products.find(
-        (p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase(),
-      );
-      if (exactMatch) {
-        handleSelectProduct(exactMatch);
-        setSearchQuery('');
-        return;
-      }
-      if (filteredProducts.length === 1) {
-        handleSelectProduct(filteredProducts[0]);
+
+      const matched =
+        products.find(
+          (p) =>
+            p.barcode.trim().toLowerCase() === q.toLowerCase() ||
+            p.sku.trim().toLowerCase() === q.toLowerCase(),
+        ) ??
+        (filteredProducts.length === 1 ? filteredProducts[0] : undefined) ??
+        (await PosService.findProductByBarcode(q));
+
+      if (matched) {
+        const existingIdx = cart.findIndex((i) => i.productId === matched.id);
+        if (existingIdx >= 0) {
+          setSelectedCartIdx(existingIdx);
+          setSearchQuery('');
+          toast({
+            type: 'info',
+            title: 'Already added',
+            message: `${matched.name} is already in the cart.`,
+            duration: 1800,
+          });
+          return;
+        }
+        handleSelectProduct(matched);
         setSearchQuery('');
         return;
       }
@@ -376,7 +387,7 @@ export default function PosBillingPage() {
         duration: 2200,
       });
     },
-    [products, filteredProducts, handleSelectProduct, settings.soundEnabled, toast],
+    [cart, products, filteredProducts, handleSelectProduct, settings.soundEnabled, toast],
   );
 
   const handleUpdateQty = useCallback(
@@ -656,15 +667,6 @@ export default function PosBillingPage() {
 
           <button
             type="button"
-            onClick={toggleTheme}
-            aria-label="Toggle theme"
-            className="min-w-[44px] min-h-[44px] rounded-xl border border-border bg-surface hover:bg-surface-secondary flex items-center justify-center text-text-secondary"
-          >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-
-          <button
-            type="button"
             onClick={() => setShortcutsOpen(true)}
             aria-label="Keyboard shortcuts"
             className="min-w-[44px] min-h-[44px] rounded-xl border border-border bg-surface hover:bg-surface-secondary flex items-center justify-center text-text-secondary"
@@ -762,7 +764,7 @@ export default function PosBillingPage() {
             value={searchQuery}
             onChange={setSearchQuery}
             onEnterSubmit={handleBarcodeEnter}
-            onOpenCameraScanner={() => setScannerOpen(true)}
+            onOpenCameraScanner={() => setScannerOpen((prev) => !prev)}
             shaking={searchShaking}
           />
           <CategoryChips
@@ -1134,14 +1136,15 @@ export default function PosBillingPage() {
         isOpen={scannerOpen}
         onClose={() => setScannerOpen(false)}
         onDetected={handleBarcodeEnter}
+        onError={(message) =>
+          toast({ type: 'error', title: 'Camera Unavailable', message })
+        }
       />
 
       <SettingsModal
         isOpen={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         settings={settings}
-        theme={theme}
-        onToggleTheme={toggleTheme}
         onSave={(next) => {
           setSettings(PosService.saveSettings(next));
           toast({ type: 'success', title: 'Settings Saved', message: 'POS preferences updated.' });
