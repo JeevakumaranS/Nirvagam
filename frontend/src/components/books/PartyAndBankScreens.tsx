@@ -715,6 +715,7 @@ function PartyBalanceScreen({
 
     const q = search.trim().toLowerCase();
     return Array.from(map.values()).filter((p) => {
+      if (p.outstanding <= 0.005) return false;
       if (overdueOnly && p.overdueAmount <= 0) return false;
       if (q && !p.partyName.toLowerCase().includes(q)) return false;
       return true;

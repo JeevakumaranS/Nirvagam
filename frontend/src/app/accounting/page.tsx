@@ -19,6 +19,7 @@ import { ReceivablesPayablesView } from "@/components/accounting/views/Receivabl
 import { FinancialStatementsView } from "@/components/accounting/views/FinancialStatementsView";
 import { BankReconciliationView } from "@/components/accounting/views/BankReconciliationView";
 import { SetupAndGovernanceView } from "@/components/accounting/views/SetupAndGovernanceView";
+import { AccountInfoView } from "@/components/accounting/views/AccountInfoView";
 import { VoucherForm } from "@/components/accounting/VoucherForm";
 import { VoucherDetailModal } from "@/components/accounting/VoucherDetailModal";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -49,6 +50,7 @@ import {
 
 type AccountingMenuId =
   | "coa"
+  | "account-info"
   | "general-ledger"
   | "cash-book"
   | "bank-book"
@@ -84,6 +86,7 @@ const MENU_GROUPS: MenuGroup[] = [
     label: "Ledgers & Books",
     items: [
       { id: "coa", label: "Chart of Accounts", icon: FolderTree },
+      { id: "account-info", label: "Account Information", icon: FileText },
       { id: "general-ledger", label: "General Ledger", icon: BookOpen },
       { id: "cash-book", label: "Cash Book", icon: Wallet },
       { id: "bank-book", label: "Bank Book", icon: Landmark },
@@ -322,6 +325,14 @@ export default function AccountingPage() {
                 branchId={branchId}
                 canManage={canPerform(role, "MANAGE_COA")}
                 onRefresh={refresh}
+                onOpenLedger={openLedgerForAccount}
+              />
+            )}
+
+            {activeMenu === "account-info" && (
+              <AccountInfoView
+                state={state}
+                initialAccountId={ledgerAccountId}
                 onOpenLedger={openLedgerForAccount}
               />
             )}
