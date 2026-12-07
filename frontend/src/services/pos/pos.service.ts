@@ -59,6 +59,37 @@ function mapSalesInvoiceToPosBill(invoice: any): PosBill {
     .filter((part) => typeof part === 'string' && part.trim().length > 0)
     .join(', ') || undefined;
 
+  const metaShiftId =
+    typeof invoice.deliveryMetadata?.shiftId === 'string'
+      ? invoice.deliveryMetadata.shiftId.trim() || undefined
+      : undefined;
+  const isRefund = invoice.invoiceType === 'SALES_RETURN';
+  const refundModeRaw = String(invoice.deliveryMetadata?.refundMode || 'CASH').toUpperCase();
+  const refundMode: PosPaymentMode =
+    refundModeRaw === 'UPI' ? 'UPI' : refundModeRaw === 'CARD' ? 'CARD' : 'CASH';
+  const absGrandTotal = Math.abs(grandTotal);
+  const absTaxable = Math.abs(Number(invoice.taxableAmount || 0));
+  const absDiscount = Math.abs(Number(invoice.discountAmount || 0));
+  const absTax = Math.abs(Number(invoice.totalTax || 0));
+  const absRoundOff = Number(invoice.roundOff || 0);
+  const mappedPayments: PosPaymentLine[] = Array.isArray(invoice.allocations) && invoice.allocations.length > 0
+    ? invoice.allocations
+        .filter((alloc: any) => Number(alloc?.amount || 0) > 0)
+        .map((alloc: any, idx: number) => {
+          const rawMode = String(alloc.payment?.mode || 'CASH').toUpperCase();
+          const mode: PosPaymentMode =
+            rawMode === 'UPI' ? 'UPI' : rawMode === 'CARD' ? 'CARD' : 'CASH';
+          return {
+            id: alloc.id || alloc.paymentId || `alloc-${idx}`,
+            mode,
+            amount: Number(alloc.amount || 0),
+            referenceId: alloc.payment?.reference || undefined,
+          };
+        })
+    : isRefund
+      ? [{ id: `refpay-${invoice.id}`, mode: refundMode, amount: absGrandTotal }]
+      : [];
+
   return {
     id: invoice.id,
     billNumber: invoice.invoiceNumber,
@@ -67,6 +98,7 @@ function mapSalesInvoiceToPosBill(invoice: any): PosBill {
     customerId: invoice.customerId,
     customerName: customer.name || 'Walk-in Customer',
     customerPhone: customer.phone || undefined,
+    shiftId: metaShiftId,
     storeName: tradeName,
     storePhone: branchOrBizPhone,
     gstin: resolvedGstin,
@@ -87,33 +119,21 @@ function mapSalesInvoiceToPosBill(invoice: any): PosBill {
         rate: Number(item.unitPrice || 0),
         taxRate: Number(item.gstRate || 0),
         discountAmount: Number(item.discountAmount || 0),
-        lineTotal: Number(item.totalAmount || 0),
+        lineTotal: Math.abs(Number(item.totalAmount || 0)),
         returnedQty: 0,
       };
     }),
-    subtotal: Number(invoice.taxableAmount || 0) + Number(invoice.discountAmount || 0),
-    discountTotal: Number(invoice.discountAmount || 0),
-    taxTotal: Number(invoice.totalTax || 0),
-    roundOff: Number(invoice.roundOff || 0),
-    grandTotal,
-    payments: Array.isArray(invoice.allocations)
-      ? invoice.allocations
-          .filter((alloc: any) => Number(alloc?.amount || 0) > 0)
-          .map((alloc: any, idx: number) => {
-            const rawMode = String(alloc.payment?.mode || 'CASH').toUpperCase();
-            const mode: PosPaymentMode =
-              rawMode === 'UPI' ? 'UPI' : rawMode === 'CARD' ? 'CARD' : 'CASH';
-            return {
-              id: alloc.id || alloc.paymentId || `alloc-${idx}`,
-              mode,
-              amount: Number(alloc.amount || 0),
-              referenceId: alloc.payment?.reference || undefined,
-            };
-          })
-      : [],
-    totalPaid: paid,
+    subtotal: absTaxable + absDiscount,
+    discountTotal: absDiscount,
+    taxTotal: absTax,
+    roundOff: isRefund ? Math.abs(absRoundOff) : absRoundOff,
+    grandTotal: absGrandTotal,
+    payments: mappedPayments,
+    totalPaid: isRefund ? absGrandTotal : paid,
     changeReturned: 0,
-    balanceDue: Math.max(0, grandTotal - paid),
+    balanceDue: isRefund ? 0 : Math.max(0, absGrandTotal - paid),
+    isRefund,
+    refundReason: isRefund ? invoice.notes || undefined : undefined,
   };
 }
 
@@ -336,8 +356,11 @@ export const PosService = {
     };
   },
 
-  async getBills(): Promise<PosBill[]> {
-    const response = await apiFetch<{ data?: any[] }>('/sales/invoices?limit=200');
+  async getBills(shiftId?: string): Promise<PosBill[]> {
+    const query = shiftId
+      ? `/sales/invoices?limit=200&shiftId=${encodeURIComponent(shiftId)}`
+      : '/sales/invoices?limit=200';
+    const response = await apiFetch<{ data?: any[] }>(query);
     const invoices = response?.data || [];
     const returnedByInvoice = new Map<string, Map<string, number>>();
     invoices
@@ -350,7 +373,11 @@ export const PosService = {
         returnedByInvoice.set(invoice.relatedInvoiceId, returnedItems);
       });
     return invoices
-      .filter((invoice: any) => invoice.invoiceType === 'POS_RECEIPT')
+      .filter(
+        (invoice: any) =>
+          invoice.invoiceType === 'POS_RECEIPT' ||
+          (Boolean(shiftId) && invoice.invoiceType === 'SALES_RETURN'),
+      )
       .map(mapSalesInvoiceToPosBill)
       .map((bill) => {
         const returnedItems = returnedByInvoice.get(bill.id);
@@ -362,7 +389,20 @@ export const PosService = {
       });
   },
 
+  async searchSaleBills(search: string): Promise<PosBill[]> {
+    const q = search.trim();
+    if (!q) return [];
+    const response = await apiFetch<{ data?: any[] }>(
+      `/sales/invoices?limit=20&search=${encodeURIComponent(q)}`,
+    );
+    const invoices = response?.data || [];
+    return invoices
+      .filter((invoice: any) => invoice.invoiceType === 'POS_RECEIPT')
+      .map(mapSalesInvoiceToPosBill);
+  },
+
   async completeBill(payload: {
+    shiftId?: string;
     cashierName: string;
     customer: PosCustomer;
     items: PosCartItem[];
@@ -436,12 +476,14 @@ export const PosService = {
         pricesIncludeTax: false,
         deliveryMetadata: {
           cashierName: payload.cashierName,
+          ...(payload.shiftId ? { shiftId: payload.shiftId } : {}),
         },
         payments,
       }),
     });
     const bill = mapSalesInvoiceToPosBill({ ...invoice, customer: payload.customer, paidAmount: payload.totalPaid });
     bill.cashierName = payload.cashierName || bill.cashierName;
+    bill.shiftId = payload.shiftId || bill.shiftId;
     bill.payments = payload.payments;
     bill.totalPaid = payload.totalPaid;
     bill.changeReturned = payload.changeReturned;
@@ -452,6 +494,7 @@ export const PosService = {
   async processReturn(payload: {
     originalBill: PosBill;
     cashierName: string;
+    shiftId?: string;
     products: PosProduct[];
     returnItems: Array<{ productId: string; qty: number }>;
     refundMode: PosPaymentMode;
@@ -473,10 +516,18 @@ export const PosService = {
       if (reqItem.qty > maxReturnable) {
         throw new Error(`Return quantity for ${soldItem.name} exceeds remaining returnable qty (${maxReturnable}).`);
       }
-      const unitNet = soldItem.qty > 0 ? soldItem.lineTotal / soldItem.qty : soldItem.rate;
-      const lineTotal = round2(unitNet * reqItem.qty);
-      const lineTax = round2((lineTotal * soldItem.taxRate) / 100);
-      subtotal = round2(subtotal + lineTotal);
+      // soldItem.lineTotal is already GST-inclusive from the saved SalesInvoiceItem
+      const unitInclusive =
+        soldItem.qty > 0
+          ? soldItem.lineTotal / soldItem.qty
+          : soldItem.rate * (1 + (soldItem.taxRate || 0) / 100);
+      const lineTotal = round2(unitInclusive * reqItem.qty);
+      const lineTaxable =
+        soldItem.taxRate > 0
+          ? round2(lineTotal / (1 + soldItem.taxRate / 100))
+          : lineTotal;
+      const lineTax = round2(lineTotal - lineTaxable);
+      subtotal = round2(subtotal + lineTaxable);
       taxTotal = round2(taxTotal + lineTax);
       refundLines.push({
         productId: soldItem.productId,
@@ -484,7 +535,7 @@ export const PosService = {
         sku: soldItem.sku,
         qty: reqItem.qty,
         unit: soldItem.unit,
-        rate: round2(unitNet),
+        rate: round2(unitInclusive),
         taxRate: soldItem.taxRate,
         discountAmount: 0,
         lineTotal,
@@ -501,13 +552,21 @@ export const PosService = {
         customerId: targetBill.customerId,
         invoiceType: 'SALES_RETURN',
         relatedInvoiceId: targetBill.id,
+        pricesIncludeTax: true,
         notes: payload.reason?.trim() || undefined,
+        deliveryMetadata: {
+          stockTreatment: 'Restock',
+          refundMode: payload.refundMode,
+          cashierName: payload.cashierName,
+          ...(payload.shiftId ? { shiftId: payload.shiftId } : {}),
+        },
         items: refundLines.map((line) => ({
           variantId: line.productId,
           quantity: line.qty,
           unitPrice: line.rate,
           discountAmount: line.discountAmount,
           gstRate: line.taxRate,
+          isTaxInclusive: true,
           unitName: line.unit,
         })),
       }),
@@ -532,10 +591,13 @@ export const PosService = {
       changeReturned: 0,
       balanceDue: 0,
       isRefund: true,
+      shiftId: payload.shiftId,
       originalBillNumber: targetBill.billNumber,
       refundReason: payload.reason?.trim() || undefined,
     };
-    const allBills = [refundBill, ...(await this.getBills())];
+    const shiftBills = await this.getBills(payload.shiftId);
+    const hasCurrent = shiftBills.some((b) => b.id === refundBill.id);
+    const allBills = hasCurrent ? shiftBills : [refundBill, ...shiftBills];
     return { refundBill, products: await this.getProducts(), bills: allBills };
   },
 

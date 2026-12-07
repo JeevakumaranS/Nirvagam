@@ -232,7 +232,7 @@ export class SalesService {
   async findAll(
     businessId: string,
     branchId: string | undefined,
-    params: PaginationParams,
+    params: PaginationParams & { shiftId?: string },
   ) {
     const page = Math.max(1, Number(params.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(params.limit) || 50));
@@ -240,6 +240,12 @@ export class SalesService {
 
     const where: any = {
       ...(branchId ? { branchId } : { branch: { businessId } }),
+      ...(params.shiftId && {
+        deliveryMetadata: {
+          path: ["shiftId"],
+          equals: params.shiftId,
+        },
+      }),
       ...(params.search && {
         OR: [
           { invoiceNumber: { contains: params.search, mode: "insensitive" } },
@@ -544,11 +550,20 @@ export class SalesService {
     const creditAdjustmentType = (
       dto.deliveryMetadata as Record<string, any> | undefined
     )?.adjustmentType;
+    const sourceTaxInclusiveMap = new Map<string, boolean>();
     if (isCreditDocument && relatedInvoice) {
       const [sourceItems, previousReturns] = await Promise.all([
         this.prisma.salesInvoiceItem.findMany({
           where: { salesInvoiceId: relatedInvoice.id },
-          select: { variantId: true, quantity: true },
+          select: {
+            variantId: true,
+            quantity: true,
+            unitPrice: true,
+            discountAmount: true,
+            gstRate: true,
+            taxableValue: true,
+            totalAmount: true,
+          },
         }),
         this.prisma.salesInvoice.findMany({
           where: {
@@ -573,12 +588,24 @@ export class SalesService {
       ) {
         const sourceQuantities = new Map<string, number>();
         const returnedQuantities = new Map<string, number>();
-        sourceItems.forEach((item) =>
+        sourceItems.forEach((item: any) => {
           sourceQuantities.set(
             item.variantId,
             (sourceQuantities.get(item.variantId) || 0) + Number(item.quantity),
-          ),
-        );
+          );
+          const gst = Number(item.gstRate || 0);
+          const savedTotal = Math.abs(Number(item.totalAmount || 0));
+          const savedTaxable = Math.abs(Number(item.taxableValue || 0));
+          if (gst > 0 && savedTotal > 0 && item.unitPrice !== undefined) {
+            const gross =
+              Number(item.quantity) * Number(item.unitPrice) -
+              Number(item.discountAmount || 0);
+            sourceTaxInclusiveMap.set(
+              item.variantId,
+              Math.abs(savedTotal - gross) < Math.abs(savedTaxable - gross),
+            );
+          }
+        });
         previousReturns.forEach((salesReturn) => {
           const prevMeta = (salesReturn.deliveryMetadata || {}) as Record<
             string,
@@ -646,8 +673,11 @@ export class SalesService {
       invoiceType === InvoiceType.BILL_OF_SUPPLY
         ? false
         : item.isTaxInclusive ??
-          variantTaxInclusiveMap.get(item.variantId) ??
-          Boolean(dto.pricesIncludeTax);
+          (invoiceType === InvoiceType.SALES_RETURN &&
+          sourceTaxInclusiveMap.has(item.variantId)
+            ? sourceTaxInclusiveMap.get(item.variantId)!
+            : variantTaxInclusiveMap.get(item.variantId) ??
+              Boolean(dto.pricesIncludeTax));
     const discountableSubtotal = dto.items.reduce((total, item) => {
       const lineTotal = item.quantity * item.unitPrice;
       if ((item.discountAmount || 0) > lineTotal) {
@@ -830,12 +860,24 @@ export class SalesService {
         }
         const sourceQuantities = new Map<string, number>();
         const returnedQuantities = new Map<string, number>();
-        sourceItems.forEach((item) =>
+        sourceItems.forEach((item: any) => {
           sourceQuantities.set(
             item.variantId,
             (sourceQuantities.get(item.variantId) || 0) + Number(item.quantity),
-          ),
-        );
+          );
+          const gst = Number(item.gstRate || 0);
+          const savedTotal = Math.abs(Number(item.totalAmount || 0));
+          const savedTaxable = Math.abs(Number(item.taxableValue || 0));
+          if (gst > 0 && savedTotal > 0 && item.unitPrice !== undefined) {
+            const gross =
+              Number(item.quantity) * Number(item.unitPrice) -
+              Number(item.discountAmount || 0);
+            sourceTaxInclusiveMap.set(
+              item.variantId,
+              Math.abs(savedTotal - gross) < Math.abs(savedTaxable - gross),
+            );
+          }
+        });
         previousReturns.forEach((salesReturn) =>
           salesReturn.items.forEach((item) =>
             returnedQuantities.set(

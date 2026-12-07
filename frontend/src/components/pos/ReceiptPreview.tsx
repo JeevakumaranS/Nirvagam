@@ -173,9 +173,11 @@ function ReceiptSheet({
         )}
       </div>
 
-      <div className="text-center text-[10px] pt-1">
-        {settings.receiptFooter || 'Thank You! Visit Again.'}
-      </div>
+      {settings.receiptFooter?.trim() && (
+        <div className="text-center text-[10px] pt-1 whitespace-pre-line break-words">
+          {settings.receiptFooter.trim()}
+        </div>
+      )}
     </div>
   );
 }
