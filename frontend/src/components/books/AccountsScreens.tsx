@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
-import { exportToExcel, formatINR } from "@/components/accounting/format";
+import { exportToExcel, formatINR, getJournalTotals } from "@/components/accounting/format";
 import { AccountSelect } from "@/components/accounting/AccountSelect";
 import { CalendarPicker } from "@/components/ui/calendar-picker";
 import { Download, Pencil, Plus, Power, Printer, RefreshCw, Trash2 } from "lucide-react";
@@ -576,8 +576,16 @@ export function GeneralLedgerScreen({ initialAccountId }: { initialAccountId?: s
                     <td className="px-3 py-2 text-right font-mono">{formatINR(l.credit)}</td>
                   </tr>
                 ))}
+                {(() => {
+                  const totals = getJournalTotals(selectedVoucher.lines || []);
+                  return <tr className="border-t border-border bg-surface-secondary/50 font-semibold"><td className="px-3 py-2" colSpan={1}>Total</td><td className="px-3 py-2 text-right font-mono">{formatINR(totals.totalDebit)}</td><td className="px-3 py-2 text-right font-mono">{formatINR(totals.totalCredit)}</td></tr>;
+                })()}
               </tbody>
             </table>
+            {(() => {
+              const totals = getJournalTotals(selectedVoucher.lines || []);
+              return <Badge size="sm" variant={totals.isBalanced ? "success" : "danger"}>{totals.isBalanced ? "Journal Balanced" : "Journal Unbalanced"}</Badge>;
+            })()}
           </div>
         )}
       </Modal>
@@ -597,6 +605,7 @@ export function CashBankBookScreen() {
   const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [ledger, setLedger] = useState<any | null>(null);
   const [loading, setLoading] = useState(false);
+  const [selectedVoucher, setSelectedVoucher] = useState<any | null>(null);
 
   useEffect(() => {
     apiFetch("/accounting/chart-of-accounts")
@@ -620,6 +629,15 @@ export function CashBankBookScreen() {
       )
       .finally(() => setLoading(false));
   }, [accountId, from, to]);
+
+  const openVoucher = async (voucherId: string) => {
+    try {
+      const voucher = await apiFetch(`/books/vouchers/${voucherId}`);
+      setSelectedVoucher(voucher);
+    } catch (err: any) {
+      toast({ type: "error", title: "Unable to load voucher", message: err.message });
+    }
+  };
 
   const totals = useMemo(() => {
     const entries = ledger?.entries || [];
@@ -706,7 +724,16 @@ export function CashBankBookScreen() {
                 ledger.entries.map((row: any) => (
                   <tr key={row.id} className="hover:bg-slate-50/60 dark:hover:bg-surface-secondary/20">
                     <td className="px-4 py-2 whitespace-nowrap">{new Date(row.date).toLocaleDateString()}</td>
-                    <td className="px-4 py-2 whitespace-nowrap font-mono text-accent">{row.voucherNumber}</td>
+                    <td className="px-4 py-2 whitespace-nowrap font-mono">
+                      <button
+                        type="button"
+                        onClick={() => openVoucher(row.voucherId)}
+                        className="text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                        title={`View ${row.voucherNumber}`}
+                      >
+                        {row.voucherNumber}
+                      </button>
+                    </td>
                     <td className="px-4 py-2 text-text-primary">{row.narration}</td>
                     <td className="px-4 py-2 text-right font-mono text-emerald-700 dark:text-emerald-400">
                       {Number(row.debit) > 0 ? formatINR(row.debit) : "—"}
@@ -722,6 +749,60 @@ export function CashBankBookScreen() {
           </table>
         </div>
       )}
+
+      <Modal
+        isOpen={Boolean(selectedVoucher)}
+        onClose={() => setSelectedVoucher(null)}
+        title={`Source Transaction · ${selectedVoucher?.entryNumber || ""}`}
+        maxWidth="lg"
+      >
+        {selectedVoucher && (() => {
+          const totals = getJournalTotals(selectedVoucher.lines || []);
+          return (
+            <div className="space-y-3 text-xs">
+              <div className="flex justify-between text-text-secondary">
+                <span>Date: {new Date(selectedVoucher.date).toLocaleDateString()}</span>
+                <Badge size="sm" variant={selectedVoucher.status === "REVERSED" ? "danger" : "success"}>
+                  {selectedVoucher.status}
+                </Badge>
+              </div>
+              <p className="font-medium text-text-primary">{selectedVoucher.narration || "—"}</p>
+              <div className="overflow-x-auto rounded border border-border">
+                <table className="w-full text-xs">
+                  <thead className="border-b border-border bg-slate-50 dark:bg-surface-secondary">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Account</th>
+                      <th className="px-3 py-2 text-left">Notes</th>
+                      <th className="px-3 py-2 text-right">Debit</th>
+                      <th className="px-3 py-2 text-right">Credit</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/50">
+                    {(selectedVoucher.lines || []).map((line: any) => (
+                      <tr key={line.id}>
+                        <td className="px-3 py-2 font-medium text-text-primary">{line.account?.code || "—"} · {line.account?.name || "Account"}</td>
+                        <td className="px-3 py-2 text-text-secondary">{line.notes || "—"}</td>
+                        <td className="px-3 py-2 text-right font-mono">{Number(line.debit || 0) > 0 ? formatINR(line.debit) : "—"}</td>
+                        <td className="px-3 py-2 text-right font-mono">{Number(line.credit || 0) > 0 ? formatINR(line.credit) : "—"}</td>
+                      </tr>
+                    ))}
+                    <tr className="border-t border-border bg-surface-secondary/50 font-semibold">
+                      <td className="px-3 py-2" colSpan={2}>Total</td>
+                      <td className="px-3 py-2 text-right font-mono">{formatINR(totals.totalDebit)}</td>
+                      <td className="px-3 py-2 text-right font-mono">{formatINR(totals.totalCredit)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex justify-end">
+                <Badge size="sm" variant={totals.isBalanced ? "success" : "danger"}>
+                  {totals.isBalanced ? "Journal Balanced" : "Journal Unbalanced"}
+                </Badge>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
     </div>
   );
 }

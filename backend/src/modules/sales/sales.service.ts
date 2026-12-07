@@ -1010,6 +1010,8 @@ export class SalesService {
           debit: number;
           credit: number;
           notes: string;
+          partyType?: "CUSTOMER";
+          partyId?: string;
         }> = [];
         if (!isCreditDocument && dto.payments?.length) {
           for (const payment of dto.payments) {
@@ -1025,6 +1027,8 @@ export class SalesService {
               debit: payment.amount,
               credit: 0,
               notes: `Received by ${payment.mode}`,
+              partyType: "CUSTOMER",
+              partyId: customer.id,
             });
           }
         }

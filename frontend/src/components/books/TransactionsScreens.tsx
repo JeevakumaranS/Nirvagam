@@ -37,6 +37,7 @@ export function ReceiptsScreen({
   const [customerFilter, setCustomerFilter] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [selectedIncome, setSelectedIncome] = useState<any | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -172,6 +173,15 @@ export function ReceiptsScreen({
     }
   };
 
+  const openIncome = async (row: any) => {
+    try {
+      const voucher = await apiFetch(`/books/vouchers/${row.id}`);
+      setSelectedIncome(voucher);
+    } catch (err: any) {
+      toast({ type: "error", title: "Unable to load income details", message: err.message });
+    }
+  };
+
   return (
     <div className="min-w-0 space-y-5">
       <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3">
@@ -251,7 +261,16 @@ export function ReceiptsScreen({
             <tbody className="divide-y divide-border/50">
               {rows.map((r) => (
                 <tr key={r.id} className="hover:bg-slate-50/60 dark:hover:bg-surface-secondary/20">
-                  <td className="px-4 py-3 font-mono text-accent">{r.voucherNo}</td>
+                  <td className="px-4 py-3 font-mono">
+                    <button
+                      type="button"
+                      onClick={() => openIncome(r)}
+                      className="text-accent transition-transform hover:-translate-y-px focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                      title="View income details"
+                    >
+                      {r.voucherNo}
+                    </button>
+                  </td>
                   <td className="whitespace-nowrap px-4 py-3">{new Date(r.date).toLocaleDateString()}</td>
                   <td className="px-4 py-3 font-medium text-text-primary">{r.partyName}</td>
                   <td className="px-4 py-3 text-text-secondary">{r.accountName}</td>
@@ -422,6 +441,55 @@ export function ReceiptsScreen({
           </div>
         </form>
       </Modal>
+
+      <Modal
+        isOpen={Boolean(selectedIncome)}
+        onClose={() => setSelectedIncome(null)}
+        title={`Income Details · ${selectedIncome?.entryNumber || ""}`}
+        maxWidth="lg"
+      >
+        {selectedIncome && (
+          <div className="space-y-3 text-xs">
+            <div className="flex items-center justify-between text-text-secondary">
+              <span>Date: {new Date(selectedIncome.date).toLocaleDateString()}</span>
+              <Badge size="sm" variant={selectedIncome.status === "REVERSED" ? "danger" : "success"}>
+                {selectedIncome.status}
+              </Badge>
+            </div>
+            <div className="grid grid-cols-1 gap-2 rounded-lg border border-border/70 bg-surface-secondary/30 p-3 sm:grid-cols-2">
+              <div><span className="text-text-secondary">Narration</span><p className="font-medium text-text-primary">{selectedIncome.narration || "—"}</p></div>
+              <div><span className="text-text-secondary">Reference</span><p className="font-medium text-text-primary">{selectedIncome.reference || "—"}</p></div>
+              <div><span className="text-text-secondary">Source</span><p className="font-medium text-text-primary">{selectedIncome.sourceType || "—"}</p></div>
+            </div>
+            <div className="overflow-x-auto rounded border border-border">
+              <table className="w-full text-xs">
+                <thead className="border-b border-border bg-slate-50 dark:bg-surface-secondary">
+                  <tr><th className="px-3 py-2 text-left">Account</th><th className="px-3 py-2 text-right">Debit</th><th className="px-3 py-2 text-right">Credit</th></tr>
+                </thead>
+                <tbody className="divide-y divide-border/50">
+                  {(selectedIncome.lines || []).map((line: any) => (
+                    <tr key={line.id}>
+                      <td className="px-3 py-2">{line.account?.code} · {line.account?.name}</td>
+                      <td className="px-3 py-2 text-right font-mono">{Number(line.debit || 0) > 0 ? formatINR(line.debit) : "—"}</td>
+                      <td className="px-3 py-2 text-right font-mono">{Number(line.credit || 0) > 0 ? formatINR(line.credit) : "—"}</td>
+                    </tr>
+                  ))}
+                  {(() => {
+                    const totalDebit = (selectedIncome.lines || []).reduce((sum: number, line: any) => sum + Number(line.debit || 0), 0);
+                    const totalCredit = (selectedIncome.lines || []).reduce((sum: number, line: any) => sum + Number(line.credit || 0), 0);
+                    return <tr className="bg-surface-secondary/50 font-semibold"><td className="px-3 py-2">Total</td><td className="px-3 py-2 text-right font-mono">{formatINR(totalDebit)}</td><td className="px-3 py-2 text-right font-mono">{formatINR(totalCredit)}</td></tr>;
+                  })()}
+                </tbody>
+              </table>
+            </div>
+            {(() => {
+              const totalDebit = (selectedIncome.lines || []).reduce((sum: number, line: any) => sum + Number(line.debit || 0), 0);
+              const totalCredit = (selectedIncome.lines || []).reduce((sum: number, line: any) => sum + Number(line.credit || 0), 0);
+              return <Badge size="sm" variant={totalDebit > 0 && Math.abs(totalDebit - totalCredit) < 0.005 ? "success" : "danger"}>{totalDebit > 0 && Math.abs(totalDebit - totalCredit) < 0.005 ? `Balanced · Dr ${formatINR(totalDebit)} = Cr ${formatINR(totalCredit)}` : `Unbalanced · Dr ${formatINR(totalDebit)} · Cr ${formatINR(totalCredit)}`}</Badge>;
+            })()}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
@@ -450,6 +518,7 @@ export function PaymentsScreen({
 
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [selectedPayment, setSelectedPayment] = useState<any | null>(null);
   const [form, setForm] = useState({
     paymentType: "SUPPLIER_PAYMENT" as "SUPPLIER_PAYMENT" | "EXPENSE" | "FUND_TRANSFER" | "OTHER",
     date: today(),
@@ -572,6 +641,15 @@ export function PaymentsScreen({
     }
   };
 
+  const openPayment = async (row: any) => {
+    try {
+      const voucher = await apiFetch(`/books/vouchers/${row.id}`);
+      setSelectedPayment(voucher);
+    } catch (err: any) {
+      toast({ type: "error", title: "Unable to load payment details", message: err.message });
+    }
+  };
+
   return (
     <div className="min-w-0 space-y-5">
       <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3">
@@ -645,7 +723,16 @@ export function PaymentsScreen({
             <tbody className="divide-y divide-border/50">
               {rows.map((r) => (
                 <tr key={r.id} className="hover:bg-slate-50/60 dark:hover:bg-surface-secondary/20">
-                  <td className="px-4 py-3 font-mono text-accent">{r.voucherNo}</td>
+                  <td className="px-4 py-3 font-mono">
+                    <button
+                      type="button"
+                      onClick={() => openPayment(r)}
+                      className="text-accent transition-transform hover:-translate-y-px focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                      title="View payment details"
+                    >
+                      {r.voucherNo}
+                    </button>
+                  </td>
                   <td className="whitespace-nowrap px-4 py-3">{new Date(r.date).toLocaleDateString()}</td>
                   <td className="px-4 py-3">{String(r.paymentType).replace(/_/g, " ")}</td>
                   <td className="px-4 py-3 font-medium text-text-primary">{r.paidTo}</td>
@@ -823,6 +910,55 @@ export function PaymentsScreen({
             </Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(selectedPayment)}
+        onClose={() => setSelectedPayment(null)}
+        title={`Payment Details · ${selectedPayment?.entryNumber || ""}`}
+        maxWidth="lg"
+      >
+        {selectedPayment && (
+          <div className="space-y-3 text-xs">
+            <div className="flex items-center justify-between text-text-secondary">
+              <span>Date: {new Date(selectedPayment.date).toLocaleDateString()}</span>
+              <Badge size="sm" variant={selectedPayment.status === "REVERSED" ? "danger" : "success"}>
+                {selectedPayment.status}
+              </Badge>
+            </div>
+            <div className="grid grid-cols-1 gap-2 rounded-lg border border-border/70 bg-surface-secondary/30 p-3 sm:grid-cols-2">
+              <div><span className="text-text-secondary">Narration</span><p className="font-medium text-text-primary">{selectedPayment.narration || "—"}</p></div>
+              <div><span className="text-text-secondary">Reference</span><p className="font-medium text-text-primary">{selectedPayment.reference || "—"}</p></div>
+              <div><span className="text-text-secondary">Source</span><p className="font-medium text-text-primary">{selectedPayment.sourceType || "—"}</p></div>
+            </div>
+            <div className="overflow-x-auto rounded border border-border">
+              <table className="w-full text-xs">
+                <thead className="border-b border-border bg-slate-50 dark:bg-surface-secondary">
+                  <tr><th className="px-3 py-2 text-left">Account</th><th className="px-3 py-2 text-right">Debit</th><th className="px-3 py-2 text-right">Credit</th></tr>
+                </thead>
+                <tbody className="divide-y divide-border/50">
+                  {(selectedPayment.lines || []).map((line: any) => (
+                    <tr key={line.id}>
+                      <td className="px-3 py-2">{line.account?.code} · {line.account?.name}</td>
+                      <td className="px-3 py-2 text-right font-mono">{formatINR(line.debit || 0)}</td>
+                      <td className="px-3 py-2 text-right font-mono">{formatINR(line.credit || 0)}</td>
+                    </tr>
+                  ))}
+                  {(() => {
+                    const totalDebit = (selectedPayment.lines || []).reduce((sum: number, line: any) => sum + Number(line.debit || 0), 0);
+                    const totalCredit = (selectedPayment.lines || []).reduce((sum: number, line: any) => sum + Number(line.credit || 0), 0);
+                    return <tr className="bg-surface-secondary/50 font-semibold"><td className="px-3 py-2">Total</td><td className="px-3 py-2 text-right font-mono">{formatINR(totalDebit)}</td><td className="px-3 py-2 text-right font-mono">{formatINR(totalCredit)}</td></tr>;
+                  })()}
+                </tbody>
+              </table>
+            </div>
+            {(() => {
+              const totalDebit = (selectedPayment.lines || []).reduce((sum: number, line: any) => sum + Number(line.debit || 0), 0);
+              const totalCredit = (selectedPayment.lines || []).reduce((sum: number, line: any) => sum + Number(line.credit || 0), 0);
+              return <Badge size="sm" variant={totalDebit > 0 && Math.abs(totalDebit - totalCredit) < 0.005 ? "success" : "danger"}>{totalDebit > 0 && Math.abs(totalDebit - totalCredit) < 0.005 ? `Balanced · Dr ${formatINR(totalDebit)} = Cr ${formatINR(totalCredit)}` : `Unbalanced · Dr ${formatINR(totalDebit)} · Cr ${formatINR(totalCredit)}`}</Badge>;
+            })()}
+          </div>
+        )}
       </Modal>
     </div>
   );
@@ -1042,9 +1178,19 @@ export function JournalEntriesScreen({ canEdit }: { canEdit: boolean }) {
                       <td className="px-3 py-2 text-right font-mono">{Number(line.credit) > 0 ? formatINR(line.credit) : "—"}</td>
                     </tr>
                   ))}
+                  {(() => {
+                    const totalDebit = (selectedJournal.lines || []).reduce((sum: number, line: any) => sum + Number(line.debit || 0), 0);
+                    const totalCredit = (selectedJournal.lines || []).reduce((sum: number, line: any) => sum + Number(line.credit || 0), 0);
+                    return <tr className="bg-surface-secondary/50 font-semibold"><td className="px-3 py-2" colSpan={2}>Total</td><td className="px-3 py-2 text-right font-mono">{formatINR(totalDebit)}</td><td className="px-3 py-2 text-right font-mono">{formatINR(totalCredit)}</td></tr>;
+                  })()}
                 </tbody>
               </table>
             </div>
+            {(() => {
+              const totalDebit = (selectedJournal.lines || []).reduce((sum: number, line: any) => sum + Number(line.debit || 0), 0);
+              const totalCredit = (selectedJournal.lines || []).reduce((sum: number, line: any) => sum + Number(line.credit || 0), 0);
+              return <Badge size="sm" variant={totalDebit > 0 && Math.abs(totalDebit - totalCredit) < 0.005 ? "success" : "danger"}>{totalDebit > 0 && Math.abs(totalDebit - totalCredit) < 0.005 ? `Balanced · Dr ${formatINR(totalDebit)} = Cr ${formatINR(totalCredit)}` : `Unbalanced · Dr ${formatINR(totalDebit)} · Cr ${formatINR(totalCredit)}`}</Badge>;
+            })()}
           </div>
         ) : null}
       </Modal>
