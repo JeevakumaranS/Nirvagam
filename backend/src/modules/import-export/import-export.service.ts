@@ -262,25 +262,45 @@ export class ImportExportService {
     ];
     const sampleVariants = [
       ['VAR-SHIRT-001', 'VAR-SHIRT-001-WHT-M', '890200000001', 550, 999, 899, 5, '', '', 20, defaultBranch, 'BATCH-SHIRT-01', 'SN-SHIRT-001', '2026-01-10', '2028-01-09', 'Colour', 'White', 'Size', 'M', '', ''],
-      ['VAR-PANT-002', 'VAR-PANT-002-KHK-32', '890200000002', 680, 1299, 1149, 4, '', '', 15, defaultBranch, 'BATCH-PANT-02', 'SN-PANT-002', '2026-01-12', '2028-01-11', 'Colour', 'Khaki', 'Waist', '32', '', ''],
-      ['VAR-SHOE-003', 'VAR-SHOE-003-BLK-8', '890200000003', 950, 1999, 1799, 3, '', '', 10, defaultBranch, 'BATCH-SHOE-03', 'SN-SHOE-003', '2026-01-14', '2028-01-13', 'Colour', 'Black', 'UK Size', '8', '', ''],
-      ['VAR-TEE-004', 'VAR-TEE-004-GRN-S', '890200000004', 280, 599, 499, 8, '', '', 30, defaultBranch, 'BATCH-TEE-04', 'SN-TEE-004', '2026-01-16', '2028-01-15', 'Colour', 'Green', 'Size', 'S', '', ''],
-      ['VAR-JKT-005', 'VAR-JKT-005-BLU-L', '890200000005', 1100, 2499, 2199, 3, '', '', 8, defaultBranch, 'BATCH-JKT-05', 'SN-JKT-005', '2026-01-18', '2029-01-17', 'Wash', 'Indigo', 'Size', 'L', '', ''],
-      ['VAR-KRT-006', 'VAR-KRT-006-YEL-M', '890200000006', 620, 1399, 1199, 5, '', '', 14, defaultBranch, 'BATCH-KRT-06', 'SN-KRT-006', '2026-01-20', '2028-01-19', 'Colour', 'Mustard', 'Size', 'M', '', ''],
-      ['VAR-BLT-007', 'VAR-BLT-007-BRN-34', '890200000007', 260, 599, 499, 6, '', '', 22, defaultBranch, 'BATCH-BLT-07', 'SN-BLT-007', '2026-01-22', '2029-01-21', 'Colour', 'Brown', 'Size', '34', '', ''],
-      ['VAR-BAG-008', 'VAR-BAG-008-GRY-15', '890200000008', 740, 1599, 1399, 4, '', '', 16, defaultBranch, 'BATCH-BAG-08', 'SN-BAG-008', '2026-01-25', '2029-01-24', 'Colour', 'Grey', 'Capacity', '15 inch', '', ''],
-      ['VAR-EAR-009', 'VAR-EAR-009-BLK', '890200000009', 820, 1999, 1499, 5, defaultTax, 'TRUE', 20, defaultBranch, 'BATCH-EAR-09', 'SN-EAR-009', '2026-02-01', '2028-02-01', 'Colour', 'Matte Black', '', '', '', ''],
-      ['VAR-WCH-010', 'VAR-WCH-010-SLV-44', '890200000010', 1450, 2999, 2499, 4, defaultTax, 'TRUE', 12, defaultBranch, 'BATCH-WCH-10', 'SN-WCH-010', '2026-02-05', '2028-02-05', 'Finish', 'Silver', 'Dial', '44mm', '', ''],
-      ['VAR-MUG-011', 'VAR-MUG-011-WHT-350', '890200000011', 95, 249, 199, 10, '', '', 40, defaultBranch, 'BATCH-MUG-11', 'SN-MUG-011', '2026-02-06', '2030-02-05', 'Colour', 'White', 'Volume', '350ml', '', ''],
-      ['VAR-BED-012', 'VAR-BED-012-FLR-QN', '890200000012', 540, 1199, 999, 5, '', '', 18, defaultBranch, 'BATCH-BED-12', 'SN-BED-012', '2026-02-08', '2029-02-07', 'Pattern', 'Floral', 'Size', 'Queen', '', ''],
-      ['VAR-TWL-013', 'VAR-TWL-013-SKY-LG', '890200000013', 210, 499, 399, 8, '', '', 35, defaultBranch, 'BATCH-TWL-13', 'SN-TWL-013', '2026-02-10', '2029-02-09', 'Colour', 'Sky Blue', 'Size', 'Large', '', ''],
-      ['VAR-PAN-014', 'VAR-PAN-014-BLK-24', '890200000014', 480, 999, 849, 5, '', '', 14, defaultBranch, 'BATCH-PAN-14', 'SN-PAN-014', '2026-02-12', '2030-02-11', 'Colour', 'Black', 'Diameter', '24cm', '', ''],
-      ['VAR-LNCH-015', 'VAR-LNCH-015-BLU-3C', '890200000015', 230, 549, 449, 6, '', '', 24, defaultBranch, 'BATCH-LNCH-15', 'SN-LNCH-015', '2026-02-14', '2029-02-13', 'Colour', 'Blue', 'Containers', '3', '', ''],
-      ['VAR-YOG-016', 'VAR-YOG-016-PRP-6M', '890200000016', 320, 699, 599, 5, '', '', 20, defaultBranch, 'BATCH-YOG-16', 'SN-YOG-016', '2026-02-16', '2029-02-15', 'Colour', 'Purple', 'Thickness', '6mm', '', ''],
-      ['VAR-KSH-017', 'VAR-KSH-017-BLK-3', '890200000017', 420, 899, 749, 4, '', '', 15, defaultBranch, 'BATCH-KSH-17', 'SN-KSH-017', '2026-02-18', '2028-02-17', 'Colour', 'Black', 'UK Size', '3', '', ''],
-      ['VAR-SWT-018', 'VAR-SWT-018-MRN-L', '890200000018', 690, 1499, 1299, 4, '', '', 12, defaultBranch, 'BATCH-SWT-18', 'SN-SWT-018', '2026-02-20', '2028-02-19', 'Colour', 'Maroon', 'Size', 'L', '', ''],
-      ['VAR-SUN-019', 'VAR-SUN-019-BLK-AV', '890200000019', 380, 899, 749, 5, '', '', 18, defaultBranch, 'BATCH-SUN-19', 'SN-SUN-019', '2026-02-22', '2029-02-21', 'Frame', 'Black', 'Style', 'Aviator', '', ''],
-      ['VAR-TRL-020', 'VAR-TRL-020-NVY-24', '890200000020', 1850, 3999, 3299, 2, '', '', 6, defaultBranch, 'BATCH-TRL-20', 'SN-TRL-020', '2026-01-20', '2031-01-19', 'Colour', 'Navy', 'Size', '24 inch', 'Material', 'ABS'],
+      ['VAR-SHIRT-001', 'VAR-SHIRT-001-BLU-L', '890200000002', 560, 1049, 949, 5, '', '', 18, defaultBranch, 'BATCH-SHIRT-01', 'SN-SHIRT-002', '2026-01-10', '2028-01-09', 'Colour', 'Blue', 'Size', 'L', '', ''],
+      ['VAR-PANT-002', 'VAR-PANT-002-KHK-32', '890200000003', 680, 1299, 1149, 4, '', '', 15, defaultBranch, 'BATCH-PANT-02', 'SN-PANT-003', '2026-01-12', '2028-01-11', 'Colour', 'Khaki', 'Waist', '32', '', ''],
+      ['VAR-PANT-002', 'VAR-PANT-002-NVY-34', '890200000004', 690, 1349, 1199, 4, '', '', 12, defaultBranch, 'BATCH-PANT-02', 'SN-PANT-004', '2026-01-12', '2028-01-11', 'Colour', 'Navy', 'Waist', '34', '', ''],
+      ['VAR-SHOE-003', 'VAR-SHOE-003-BLK-8', '890200000005', 950, 1999, 1799, 3, '', '', 10, defaultBranch, 'BATCH-SHOE-03', 'SN-SHOE-005', '2026-01-14', '2028-01-13', 'Colour', 'Black', 'UK Size', '8', '', ''],
+      ['VAR-SHOE-003', 'VAR-SHOE-003-RED-9', '890200000006', 980, 2099, 1899, 3, '', '', 10, defaultBranch, 'BATCH-SHOE-03', 'SN-SHOE-006', '2026-01-14', '2028-01-13', 'Colour', 'Red', 'UK Size', '9', '', ''],
+      ['VAR-TEE-004', 'VAR-TEE-004-GRN-S', '890200000007', 280, 599, 499, 8, '', '', 30, defaultBranch, 'BATCH-TEE-04', 'SN-TEE-007', '2026-01-16', '2028-01-15', 'Colour', 'Green', 'Size', 'S', '', ''],
+      ['VAR-TEE-004', 'VAR-TEE-004-BLK-M', '890200000008', 290, 649, 549, 8, '', '', 25, defaultBranch, 'BATCH-TEE-04', 'SN-TEE-008', '2026-01-16', '2028-01-15', 'Colour', 'Black', 'Size', 'M', '', ''],
+      ['VAR-JKT-005', 'VAR-JKT-005-IND-L', '890200000009', 1100, 2499, 2199, 3, '', '', 8, defaultBranch, 'BATCH-JKT-05', 'SN-JKT-009', '2026-01-18', '2029-01-17', 'Wash', 'Indigo', 'Size', 'L', '', ''],
+      ['VAR-JKT-005', 'VAR-JKT-005-BLK-XL', '890200000010', 1150, 2599, 2299, 3, '', '', 6, defaultBranch, 'BATCH-JKT-05', 'SN-JKT-010', '2026-01-18', '2029-01-17', 'Wash', 'Charcoal', 'Size', 'XL', '', ''],
+      ['VAR-KRT-006', 'VAR-KRT-006-YEL-M', '890200000011', 620, 1399, 1199, 5, '', '', 14, defaultBranch, 'BATCH-KRT-06', 'SN-KRT-011', '2026-01-20', '2028-01-19', 'Colour', 'Mustard', 'Size', 'M', '', ''],
+      ['VAR-KRT-006', 'VAR-KRT-006-PNK-L', '890200000012', 640, 1449, 1249, 5, '', '', 12, defaultBranch, 'BATCH-KRT-06', 'SN-KRT-012', '2026-01-20', '2028-01-19', 'Colour', 'Rose Pink', 'Size', 'L', '', ''],
+      ['VAR-BLT-007', 'VAR-BLT-007-BRN-34', '890200000013', 260, 599, 499, 6, '', '', 22, defaultBranch, 'BATCH-BLT-07', 'SN-BLT-013', '2026-01-22', '2029-01-21', 'Colour', 'Brown', 'Size', '34', '', ''],
+      ['VAR-BLT-007', 'VAR-BLT-007-BLK-36', '890200000014', 270, 649, 549, 6, '', '', 20, defaultBranch, 'BATCH-BLT-07', 'SN-BLT-014', '2026-01-22', '2029-01-21', 'Colour', 'Black', 'Size', '36', '', ''],
+      ['VAR-BAG-008', 'VAR-BAG-008-GRY-15', '890200000015', 740, 1599, 1399, 4, '', '', 16, defaultBranch, 'BATCH-BAG-08', 'SN-BAG-015', '2026-01-25', '2029-01-24', 'Colour', 'Grey', 'Capacity', '15 inch', '', ''],
+      ['VAR-BAG-008', 'VAR-BAG-008-BLK-17', '890200000016', 790, 1699, 1499, 4, '', '', 12, defaultBranch, 'BATCH-BAG-08', 'SN-BAG-016', '2026-01-25', '2029-01-24', 'Colour', 'Black', 'Capacity', '17 inch', '', ''],
+      ['VAR-EAR-009', 'VAR-EAR-009-BLK', '890200000017', 820, 1999, 1499, 5, defaultTax, 'TRUE', 20, defaultBranch, 'BATCH-EAR-09', 'SN-EAR-017', '2026-02-01', '2028-02-01', 'Colour', 'Matte Black', 'Edition', 'Standard', '', ''],
+      ['VAR-EAR-009', 'VAR-EAR-009-WHT', '890200000018', 860, 2199, 1699, 5, defaultTax, 'TRUE', 15, defaultBranch, 'BATCH-EAR-09', 'SN-EAR-018', '2026-02-01', '2028-02-01', 'Colour', 'Pearl White', 'Edition', 'Pro ANC', '', ''],
+      ['VAR-WCH-010', 'VAR-WCH-010-SLV-44', '890200000019', 1450, 2999, 2499, 4, defaultTax, 'TRUE', 12, defaultBranch, 'BATCH-WCH-10', 'SN-WCH-019', '2026-02-05', '2028-02-05', 'Finish', 'Silver', 'Dial', '44mm', '', ''],
+      ['VAR-WCH-010', 'VAR-WCH-010-BLK-46', '890200000020', 1550, 3299, 2799, 4, defaultTax, 'TRUE', 10, defaultBranch, 'BATCH-WCH-10', 'SN-WCH-020', '2026-02-05', '2028-02-05', 'Finish', 'Graphite', 'Dial', '46mm', '', ''],
+      ['VAR-MUG-011', 'VAR-MUG-011-WHT-350', '890200000021', 95, 249, 199, 10, '', '', 40, defaultBranch, 'BATCH-MUG-11', 'SN-MUG-021', '2026-02-06', '2030-02-05', 'Colour', 'White', 'Volume', '350ml', '', ''],
+      ['VAR-MUG-011', 'VAR-MUG-011-BLK-450', '890200000022', 115, 299, 249, 10, '', '', 30, defaultBranch, 'BATCH-MUG-11', 'SN-MUG-022', '2026-02-06', '2030-02-05', 'Colour', 'Matte Black', 'Volume', '450ml', '', ''],
+      ['VAR-BED-012', 'VAR-BED-012-FLR-QN', '890200000023', 540, 1199, 999, 5, '', '', 18, defaultBranch, 'BATCH-BED-12', 'SN-BED-023', '2026-02-08', '2029-02-07', 'Pattern', 'Floral', 'Size', 'Queen', '', ''],
+      ['VAR-BED-012', 'VAR-BED-012-STR-KG', '890200000024', 640, 1399, 1199, 5, '', '', 14, defaultBranch, 'BATCH-BED-12', 'SN-BED-024', '2026-02-08', '2029-02-07', 'Pattern', 'Striped', 'Size', 'King', '', ''],
+      ['VAR-TWL-013', 'VAR-TWL-013-SKY-LG', '890200000025', 210, 499, 399, 8, '', '', 35, defaultBranch, 'BATCH-TWL-13', 'SN-TWL-025', '2026-02-10', '2029-02-09', 'Colour', 'Sky Blue', 'Size', 'Large', '', ''],
+      ['VAR-TWL-013', 'VAR-TWL-013-WHT-XL', '890200000026', 240, 549, 449, 8, '', '', 28, defaultBranch, 'BATCH-TWL-13', 'SN-TWL-026', '2026-02-10', '2029-02-09', 'Colour', 'Pure White', 'Size', 'XL', '', ''],
+      ['VAR-PAN-014', 'VAR-PAN-014-BLK-24', '890200000027', 480, 999, 849, 5, '', '', 14, defaultBranch, 'BATCH-PAN-14', 'SN-PAN-027', '2026-02-12', '2030-02-11', 'Colour', 'Black', 'Diameter', '24cm', '', ''],
+      ['VAR-PAN-014', 'VAR-PAN-014-RED-28', '890200000028', 560, 1199, 999, 5, '', '', 10, defaultBranch, 'BATCH-PAN-14', 'SN-PAN-028', '2026-02-12', '2030-02-11', 'Colour', 'Crimson', 'Diameter', '28cm', '', ''],
+      ['VAR-LNCH-015', 'VAR-LNCH-015-BLU-3C', '890200000029', 230, 549, 449, 6, '', '', 24, defaultBranch, 'BATCH-LNCH-15', 'SN-LNCH-029', '2026-02-14', '2029-02-13', 'Colour', 'Blue', 'Containers', '3', '', ''],
+      ['VAR-LNCH-015', 'VAR-LNCH-015-GRN-4C', '890200000030', 280, 649, 549, 6, '', '', 18, defaultBranch, 'BATCH-LNCH-15', 'SN-LNCH-030', '2026-02-14', '2029-02-13', 'Colour', 'Olive Green', 'Containers', '4', '', ''],
+      ['VAR-YOG-016', 'VAR-YOG-016-PRP-6M', '890200000031', 320, 699, 599, 5, '', '', 20, defaultBranch, 'BATCH-YOG-16', 'SN-YOG-031', '2026-02-16', '2029-02-15', 'Colour', 'Purple', 'Thickness', '6mm', '', ''],
+      ['VAR-YOG-016', 'VAR-YOG-016-TEL-8M', '890200000032', 380, 799, 699, 5, '', '', 16, defaultBranch, 'BATCH-YOG-16', 'SN-YOG-032', '2026-02-16', '2029-02-15', 'Colour', 'Teal', 'Thickness', '8mm', '', ''],
+      ['VAR-KSH-017', 'VAR-KSH-017-BLK-3', '890200000033', 420, 899, 749, 4, '', '', 15, defaultBranch, 'BATCH-KSH-17', 'SN-KSH-033', '2026-02-18', '2028-02-17', 'Colour', 'Black', 'UK Size', '3', '', ''],
+      ['VAR-KSH-017', 'VAR-KSH-017-WHT-4', '890200000034', 440, 949, 799, 4, '', '', 14, defaultBranch, 'BATCH-KSH-17', 'SN-KSH-034', '2026-02-18', '2028-02-17', 'Colour', 'White', 'UK Size', '4', '', ''],
+      ['VAR-SWT-018', 'VAR-SWT-018-MRN-L', '890200000035', 690, 1499, 1299, 4, '', '', 12, defaultBranch, 'BATCH-SWT-18', 'SN-SWT-035', '2026-02-20', '2028-02-19', 'Colour', 'Maroon', 'Size', 'L', '', ''],
+      ['VAR-SWT-018', 'VAR-SWT-018-NVY-M', '890200000036', 670, 1449, 1249, 4, '', '', 15, defaultBranch, 'BATCH-SWT-18', 'SN-SWT-036', '2026-02-20', '2028-02-19', 'Colour', 'Navy', 'Size', 'M', '', ''],
+      ['VAR-SUN-019', 'VAR-SUN-019-BLK-AV', '890200000037', 380, 899, 749, 5, '', '', 18, defaultBranch, 'BATCH-SUN-19', 'SN-SUN-037', '2026-02-22', '2029-02-21', 'Frame', 'Black', 'Style', 'Aviator', '', ''],
+      ['VAR-SUN-019', 'VAR-SUN-019-GLD-WF', '890200000038', 410, 949, 799, 5, '', '', 14, defaultBranch, 'BATCH-SUN-19', 'SN-SUN-038', '2026-02-22', '2029-02-21', 'Frame', 'Gold', 'Style', 'Wayfarer', '', ''],
+      ['VAR-TRL-020', 'VAR-TRL-020-NVY-24', '890200000039', 1850, 3999, 3299, 2, '', '', 6, defaultBranch, 'BATCH-TRL-20', 'SN-TRL-039', '2026-01-20', '2031-01-19', 'Colour', 'Navy', 'Size', '24 inch', 'Material', 'ABS'],
+      ['VAR-TRL-020', 'VAR-TRL-020-SLV-28', '890200000040', 2150, 4599, 3899, 2, '', '', 5, defaultBranch, 'BATCH-TRL-20', 'SN-TRL-040', '2026-01-20', '2031-01-19', 'Colour', 'Silver', 'Size', '28 inch', 'Material', 'Polycarbonate'],
     ];
     const body = await formattedWorkbook({
       references: { Units: units.map((row) => row.symbol), 'GST Rates': taxes.map((row) => String(row.rate)), Branches: branches.map((row) => row.code), Categories: categories.map((row) => row.name), Brands: brands.map((row) => row.name) },
@@ -369,10 +389,7 @@ export class ImportExportService {
           }
         }
         if (row.__kind === 'variant') {
-          if (sku && existingProductSkuSet.has(sku)) {
-            row.__skipDuplicate = true;
-            row.__skipReason = `Parent Product SKU "${row.sku}" already exists`;
-          } else if (variantSku && (existingVariantSkuSet.has(variantSku) || existingProductSkuSet.has(variantSku) || seenVariantSkus.has(variantSku))) {
+          if (variantSku && (existingVariantSkuSet.has(variantSku) || existingProductSkuSet.has(variantSku) || seenVariantSkus.has(variantSku))) {
             row.__skipDuplicate = true;
             row.__skipReason = `Variant SKU "${row.variantSku}" already exists`;
           } else if (variantSku) {
@@ -626,16 +643,47 @@ export class ImportExportService {
         return this.prisma.importExportJob.update({ where: { id }, data: { status: status as any, errorMessage: status === 'FAILED' ? (errors[0]?.message || 'Import failed') : null, processedRows: rows.length, successRows: success, failedRows: failed + invalid.size, result: { errors }, completedAt: new Date() } });
       }
       for (const group of groups.values()) {
-        const current = await this.prisma.product.findFirst({ where: { businessId: user.businessId, sku: group[0].sku }, select: { id: true, hasVariants: true } });
+        const current = await this.prisma.product.findFirst({
+          where: { businessId: user.businessId, sku: group[0].sku },
+          include: { unit: true, taxRate: true, variants: { where: { isActive: true } } },
+        });
         const mode = job.mode || 'CREATE_OR_UPDATE';
         const groupCount = group.filter((row) => row.__kind !== 'variant_product').length || group.length;
-        if (current && mode === 'CREATE_ONLY') { skipped += groupCount; continue; }
+        const hasNewVariantRows = group.some((row) => row.__kind === 'variant');
+        if (current && !current.hasVariants && mode === 'CREATE_ONLY') { skipped += groupCount; continue; }
+        if (current && current.hasVariants && !hasNewVariantRows && mode === 'CREATE_ONLY') { skipped += groupCount; continue; }
         if (!current && mode === 'UPDATE_ONLY') { group.forEach((row) => errors.push({ row: row.__row, field: 'sku', message: 'Product does not exist for UPDATE_ONLY', status: 'skipped' })); skipped += groupCount; continue; }
         try {
-          const dto = await this.toProductDto(user.businessId, group);
+          const dto = await this.toProductDto(user.businessId, group, current || undefined);
           let product: any;
-          if (!current) product = await this.products.create(user.businessId, user.branchId, dto as any);
-          else product = await this.products.updateProduct(user.businessId, current.id, dto as any);
+          if (!current) {
+            product = await this.products.create(user.businessId, user.branchId, dto as any);
+          } else if (current.hasVariants && hasNewVariantRows) {
+            const existingVariantsDto = current.variants
+              .filter((v) => v.combinationKey)
+              .map((v) => ({
+                id: v.id,
+                sku: v.sku,
+                barcode: v.barcode || undefined,
+                attributes: (v.attributes as Record<string, string>) || {},
+                purchasePrice: Number(v.purchasePrice || 0),
+                mrp: Number(v.mrp || 0),
+                retailPrice: Number(v.retailPrice || 0),
+                minStockLevel: Number(v.minStockLevel || 0),
+                taxRateId: v.taxRateId,
+                isTaxInclusive: v.isTaxInclusive,
+                batchNumber: v.batchNumber || undefined,
+                serialNumber: v.serialNumber || undefined,
+                manufacturingDate: v.manufacturingDate || undefined,
+                expiryDate: v.expiryDate || undefined,
+              }));
+            product = await this.products.updateProduct(user.businessId, current.id, {
+              hasVariants: true,
+              variants: [...existingVariantsDto, ...(dto.variants || [])],
+            } as any);
+          } else {
+            product = await this.products.updateProduct(user.businessId, current.id, dto as any);
+          }
           for (const row of group) {
             if (Number(row.openingStock || 0) > 0) {
               const variantSku = row.variantSku || row.sku;
@@ -657,7 +705,7 @@ export class ImportExportService {
     }
   }
 
-  private async toProductDto(businessId: string, rows: Row[]) {
+  private async toProductDto(businessId: string, rows: Row[], existingParent?: { name: string; sku: string; hsnCode?: string | null; unitId: string; taxRateId: string; isTaxInclusive: boolean }) {
     const parent = rows.find((row) => row.__kind === 'variant_product' || row.__kind === 'standard_product' || (!row.variantSku && row.name)) || rows[0];
     const activeColumns = await this.prisma.$queryRaw<Array<{ tableName: string; columnName: string }>>(Prisma.sql`
       SELECT table_name AS "tableName", column_name AS "columnName"
@@ -673,16 +721,18 @@ export class ImportExportService {
       this.prisma.brand.findMany({ where: { businessId, ...(hasActive('brands') ? { isActive: true } : {}) }, select: { id: true, name: true } }),
       this.prisma.taxRate.findMany({ where: { businessId, ...(hasActive('tax_rates') ? { isActive: true } : {}) }, select: { id: true, rate: true, isDefault: true } }),
     ]);
-    const unit = units.find((item) => [item.id, item.name, item.symbol].some((value) => value?.toLowerCase() === parent.unit?.toLowerCase())) || units.find((item) => item.isDefault);
+    const unit = units.find((item) => [item.id, item.name, item.symbol].some((value) => value?.toLowerCase() === parent.unit?.toLowerCase())) || (existingParent ? units.find((item) => item.id === existingParent.unitId) : undefined) || units.find((item) => item.isDefault);
     const category = categories.find((item) => item.name.toLowerCase() === parent.category?.toLowerCase());
     const brand = brands.find((item) => item.name.toLowerCase() === parent.brand?.toLowerCase());
-    const parentTax = taxes.find((item) => Number(item.rate) === Number(parent.taxRate)) || taxes.find((item) => item.isDefault);
+    const hasParentTaxRate = parent.taxRate !== undefined && String(parent.taxRate).trim() !== '';
+    const parentTax = (hasParentTaxRate ? taxes.find((item) => Number(item.rate) === Number(parent.taxRate)) : undefined) || (existingParent ? taxes.find((item) => item.id === existingParent.taxRateId) : undefined) || taxes.find((item) => item.isDefault);
     if (!unit || !parentTax) throw new BadRequestException('A valid active unit and GST rate are required');
     if (parent.category && !category) throw new BadRequestException(`Category "${parent.category}" was not found in this business`);
     if (parent.brand && !brand) throw new BadRequestException(`Brand "${parent.brand}" was not found in this business`);
     const distinctHsnCodes = new Set(rows.map((row) => String(row.hsnCode || '').trim()).filter(Boolean).map((value) => value.toLowerCase()));
     if (distinctHsnCodes.size > 1) throw new BadRequestException('All variants must inherit the same HSN code from the parent product');
-    const parentIsTaxInclusive = /^(true|1|yes)$/i.test(String(parent.isTaxInclusive || ''));
+    const hasParentTaxInclusive = parent.isTaxInclusive !== undefined && String(parent.isTaxInclusive).trim() !== '';
+    const parentIsTaxInclusive = hasParentTaxInclusive ? /^(true|1|yes)$/i.test(String(parent.isTaxInclusive)) : Boolean(existingParent?.isTaxInclusive);
     const variants = rows.filter((row) => row.variantSku).map((row) => {
       const hasVariantTaxRate = row.taxRate !== undefined && String(row.taxRate).trim() !== '';
       const variantTax = hasVariantTaxRate ? taxes.find((item) => Number(item.rate) === Number(row.taxRate)) : parentTax;

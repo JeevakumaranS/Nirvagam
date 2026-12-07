@@ -205,9 +205,52 @@
       margin: 12mm;
     }
 
+    body:has(#pos-receipt-print-root),
+    html:has(#pos-receipt-print-root) {
+      margin: 0 !important;
+      padding: 0 !important;
+      width: 100% !important;
+      height: auto !important;
+      background: #ffffff !important;
+    }
+
+    body:has(#pos-receipt-print-root) > *:not(#pos-receipt-print-root) {
+      display: none !important;
+    }
+
+    #pos-receipt-print-root {
+      display: block !important;
+      position: static !important;
+      width: 100% !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #ffffff !important;
+      color: #000000 !important;
+    }
+
+    #pos-receipt-print-root .pos-receipt-printable {
+      position: static !important;
+      width: 100% !important;
+      max-width: none !important;
+      margin: 0 !important;
+      padding: 2mm !important;
+      border: none !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+      background: #ffffff !important;
+      color: #000000 !important;
+    }
+
+    #pos-receipt-print-root tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
     body * {
       visibility: hidden !important;
     }
+    #pos-receipt-print-root,
+    #pos-receipt-print-root *,
     .pos-receipt-printable,
     .pos-receipt-printable *,
     .report-printable,

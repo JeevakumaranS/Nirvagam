@@ -66,7 +66,7 @@ describe('ImportExportService templates and catalog parsing', () => {
     const exampleVariantProductRows = XLSX.utils.sheet_to_json(workbook.Sheets['Example - Variant Products'], { header: 1 });
     expect(exampleVariantProductRows).toHaveLength(21);
     const exampleVariantRows = XLSX.utils.sheet_to_json(workbook.Sheets['Example - Variants'], { header: 1 });
-    expect(exampleVariantRows).toHaveLength(21);
+    expect(exampleVariantRows).toHaveLength(41);
     const varProductHeaders = XLSX.utils.sheet_to_json(workbook.Sheets['Variant Products'], { header: 1 })[0] as string[];
     expect(varProductHeaders).toEqual(['Product Name *', 'Product SKU *', 'HSN Code *', 'Unit *', 'GST Rate *', 'GST Inclusive *']);
     const variantHeaders = XLSX.utils.sheet_to_json(workbook.Sheets['Variants'], { header: 1 })[0] as string[];
@@ -123,9 +123,9 @@ describe('ImportExportService templates and catalog parsing', () => {
     expect(dto.variants[1]).toEqual(expect.objectContaining({ sku: '000123-BLU', taxRateId: 'tax-18', isTaxInclusive: false }));
   });
 
-  it('skips duplicate Product SKU and Variant SKU already present in the database and keeps valid rows', async () => {
+  it('skips duplicate Product SKU and Variant SKU already present in the database and keeps new variants for existing parents', async () => {
     const { instance, prisma } = service();
-    prisma.product.findMany.mockResolvedValueOnce([{ sku: '000100' }]);
+    prisma.product.findMany.mockResolvedValueOnce([{ sku: '000100' }, { sku: '000123' }]);
     prisma.productVariant.findMany.mockResolvedValueOnce([{ sku: '000123-RED' }]);
     const template = await instance.template(user, 'catalog');
     const workbook = new ExcelJS.Workbook();

@@ -148,17 +148,32 @@ export default function PosBillingPage() {
       setBills([]);
       setCart([]);
       setSelectedCustomerId('cust-walkin');
-      const [prods, custs, pastBills] = await Promise.all([
+      const [prods, custs, pastBills, taxContext] = await Promise.all([
         PosService.getProducts(),
         PosService.getCustomers(),
         PosService.getBills(),
+        PosService.getTaxContext().catch(() => null),
       ]);
       if (!mounted) return;
       setProducts(prods);
       setCustomers(custs);
       setBills(pastBills);
       setShift(PosService.getActiveShift());
-      setSettings(PosService.getSettings());
+      const baseSettings = PosService.getSettings();
+      setSettings(
+        taxContext
+          ? {
+              ...baseSettings,
+              storeName:
+                taxContext.tradeName?.trim() ||
+                taxContext.businessName?.trim() ||
+                baseSettings.storeName,
+              storePhone: taxContext.phone?.trim() || '',
+              gstin: taxContext.gstin?.trim() || '',
+              storeAddress: taxContext.address?.trim() || baseSettings.storeAddress,
+            }
+          : baseSettings,
+      );
       try {
         const savedPct = Number(localStorage.getItem(SPLIT_STORAGE_KEY));
         if (Number.isFinite(savedPct) && savedPct >= 25 && savedPct <= 80) {
@@ -643,8 +658,15 @@ export default function PosBillingPage() {
     changeReturned: number,
     balanceDue: number,
   ) => {
+    const activeCashierName =
+      shift?.cashierName?.trim() ||
+      [user?.firstName, user?.lastName]
+        .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+        .join(' ')
+        .trim() ||
+      'Cashier';
     const res = await PosService.completeBill({
-      cashierName: shift?.cashierName || user?.firstName || 'Cashier',
+      cashierName: activeCashierName,
       customer: selectedCustomer,
       items: cart,
       products,

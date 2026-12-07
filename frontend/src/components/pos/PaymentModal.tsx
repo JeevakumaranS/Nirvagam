@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Banknote,
@@ -91,9 +91,11 @@ export function PaymentModal({
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [completedBill, setCompletedBill] = useState<PosBill | null>(null);
+  const submitLockRef = useRef(false);
 
   useEffect(() => {
     if (isOpen) {
+      submitLockRef.current = false;
       setActiveMode("CASH");
       setAmountInput(String(grandTotal));
       setReferenceInput("");
@@ -349,6 +351,7 @@ export function PaymentModal({
 
   const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current || submitting) return;
     if (isInvalidNumber) {
       setError("Enter a valid non-negative numeric amount.");
       return;
@@ -364,6 +367,7 @@ export function PaymentModal({
       return;
     }
     try {
+      submitLockRef.current = true;
       setSubmitting(true);
       setError("");
       const bill = await onConfirmPayment(
@@ -376,6 +380,7 @@ export function PaymentModal({
     } catch (err: any) {
       setError(err.message || "Payment failed");
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -673,10 +678,13 @@ export function PaymentModal({
                             const nextMode = e.target.value as PosPaymentMode;
                             if (nextMode === line.mode) return;
                             const conflictRow = splitLines.find(
-                              (other) => other.id !== line.id && other.mode === nextMode,
+                              (other) =>
+                                other.id !== line.id && other.mode === nextMode,
                             );
                             const nextReference =
-                              nextMode === "CASH" ? undefined : line.referenceId;
+                              nextMode === "CASH"
+                                ? undefined
+                                : line.referenceId;
                             setSplitLines((prev) =>
                               prev.map((x) => {
                                 if (x.id === line.id) {
@@ -691,7 +699,9 @@ export function PaymentModal({
                                     ...x,
                                     mode: line.mode,
                                     referenceId:
-                                      line.mode === "CASH" ? undefined : x.referenceId,
+                                      line.mode === "CASH"
+                                        ? undefined
+                                        : x.referenceId,
                                   };
                                 }
                                 return x;
@@ -703,24 +713,33 @@ export function PaymentModal({
                                 line.amount > 0 ? String(line.amount) : "",
                               );
                               setReferenceInput(nextReference || "");
-                            } else if (conflictRow && activeMode === conflictRow.mode) {
+                            } else if (
+                              conflictRow &&
+                              activeMode === conflictRow.mode
+                            ) {
                               setActiveMode(line.mode);
                               setAmountInput(
-                                conflictRow.amount > 0 ? String(conflictRow.amount) : "",
+                                conflictRow.amount > 0
+                                  ? String(conflictRow.amount)
+                                  : "",
                               );
                               setReferenceInput(
-                                line.mode === "CASH" ? "" : conflictRow.referenceId || "",
+                                line.mode === "CASH"
+                                  ? ""
+                                  : conflictRow.referenceId || "",
                               );
                             }
                           }}
                           aria-label="Select payment method"
                           className="h-7 pr-1.5 bg-transparent font-semibold text-xs text-text-primary focus:outline-none cursor-pointer"
                         >
-                          {(["CASH", "UPI", "CARD"] as PosPaymentMode[]).map((m) => (
-                            <option key={m} value={m}>
-                              {MODE_META[m].label}
-                            </option>
-                          ))}
+                          {(["CASH", "UPI", "CARD"] as PosPaymentMode[]).map(
+                            (m) => (
+                              <option key={m} value={m}>
+                                {MODE_META[m].label}
+                              </option>
+                            ),
+                          )}
                         </select>
                         {line.referenceId && (
                           <span className="font-mono text-[11px] text-text-tertiary truncate">
