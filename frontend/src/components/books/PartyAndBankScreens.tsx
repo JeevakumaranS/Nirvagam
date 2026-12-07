@@ -640,7 +640,7 @@ function PartyBalanceScreen({
   onActionClick,
 }: {
   mode: "CUSTOMER" | "SUPPLIER";
-  onActionClick: (partyId: string) => void;
+  onActionClick?: (partyId: string) => void;
 }) {
   const { toast } = useToast();
   const [rows, setRows] = useState<any[]>([]);
@@ -652,6 +652,7 @@ function PartyBalanceScreen({
   const [statementRows, setStatementRows] = useState<any[]>([]);
 
   const isCustomer = mode === "CUSTOMER";
+  const showAction = !isCustomer && Boolean(onActionClick);
 
   const loadData = async () => {
     setLoading(true);
@@ -807,13 +808,13 @@ function PartyBalanceScreen({
                 <th className="px-4 py-2.5 text-right">{isCustomer ? "Total Received" : "Total Paid"}</th>
                 <th className="px-4 py-2.5 text-right">Outstanding Amount</th>
                 <th className="px-4 py-2.5">Oldest Due Date</th>
-                <th className="px-4 py-2.5 text-right">Actions</th>
+                {showAction && <th className="px-4 py-2.5 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
               {groupedParties.length === 0 ? (
                 <tr className="h-11">
-                  <td colSpan={6} className="px-4 py-8 text-center text-text-tertiary">
+                  <td colSpan={showAction ? 6 : 5} className="px-4 py-8 text-center text-text-tertiary">
                     No outstanding {isCustomer ? "receivables" : "payables"} found.
                   </td>
                 </tr>
@@ -837,11 +838,13 @@ function PartyBalanceScreen({
                         "—"
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right">
-                      <Button size="sm" variant="primary" onClick={() => onActionClick(p.partyId)} className="h-7 px-2.5 text-xs">
-                        {isCustomer ? "Receive Payment" : "Make Payment"}
-                      </Button>
-                    </td>
+                    {showAction && (
+                      <td className="px-4 py-3 text-right">
+                        <Button size="sm" variant="primary" onClick={() => onActionClick?.(p.partyId)} className="h-7 px-2.5 text-xs">
+                          Make Payment
+                        </Button>
+                      </td>
+                    )}
                   </tr>
                 ))
               )}
@@ -900,8 +903,8 @@ function PartyBalanceScreen({
   );
 }
 
-export function ReceivablesScreen({ onReceivePayment }: { onReceivePayment: (customerId: string) => void }) {
-  return <PartyBalanceScreen mode="CUSTOMER" onActionClick={onReceivePayment} />;
+export function ReceivablesScreen() {
+  return <PartyBalanceScreen mode="CUSTOMER" />;
 }
 
 export function PayablesScreen({ onMakePayment }: { onMakePayment: (supplierId: string) => void }) {

@@ -126,6 +126,7 @@ describe("Sales & Billing Document Status Workflow", () => {
     const mockAccounting: any = {
       findSystemAccount: jest.fn().mockResolvedValue({ id: "acc-1" }),
       resolveSystemAccount: jest.fn().mockResolvedValue({ id: "acc-1" }),
+      resolveSettlementAccount: jest.fn().mockResolvedValue({ id: "acc-settlement" }),
       createBalancedJournal: jest.fn().mockResolvedValue({ id: "jrn-pay-1" }),
       reverseJournal: jest.fn().mockResolvedValue({ id: "jrn-rev-1" }),
     };
@@ -161,6 +162,48 @@ describe("Sales & Billing Document Status Workflow", () => {
     expect(doc.paymentStatus).toBe(PaymentStatus.UNPAID);
     expect(mockTx.journalEntry.create).toHaveBeenCalledTimes(1);
     expect(mockTx.stockBalance.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("posts received funds directly and leaves only the unpaid remainder in AR", async () => {
+    const { service, mockTx, mockAccounting } = createHarness();
+    const accounts: Record<string, string> = {
+      AR_CONTROL: "ar",
+      SALES_REVENUE: "sales",
+      CASH_DEFAULT: "cash",
+      BANK_DEFAULT: "bank",
+      OUTPUT_CGST: "cgst",
+      OUTPUT_SGST: "sgst",
+      OUTPUT_IGST: "igst",
+      ROUNDING: "round",
+    };
+    mockAccounting.findSystemAccount.mockImplementation(async (_tx: any, _businessId: string, key: string) => ({ id: accounts[key] || key }));
+    mockAccounting.resolveSystemAccount.mockImplementation(async (_tx: any, _businessId: string, key: string) => ({ id: accounts[key] || key }));
+
+    await service.create("biz-1", "br-1", {
+      ...baseDto,
+      payments: [{ amount: 500, mode: PaymentMode.CASH }],
+    });
+    const partialLines = mockTx.journalLine.createMany.mock.calls[0][0].data;
+    expect(partialLines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ accountId: "cash", debit: 500, credit: 0 }),
+      expect.objectContaining({ accountId: "ar", debit: 680, credit: 0, partyType: "CUSTOMER" }),
+      expect.objectContaining({ accountId: "sales", debit: 0 }),
+    ]));
+    expect(mockTx.journalEntry.create).toHaveBeenCalledTimes(1);
+
+    const fullHarness = createHarness();
+    fullHarness.mockAccounting.findSystemAccount.mockImplementation(async (_tx: any, _businessId: string, key: string) => ({ id: accounts[key] || key }));
+    fullHarness.mockAccounting.resolveSystemAccount.mockImplementation(async (_tx: any, _businessId: string, key: string) => ({ id: accounts[key] || key }));
+    await fullHarness.service.create("biz-1", "br-1", {
+      ...baseDto,
+      payments: [{ amount: 1180, mode: PaymentMode.UPI }],
+    });
+    const fullLines = fullHarness.mockTx.journalLine.createMany.mock.calls[0][0].data;
+    expect(fullLines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ accountId: "bank", debit: 1180, credit: 0 }),
+    ]));
+    expect(fullLines.some((line: any) => line.accountId === "ar")).toBe(false);
+    expect(fullHarness.mockTx.journalEntry.create).toHaveBeenCalledTimes(1);
   });
 
   it("3 & 4. records partial and full payments and transitions PaymentStatus", async () => {

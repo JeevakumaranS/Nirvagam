@@ -279,12 +279,7 @@ export default function AccountingWorkspacePage() {
           <BankReconciliationScreen canEdit={canEdit} />
         )}
         {activeScreenId === "receivables" && (
-          <ReceivablesScreen
-            onReceivePayment={(customerId) => {
-              setPrefillCustomerId(customerId);
-              selectScreen("transactions", "receipts");
-            }}
-          />
+          <ReceivablesScreen />
         )}
         {activeScreenId === "payables" && (
           <PayablesScreen

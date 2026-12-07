@@ -83,7 +83,8 @@ export class BooksService {
         businessId,
         ...(branchId ? { branchId } : {}),
         OR: [
-          { sourceType: { in: ['BOOKS_RECEIPT_CUSTOMER', 'BOOKS_RECEIPT_INCOME'] } },
+          // Include receipts created by Sales & Billing and POS.
+          { sourceType: { in: ['BOOKS_RECEIPT_CUSTOMER', 'BOOKS_RECEIPT_INCOME', 'CUSTOMER_RECEIPT', 'SALES_INVOICE'] } },
           { entryNumber: { startsWith: 'RCT-' } },
         ],
         ...(from || to
@@ -135,12 +136,17 @@ export class BooksService {
 
     return entries
       .map((entry) => {
-        const debitLine = entry.lines.find((l) => Number(l.debit) > 0);
+        const settlementLine = entry.lines.find((l) => (l.account?.isCash || l.account?.isBank) && Number(l.debit) > 0);
+        const debitLine = settlementLine || entry.lines.find((l) => Number(l.debit) > 0);
         const creditLine = entry.lines.find((l) => Number(l.credit) > 0);
-        const partyId = creditLine?.partyId || debitLine?.partyId || null;
-        const amount = entry.lines.reduce((s, l) => s + Number(l.debit || 0), 0);
+        const partyLine = entry.lines.find((l) => l.partyType === 'CUSTOMER' && l.partyId);
+        const partyId = partyLine?.partyId || creditLine?.partyId || debitLine?.partyId || null;
+        const amount = settlementLine
+          ? Number(settlementLine.debit)
+          : entry.lines.reduce((s, l) => s + Number(l.debit || 0), 0);
         return {
           id: entry.id,
+          sourceType: entry.sourceType,
           voucherNo: entry.entryNumber,
           date: entry.date,
           receiptType:
@@ -154,9 +160,11 @@ export class BooksService {
           status: entry.status,
           notes: entry.narration,
           reference: entry.reference,
+          hasSettlement: Boolean(settlementLine),
         };
       })
       .filter((row) => {
+        if (row.sourceType === 'SALES_INVOICE' && !row.hasSettlement) return false;
         if (query.customerId && row.partyId !== query.customerId) return false;
         if (query.mode && query.mode !== 'ALL' && row.mode !== query.mode) return false;
         return true;

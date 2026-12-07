@@ -663,13 +663,13 @@ export function CashBankBookScreen() {
           <div className="mt-1 font-mono text-sm font-semibold">{formatINR(totals.opening)}</div>
         </div>
         <div className="rounded-lg border border-border/80 bg-emerald-50/50 p-3 dark:bg-emerald-950/20">
-          <div className="text-[11px] uppercase text-emerald-700 dark:text-emerald-400">Total In (Receipt)</div>
+          <div className="text-[11px] uppercase text-emerald-700 dark:text-emerald-400">Money In</div>
           <div className="mt-1 font-mono text-sm font-semibold text-emerald-700 dark:text-emerald-400">
             {formatINR(totals.totalIn)}
           </div>
         </div>
         <div className="rounded-lg border border-border/80 bg-amber-50/50 p-3 dark:bg-amber-950/20">
-          <div className="text-[11px] uppercase text-amber-700 dark:text-amber-400">Total Out (Payment)</div>
+          <div className="text-[11px] uppercase text-amber-700 dark:text-amber-400">Money Out</div>
           <div className="mt-1 font-mono text-sm font-semibold text-amber-700 dark:text-amber-400">
             {formatINR(totals.totalOut)}
           </div>
@@ -690,8 +690,8 @@ export function CashBankBookScreen() {
                 <th className="px-4 py-2.5">Date</th>
                 <th className="px-4 py-2.5">Voucher No</th>
                 <th className="px-4 py-2.5">Particulars</th>
-                <th className="px-4 py-2.5 text-right">Receipt (In)</th>
-                <th className="px-4 py-2.5 text-right">Payment (Out)</th>
+                <th className="px-4 py-2.5 text-right">Money In</th>
+                <th className="px-4 py-2.5 text-right">Money Out</th>
                 <th className="px-4 py-2.5 text-right">Balance</th>
               </tr>
             </thead>

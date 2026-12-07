@@ -449,6 +449,7 @@ export default function AccountingPage() {
                 branchId={branchId}
                 actor={actor}
                 canPost={canPerform(role, "POST_VOUCHER")}
+                showSettlementAction={false}
                 onRefresh={refresh}
                 onOpenPartyLedger={(partyId) => openLedgerForParty("CUSTOMER", partyId)}
               />

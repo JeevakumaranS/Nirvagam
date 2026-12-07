@@ -835,6 +835,8 @@ export function JournalEntriesScreen({ canEdit }: { canEdit: boolean }) {
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [selectedJournal, setSelectedJournal] = useState<any | null>(null);
+  const [loadingJournal, setLoadingJournal] = useState(false);
   const [date, setDate] = useState(today());
   const [narration, setNarration] = useState("");
   const [lines, setLines] = useState([
@@ -915,6 +917,18 @@ export function JournalEntriesScreen({ canEdit }: { canEdit: boolean }) {
     }
   };
 
+  const viewJournal = async (journal: any) => {
+    setLoadingJournal(true);
+    try {
+      const detail = await apiFetch(`/books/vouchers/${journal.id}`);
+      setSelectedJournal(detail);
+    } catch (err: any) {
+      toast({ type: "error", title: "Unable to load journal", message: err.message });
+    } finally {
+      setLoadingJournal(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
@@ -962,7 +976,16 @@ export function JournalEntriesScreen({ canEdit }: { canEdit: boolean }) {
                 const amt = (j.lines || []).reduce((s: number, l: any) => s + Number(l.debit || 0), 0);
                 return (
                   <tr key={j.id} className="hover:bg-slate-50/60 dark:hover:bg-surface-secondary/20">
-                    <td className="px-4 py-2 font-mono text-accent">{j.entryNumber}</td>
+                    <td className="px-4 py-2 font-mono">
+                      <button
+                        type="button"
+                        onClick={() => viewJournal(j)}
+                        aria-label={`View journal ${j.entryNumber}`}
+                        className="text-accent transition-transform duration-150 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                      >
+                        {j.entryNumber}
+                      </button>
+                    </td>
                     <td className="px-4 py-2 whitespace-nowrap">{new Date(j.date).toLocaleDateString()}</td>
                     <td className="px-4 py-2 text-text-primary">{j.narration}</td>
                     <td className="px-4 py-2 text-right font-mono font-semibold">{formatINR(amt)}</td>
@@ -987,6 +1010,44 @@ export function JournalEntriesScreen({ canEdit }: { canEdit: boolean }) {
           </table>
         </div>
       )}
+
+      <Modal
+        isOpen={Boolean(selectedJournal)}
+        onClose={() => setSelectedJournal(null)}
+        title={selectedJournal ? `Journal Details · ${selectedJournal.entryNumber}` : "Journal Details"}
+        maxWidth="3xl"
+      >
+        {loadingJournal ? (
+          <Skeleton className="h-40 w-full" />
+        ) : selectedJournal ? (
+          <div className="space-y-4 text-xs">
+            <div className="grid gap-3 rounded-xl border border-border bg-surface-secondary/40 p-4 sm:grid-cols-2">
+              <div><span className="text-text-tertiary">Journal No</span><p className="mt-0.5 font-mono font-semibold text-text-primary">{selectedJournal.entryNumber}</p></div>
+              <div><span className="text-text-tertiary">Date</span><p className="mt-0.5 text-text-primary">{new Date(selectedJournal.date).toLocaleString()}</p></div>
+              <div><span className="text-text-tertiary">Status</span><p className="mt-0.5"><Badge size="sm" variant={selectedJournal.status === "REVERSED" ? "danger" : "success"}>{selectedJournal.status}</Badge></p></div>
+              <div><span className="text-text-tertiary">Source</span><p className="mt-0.5 text-text-primary">{selectedJournal.sourceType || "Manual Journal"}{selectedJournal.reference ? ` · ${selectedJournal.reference}` : ""}</p></div>
+              <div className="sm:col-span-2"><span className="text-text-tertiary">Narration</span><p className="mt-0.5 font-medium text-text-primary">{selectedJournal.narration || "—"}</p></div>
+            </div>
+            <div className="overflow-x-auto rounded-xl border border-border">
+              <table className="w-full min-w-[620px] text-left text-xs">
+                <thead className="border-b border-border bg-slate-50 text-[11px] uppercase text-text-secondary dark:bg-surface-secondary">
+                  <tr><th className="px-3 py-2">Account</th><th className="px-3 py-2">Notes</th><th className="px-3 py-2 text-right">Debit</th><th className="px-3 py-2 text-right">Credit</th></tr>
+                </thead>
+                <tbody className="divide-y divide-border/50">
+                  {(selectedJournal.lines || []).map((line: any) => (
+                    <tr key={line.id}>
+                      <td className="px-3 py-2 font-medium text-text-primary">{line.account?.code || "—"} · {line.account?.name || "Account"}</td>
+                      <td className="px-3 py-2 text-text-secondary">{line.notes || "—"}{line.partyId ? ` · ${line.partyType || "Party"}: ${line.partyId}` : ""}</td>
+                      <td className="px-3 py-2 text-right font-mono">{Number(line.debit) > 0 ? formatINR(line.debit) : "—"}</td>
+                      <td className="px-3 py-2 text-right font-mono">{Number(line.credit) > 0 ? formatINR(line.credit) : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
 
       <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="New Journal Entry (Advanced)" maxWidth="2xl">
         <form onSubmit={handleSave} className="space-y-3">
