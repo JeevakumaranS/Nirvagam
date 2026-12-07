@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import React, {
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useRef,
+} from "react";
 import { BarcodeScannerModal } from "@/components/pos/BarcodeScannerModal";
 import { playPosBeep } from "@/services/pos/hardware";
 import { apiFetch } from "@/lib/api";
@@ -555,7 +561,10 @@ export default function SalesPage() {
     setBlockedTaxablePrompt(false);
 
     const variantStock = Array.isArray(variant.stockBalances)
-      ? variant.stockBalances.reduce((sum: number, b: any) => sum + Number(b.quantity || 0), 0)
+      ? variant.stockBalances.reduce(
+          (sum: number, b: any) => sum + Number(b.quantity || 0),
+          0,
+        )
       : Number(variant.totalStock ?? prod.totalStock ?? 0);
     const isStockOutDoc = [
       InvoiceType.TAX_INVOICE,
@@ -1219,11 +1228,23 @@ export default function SalesPage() {
           gstRate: Number(item.gstRate),
           isTaxInclusive: isDebitNote
             ? false
-            : Boolean(
-                item.variant?.isTaxInclusive ??
+            : (() => {
+                const gst = Number(item.gstRate || 0);
+                const savedTotal = Math.abs(Number(item.totalAmount || 0));
+                const savedTaxable = Math.abs(Number(item.taxableValue || 0));
+                const gross = orderedQty * unitPrice - origDiscount;
+                if (gst > 0 && savedTotal > 0) {
+                  return (
+                    Math.abs(savedTotal - gross) <
+                    Math.abs(savedTaxable - gross)
+                  );
+                }
+                return Boolean(
+                  item.variant?.isTaxInclusive ??
                   item.variant?.product?.isTaxInclusive ??
                   originalInvoice.pricesIncludeTax,
-              ),
+                );
+              })(),
           discountPercent,
           discountPercentInput: formatItemNumericInput(discountPercent),
           discountAmount,
@@ -1623,201 +1644,193 @@ export default function SalesPage() {
     try {
       setSubmitting(true);
       const payload = {
-          customerId,
-          invoiceType,
-          relatedInvoiceId: relatedInvoiceId || undefined,
-          recurrenceFrequency:
-            invoiceType === InvoiceType.RECURRING_INVOICE
-              ? recurrenceFrequency
+        customerId,
+        invoiceType,
+        relatedInvoiceId: relatedInvoiceId || undefined,
+        recurrenceFrequency:
+          invoiceType === InvoiceType.RECURRING_INVOICE
+            ? recurrenceFrequency
+            : undefined,
+        invoiceDate,
+        dueDate:
+          invoiceType === InvoiceType.TAX_INVOICE ||
+          invoiceType === InvoiceType.BILL_OF_SUPPLY ||
+          invoiceType === InvoiceType.SALES_ORDER ||
+          (invoiceType === InvoiceType.DEBIT_NOTE && Boolean(dueDate))
+            ? dueDate
+            : invoiceType === InvoiceType.DELIVERY_CHALLAN &&
+                challanExpectedDeliveryDate
+              ? challanExpectedDeliveryDate
               : undefined,
-          invoiceDate,
-          dueDate:
-            invoiceType === InvoiceType.TAX_INVOICE ||
-            invoiceType === InvoiceType.BILL_OF_SUPPLY ||
-            invoiceType === InvoiceType.SALES_ORDER ||
-            (invoiceType === InvoiceType.DEBIT_NOTE && Boolean(dueDate))
-              ? dueDate
-              : invoiceType === InvoiceType.DELIVERY_CHALLAN &&
-                  challanExpectedDeliveryDate
-                ? challanExpectedDeliveryDate
-                : undefined,
-          saveAsDraft:
-            invoiceType === InvoiceType.TAX_INVOICE ||
-            invoiceType === InvoiceType.BILL_OF_SUPPLY
-              ? saveAsDraft
-              : undefined,
-          sellerRegistrationType:
-            invoiceType === InvoiceType.BILL_OF_SUPPLY
-              ? sellerRegistrationType
-              : undefined,
-          requestedAdvance:
-            invoiceType === InvoiceType.PROFORMA ||
-            invoiceType === InvoiceType.SALES_ORDER
-              ? resolvedRequestedAdvance
-              : undefined,
-          pricesIncludeTax: false,
-          placeOfSupplyCode: effectiveCustomerStateCode,
-          billingAddress:
-            selectedBillingAddress ||
-            selectedBillingAddressObj?.label ||
-            customerBillingAddresses[0]?.label ||
-            selectedCustomer?.billingAddress ||
-            undefined,
-          discountAmount:
-            invoiceType === InvoiceType.DELIVERY_CHALLAN ||
-            invoiceType === InvoiceType.SALES_RETURN ||
-            invoiceType === InvoiceType.CREDIT_NOTE ||
-            invoiceType === InvoiceType.DEBIT_NOTE
-              ? 0
-              : appliedInvoiceDiscount,
-          additionalCharges:
-            invoiceType === InvoiceType.DELIVERY_CHALLAN ||
-            invoiceType === InvoiceType.SALES_RETURN ||
-            invoiceType === InvoiceType.CREDIT_NOTE ||
-            invoiceType === InvoiceType.DEBIT_NOTE
-              ? 0
-              : additionalCharges,
-          deliveryMetadata:
-            invoiceType === InvoiceType.DELIVERY_CHALLAN
+        saveAsDraft:
+          invoiceType === InvoiceType.TAX_INVOICE ||
+          invoiceType === InvoiceType.BILL_OF_SUPPLY
+            ? saveAsDraft
+            : undefined,
+        sellerRegistrationType:
+          invoiceType === InvoiceType.BILL_OF_SUPPLY
+            ? sellerRegistrationType
+            : undefined,
+        requestedAdvance:
+          invoiceType === InvoiceType.PROFORMA ||
+          invoiceType === InvoiceType.SALES_ORDER
+            ? resolvedRequestedAdvance
+            : undefined,
+        pricesIncludeTax: false,
+        placeOfSupplyCode: effectiveCustomerStateCode,
+        billingAddress:
+          selectedBillingAddress ||
+          selectedBillingAddressObj?.label ||
+          customerBillingAddresses[0]?.label ||
+          selectedCustomer?.billingAddress ||
+          undefined,
+        discountAmount:
+          invoiceType === InvoiceType.DELIVERY_CHALLAN ||
+          invoiceType === InvoiceType.SALES_RETURN ||
+          invoiceType === InvoiceType.CREDIT_NOTE ||
+          invoiceType === InvoiceType.DEBIT_NOTE
+            ? 0
+            : appliedInvoiceDiscount,
+        additionalCharges:
+          invoiceType === InvoiceType.DELIVERY_CHALLAN ||
+          invoiceType === InvoiceType.SALES_RETURN ||
+          invoiceType === InvoiceType.CREDIT_NOTE ||
+          invoiceType === InvoiceType.DEBIT_NOTE
+            ? 0
+            : additionalCharges,
+        deliveryMetadata:
+          invoiceType === InvoiceType.DELIVERY_CHALLAN
+            ? {
+                reasonForTransportation,
+                deliveryAddress: challanDeliveryAddress.trim(),
+                expectedDeliveryDate: challanExpectedDeliveryDate || undefined,
+                deliveryMethod: challanDeliveryMethod,
+                transporterName: transporterName.trim() || undefined,
+                vehicleNumber: vehicleNumber.trim() || undefined,
+                ewayBillNumber: ewayBillNumber.trim() || undefined,
+                deliveryInstructions: deliveryInstructions.trim() || undefined,
+                internalRemarks: challanInternalRemarks.trim() || undefined,
+                itemDescriptions: Object.fromEntries(
+                  items.map((i) => [i.variantId, i.description || ""]),
+                ),
+              }
+            : invoiceType === InvoiceType.SALES_RETURN
               ? {
-                  reasonForTransportation,
-                  deliveryAddress: challanDeliveryAddress.trim(),
-                  expectedDeliveryDate:
-                    challanExpectedDeliveryDate || undefined,
-                  deliveryMethod: challanDeliveryMethod,
-                  transporterName: transporterName.trim() || undefined,
-                  vehicleNumber: vehicleNumber.trim() || undefined,
-                  ewayBillNumber: ewayBillNumber.trim() || undefined,
-                  deliveryInstructions:
-                    deliveryInstructions.trim() || undefined,
-                  internalRemarks: challanInternalRemarks.trim() || undefined,
-                  itemDescriptions: Object.fromEntries(
-                    items.map((i) => [i.variantId, i.description || ""]),
-                  ),
+                  returnReason,
+                  itemCondition,
+                  returnToWarehouse,
+                  stockTreatment,
+                  customerRemarks: returnCustomerRemarks.trim() || undefined,
+                  internalRemarks: returnInternalRemarks.trim() || undefined,
+                  originalInvoiceDate: originalInvoiceDate || undefined,
                 }
-              : invoiceType === InvoiceType.SALES_RETURN
+              : invoiceType === InvoiceType.CREDIT_NOTE
                 ? {
-                    returnReason,
-                    itemCondition,
-                    returnToWarehouse,
-                    stockTreatment,
-                    customerRemarks: returnCustomerRemarks.trim() || undefined,
-                    internalRemarks: returnInternalRemarks.trim() || undefined,
+                    creditNoteReason,
+                    adjustmentType,
+                    referenceInvoiceNumber: referenceInvoiceNumber || undefined,
+                    creditNoteDescription:
+                      creditNoteDescription.trim() || undefined,
+                    settlementMethod: settlementMethod || undefined,
+                    refundAmount:
+                      refundAmount !== "" ? Number(refundAmount) : undefined,
+                    adjustAgainstFutureInvoice,
+                    internalRemarks:
+                      creditNoteInternalRemarks.trim() || undefined,
                     originalInvoiceDate: originalInvoiceDate || undefined,
                   }
-                : invoiceType === InvoiceType.CREDIT_NOTE
+                : invoiceType === InvoiceType.DEBIT_NOTE
                   ? {
-                      creditNoteReason,
-                      adjustmentType,
+                      debitNoteReason,
+                      adjustmentType: debitAdjustmentType,
                       referenceInvoiceNumber:
                         referenceInvoiceNumber || undefined,
-                      creditNoteDescription:
-                        creditNoteDescription.trim() || undefined,
-                      settlementMethod: settlementMethod || undefined,
-                      refundAmount:
-                        refundAmount !== "" ? Number(refundAmount) : undefined,
-                      adjustAgainstFutureInvoice,
+                      adjustmentDescription:
+                        debitAdjustmentDescription.trim() || undefined,
+                      settlementTerms: debitSettlementTerms.trim() || undefined,
                       internalRemarks:
-                        creditNoteInternalRemarks.trim() || undefined,
+                        debitNoteInternalRemarks.trim() || undefined,
                       originalInvoiceDate: originalInvoiceDate || undefined,
                     }
-                  : invoiceType === InvoiceType.DEBIT_NOTE
-                    ? {
-                        debitNoteReason,
-                        adjustmentType: debitAdjustmentType,
-                        referenceInvoiceNumber:
-                          referenceInvoiceNumber || undefined,
-                        adjustmentDescription:
-                          debitAdjustmentDescription.trim() || undefined,
-                        settlementTerms:
-                          debitSettlementTerms.trim() || undefined,
-                        internalRemarks:
-                          debitNoteInternalRemarks.trim() || undefined,
-                        originalInvoiceDate: originalInvoiceDate || undefined,
-                      }
-                    : undefined,
-          payments: paymentDocumentTypes.has(invoiceType)
-            ? payments
-                .filter((payment) => payment.amount > 0)
-                .map((payment) => ({
-                  amount: payment.amount,
-                  mode: payment.mode,
-                  reference: payment.reference?.trim() || undefined,
-                }))
-            : [],
-          notes:
-            invoiceType === InvoiceType.SALES_ORDER
-              ? customerNotes.trim() || undefined
-              : invoiceType === InvoiceType.DELIVERY_CHALLAN
-                ? deliveryInstructions.trim() || undefined
-                : invoiceType === InvoiceType.SALES_RETURN
-                  ? returnCustomerRemarks.trim() || undefined
-                  : invoiceType === InvoiceType.CREDIT_NOTE
-                    ? creditNoteDescription.trim() || undefined
-                    : invoiceType === InvoiceType.DEBIT_NOTE
-                      ? debitAdjustmentDescription.trim() || undefined
-                      : notes,
-          terms:
-            invoiceType === InvoiceType.SALES_ORDER
-              ? [
-                  salesperson.trim()
-                    ? `Salesperson: ${salesperson.trim()}`
-                    : "",
-                  `Delivery: ${deliveryMethod}`,
-                  `Payment Terms: ${orderPaymentTerms}`,
-                  shippingAddress.trim()
-                    ? `Shipping Address: ${shippingAddress.trim()}`
-                    : "",
-                  internalRemarks.trim()
-                    ? `Internal Remarks: ${internalRemarks.trim()}`
-                    : "",
-                ]
-                  .filter(Boolean)
-                  .join(" | ") || undefined
+                  : undefined,
+        payments: paymentDocumentTypes.has(invoiceType)
+          ? payments
+              .filter((payment) => payment.amount > 0)
+              .map((payment) => ({
+                amount: payment.amount,
+                mode: payment.mode,
+                reference: payment.reference?.trim() || undefined,
+              }))
+          : [],
+        notes:
+          invoiceType === InvoiceType.SALES_ORDER
+            ? customerNotes.trim() || undefined
+            : invoiceType === InvoiceType.DELIVERY_CHALLAN
+              ? deliveryInstructions.trim() || undefined
               : invoiceType === InvoiceType.SALES_RETURN
-                ? returnInternalRemarks.trim() || undefined
+                ? returnCustomerRemarks.trim() || undefined
                 : invoiceType === InvoiceType.CREDIT_NOTE
-                  ? creditNoteInternalRemarks.trim() || undefined
+                  ? creditNoteDescription.trim() || undefined
                   : invoiceType === InvoiceType.DEBIT_NOTE
-                    ? [
-                        debitSettlementTerms.trim()
-                          ? `Settlement Terms: ${debitSettlementTerms.trim()}`
-                          : "",
-                        debitNoteInternalRemarks.trim(),
-                      ]
-                        .filter(Boolean)
-                        .join(" | ") || undefined
-                    : terms,
-          items: (invoiceType === InvoiceType.SALES_RETURN ||
-          (invoiceType === InvoiceType.CREDIT_NOTE &&
-            adjustmentType !== "Amount Only")
-            ? items.filter((i) => i.quantity > 0)
-            : invoiceType === InvoiceType.DEBIT_NOTE &&
-                debitAdjustmentType === "Selected Items"
-              ? items.filter((i) => i.quantity > 0 && i.unitPrice > 0)
-              : items
-          ).map((i) => ({
-            variantId: i.variantId,
-            quantity: i.quantity,
-            unitPrice:
-              invoiceType === InvoiceType.DELIVERY_CHALLAN ? 0 : i.unitPrice,
-            gstRate:
-              invoiceType === InvoiceType.DELIVERY_CHALLAN
-                ? 0
-                : getEffectiveGstRate(i),
-            discountAmount:
-              invoiceType === InvoiceType.DELIVERY_CHALLAN
-                ? 0
-                : i.discountAmount,
-            unitName: i.unitName,
-            description: i.description || undefined,
-            isTaxInclusive:
-              invoiceType === InvoiceType.BILL_OF_SUPPLY ||
-              invoiceType === InvoiceType.DELIVERY_CHALLAN
-                ? false
-                : i.isTaxInclusive,
-          })),
-        };
+                    ? debitAdjustmentDescription.trim() || undefined
+                    : notes,
+        terms:
+          invoiceType === InvoiceType.SALES_ORDER
+            ? [
+                salesperson.trim() ? `Salesperson: ${salesperson.trim()}` : "",
+                `Delivery: ${deliveryMethod}`,
+                `Payment Terms: ${orderPaymentTerms}`,
+                shippingAddress.trim()
+                  ? `Shipping Address: ${shippingAddress.trim()}`
+                  : "",
+                internalRemarks.trim()
+                  ? `Internal Remarks: ${internalRemarks.trim()}`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" | ") || undefined
+            : invoiceType === InvoiceType.SALES_RETURN
+              ? returnInternalRemarks.trim() || undefined
+              : invoiceType === InvoiceType.CREDIT_NOTE
+                ? creditNoteInternalRemarks.trim() || undefined
+                : invoiceType === InvoiceType.DEBIT_NOTE
+                  ? [
+                      debitSettlementTerms.trim()
+                        ? `Settlement Terms: ${debitSettlementTerms.trim()}`
+                        : "",
+                      debitNoteInternalRemarks.trim(),
+                    ]
+                      .filter(Boolean)
+                      .join(" | ") || undefined
+                  : terms,
+        items: (invoiceType === InvoiceType.SALES_RETURN ||
+        (invoiceType === InvoiceType.CREDIT_NOTE &&
+          adjustmentType !== "Amount Only")
+          ? items.filter((i) => i.quantity > 0)
+          : invoiceType === InvoiceType.DEBIT_NOTE &&
+              debitAdjustmentType === "Selected Items"
+            ? items.filter((i) => i.quantity > 0 && i.unitPrice > 0)
+            : items
+        ).map((i) => ({
+          variantId: i.variantId,
+          quantity: i.quantity,
+          unitPrice:
+            invoiceType === InvoiceType.DELIVERY_CHALLAN ? 0 : i.unitPrice,
+          gstRate:
+            invoiceType === InvoiceType.DELIVERY_CHALLAN
+              ? 0
+              : getEffectiveGstRate(i),
+          discountAmount:
+            invoiceType === InvoiceType.DELIVERY_CHALLAN ? 0 : i.discountAmount,
+          unitName: i.unitName,
+          description: i.description || undefined,
+          isTaxInclusive:
+            invoiceType === InvoiceType.BILL_OF_SUPPLY ||
+            invoiceType === InvoiceType.DELIVERY_CHALLAN
+              ? false
+              : i.isTaxInclusive,
+        })),
+      };
       if (editingDraftId) {
         await apiFetch(`/sales/invoices/${editingDraftId}`, {
           method: "PATCH",
@@ -2431,11 +2444,23 @@ export default function SalesPage() {
           gstRate: Number(item.gstRate),
           isTaxInclusive: isDebitNote
             ? false
-            : Boolean(
-                item.variant?.isTaxInclusive ??
+            : (() => {
+                const gst = Number(item.gstRate || 0);
+                const savedTotal = Math.abs(Number(item.totalAmount || 0));
+                const savedTaxable = Math.abs(Number(item.taxableValue || 0));
+                const gross = orderedQty * unitPrice - origDiscount;
+                if (gst > 0 && savedTotal > 0) {
+                  return (
+                    Math.abs(savedTotal - gross) <
+                    Math.abs(savedTaxable - gross)
+                  );
+                }
+                return Boolean(
+                  item.variant?.isTaxInclusive ??
                   item.variant?.product?.isTaxInclusive ??
                   originalInvoice.pricesIncludeTax,
-              ),
+                );
+              })(),
           discountPercent,
           discountPercentInput: formatItemNumericInput(discountPercent),
           discountAmount,
@@ -2610,11 +2635,15 @@ export default function SalesPage() {
           unitPrice: Number(item.unitPrice),
           unitPriceInput: formatNumericInput(Number(item.unitPrice)),
           gstRate: Number(item.gstRate),
-          isTaxInclusive: Boolean(item.variant?.isTaxInclusive ?? doc.pricesIncludeTax),
+          isTaxInclusive: Boolean(
+            item.variant?.isTaxInclusive ?? doc.pricesIncludeTax,
+          ),
           discountPercent: 0,
           discountPercentInput: "0",
           discountAmount: Number(item.discountAmount || 0),
-          discountAmountInput: formatItemNumericInput(Number(item.discountAmount || 0)),
+          discountAmountInput: formatItemNumericInput(
+            Number(item.discountAmount || 0),
+          ),
           description: item.description || "",
         })),
       );
@@ -2714,7 +2743,9 @@ export default function SalesPage() {
           if (!inv.isOverdue) return false;
         } else if (["DRAFT", "POSTED", "CANCELLED"].includes(statusFilter)) {
           if (docStatus !== statusFilter) return false;
-        } else if (["UNPAID", "PARTIALLY_PAID", "PAID"].includes(statusFilter)) {
+        } else if (
+          ["UNPAID", "PARTIALLY_PAID", "PAID"].includes(statusFilter)
+        ) {
           if (payStatus !== statusFilter) return false;
         }
       }
@@ -2897,371 +2928,377 @@ export default function SalesPage() {
                 const docStatus = getDocumentStatus(inv);
                 const payStatus = getPaymentStatus(inv);
                 return (
-                <TableRow key={inv.id}>
-                  <TableCell>
-                    <div className="font-mono text-accent font-semibold">
-                      {inv.invoiceNumber}
-                    </div>
-                    <div className="text-[10px] text-text-tertiary">
-                      {String(inv.invoiceType).replace(/_/g, " ")}
-                    </div>
-                  </TableCell>
-                  <TableCell className="font-medium text-text-primary">
-                    {inv.customer?.name || "Walk-in Customer"}
-                  </TableCell>
-                  <TableCell className="text-text-secondary">
-                    {new Date(inv.invoiceDate).toLocaleDateString()}
-                  </TableCell>
-                  <TableCell className="text-right font-mono text-xs">
-                    ₹ {Number(inv.taxableAmount).toFixed(2)}
-                  </TableCell>
-                  <TableCell className="text-right font-mono text-xs">
-                    ₹ {Number(inv.totalTax).toFixed(2)}
-                  </TableCell>
-                  <TableCell className="text-right font-mono font-semibold text-text-primary">
-                    ₹ {Number(inv.grandTotal).toFixed(2)}
-                  </TableCell>
-                  <TableCell className="text-center">
-                    <div className="flex flex-col items-center gap-1">
-                      <Badge
-                        size="sm"
-                        variant={
-                          docStatus === "POSTED"
-                            ? "accent"
-                            : docStatus === "DRAFT"
-                              ? "neutral"
-                              : "danger"
-                        }
-                      >
-                        {docStatus}
-                      </Badge>
-                      {inv.invoiceType === InvoiceType.RECURRING_INVOICE &&
-                        docStatus !== "CANCELLED" && (
-                          <Badge
-                            size="sm"
-                            variant={
-                              inv.isRecurringActive === false
+                  <TableRow key={inv.id}>
+                    <TableCell>
+                      <div className="font-mono text-accent font-semibold">
+                        {inv.invoiceNumber}
+                      </div>
+                      <div className="text-[10px] text-text-tertiary">
+                        {String(inv.invoiceType).replace(/_/g, " ")}
+                      </div>
+                    </TableCell>
+                    <TableCell className="font-medium text-text-primary">
+                      {inv.customer?.name || "Walk-in Customer"}
+                    </TableCell>
+                    <TableCell className="text-text-secondary">
+                      {new Date(inv.invoiceDate).toLocaleDateString()}
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-xs">
+                      ₹ {Number(inv.taxableAmount).toFixed(2)}
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-xs">
+                      ₹ {Number(inv.totalTax).toFixed(2)}
+                    </TableCell>
+                    <TableCell className="text-right font-mono font-semibold text-text-primary">
+                      ₹ {Number(inv.grandTotal).toFixed(2)}
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <div className="flex flex-col items-center gap-1">
+                        <Badge
+                          size="sm"
+                          variant={
+                            docStatus === "POSTED"
+                              ? "accent"
+                              : docStatus === "DRAFT"
                                 ? "neutral"
-                                : "success"
-                            }
-                          >
-                            {inv.isRecurringActive === false
-                              ? "Inactive"
-                              : "Active"}
-                          </Badge>
-                        )}
-                      {inv.invoiceType === InvoiceType.SALES_ORDER &&
-                        docStatus !== "CANCELLED" &&
-                        (() => {
-                          const challans = (inv.adjustments || []).filter(
-                            (adj: any) =>
-                              adj.invoiceType === InvoiceType.DELIVERY_CHALLAN,
-                          );
-                          if (!challans.length) return null;
-                          const orderedTotal = (inv.items || []).reduce(
-                            (s: number, it: any) =>
-                              s + Number(it.quantity || 0),
-                            0,
-                          );
-                          const dispatchedTotal = challans.reduce(
-                            (s: number, ch: any) =>
-                              s +
-                              (ch.items || []).reduce(
-                                (cs: number, it: any) =>
-                                  cs + Number(it.quantity || 0),
-                                0,
-                              ),
-                            0,
-                          );
-                          const full =
-                            orderedTotal > 0 && dispatchedTotal >= orderedTotal;
-                          return (
+                                : "danger"
+                          }
+                        >
+                          {docStatus}
+                        </Badge>
+                        {inv.invoiceType === InvoiceType.RECURRING_INVOICE &&
+                          docStatus !== "CANCELLED" && (
                             <Badge
                               size="sm"
-                              variant={full ? "success" : "warning"}
+                              variant={
+                                inv.isRecurringActive === false
+                                  ? "neutral"
+                                  : "success"
+                              }
                             >
-                              {full ? "Delivered" : "Partially Delivered"}
+                              {inv.isRecurringActive === false
+                                ? "Inactive"
+                                : "Active"}
                             </Badge>
-                          );
-                        })()}
-                      {inv.invoiceType === InvoiceType.DELIVERY_CHALLAN &&
-                        docStatus !== "CANCELLED" && (
+                          )}
+                        {inv.invoiceType === InvoiceType.SALES_ORDER &&
+                          docStatus !== "CANCELLED" &&
+                          (() => {
+                            const challans = (inv.adjustments || []).filter(
+                              (adj: any) =>
+                                adj.invoiceType ===
+                                InvoiceType.DELIVERY_CHALLAN,
+                            );
+                            if (!challans.length) return null;
+                            const orderedTotal = (inv.items || []).reduce(
+                              (s: number, it: any) =>
+                                s + Number(it.quantity || 0),
+                              0,
+                            );
+                            const dispatchedTotal = challans.reduce(
+                              (s: number, ch: any) =>
+                                s +
+                                (ch.items || []).reduce(
+                                  (cs: number, it: any) =>
+                                    cs + Number(it.quantity || 0),
+                                  0,
+                                ),
+                              0,
+                            );
+                            const full =
+                              orderedTotal > 0 &&
+                              dispatchedTotal >= orderedTotal;
+                            return (
+                              <Badge
+                                size="sm"
+                                variant={full ? "success" : "warning"}
+                              >
+                                {full ? "Delivered" : "Partially Delivered"}
+                              </Badge>
+                            );
+                          })()}
+                        {inv.invoiceType === InvoiceType.DELIVERY_CHALLAN &&
+                          docStatus !== "CANCELLED" && (
+                            <Badge
+                              size="sm"
+                              variant={
+                                inv.deliveryMetadata?.acknowledgement
+                                  ?.deliveryStatus === "DELIVERED"
+                                  ? "success"
+                                  : inv.deliveryMetadata?.acknowledgement
+                                        ?.deliveryStatus ===
+                                      "PARTIALLY_DELIVERED"
+                                    ? "warning"
+                                    : "neutral"
+                              }
+                            >
+                              {String(
+                                inv.deliveryMetadata?.acknowledgement
+                                  ?.deliveryStatus || "PENDING",
+                              ).replace(/_/g, " ")}
+                            </Badge>
+                          )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <div className="flex flex-col items-center gap-1">
+                        {docStatus === "POSTED" &&
+                        paymentTrackingDocumentTypes.has(inv.invoiceType) &&
+                        payStatus ? (
+                          <>
+                            <Badge
+                              size="sm"
+                              variant={
+                                payStatus === "PAID"
+                                  ? "success"
+                                  : payStatus === "PARTIALLY_PAID"
+                                    ? "warning"
+                                    : "danger"
+                              }
+                            >
+                              {payStatus.replace(/_/g, " ")}
+                            </Badge>
+                            {inv.isOverdue && (
+                              <Badge size="sm" variant="danger">
+                                OVERDUE
+                              </Badge>
+                            )}
+                          </>
+                        ) : inv.invoiceType === InvoiceType.CREDIT_NOTE &&
+                          docStatus === "POSTED" ? (
                           <Badge
                             size="sm"
                             variant={
-                              inv.deliveryMetadata?.acknowledgement
-                                ?.deliveryStatus === "DELIVERED"
+                              inv.creditNoteSettlementStatus === "REFUNDED" ||
+                              inv.creditNoteSettlementStatus === "ADJUSTED"
                                 ? "success"
-                                : inv.deliveryMetadata?.acknowledgement
-                                      ?.deliveryStatus === "PARTIALLY_DELIVERED"
+                                : inv.creditNoteSettlementStatus ===
+                                    "PARTIALLY_REFUNDED"
                                   ? "warning"
                                   : "neutral"
                             }
                           >
                             {String(
-                              inv.deliveryMetadata?.acknowledgement
-                                ?.deliveryStatus || "PENDING",
+                              inv.creditNoteSettlementStatus ||
+                                "REFUND_PENDING",
                             ).replace(/_/g, " ")}
                           </Badge>
+                        ) : (
+                          <span className="text-[11px] text-text-tertiary">
+                            Not Applicable
+                          </span>
                         )}
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-center">
-                    <div className="flex flex-col items-center gap-1">
-                      {docStatus === "POSTED" &&
-                      paymentTrackingDocumentTypes.has(inv.invoiceType) &&
-                      payStatus ? (
-                        <>
-                          <Badge
-                            size="sm"
-                            variant={
-                              payStatus === "PAID"
-                                ? "success"
-                                : payStatus === "PARTIALLY_PAID"
-                                  ? "warning"
-                                  : "danger"
-                            }
-                          >
-                            {payStatus.replace(/_/g, " ")}
-                          </Badge>
-                          {inv.isOverdue && (
-                            <Badge size="sm" variant="danger">
-                              OVERDUE
-                            </Badge>
-                          )}
-                        </>
-                      ) : inv.invoiceType === InvoiceType.CREDIT_NOTE &&
-                        docStatus === "POSTED" ? (
-                        <Badge
-                          size="sm"
-                          variant={
-                            inv.creditNoteSettlementStatus === "REFUNDED" ||
-                            inv.creditNoteSettlementStatus === "ADJUSTED"
-                              ? "success"
-                              : inv.creditNoteSettlementStatus ===
-                                  "PARTIALLY_REFUNDED"
-                                ? "warning"
-                                : "neutral"
-                          }
-                        >
-                          {String(
-                            inv.creditNoteSettlementStatus || "REFUND_PENDING",
-                          ).replace(/_/g, " ")}
-                        </Badge>
-                      ) : (
-                        <span className="text-[11px] text-text-tertiary">
-                          Not Applicable
-                        </span>
-                      )}
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-center">
-                    <div className="flex items-center justify-end gap-1 pr-12">
-                      {inv.invoiceType === InvoiceType.DELIVERY_CHALLAN &&
-                        docStatus !== "CANCELLED" && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => {
-                              const totalQty = (inv.items || []).reduce(
-                                (s: number, it: any) =>
-                                  s + Number(it.quantity || 0),
-                                0,
-                              );
-                              const existingAck =
-                                inv.deliveryMetadata?.acknowledgement;
-                              setAckChallanTarget(inv);
-                              setAckReceivedBy(existingAck?.receivedBy || "");
-                              setAckReceivedDate(
-                                existingAck?.receivedDate || today(),
-                              );
-                              setAckReceivedQty(
-                                existingAck?.receivedQuantity != null
-                                  ? String(existingAck.receivedQuantity)
-                                  : String(totalQty),
-                              );
-                              setAckDeliveryStatus(
-                                existingAck?.deliveryStatus || "DELIVERED",
-                              );
-                              setAckReceiverSignature(
-                                existingAck?.receiverSignature || "",
-                              );
-                            }}
-                            title="Acknowledge Delivery"
-                          >
-                            <Truck className="w-3.5 h-3.5 text-accent" />
-                          </Button>
-                        )}
-                      {(paymentTrackingDocumentTypes.has(inv.invoiceType) ||
-                        inv.invoiceType === InvoiceType.PROFORMA) &&
-                        docStatus === "POSTED" &&
-                        payStatus !== "PAID" &&
-                        Number(inv.paidAmount) < Number(inv.grandTotal) && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => {
-                              setPaymentInvoice(inv);
-                              setPaymentAmount("");
-                              setPaymentMode(PaymentMode.CASH);
-                              setPaymentReference("");
-                            }}
-                            title="Record payment"
-                          >
-                            <CreditCard className="w-3.5 h-3.5 text-accent" />
-                          </Button>
-                        )}
-                      {docStatus === "DRAFT" &&
-                        inv.invoiceType !== InvoiceType.RECURRING_INVOICE && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => openEditDraft(inv)}
-                            title="Edit Draft"
-                          >
-                            <Pencil className="w-3.5 h-3.5 text-accent" />
-                          </Button>
-                        )}
-                      {docStatus === "DRAFT" &&
-                        inv.invoiceType !== InvoiceType.RECURRING_INVOICE && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() =>
-                              inv.invoiceType === InvoiceType.QUOTATION
-                                ? openQuotationActionModal(inv)
-                                : handleIssueDraft(inv.id, inv.invoiceNumber)
-                            }
-                            title={
-                              inv.invoiceType === InvoiceType.QUOTATION
-                                ? "Issue or Convert Quotation"
-                                : "Issue & Post Document"
-                            }
-                          >
-                            <CheckCircle className="w-3.5 h-3.5 text-accent" />
-                          </Button>
-                        )}
-                      {inv.invoiceType === InvoiceType.RECURRING_INVOICE &&
-                        docStatus !== "CANCELLED" && (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleToggleRecurring(inv)}
-                              title={
-                                inv.isRecurringActive === false
-                                  ? "Activate recurring template"
-                                  : "Deactivate recurring template"
-                              }
-                            >
-                              <Power
-                                className={`w-3.5 h-3.5 ${
-                                  inv.isRecurringActive === false
-                                    ? "text-text-tertiary"
-                                    : "text-emerald-600"
-                                }`}
-                              />
-                            </Button>
-                            {inv.isRecurringActive !== false && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() =>
-                                  handleGenerateRecurring(
-                                    inv.id,
-                                    inv.invoiceNumber,
-                                  )
-                                }
-                                title="Generate invoice from this recurring template"
-                              >
-                                <Repeat className="w-3.5 h-3.5 text-accent" />
-                              </Button>
-                            )}
-                          </>
-                        )}
-                      {inv.invoiceType === InvoiceType.PROFORMA &&
-                        docStatus !== "CANCELLED" &&
-                        (() => {
-                          const convertedDoc = inv.adjustments?.find(
-                            (adj: any) =>
-                              adj.invoiceType === InvoiceType.TAX_INVOICE ||
-                              adj.invoiceType === InvoiceType.BILL_OF_SUPPLY,
-                          );
-                          if (convertedDoc) {
-                            return (
-                              <Badge size="sm" variant="success">
-                                → {convertedDoc.invoiceNumber}
-                              </Badge>
-                            );
-                          }
-                          const paid = Number(inv.paidAmount || 0);
-                          const reqAdv = Number(inv.requestedAdvance || 0);
-                          const advanceMet =
-                            paid > 0 && (reqAdv <= 0 || paid >= reqAdv);
-                          return (
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <div className="flex items-center justify-end gap-1 pr-12">
+                        {inv.invoiceType === InvoiceType.DELIVERY_CHALLAN &&
+                          docStatus !== "CANCELLED" && (
                             <Button
                               size="sm"
                               variant="ghost"
                               onClick={() => {
-                                if (!advanceMet) {
-                                  setPaymentInvoice(inv);
-                                  setPaymentAmount(
-                                    reqAdv > paid ? String(reqAdv - paid) : "",
-                                  );
-                                  setPaymentMode(PaymentMode.BANK_TRANSFER);
-                                  setPaymentReference("");
-                                  return;
-                                }
-                                setConvertTargetType(InvoiceType.TAX_INVOICE);
-                                setConvertSellerRegType("REGULAR");
-                                setConvertProformaTarget(inv);
+                                const totalQty = (inv.items || []).reduce(
+                                  (s: number, it: any) =>
+                                    s + Number(it.quantity || 0),
+                                  0,
+                                );
+                                const existingAck =
+                                  inv.deliveryMetadata?.acknowledgement;
+                                setAckChallanTarget(inv);
+                                setAckReceivedBy(existingAck?.receivedBy || "");
+                                setAckReceivedDate(
+                                  existingAck?.receivedDate || today(),
+                                );
+                                setAckReceivedQty(
+                                  existingAck?.receivedQuantity != null
+                                    ? String(existingAck.receivedQuantity)
+                                    : String(totalQty),
+                                );
+                                setAckDeliveryStatus(
+                                  existingAck?.deliveryStatus || "DELIVERED",
+                                );
+                                setAckReceiverSignature(
+                                  existingAck?.receiverSignature || "",
+                                );
                               }}
+                              title="Acknowledge Delivery"
+                            >
+                              <Truck className="w-3.5 h-3.5 text-accent" />
+                            </Button>
+                          )}
+                        {(paymentTrackingDocumentTypes.has(inv.invoiceType) ||
+                          inv.invoiceType === InvoiceType.PROFORMA) &&
+                          docStatus === "POSTED" &&
+                          payStatus !== "PAID" &&
+                          Number(inv.paidAmount) < Number(inv.grandTotal) && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => {
+                                setPaymentInvoice(inv);
+                                setPaymentAmount("");
+                                setPaymentMode(PaymentMode.CASH);
+                                setPaymentReference("");
+                              }}
+                              title="Record payment"
+                            >
+                              <CreditCard className="w-3.5 h-3.5 text-accent" />
+                            </Button>
+                          )}
+                        {docStatus === "DRAFT" &&
+                          inv.invoiceType !== InvoiceType.RECURRING_INVOICE && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => openEditDraft(inv)}
+                              title="Edit Draft"
+                            >
+                              <Pencil className="w-3.5 h-3.5 text-accent" />
+                            </Button>
+                          )}
+                        {docStatus === "DRAFT" &&
+                          inv.invoiceType !== InvoiceType.RECURRING_INVOICE && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                inv.invoiceType === InvoiceType.QUOTATION
+                                  ? openQuotationActionModal(inv)
+                                  : handleIssueDraft(inv.id, inv.invoiceNumber)
+                              }
                               title={
-                                advanceMet
-                                  ? "Convert Proforma to Tax Invoice / Bill of Supply"
-                                  : "Advance required before converting to Tax Invoice / BoS"
+                                inv.invoiceType === InvoiceType.QUOTATION
+                                  ? "Issue or Convert Quotation"
+                                  : "Issue & Post Document"
                               }
                             >
-                              <ArrowRightLeft
-                                className={`w-3.5 h-3.5 ${advanceMet ? "text-emerald-600" : "text-amber-500"}`}
-                              />
+                              <CheckCircle className="w-3.5 h-3.5 text-accent" />
                             </Button>
-                          );
-                        })()}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={async () => {
-                          try {
-                            const res = await apiFetch(
-                              `/sales/invoices/${inv.id}`,
+                          )}
+                        {inv.invoiceType === InvoiceType.RECURRING_INVOICE &&
+                          docStatus !== "CANCELLED" && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => handleToggleRecurring(inv)}
+                                title={
+                                  inv.isRecurringActive === false
+                                    ? "Activate recurring template"
+                                    : "Deactivate recurring template"
+                                }
+                              >
+                                <Power
+                                  className={`w-3.5 h-3.5 ${
+                                    inv.isRecurringActive === false
+                                      ? "text-text-tertiary"
+                                      : "text-emerald-600"
+                                  }`}
+                                />
+                              </Button>
+                              {inv.isRecurringActive !== false && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() =>
+                                    handleGenerateRecurring(
+                                      inv.id,
+                                      inv.invoiceNumber,
+                                    )
+                                  }
+                                  title="Generate invoice from this recurring template"
+                                >
+                                  <Repeat className="w-3.5 h-3.5 text-accent" />
+                                </Button>
+                              )}
+                            </>
+                          )}
+                        {inv.invoiceType === InvoiceType.PROFORMA &&
+                          docStatus !== "CANCELLED" &&
+                          (() => {
+                            const convertedDoc = inv.adjustments?.find(
+                              (adj: any) =>
+                                adj.invoiceType === InvoiceType.TAX_INVOICE ||
+                                adj.invoiceType === InvoiceType.BILL_OF_SUPPLY,
                             );
-                            setPdfInvoice(res?.data || res);
-                          } catch {
-                            setPdfInvoice(inv);
-                          }
-                        }}
-                        title="View / Download PDF"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-accent" />
-                      </Button>
-                      {docStatus !== "CANCELLED" ? (
+                            if (convertedDoc) {
+                              return (
+                                <Badge size="sm" variant="success">
+                                  → {convertedDoc.invoiceNumber}
+                                </Badge>
+                              );
+                            }
+                            const paid = Number(inv.paidAmount || 0);
+                            const reqAdv = Number(inv.requestedAdvance || 0);
+                            const advanceMet =
+                              paid > 0 && (reqAdv <= 0 || paid >= reqAdv);
+                            return (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  if (!advanceMet) {
+                                    setPaymentInvoice(inv);
+                                    setPaymentAmount(
+                                      reqAdv > paid
+                                        ? String(reqAdv - paid)
+                                        : "",
+                                    );
+                                    setPaymentMode(PaymentMode.BANK_TRANSFER);
+                                    setPaymentReference("");
+                                    return;
+                                  }
+                                  setConvertTargetType(InvoiceType.TAX_INVOICE);
+                                  setConvertSellerRegType("REGULAR");
+                                  setConvertProformaTarget(inv);
+                                }}
+                                title={
+                                  advanceMet
+                                    ? "Convert Proforma to Tax Invoice / Bill of Supply"
+                                    : "Advance required before converting to Tax Invoice / BoS"
+                                }
+                              >
+                                <ArrowRightLeft
+                                  className={`w-3.5 h-3.5 ${advanceMet ? "text-emerald-600" : "text-amber-500"}`}
+                                />
+                              </Button>
+                            );
+                          })()}
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => handleCancelInvoice(inv)}
-                          title="Cancel Document"
+                          onClick={async () => {
+                            try {
+                              const res = await apiFetch(
+                                `/sales/invoices/${inv.id}`,
+                              );
+                              setPdfInvoice(res?.data || res);
+                            } catch {
+                              setPdfInvoice(inv);
+                            }
+                          }}
+                          title="View / Download PDF"
                         >
-                          <XCircle className="w-3.5 h-3.5 text-red-500" />
+                          <FileText className="w-3.5 h-3.5 text-accent" />
                         </Button>
-                      ) : (
-                        <span className="text-[11px] text-text-tertiary">
-                          Cancelled
-                        </span>
-                      )}
-                    </div>
-                  </TableCell>
-                </TableRow>
+                        {docStatus !== "CANCELLED" ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleCancelInvoice(inv)}
+                            title="Cancel Document"
+                          >
+                            <XCircle className="w-3.5 h-3.5 text-red-500" />
+                          </Button>
+                        ) : (
+                          <span className="text-[11px] text-text-tertiary">
+                            Cancelled
+                          </span>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
                 );
               })
             )}
@@ -3276,11 +3313,13 @@ export default function SalesPage() {
         title="Create Sales & Billing Document"
         description="Select a document type, customer, items, tax treatment, and payments."
         maxWidth="5xl"
+        panelClassName={
+          invoiceType === InvoiceType.SALES_RETURN
+            ? "h-[88dvh] max-h-[90dvh]"
+            : "max-h-[90dvh]"
+        }
       >
-        <form
-          onSubmit={handleCreateInvoice}
-          className="max-h-[calc(100vh-8rem)] overflow-y-auto space-y-4 pr-2"
-        >
+        <form onSubmit={handleCreateInvoice} className="space-y-4">
           <Select
             label="Document Type *"
             value={invoiceType}
@@ -3820,7 +3859,9 @@ export default function SalesPage() {
                     </div>
                   )}
                 </div>
-                <div className={`w-36 sm:w-44 transition-transform ${scanShaking ? "animate-pulse ring-2 ring-danger rounded-sm" : ""}`}>
+                <div
+                  className={`w-36 sm:w-44 transition-transform ${scanShaking ? "animate-pulse ring-2 ring-danger rounded-sm" : ""}`}
+                >
                   <Input
                     aria-label="Scan barcode or SKU"
                     value={barcodeInput}
@@ -3906,7 +3947,10 @@ export default function SalesPage() {
                   onChange={(e) => setDebitNoteReason(e.target.value)}
                   options={[
                     { value: "Price Difference", label: "Price Difference" },
-                    { value: "Additional Charges", label: "Additional Charges" },
+                    {
+                      value: "Additional Charges",
+                      label: "Additional Charges",
+                    },
                     { value: "Undercharged Tax", label: "Undercharged Tax" },
                     { value: "Other", label: "Other" },
                   ]}
@@ -4020,7 +4064,8 @@ export default function SalesPage() {
                   />
                 </div>
                 <p className="text-[11px] text-text-secondary">
-                  Amount-Only Debit Note increases customer receivable and records additional GST without changing inventory.
+                  Amount-Only Debit Note increases customer receivable and
+                  records additional GST without changing inventory.
                 </p>
               </div>
             ) : invoiceType === InvoiceType.DEBIT_NOTE ? (
@@ -5135,7 +5180,9 @@ export default function SalesPage() {
                 onChange={(e) => setDebitNoteInternalRemarks(e.target.value)}
               />
               <p className="text-[11px] text-text-secondary">
-                Issuing a Debit Note increases customer receivable and records additional GST without modifying the original invoice or collecting payment here.
+                Issuing a Debit Note increases customer receivable and records
+                additional GST without modifying the original invoice or
+                collecting payment here.
               </p>
             </div>
           )}
