@@ -1231,34 +1231,6 @@ export class SalesService {
             },
           });
 
-          const paymentAccount =
-            paymentInput.mode === PaymentMode.CASH ? cashAccount : bankAccount;
-          await this.accounting.createBalancedJournal(tx, {
-            businessId,
-            entryNumber: `JRN-${invoiceNumber}-PAY-${index + 1}`,
-            date: payment.paymentDate,
-            branchId: resolvedBranchId,
-            narration: `Payment received for ${invoiceNumber}`,
-            reference: payment.reference || invoiceNumber,
-            sourceType: "CUSTOMER_RECEIPT",
-            idempotencyKey: `sales-payment:${payment.id}`,
-            lines: [
-              {
-                accountId: paymentAccount.id,
-                debit: paymentInput.amount,
-                credit: 0,
-                notes: `Received by ${paymentInput.mode}`,
-              },
-              {
-                accountId: receivableAccount.id,
-                debit: 0,
-                credit: paymentInput.amount,
-                partyType: "CUSTOMER",
-                partyId: customer.id,
-                notes: `Invoice ${invoiceNumber} payment`,
-              },
-            ],
-          });
         }
       }
 

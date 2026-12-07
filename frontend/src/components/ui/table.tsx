@@ -5,8 +5,8 @@ import { clsx } from 'clsx';
 
 export const Table = React.forwardRef<HTMLTableElement, React.HTMLAttributes<HTMLTableElement>>(
   ({ className, ...props }, ref) => (
-    <div className="w-full overflow-x-auto border border-border rounded-md bg-surface shadow-subtle">
-      <table ref={ref} className={clsx('w-full text-left text-xs border-collapse', className)} {...props} />
+    <div className="w-full overflow-x-auto border border-border rounded-xl bg-surface shadow-card">
+      <table ref={ref} className={clsx('w-full text-left text-md border-collapse', className)} {...props} />
     </div>
   )
 );
@@ -52,7 +52,7 @@ export const TableHead = React.forwardRef<HTMLTableCellElement, React.ThHTMLAttr
     <th
       ref={ref}
       className={clsx(
-        'h-8 px-3 text-[11px] font-semibold text-text-secondary uppercase tracking-section font-sans',
+        'h-11 px-4 text-xs font-medium text-text-tertiary uppercase tracking-section font-sans',
         className
       )}
       {...props}
@@ -66,7 +66,7 @@ export const TableCell = React.forwardRef<HTMLTableCellElement, React.TdHTMLAttr
     <td
       ref={ref}
       className={clsx(
-        'py-2 px-3 align-middle text-text-primary text-xs tracking-tight',
+        'py-3.5 px-4 align-middle text-text-primary text-md',
         className
       )}
       {...props}
@@ -78,7 +78,7 @@ TableCell.displayName = 'TableCell';
 export function TableEmptyState({ message = 'No records found' }: { message?: string }) {
   return (
     <tr>
-      <td colSpan={100} className="py-12 text-center text-xs text-text-tertiary font-sans">
+      <td colSpan={100} className="py-12 text-center text-sm text-text-tertiary font-sans">
         {message}
       </td>
     </tr>

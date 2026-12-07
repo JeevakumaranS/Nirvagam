@@ -132,7 +132,7 @@ export function Topbar({
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
 }) {
-  const { user, theme, toggleTheme, logout } = useAuth();
+  const { user, theme, toggleTheme, textSize, setTextSize, logout } = useAuth();
   const { locale, setLocale, t } = useI18n();
 
   return (
@@ -190,6 +190,39 @@ export function Topbar({
               </option>
             ))}
           </select>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Text size"
+          className="hidden sm:inline-flex items-center rounded-lg border border-border bg-surface-secondary/70 p-0.5"
+        >
+          {(
+            [
+              { id: 'small' as const, label: 'S', title: 'Text size: Small (14px)' },
+              { id: 'medium' as const, label: 'M', title: 'Text size: Medium (16px)' },
+              { id: 'large' as const, label: 'L', title: 'Text size: Large (18px)' },
+            ] as const
+          ).map((opt) => {
+            const active = textSize === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                title={opt.title}
+                aria-label={opt.title}
+                aria-pressed={active}
+                onClick={() => setTextSize(opt.id)}
+                className={`px-2 py-1 text-xs font-semibold rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                  active
+                    ? 'bg-accent text-white shadow-subtle'
+                    : 'text-text-secondary hover:text-text-primary'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
         </div>
 
         <button

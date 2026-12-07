@@ -15,32 +15,36 @@ export function Switch({ checked, onChange, disabled, label, className }: Switch
   return (
     <label
       className={clsx(
-        'inline-flex items-center gap-2 select-none cursor-pointer',
+        'inline-flex min-h-[2.5rem] min-w-[2.75rem] items-center gap-2.5 select-none cursor-pointer',
         disabled && 'opacity-40 cursor-not-allowed pointer-events-none',
-        className
+        className,
       )}
     >
-      <button
-        type="button"
+      <input
+        type="checkbox"
         role="switch"
-        aria-checked={checked}
+        checked={checked}
         disabled={disabled}
-        onClick={() => onChange(!checked)}
+        onChange={(e) => onChange(e.target.checked)}
+        aria-label={label || 'Toggle'}
+        className="sr-only peer"
+      />
+      <span
+        aria-hidden="true"
         className={clsx(
-          'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent',
-          'transition-colors duration-base ease-standard focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
-          checked ? 'bg-accent' : 'bg-surface-secondary border-border/80'
+          'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-transparent transition-colors duration-base ease-standard',
+          'peer-focus-visible:ring-2 peer-focus-visible:ring-accent peer-focus-visible:ring-offset-1',
+          checked ? 'bg-accent' : 'bg-surface-secondary border-border/80',
         )}
       >
         <span
           className={clsx(
-            'pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-subtle',
-            'transition-transform duration-base ease-spring',
-            checked ? 'translate-x-4' : 'translate-x-0'
+            'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-subtle transition-transform duration-base ease-spring',
+            checked ? 'translate-x-5' : 'translate-x-0',
           )}
         />
-      </button>
-      {label && <span className="text-xs text-text-primary font-medium">{label}</span>}
+      </span>
+      {label && <span className="text-sm text-text-primary font-medium">{label}</span>}
     </label>
   );
 }

@@ -1,79 +1,36 @@
+@import '../styles/tokens.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
-  :root {
-    font-family:
-      -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", Inter,
-      "Segoe UI", Roboto, sans-serif;
-    font-size: 14.3px;
-    --font-code: "SF Mono", "DM Mono", Menlo, Monaco, Consolas, monospace;
-
-    /* Motion Tokens */
-    --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-    --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-    --dur-fast: 120ms;
-    --dur-base: 200ms;
-    --dur-slow: 320ms;
-
-    /* macOS Light Mode Tokens */
-    --color-background: #f5f5f7;
-    --color-sidebar: rgba(246, 246, 248, 0.78);
-    --color-surface: #ffffff;
-    --color-surface-secondary: #fafafc;
-    --color-app-frame: #ebebed;
-    --color-text-primary: #1d1d1f;
-    --color-text-secondary: #6e6e73;
-    --color-text-tertiary: #86868b;
-    --color-border: rgba(0, 0, 0, 0.08);
-    --color-accent: #007aff;
-    --color-accent-hover: #0062cc;
-    --color-accent-subtle: rgba(0, 122, 255, 0.12);
-    --color-success: #34c759;
-    --color-danger: #ff3b30;
-    --color-warning: #ff9f0a;
-
-    --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.04);
-    --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.02);
-    --shadow-modal:
-      0 16px 36px rgba(0, 0, 0, 0.15), 0 2px 8px rgba(0, 0, 0, 0.05),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.3);
-  }
-
-  [data-theme="dark"] {
-    /* macOS Dark Mode Tokens (Ventura/Sonoma/Sequoia) */
-    --color-background: #1e1e1e;
-    --color-sidebar: rgba(40, 40, 42, 0.78);
-    --color-surface: #2a2a2c;
-    --color-surface-secondary: #242426;
-    --color-app-frame: #161616;
-    --color-text-primary: #f5f5f7;
-    --color-text-secondary: #98989d;
-    --color-text-tertiary: #636366;
-    --color-border: rgba(255, 255, 255, 0.1);
-    --color-accent: #0a84ff;
-    --color-accent-hover: #0071e3;
-    --color-accent-subtle: rgba(10, 132, 255, 0.16);
-    --color-success: #30d158;
-    --color-danger: #ff453a;
-    --color-warning: #ff9f0a;
-
-    --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.2);
-    --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.25), 0 1px 2px rgba(0, 0, 0, 0.15);
-    --shadow-modal:
-      0 20px 48px rgba(0, 0, 0, 0.45), 0 4px 12px rgba(0, 0, 0, 0.3),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  html {
+    font-family: var(--font-sans);
+    font-size: var(--text-size-root, 16px);
   }
 
   body {
     background-color: var(--color-background);
     color: var(--color-text-primary);
-    font-size: 14.3px;
-    line-height: 1.4;
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     user-select: none; /* macOS desktop feel for shell chrome */
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-heading {
+    font-family: var(--font-heading);
+    letter-spacing: -0.015em;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
   }
 
   /* Allow text selection in content containers, tables, inputs */

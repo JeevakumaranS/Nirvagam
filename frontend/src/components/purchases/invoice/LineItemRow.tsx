@@ -6,7 +6,7 @@ import { Trash2 } from 'lucide-react';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 
 export const INVOICE_ITEMS_GRID =
-  'md:grid md:grid-cols-[minmax(140px,2.2fr)_70px_84px_90px_84px_98px_40px] md:items-start md:gap-2';
+  'md:grid md:grid-cols-[minmax(120px,2fr)_64px_78px_82px_78px_92px_40px] md:items-start md:gap-2';
 
 export interface InvoiceLineItem {
   variantId?: string;
@@ -268,7 +268,7 @@ export function LineItemRow({
             disabled={readOnly || !canDelete}
             onClick={onRemove}
             aria-label={`Remove row ${index + 1}`}
-            className="h-10 w-10 inline-flex items-center justify-center rounded-lg text-text-tertiary hover:text-danger hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-30 disabled:pointer-events-none transition-colors"
+            className="min-h-[40px] min-w-[40px] h-10 w-10 inline-flex items-center justify-center rounded-lg text-text-tertiary hover:text-danger hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-30 disabled:pointer-events-none transition-colors"
           >
             <Trash2 className="w-4 h-4" />
           </button>
@@ -305,7 +305,7 @@ export function LineItemRow({
             disabled={readOnly || !canDelete}
             onClick={onRemove}
             aria-label={`Remove row ${index + 1}`}
-            className="mt-5 h-10 w-10 inline-flex items-center justify-center rounded-lg text-text-tertiary hover:text-danger hover:bg-danger/10 disabled:opacity-30"
+            className="mt-5 min-h-[40px] min-w-[40px] h-10 w-10 inline-flex items-center justify-center rounded-lg text-text-tertiary hover:text-danger hover:bg-danger/10 disabled:opacity-30"
           >
             <Trash2 className="w-4 h-4" />
           </button>

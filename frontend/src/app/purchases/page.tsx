@@ -331,7 +331,7 @@ function PurchasesPageInner() {
                 ) : (
                   rows.map((row) => (
                     <TableRow key={row.id}>
-                      <TableCell className="font-mono text-accent font-semibold">
+                      <TableCell className="tabular-nums text-accent font-semibold">
                         {row.invoiceNumber ||
                           row.orderNumber ||
                           row.grnNumber ||

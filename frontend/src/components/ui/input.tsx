@@ -22,7 +22,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
           <FieldLabel
             htmlFor={inputId}
             label={label}
-            className="text-xs font-medium text-text-secondary select-none tracking-tight"
+            className="text-sm font-medium text-text-primary select-none"
           />
         )}
         <div className="relative flex items-center">
@@ -35,12 +35,12 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
             id={inputId}
             ref={ref}
             className={clsx(
-              'w-full h-8 px-2.5 text-xs bg-surface text-text-primary rounded-sm border border-border',
+              'w-full h-11 px-3 text-md bg-surface text-text-primary rounded-lg border border-border',
               'placeholder:text-text-tertiary/80 transition-all duration-fast ease-standard',
               'focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/35',
               'disabled:opacity-50 disabled:bg-surface-secondary',
-              prefixIcon && 'pl-8',
-              suffixIcon && 'pr-8',
+              prefixIcon && 'pl-9',
+              suffixIcon && 'pr-9',
               error && 'border-danger focus:border-danger focus:ring-danger/30',
               className
             )}
@@ -53,9 +53,9 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
           )}
         </div>
         {error ? (
-          <span className="text-[11px] text-danger font-normal leading-tight">{error}</span>
+          <span className="text-xs text-danger font-medium leading-tight">{error}</span>
         ) : hint ? (
-          <span className="text-[11px] text-text-tertiary font-normal leading-tight">{hint}</span>
+          <span className="text-xs text-text-tertiary font-normal leading-tight">{hint}</span>
         ) : null}
       </div>
     );

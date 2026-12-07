@@ -29,6 +29,14 @@ export interface ActiveBusinessSession {
   branchName: string;
 }
 
+export type TextSizePreference = 'small' | 'medium' | 'large';
+
+const TEXT_SIZE_PX: Record<TextSizePreference, string> = {
+  small: '14px',
+  medium: '16px',
+  large: '18px',
+};
+
 interface AuthContextType {
   user: UserSession | null;
   tenant: TenantSession | null;
@@ -36,9 +44,11 @@ interface AuthContextType {
   token: string | null;
   loading: boolean;
   theme: 'light' | 'dark';
+  textSize: TextSizePreference;
   login: (credentials: any) => Promise<any>;
   logout: () => void;
   toggleTheme: () => void;
+  setTextSize: (size: TextSizePreference) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -50,6 +60,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [textSize, setTextSizeState] = useState<TextSizePreference>('medium');
+
+  const applyTextSize = (size: TextSizePreference) => {
+    setTextSizeState(size);
+    document.documentElement.style.setProperty('--text-size-root', TEXT_SIZE_PX[size]);
+  };
 
   useEffect(() => {
     // Check saved theme
@@ -57,6 +73,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const initialTheme = savedTheme || 'light';
     setTheme(initialTheme);
     document.documentElement.setAttribute('data-theme', initialTheme);
+
+    // Check saved text size
+    const savedTextSize = localStorage.getItem('nirvagam_text_size') as TextSizePreference | null;
+    if (savedTextSize && TEXT_SIZE_PX[savedTextSize]) {
+      applyTextSize(savedTextSize);
+    } else {
+      applyTextSize('medium');
+    }
 
     // Check token and initialize profile
     const storedToken = localStorage.getItem('nirvagam_access_token');
@@ -75,6 +99,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               platformAdmin: Boolean(profile.platformAdmin),
               mustChangePassword: Boolean(profile.mustChangePassword),
             });
+            const perUserSize = localStorage.getItem(
+              `nirvagam_text_size_${profile.id}`,
+            ) as TextSizePreference | null;
+            if (perUserSize && TEXT_SIZE_PX[perUserSize]) {
+              applyTextSize(perUserSize);
+            }
             setTenant(profile.tenant || null);
             if (profile.branchAssignments?.[0]?.branch) {
               const b = profile.branchAssignments[0].branch;
@@ -107,6 +137,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setTheme(nextTheme);
     localStorage.setItem('nirvagam_theme', nextTheme);
     document.documentElement.setAttribute('data-theme', nextTheme);
+  };
+
+  const setTextSize = (size: TextSizePreference) => {
+    applyTextSize(size);
+    localStorage.setItem('nirvagam_text_size', size);
+    if (user?.id) {
+      localStorage.setItem(`nirvagam_text_size_${user.id}`, size);
+    }
   };
 
   const login = async (credentials: any) => {
@@ -147,9 +185,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         token,
         loading,
         theme,
+        textSize,
         login,
         logout,
         toggleTheme,
+        setTextSize,
       }}
     >
       {children}

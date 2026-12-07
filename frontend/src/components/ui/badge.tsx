@@ -25,8 +25,8 @@ export function Badge({
   };
 
   const sizes = {
-    sm: 'text-[10px] px-2 py-0.5 leading-none',
-    md: 'text-[11px] px-2.5 py-0.5 leading-tight',
+    sm: 'text-xs px-2.5 py-0.5 leading-tight',
+    md: 'text-xs px-3 py-1 leading-tight font-semibold',
   };
 
   return (

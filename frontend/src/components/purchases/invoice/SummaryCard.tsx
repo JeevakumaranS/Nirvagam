@@ -96,7 +96,7 @@ export function SummaryCard({
     `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   return (
-    <div className="rounded-xl border border-border bg-surface p-6 shadow-sm space-y-4">
+    <aside className="rounded-xl border border-border bg-surface p-6 shadow-sm space-y-4">
       <div className="flex items-center justify-between border-b border-border pb-3">
         <h2 className="text-base font-semibold text-text-primary">Summary</h2>
       </div>
@@ -118,7 +118,7 @@ export function SummaryCard({
           <button
             type="button"
             onClick={() => setGstExpanded((v) => !v)}
-            className="flex w-full items-center justify-between text-left group"
+            className="flex w-full min-h-[40px] items-center justify-between text-left group rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <span className="inline-flex items-center gap-1.5 text-text-secondary group-hover:text-text-primary">
               <span>{calculation?.taxRegime || 'GST'}</span>
@@ -225,7 +225,7 @@ export function SummaryCard({
           type="button"
           disabled={submitting}
           onClick={onCancel}
-          className="w-full h-10 text-sm font-medium text-text-secondary hover:text-text-primary transition-colors rounded-lg"
+          className="w-full min-h-[40px] h-10 text-sm font-medium text-text-secondary hover:text-text-primary transition-colors rounded-lg"
         >
           Cancel
         </button>
@@ -237,6 +237,6 @@ export function SummaryCard({
           Stock will increase for these items and the amount will be added to your supplier&apos;s payable balance.
         </p>
       </div>
-    </div>
+    </aside>
   );
 }

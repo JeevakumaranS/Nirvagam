@@ -27,36 +27,30 @@ const config: Config = {
         warning: 'var(--color-warning)',
       },
       fontFamily: {
-        sans: [
-          '-apple-system',
-          'BlinkMacSystemFont',
-          '"SF Pro Text"',
-          '"SF Pro Display"',
-          'Inter',
-          '"Segoe UI"',
-          'Roboto',
-          'sans-serif',
-        ],
-        mono: ['"SF Mono"', '"DM Mono"', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+        sans: ['var(--font-sans)'],
+        heading: ['var(--font-heading)'],
+        mono: ['var(--font-mono)'],
       },
       fontSize: {
-        xs: ['11px', '14px'],
-        sm: ['12px', '16px'],
-        base: ['13px', '18px'],
-        md: ['15px', '20px'],
-        lg: ['17px', '22px'],
-        xl: ['22px', '28px'],
-        '2xl': ['28px', '34px'],
+        xs: ['var(--text-caption)', '1.25rem'],     /* >= 13px even at Small (14px) */
+        sm: ['var(--text-label)', '1.3125rem'],     /* 14px - labels, >= 13px */
+        base: ['1rem', '1.5rem'],                   /* 16px - body */
+        md: ['var(--text-button)', '1.4375rem'],    /* 15px - inputs, cells, buttons */
+        lg: ['1.25rem', '1.75rem'],                 /* 20px - section/card titles */
+        xl: ['1.5rem', '2rem'],                     /* 24px */
+        '2xl': ['1.75rem', '2.25rem'],              /* 28px - page title */
+        '3xl': ['1.875rem', '2.375rem'],            /* 30px - grand totals & KPIs */
       },
       letterSpacing: {
-        heading: '-0.01em',
+        heading: '-0.015em',
         section: '0.04em',
       },
       borderRadius: {
-        sm: '6px',
-        DEFAULT: '8px',
-        md: '10px',
-        lg: '14px',
+        sm: '0.375rem',
+        DEFAULT: '0.5rem',
+        md: '0.625rem',
+        lg: '0.75rem',
+        xl: '1rem',
         full: '9999px',
       },
       boxShadow: {

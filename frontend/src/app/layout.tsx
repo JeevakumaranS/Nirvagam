@@ -1,8 +1,23 @@
 import type { Metadata } from 'next';
+import { Inter, Montserrat } from 'next/font/google';
 import './globals.css';
 import { AuthProvider } from '@/lib/auth-context';
 import { ToastProvider } from '@/components/ui/toast';
 import { AppShell } from '@/components/layout/app-shell';
+
+const inter = Inter({
+  subsets: ['latin'],
+  weight: ['400', '500', '600'],
+  variable: '--font-inter',
+  display: 'swap',
+});
+
+const montserrat = Montserrat({
+  subsets: ['latin'],
+  weight: ['600', '700'],
+  variable: '--font-montserrat',
+  display: 'swap',
+});
 
 export const metadata: Metadata = {
   title: 'Nirvagam — Universal Business Billing & Management SaaS',
@@ -15,8 +30,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" data-theme="light">
-      <body className="antialiased">
+    <html
+      lang="en"
+      data-theme="light"
+      className={`${inter.variable} ${montserrat.variable}`}
+    >
+      <body className="antialiased font-sans">
         <AuthProvider>
           <ToastProvider>
             <AppShell>{children}</AppShell>

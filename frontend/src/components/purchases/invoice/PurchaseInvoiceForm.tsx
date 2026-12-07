@@ -701,7 +701,7 @@ export function PurchaseInvoiceForm({
       {/* Header & Mode Switch */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
-          <Button type="button" size="sm" variant="secondary" onClick={handleCancelClick} className="h-9">
+          <Button type="button" size="md" variant="secondary" onClick={handleCancelClick} className="min-h-[2.5rem]">
             <ArrowLeft className="w-4 h-4 mr-1" />
             Back
           </Button>
@@ -737,7 +737,7 @@ export function PurchaseInvoiceForm({
                   key={opt.id}
                   type="button"
                   onClick={() => setMode(opt.id)}
-                  className={`rounded-lg px-3.5 py-2 text-left transition-all ${
+                  className={`min-h-[40px] rounded-lg px-3.5 py-2 text-left transition-all ${
                     active
                       ? 'bg-surface shadow-sm text-text-primary'
                       : 'text-text-secondary hover:text-text-primary'
@@ -842,12 +842,26 @@ export function PurchaseInvoiceForm({
                       : 'border-border bg-surface-secondary/30 text-text-secondary hover:border-accent'
                   }`}
                 >
-                  <span className="truncate inline-flex items-center gap-2">
+                  <span
+                    title={
+                      pendingInvoiceFile
+                        ? pendingInvoiceFile.name
+                        : 'Click or drop PDF, JPG, PNG (max 5 MB)'
+                    }
+                    className="truncate inline-flex items-center gap-2"
+                  >
                     <Upload className="w-4 h-4 shrink-0 text-text-tertiary" />
-                    <span className="truncate">
+                    <span
+                      title={
+                        pendingInvoiceFile
+                          ? pendingInvoiceFile.name
+                          : 'Click or drop PDF, JPG, PNG (max 5 MB)'
+                      }
+                      className="truncate"
+                    >
                       {pendingInvoiceFile
                         ? pendingInvoiceFile.name
-                        : 'Click or drop PDF, JPG, PNG (max 5 MB)'}
+                        : 'Upload PDF, JPG, PNG'}
                     </span>
                   </span>
                   {pendingInvoiceFile && (
@@ -977,54 +991,56 @@ export function PurchaseInvoiceForm({
                 </p>
               </div>
             ) : (
-              <div className="space-y-2">
-                {/* Desktop Fixed Header */}
-                <div
-                  className={`hidden ${INVOICE_ITEMS_GRID} px-3 py-2 text-xs font-semibold uppercase tracking-wide text-text-secondary border-b border-border`}
-                >
-                  <div>Item</div>
-                  <div className="text-right">Qty</div>
-                  <div>Unit</div>
-                  <div className="text-right">Rate (₹)</div>
-                  <div>GST %</div>
-                  <div className="text-right">Amount (₹)</div>
-                  <div />
-                </div>
+              <div className="space-y-2 overflow-x-auto">
+                <div className="md:min-w-[590px] space-y-2">
+                  {/* Desktop Fixed Header */}
+                  <div
+                    className={`hidden ${INVOICE_ITEMS_GRID} px-3 py-2 text-xs font-semibold uppercase tracking-wide text-text-secondary border-b border-border`}
+                  >
+                    <div>Item</div>
+                    <div className="text-right">Qty</div>
+                    <div>Unit</div>
+                    <div className="text-right">Rate (₹)</div>
+                    <div>GST %</div>
+                    <div className="text-right">Amount (₹)</div>
+                    <div />
+                  </div>
 
-                <div className="space-y-2">
-                  {lines.map((line, idx) => (
-                    <LineItemRow
-                      key={idx}
-                      index={idx}
-                      line={line}
-                      variants={variants}
-                      units={activeUnitsList}
-                      taxRates={taxRates}
-                      defaultTaxRate={defaultTaxRate}
-                      readOnly={isLinkedInvoice}
-                      canDelete={!isLinkedInvoice && lines.length > 1}
-                      isLastRow={idx === lines.length - 1}
-                      errorMessage={fieldErrors.lineErrors[idx] || null}
-                      submitAttempted={submitAttempted}
-                      onChange={(updated) => {
-                        const copy = [...lines];
-                        copy[idx] = updated;
-                        setLines(copy);
-                        if (fieldErrors.lineErrors[idx]) {
-                          setFieldErrors((prev) => {
-                            const next = { ...prev.lineErrors };
-                            delete next[idx];
-                            return { ...prev, lineErrors: next };
-                          });
-                        }
-                      }}
-                      onRemove={() => {
-                        setLines(lines.filter((_, i) => i !== idx));
-                      }}
-                      onAddNextRow={addEmptyRow}
-                      onAddNewItem={() => openAddItemModal(idx)}
-                    />
-                  ))}
+                  <div className="space-y-2">
+                    {lines.map((line, idx) => (
+                      <LineItemRow
+                        key={idx}
+                        index={idx}
+                        line={line}
+                        variants={variants}
+                        units={activeUnitsList}
+                        taxRates={taxRates}
+                        defaultTaxRate={defaultTaxRate}
+                        readOnly={isLinkedInvoice}
+                        canDelete={!isLinkedInvoice && lines.length > 1}
+                        isLastRow={idx === lines.length - 1}
+                        errorMessage={fieldErrors.lineErrors[idx] || null}
+                        submitAttempted={submitAttempted}
+                        onChange={(updated) => {
+                          const copy = [...lines];
+                          copy[idx] = updated;
+                          setLines(copy);
+                          if (fieldErrors.lineErrors[idx]) {
+                            setFieldErrors((prev) => {
+                              const next = { ...prev.lineErrors };
+                              delete next[idx];
+                              return { ...prev, lineErrors: next };
+                            });
+                          }
+                        }}
+                        onRemove={() => {
+                          setLines(lines.filter((_, i) => i !== idx));
+                        }}
+                        onAddNextRow={addEmptyRow}
+                        onAddNewItem={() => openAddItemModal(idx)}
+                      />
+                    ))}
+                  </div>
                 </div>
               </div>
             )}

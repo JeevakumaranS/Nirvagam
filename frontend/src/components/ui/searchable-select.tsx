@@ -189,7 +189,7 @@ export function SearchableSelect({
           onClick={() => !disabled && setOpen((prev) => !prev)}
           onKeyDown={handleKeyDown}
           className={clsx(
-            'w-full h-8 pl-2.5 pr-7 text-xs bg-surface text-left rounded-sm border border-border flex items-center justify-between gap-1',
+            'w-full min-h-[2.75rem] h-11 pl-3 pr-8 text-md bg-surface text-left rounded-lg border border-border flex items-center justify-between gap-1.5',
             'transition-all duration-fast ease-standard',
             'focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/35',
             'disabled:opacity-50 disabled:bg-surface-secondary disabled:cursor-not-allowed',
@@ -198,6 +198,13 @@ export function SearchableSelect({
           )}
         >
           <span
+            title={
+              selectedOption
+                ? selectedOption.label
+                : allowCustom && value
+                  ? `${customLabelPrefix}: ${value}`
+                  : placeholder
+            }
             className={clsx(
               'truncate',
               selectedOption || (allowCustom && value)
