@@ -50,7 +50,7 @@ export function AccountSelect({
     const group = String(account.groupName || account.type || '').toLowerCase();
     return code.includes(normalizedSearch) || name.includes(normalizedSearch) || group.includes(normalizedSearch);
   });
-  const groups = Array.from(new Set(filtered.map((a) => a.groupName || a.type)));
+  const groups = Array.from(new Set(filtered.map((a) => a.groupName || a.type || 'Other')));
 
   useEffect(() => {
     const handleOutside = (event: MouseEvent) => {
@@ -98,9 +98,9 @@ export function AccountSelect({
             )}
             {!filtered.length && <div className="px-2 py-3 text-xs text-text-tertiary">No eligible accounts found.</div>}
             {groups.map((group) => (
-              <div key={group}>
+              <div key={String(group)}>
                 <div className="sticky top-0 bg-surface px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-text-tertiary">{group}</div>
-                {filtered.filter((account) => (account.groupName || account.type) === group).map((account) => (
+                {filtered.filter((account) => (account.groupName || account.type || 'Other') === group).map((account) => (
                   <button
                     key={account.id}
                     type="button"

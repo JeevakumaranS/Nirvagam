@@ -41,11 +41,12 @@ export function LedgerTable({
 
   const totalDr = entries.reduce((s, e) => s + e.debit, 0);
   const totalCr = entries.reduce((s, e) => s + e.credit, 0);
+  const isCashBankBook = /cash book|bank book/i.test(title);
 
   const handleExcel = () => {
     exportToExcel(
       `${title.toLowerCase().replace(/\s+/g, '-')}.xlsx`,
-      ['Date', 'Voucher', 'Type', 'Narration', 'Source Doc', 'Debit', 'Credit', 'Running Balance'],
+      ['Date', 'Voucher', 'Type', 'Narration', 'Source Doc', isCashBankBook ? 'Money In' : 'Debit', isCashBankBook ? 'Money Out' : 'Credit', 'Running Balance'],
       filtered.map((e) => [
         e.date,
         e.voucherNumber,
@@ -69,13 +70,13 @@ export function LedgerTable({
           </div>
         </div>
         <div className="rounded-xl border border-border bg-surface-secondary/50 p-3.5">
-          <div className="text-xs text-text-secondary">Total Debit</div>
+          <div className="text-xs text-text-secondary">{isCashBankBook ? 'Money In' : 'Total Debit'}</div>
           <div className="mt-1 font-mono text-base font-bold text-text-primary">
             {formatINR(totalDr)}
           </div>
         </div>
         <div className="rounded-xl border border-border bg-surface-secondary/50 p-3.5">
-          <div className="text-xs text-text-secondary">Total Credit</div>
+          <div className="text-xs text-text-secondary">{isCashBankBook ? 'Money Out' : 'Total Credit'}</div>
           <div className="mt-1 font-mono text-base font-bold text-text-primary">
             {formatINR(totalCr)}
           </div>
@@ -123,8 +124,8 @@ export function LedgerTable({
               <th className="px-4 py-3">Voucher #</th>
               <th className="px-4 py-3">Type</th>
               <th className="px-4 py-3">Narration</th>
-              <th className="px-4 py-3 text-right">Debit</th>
-              <th className="px-4 py-3 text-right">Credit</th>
+              <th className="px-4 py-3 text-right">{isCashBankBook ? 'Money In' : 'Debit'}</th>
+              <th className="px-4 py-3 text-right">{isCashBankBook ? 'Money Out' : 'Credit'}</th>
               <th className="px-4 py-3 text-right">Running Balance</th>
             </tr>
           </thead>

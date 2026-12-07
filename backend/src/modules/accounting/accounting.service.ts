@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateJournalDto } from './dto/create-journal.dto';
-import { PaginationParams } from '@nirvagam/shared';
+import { PaginationParams, PaymentMode } from '@nirvagam/shared';
 import { ImportBankStatementDto } from './dto/bank-reconciliation.dto';
 import * as XLSX from 'xlsx';
 import ExcelJS from 'exceljs';
@@ -60,6 +60,15 @@ export class AccountingService {
 
   private money(value: Prisma.Decimal): string {
     return value.toFixed(2);
+  }
+
+  /** Treat date-only UI filters as full calendar days in UTC storage. */
+  private queryDate(value: unknown, endOfDay = false): Date {
+    const raw = String(value || '');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      return new Date(`${raw}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}Z`);
+    }
+    return new Date(raw);
   }
 
   /**
@@ -1067,10 +1076,43 @@ export class AccountingService {
     return account;
   }
 
+  /** Resolve the actual cash/bank ledger selected in Accounting Setup. */
+  async resolveSettlementAccount(tx: any, businessId: string, mode: PaymentMode) {
+    const isCash = mode === PaymentMode.CASH;
+    const systemKey = isCash ? 'CASH_DEFAULT' : 'BANK_DEFAULT';
+    const fallbackCode = isCash ? '1010' : '1000';
+    const settings = tx.accountingSettings?.findUnique
+      ? await tx.accountingSettings.findUnique({
+          where: { businessId },
+          select: { defaultCashAccountId: true, defaultBankAccountId: true },
+        })
+      : null;
+    const selectedId = isCash ? settings?.defaultCashAccountId : settings?.defaultBankAccountId;
+    const account = selectedId
+      ? await tx.chartOfAccount.findFirst({ where: { id: selectedId, businessId, isActive: true } })
+      : await this.resolveSystemAccount(tx, businessId, systemKey, fallbackCode);
+    if (!account) throw new BadRequestException(`${isCash ? 'Cash' : 'Bank'} settlement account is not configured`);
+    if (account.group !== 'ASSET' || (isCash ? !account.isCash : !account.isBank)) {
+      throw new BadRequestException(`Selected ${isCash ? 'cash' : 'bank'} settlement account is not an active ${isCash ? 'cash' : 'bank'} asset account`);
+    }
+    return account;
+  }
+
   async findSystemAccount(tx: any, businessId: string, systemKey: string, fallbackCode?: string) {
     const configured = tx.accountingSettings?.findUnique
-      ? await tx.accountingSettings.findUnique({ where: { businessId }, select: { accountMappings: true } })
+      ? await tx.accountingSettings.findUnique({ where: { businessId }, select: { accountMappings: true, defaultCashAccountId: true, defaultBankAccountId: true } })
       : null;
+    const selectedId = systemKey === 'CASH_DEFAULT'
+      ? configured?.defaultCashAccountId
+      : systemKey === 'BANK_DEFAULT'
+        ? configured?.defaultBankAccountId
+        : null;
+    if (selectedId) {
+      const selected = await tx.chartOfAccount.findFirst({ where: { businessId, id: selectedId, isActive: true } });
+      if (!selected) throw new BadRequestException(`Selected ${systemKey === 'CASH_DEFAULT' ? 'cash' : 'bank'} account is invalid or inactive`);
+      this.validateSystemAccountMapping(systemKey, selected);
+      return selected;
+    }
     const mappedId = (configured?.accountMappings as Record<string, unknown> | null)?.[systemKey];
     if (typeof mappedId === 'string' && mappedId) {
       const mapped = await tx.chartOfAccount.findFirst({ where: { businessId, id: mappedId, isActive: true } });
@@ -1106,13 +1148,40 @@ export class AccountingService {
       })),
     });
     await tx.journalEntry.update({ where: { id: original.id }, data: { status: 'REVERSED', isPosted: false, reversedById: reversal.id } });
+    if (original.sourceType === 'CUSTOMER_RECEIPT' && (original.sourceId || original.idempotencyKey?.startsWith('sales-payment:'))) {
+      const legacyPaymentId = !original.sourceId && original.idempotencyKey?.startsWith('sales-payment:')
+        ? original.idempotencyKey.slice('sales-payment:'.length)
+        : null;
+      const payment = await tx.payment.findFirst({
+        where: { id: original.sourceId || legacyPaymentId || undefined, branch: { businessId } },
+        include: { allocations: true },
+      });
+      for (const allocation of payment?.allocations || []) {
+        if (!allocation.salesInvoiceId) continue;
+        const invoice = await tx.salesInvoice.findUnique({ where: { id: allocation.salesInvoiceId } });
+        if (!invoice) continue;
+        const paidAmount = Math.max(0, Number((Number(invoice.paidAmount) - Number(allocation.amount)).toFixed(2)));
+        await tx.salesInvoice.update({
+          where: { id: invoice.id },
+          data: {
+            paidAmount,
+            paymentStatus: paidAmount <= 0.01
+              ? 'UNPAID'
+              : paidAmount >= Number(invoice.grandTotal) - 0.005
+                ? 'PAID'
+                : 'PARTIALLY_PAID',
+          },
+        });
+      }
+      if (payment) await tx.paymentAllocation.deleteMany({ where: { paymentId: payment.id } });
+    }
     await this.recordAudit(tx, businessId, 'REVERSE', original.id, actorId, { reversalId: reversal.id, reason }, 'JournalEntry');
     return reversal;
   }
 
   async getChartOfAccounts(businessId: string, query: any = {}) {
-    const to = query.to ? new Date(query.to) : undefined;
-    const from = query.from ? new Date(query.from) : undefined;
+    const to = query.to ? this.queryDate(query.to, true) : undefined;
+    const from = query.from ? this.queryDate(query.from) : undefined;
     const accounts = await this.prisma.chartOfAccount.findMany({
       where: { businessId, ...(query.includeInactive ? {} : { isActive: true }) },
       include: {
@@ -1390,8 +1459,8 @@ export class AccountingService {
   async getGeneralLedger(businessId: string, query: any) {
     const accountId = query.accountId as string | undefined;
     if (!accountId) throw new BadRequestException('accountId is required');
-    const from = query.from ? new Date(query.from) : new Date('1970-01-01T00:00:00.000Z');
-    const to = query.to ? new Date(query.to) : new Date();
+    const from = query.from ? this.queryDate(query.from) : new Date('1970-01-01T00:00:00.000Z');
+    const to = query.to ? this.queryDate(query.to, true) : new Date();
     const account = await this.prisma.chartOfAccount.findFirst({ where: { id: accountId, businessId } });
     if (!account) throw new BadRequestException('Account not found');
     const where: any = {
@@ -1422,7 +1491,7 @@ export class AccountingService {
   }
 
   async getReceivables(businessId: string, query: any = {}) {
-    const asOf = query.asOf ? new Date(query.asOf) : new Date();
+    const asOf = query.asOf ? this.queryDate(query.asOf, true) : new Date();
     const branchFilter = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const invoices = await this.prisma.salesInvoice.findMany({
       where: {
@@ -1463,7 +1532,7 @@ export class AccountingService {
   }
 
   async getPayables(businessId: string, query: any = {}) {
-    const asOf = query.asOf ? new Date(query.asOf) : new Date();
+    const asOf = query.asOf ? this.queryDate(query.asOf, true) : new Date();
     const branchFilter = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const invoices = await this.prisma.purchaseInvoice.findMany({
       where: {
@@ -1507,8 +1576,8 @@ export class AccountingService {
   async getPartyLedger(businessId: string, query: any = {}) {
     const partyType = query.partyType === 'SUPPLIER' ? 'SUPPLIER' : 'CUSTOMER';
     if (!query.partyId) throw new BadRequestException('partyId is required');
-    const from = query.from ? new Date(query.from) : new Date('1970-01-01T00:00:00.000Z');
-    const to = query.to ? new Date(query.to) : new Date();
+    const from = query.from ? this.queryDate(query.from) : new Date('1970-01-01T00:00:00.000Z');
+    const to = query.to ? this.queryDate(query.to, true) : new Date();
     const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const baseWhere: any = {
       partyType,
@@ -1538,7 +1607,7 @@ export class AccountingService {
   }
 
   async getBalanceSheet(businessId: string, query: any) {
-    const asOf = query.to ? new Date(query.to) : new Date();
+    const asOf = query.to ? this.queryDate(query.to, true) : new Date();
     const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const accounts = await this.prisma.chartOfAccount.findMany({
       where: { businessId },
@@ -1576,8 +1645,8 @@ export class AccountingService {
   }
 
   async getCashFlow(businessId: string, query: any = {}) {
-    const from = query.from ? new Date(query.from) : new Date('1970-01-01T00:00:00.000Z');
-    const to = query.to ? new Date(query.to) : new Date();
+    const from = query.from ? this.queryDate(query.from) : new Date('1970-01-01T00:00:00.000Z');
+    const to = query.to ? this.queryDate(query.to, true) : new Date();
     const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const [cashAccounts, settings] = await Promise.all([
       this.prisma.chartOfAccount.findMany({ where: { businessId, OR: [{ isCash: true }, { isBank: true }] }, select: { id: true, group: true } }),
@@ -1611,8 +1680,8 @@ export class AccountingService {
   }
 
   async getBankReconciliation(businessId: string, query: any = {}) {
-    const from = query.from ? new Date(query.from) : undefined;
-    const to = query.to ? new Date(query.to) : undefined;
+    const from = query.from ? this.queryDate(query.from) : undefined;
+    const to = query.to ? this.queryDate(query.to, true) : undefined;
     const where: any = {
       businessId,
       ...(query.bankAccountId ? { bankAccountId: query.bankAccountId } : {}),
@@ -1933,7 +2002,14 @@ export class AccountingService {
       if (!journal) throw new BadRequestException('Posted journal entry not found');
       if (line.statement.branchId !== journal.branchId) throw new BadRequestException('Statement and journal branch do not match');
       const statementAmount = this.decimal(line.credit).sub(this.decimal(line.debit)).abs();
-      const journalAmount = journal.lines.filter((item) => item.accountId === line.statement.bankAccountId).reduce((sum, item) => sum.add(this.decimal(item.debit).sub(this.decimal(item.credit))), this.decimal(0)).abs();
+      const statementDirection = this.decimal(line.credit).sub(this.decimal(line.debit));
+      const journalDirection = journal.lines
+        .filter((item) => item.accountId === line.statement.bankAccountId)
+        .reduce((sum, item) => sum.add(this.decimal(item.debit)).sub(this.decimal(item.credit)), this.decimal(0));
+      if (statementDirection.isZero() || journalDirection.isZero() || statementDirection.gt(0) !== journalDirection.gt(0)) {
+        throw new BadRequestException('Bank statement credits must match bank debits, and statement debits must match bank credits');
+      }
+      const journalAmount = journalDirection.abs();
       const existingMatches = await tx.bankStatementLine.findMany({ where: { matchedJournalEntryId: journalEntryId, isMatched: true, id: { not: lineId }, statement: { businessId, bankAccountId: line.statement.bankAccountId } }, select: { debit: true, credit: true } });
       const allocated = existingMatches.reduce((sum, item) => sum.add(this.decimal(item.credit).sub(this.decimal(item.debit)).abs()), this.decimal(0));
       if (allocated.add(statementAmount).gt(journalAmount)) throw new BadRequestException('Matching this line would over-allocate the posted journal entry');
@@ -2064,8 +2140,8 @@ export class AccountingService {
   }
 
   async getTrialBalance(businessId: string, query: any = {}) {
-    const from = query.from ? new Date(query.from) : new Date('1970-01-01T00:00:00.000Z');
-    const to = query.to ? new Date(query.to) : new Date();
+    const from = query.from ? this.queryDate(query.from) : new Date('1970-01-01T00:00:00.000Z');
+    const to = query.to ? this.queryDate(query.to, true) : new Date();
     const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const accounts = await this.prisma.chartOfAccount.findMany({
       where: { businessId },

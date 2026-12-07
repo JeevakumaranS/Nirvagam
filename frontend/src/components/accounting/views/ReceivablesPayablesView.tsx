@@ -17,6 +17,12 @@ interface ReceivablesPayablesViewProps {
   branchId: string;
   actor: string;
   canPost: boolean;
+  /**
+   * Sales and POS receipts are posted by their source modules. Keep the
+   * receivable visible in Accounting, but do not offer a second settlement
+   * action for it.
+   */
+  showSettlementAction?: boolean;
   onRefresh: () => void;
   onOpenPartyLedger: (partyId: string) => void;
 }
@@ -27,6 +33,7 @@ export function ReceivablesPayablesView({
   branchId,
   actor,
   canPost,
+  showSettlementAction = true,
   onRefresh,
   onOpenPartyLedger,
 }: ReceivablesPayablesViewProps) {
@@ -57,6 +64,7 @@ export function ReceivablesPayablesView({
   }, [partyType, branchId, state, parties]);
 
   const totalOutstanding = openBills.reduce((s, b) => s + (b.total - b.paid), 0);
+  const canSettle = canPost && showSettlementAction;
 
   const handleSettle = async () => {
     if (!settlingBill) return;
@@ -115,13 +123,13 @@ export function ReceivablesPayablesView({
               <th className="px-3 py-2 text-right">Total</th>
               <th className="px-3 py-2 text-right">Paid</th>
               <th className="px-3 py-2 text-right">Balance</th>
-              {canPost && <th className="px-3 py-2 text-right">Action</th>}
+              {canSettle && <th className="px-3 py-2 text-right">Action</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
             {openBills.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-6 text-center text-sm text-text-tertiary">
+                <td colSpan={canSettle ? 8 : 7} className="px-4 py-6 text-center text-sm text-text-tertiary">
                   No open bills pending settlement.
                 </td>
               </tr>
@@ -153,7 +161,7 @@ export function ReceivablesPayablesView({
                     <td className="px-3 py-2 text-right font-mono font-semibold text-rose-500">
                       {formatINR(bal)}
                     </td>
-                    {canPost && (
+                    {canSettle && (
                       <td className="px-3 py-2 text-right">
                         <Button
                           type="button"

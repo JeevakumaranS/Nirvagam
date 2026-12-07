@@ -1,5 +1,27 @@
 import { BadRequestException } from '@nestjs/common';
+import { PaymentMode } from '@nirvagam/shared';
 import { AccountingService } from './accounting.service';
+
+describe('AccountingService settlement account resolution', () => {
+  const service = new AccountingService({} as any);
+
+  it('uses the configured cash ledger instead of the system fallback', async () => {
+    const tx = {
+      accountingSettings: { findUnique: jest.fn().mockResolvedValue({ defaultCashAccountId: 'cash-2', defaultBankAccountId: 'bank-2' }) },
+      chartOfAccount: { findFirst: jest.fn().mockResolvedValue({ id: 'cash-2', group: 'ASSET', isCash: true, isBank: false }) },
+    };
+    await expect(service.resolveSettlementAccount(tx, 'business-1', PaymentMode.CASH)).resolves.toEqual(expect.objectContaining({ id: 'cash-2' }));
+    expect(tx.chartOfAccount.findFirst).toHaveBeenCalledWith({ where: { id: 'cash-2', businessId: 'business-1', isActive: true } });
+  });
+
+  it('uses the configured bank ledger and rejects a wrong account type', async () => {
+    const tx = {
+      accountingSettings: { findUnique: jest.fn().mockResolvedValue({ defaultCashAccountId: 'cash-2', defaultBankAccountId: 'cash-2' }) },
+      chartOfAccount: { findFirst: jest.fn().mockResolvedValue({ id: 'cash-2', group: 'ASSET', isCash: true, isBank: false }) },
+    };
+    await expect(service.resolveSettlementAccount(tx, 'business-1', PaymentMode.UPI)).rejects.toThrow('bank asset account');
+  });
+});
 
 describe('AccountingService expense category creation', () => {
   const makeTransaction = () => ({

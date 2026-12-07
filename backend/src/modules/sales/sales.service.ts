@@ -956,16 +956,43 @@ export class SalesService {
           targetSalesAccountId = exemptSalesAcc.id;
         }
 
+        const initialSettlementLines: Array<{
+          accountId: string;
+          debit: number;
+          credit: number;
+          notes: string;
+        }> = [];
+        if (!isCreditDocument && dto.payments?.length) {
+          for (const payment of dto.payments) {
+            const account = await this.accounting.findSystemAccount(
+              tx,
+              businessId,
+              payment.mode === PaymentMode.CASH ? "CASH_DEFAULT" : "BANK_DEFAULT",
+              payment.mode === PaymentMode.CASH ? "1010" : "1000",
+            );
+            if (!account) throw new BadRequestException("Selected Cash/Bank account is not configured");
+            initialSettlementLines.push({
+              accountId: account.id,
+              debit: payment.amount,
+              credit: 0,
+              notes: `Received by ${payment.mode}`,
+            });
+          }
+        }
+        const unpaidAmount = Math.max(0, Number((gstCalculation.netTotal - initialPaymentTotal).toFixed(2)));
+
         const journal = await tx.journalEntry.create({
           data: {
             businessId,
             entryNumber: `JRN-${invoiceNumber}`,
             date: dto.invoiceDate ? new Date(dto.invoiceDate) : new Date(),
+            branchId,
             narration:
               invoiceType === InvoiceType.BILL_OF_SUPPLY
                 ? `Bill of Supply ${invoiceNumber} issued to ${customer.name}`
                 : `Sales Invoice ${invoiceNumber} issued to ${customer.name}`,
             reference: invoiceNumber,
+            sourceType: "SALES_INVOICE",
             isPosted: true,
           },
         });
@@ -990,13 +1017,18 @@ export class SalesService {
                 },
               ]
             : [
-                {
+                ...initialSettlementLines.map((line) => ({ ...line, journalEntryId: journal.id })),
+                ...(unpaidAmount > 0
+                  ? [{
                   journalEntryId: journal.id,
                   accountId: arAcc.id,
-                  debit: gstCalculation.netTotal,
+                  debit: unpaidAmount,
                   credit: 0,
+                  partyType: "CUSTOMER",
+                  partyId: customer.id,
                   notes: `Receivable from ${customer.name}`,
-                },
+                }]
+                  : []),
                 {
                   journalEntryId: journal.id,
                   accountId: targetSalesAccountId,
@@ -1120,36 +1152,15 @@ export class SalesService {
         },
       });
 
-      if (dto.payments?.length) {
-        const [cashAccount, bankAccount, receivableAccount] = await Promise.all(
-          [
-            this.accounting.findSystemAccount(
-              tx,
-              businessId,
-              "CASH_DEFAULT",
-              "1010",
-            ),
-            this.accounting.findSystemAccount(
-              tx,
-              businessId,
-              "BANK_DEFAULT",
-              "1000",
-            ),
-            this.accounting.findSystemAccount(
-              tx,
-              businessId,
-              "AR_CONTROL",
-              "1030",
-            ),
-          ],
-        );
-        if (!cashAccount || !bankAccount || !receivableAccount) {
-          throw new BadRequestException(
-            "Cash, bank, and accounts receivable accounts must be configured",
-          );
-        }
+      if (journalEntryId && tx.journalEntry.update) {
+        await tx.journalEntry.update({
+          where: { id: journalEntryId },
+          data: { sourceId: invoice.id },
+        });
+      }
 
-        for (const [index, paymentInput] of dto.payments.entries()) {
+      if (dto.payments?.length) {
+        for (const paymentInput of dto.payments) {
           const payment = await tx.payment.create({
             data: {
               branchId,
@@ -1171,34 +1182,6 @@ export class SalesService {
             },
           });
 
-          const paymentAccount =
-            paymentInput.mode === PaymentMode.CASH ? cashAccount : bankAccount;
-          await this.accounting.createBalancedJournal(tx, {
-            businessId,
-            entryNumber: `JRN-${invoiceNumber}-PAY-${index + 1}`,
-            date: payment.paymentDate,
-            branchId,
-            narration: `Payment received for ${invoiceNumber}`,
-            reference: payment.reference || invoiceNumber,
-            sourceType: "CUSTOMER_RECEIPT",
-            idempotencyKey: `sales-payment:${payment.id}`,
-            lines: [
-              {
-                accountId: paymentAccount.id,
-                debit: paymentInput.amount,
-                credit: 0,
-                notes: `Received by ${paymentInput.mode}`,
-              },
-              {
-                accountId: receivableAccount.id,
-                debit: 0,
-                credit: paymentInput.amount,
-                partyType: "CUSTOMER",
-                partyId: customer.id,
-                notes: `Invoice ${invoiceNumber} payment`,
-              },
-            ],
-          });
         }
       }
 
@@ -1437,7 +1420,6 @@ export class SalesService {
           "Cash, bank, and accounts receivable accounts must be configured",
         );
       }
-
       const payment = await tx.payment.create({
         data: {
           branchId: invoice.branchId,
