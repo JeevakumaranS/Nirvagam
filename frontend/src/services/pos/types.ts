@@ -88,6 +88,10 @@ export interface PosBill {
   isRefund?: boolean;
   originalBillNumber?: string;
   refundReason?: string;
+  storeName?: string;
+  storePhone?: string;
+  gstin?: string;
+  storeAddress?: string;
 }
 
 export interface PosShift {

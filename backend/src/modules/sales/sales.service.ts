@@ -156,6 +156,13 @@ export class SalesService {
         business: {
           select: {
             legalName: true,
+            tradeName: true,
+            phone: true,
+            addressLine1: true,
+            addressLine2: true,
+            city: true,
+            state: true,
+            pincode: true,
             taxSettings: true,
             gstRegistrations: { select: { id: true, gstin: true } },
             branches: {
@@ -180,18 +187,45 @@ export class SalesService {
       sharedBranchGstin ||
       "";
     const taxSettings = (branch.business.taxSettings || {}) as Record<string, any>;
+    const tradeName =
+      branch.business.tradeName?.trim() ||
+      branch.business.legalName?.trim() ||
+      branch.name;
+    const phone =
+      branch.phone?.trim() || branch.business.phone?.trim() || "";
+    const branchAddr = [
+      branch.addressLine1,
+      branch.addressLine2,
+      branch.city,
+      branch.state,
+      branch.pincode,
+    ]
+      .filter((part) => Boolean(part?.trim()))
+      .join(", ");
+    const businessAddr = [
+      branch.business.addressLine1,
+      branch.business.addressLine2,
+      branch.business.city,
+      branch.business.state,
+      branch.business.pincode,
+    ]
+      .filter((part) => Boolean(part?.trim()))
+      .join(", ");
 
     return {
       branchId: branch.id,
+      branchName: branch.name,
       stateCode: branch.stateCode,
       registered: Boolean(
         resolvedGstin ||
           branch.business.gstRegistrations.length ||
           taxSettings.gstRegistered,
       ),
-      businessName: branch.business.legalName || branch.name,
+      tradeName,
+      businessName: tradeName,
+      phone,
       gstin: resolvedGstin,
-      address: branch.addressLine1 || "",
+      address: branchAddr || businessAddr,
     };
   }
 
@@ -226,7 +260,15 @@ export class SalesService {
         take: limit,
         include: {
           customer: true,
-          branch: true,
+          branch: {
+            include: {
+              business: {
+                include: {
+                  gstRegistrations: { select: { id: true, gstin: true } },
+                },
+              },
+            },
+          },
           adjustments: {
             where: { documentStatus: { not: DocumentStatus.CANCELLED } },
             select: {
@@ -241,6 +283,11 @@ export class SalesService {
               variant: {
                 include: { product: true },
               },
+            },
+          },
+          allocations: {
+            include: {
+              payment: true,
             },
           },
         },
@@ -322,8 +369,8 @@ export class SalesService {
     }
 
     const [branch, customer] = await Promise.all([
-      this.prisma.branch.findUnique({
-        where: { id: branchId },
+      this.prisma.branch.findFirst({
+        where: { businessId, ...(branchId ? { id: branchId } : {}) },
         include: {
           business: {
             select: {
@@ -336,6 +383,7 @@ export class SalesService {
             },
           },
         },
+        orderBy: { isHeadOffice: "desc" },
       }),
       this.prisma.customer.findUnique({
         where: { id: dto.customerId },
@@ -350,6 +398,7 @@ export class SalesService {
     ) {
       throw new NotFoundException("Branch or Customer not found");
     }
+    const resolvedBranchId = branch.id;
     const variantIds = Array.from(
       new Set(dto.items.map((item) => item.variantId)),
     );
@@ -1069,7 +1118,7 @@ export class SalesService {
       // 4. Create Sales Invoice Header
       const invoice = await tx.salesInvoice.create({
         data: {
-          branchId,
+          branchId: resolvedBranchId,
           customerId: customer.id,
           incomeAccountId: incomeAccount?.id,
           journalEntryId,
@@ -1152,7 +1201,7 @@ export class SalesService {
         for (const [index, paymentInput] of dto.payments.entries()) {
           const payment = await tx.payment.create({
             data: {
-              branchId,
+              branchId: resolvedBranchId,
               type: "CUSTOMER_RECEIPT",
               customerId: customer.id,
               mode: paymentInput.mode,
@@ -1177,7 +1226,7 @@ export class SalesService {
             businessId,
             entryNumber: `JRN-${invoiceNumber}-PAY-${index + 1}`,
             date: payment.paymentDate,
-            branchId,
+            branchId: resolvedBranchId,
             narration: `Payment received for ${invoiceNumber}`,
             reference: payment.reference || invoiceNumber,
             sourceType: "CUSTOMER_RECEIPT",
@@ -1255,29 +1304,130 @@ export class SalesService {
           }
 
           if (STOCK_OUT_DOCUMENT_TYPES.has(invoiceType)) {
-            const available = Number(balance?.quantity || 0);
-            if (item.quantity > available) {
-              throw new BadRequestException(
-                `Insufficient stock for ${item.name} (available: ${available}, requested: ${item.quantity})`,
-              );
-            }
-          }
-
-          if (balance) {
-            await tx.stockBalance.update({
-              where: { id: balance.id },
-              data: {
-                quantity: STOCK_IN_DOCUMENT_TYPES.has(invoiceType)
-                  ? { increment: item.quantity }
-                  : { decrement: item.quantity },
+            const primaryBalance = await tx.stockBalance.findUnique({
+              where: {
+                branchId_variantId: {
+                  branchId: resolvedBranchId,
+                  variantId: item.id,
+                },
               },
             });
-          } else if (STOCK_IN_DOCUMENT_TYPES.has(invoiceType)) {
-            await tx.stockBalance.create({
+            const primaryQty = Math.max(0, Number(primaryBalance?.quantity || 0));
+
+            if (primaryBalance && primaryQty >= item.quantity) {
+              await tx.stockBalance.update({
+                where: { id: primaryBalance.id },
+                data: { quantity: { decrement: item.quantity } },
+              });
+              await tx.stockMovement.create({
+                data: {
+                  branchId: resolvedBranchId,
+                  variantId: item.id,
+                  type: StockMovementType.OUT_SALE,
+                  quantity: item.quantity,
+                  unitCost: item.unitPrice,
+                  totalCost: item.totalAmount,
+                  referenceId: invoice.id,
+                  notes: `Dispatched against ${invoiceNumber}`,
+                },
+              });
+            } else {
+              const branchBalances =
+                typeof tx.stockBalance.findMany === "function"
+                  ? await tx.stockBalance.findMany({
+                      where: {
+                        variantId: item.id,
+                        branch: { businessId },
+                      },
+                    })
+                  : primaryBalance
+                    ? [primaryBalance]
+                    : [];
+              const orderedBalances = [...branchBalances].sort((a, b) => {
+                if (a.branchId === resolvedBranchId) return -1;
+                if (b.branchId === resolvedBranchId) return 1;
+                return Number(b.quantity || 0) - Number(a.quantity || 0);
+              });
+              const totalAvailable = orderedBalances.reduce(
+                (sum, b) => sum + Math.max(0, Number(b.quantity || 0)),
+                0,
+              );
+              if (item.quantity > totalAvailable) {
+                throw new BadRequestException(
+                  `Insufficient stock for ${item.name} (available: ${totalAvailable}, requested: ${item.quantity})`,
+                );
+              }
+
+              let remainingToDeduct = item.quantity;
+              for (const bal of orderedBalances) {
+                if (remainingToDeduct <= 0) break;
+                const balQty = Math.max(0, Number(bal.quantity || 0));
+                if (balQty <= 0) continue;
+                const deductQty = Math.min(remainingToDeduct, balQty);
+                await tx.stockBalance.update({
+                  where: { id: bal.id },
+                  data: { quantity: { decrement: deductQty } },
+                });
+                await tx.stockMovement.create({
+                  data: {
+                    branchId: bal.branchId || resolvedBranchId,
+                    variantId: item.id,
+                    type: StockMovementType.OUT_SALE,
+                    quantity: deductQty,
+                    unitCost: item.unitPrice,
+                    totalCost:
+                      item.quantity > 0
+                        ? (item.totalAmount * deductQty) / item.quantity
+                        : item.totalAmount,
+                    referenceId: invoice.id,
+                    notes: `Dispatched against ${invoiceNumber}`,
+                  },
+                });
+                remainingToDeduct -= deductQty;
+              }
+            }
+          } else {
+            const balance = await tx.stockBalance.findUnique({
+              where: {
+                branchId_variantId: {
+                  branchId: resolvedBranchId,
+                  variantId: item.id,
+                },
+              },
+            });
+            if (balance) {
+              await tx.stockBalance.update({
+                where: { id: balance.id },
+                data: {
+                  quantity: STOCK_IN_DOCUMENT_TYPES.has(invoiceType)
+                    ? { increment: item.quantity }
+                    : { decrement: item.quantity },
+                },
+              });
+            } else if (STOCK_IN_DOCUMENT_TYPES.has(invoiceType)) {
+              await tx.stockBalance.create({
+                data: {
+                  branchId: resolvedBranchId,
+                  variantId: item.id,
+                  quantity: item.quantity,
+                },
+              });
+            }
+
+            await tx.stockMovement.create({
               data: {
-                branchId: targetBranchId,
+                branchId: resolvedBranchId,
                 variantId: item.id,
+                type: STOCK_IN_DOCUMENT_TYPES.has(invoiceType)
+                  ? StockMovementType.RETURN_IN_CREDIT_NOTE
+                  : StockMovementType.OUT_SALE,
                 quantity: item.quantity,
+                unitCost: item.unitPrice,
+                totalCost: item.totalAmount,
+                referenceId: invoice.id,
+                notes: STOCK_IN_DOCUMENT_TYPES.has(invoiceType)
+                  ? `Returned against ${invoiceNumber}`
+                  : `Dispatched against ${invoiceNumber}`,
               },
             });
           }
@@ -1317,7 +1467,40 @@ export class SalesService {
         });
       }
 
-      return enrichInvoiceStatuses(invoice);
+      const createdInvoice =
+        typeof tx.salesInvoice.findUnique === "function"
+          ? await tx.salesInvoice.findUnique({
+              where: { id: invoice.id },
+              include: {
+                customer: true,
+                branch: {
+                  include: {
+                    business: {
+                      include: {
+                        gstRegistrations: { select: { id: true, gstin: true } },
+                      },
+                    },
+                  },
+                },
+                items: {
+                  include: {
+                    variant: {
+                      include: {
+                        product: { include: { unit: true } },
+                      },
+                    },
+                  },
+                },
+                allocations: {
+                  include: {
+                    payment: true,
+                  },
+                },
+              },
+            })
+          : null;
+
+      return enrichInvoiceStatuses(createdInvoice || invoice);
     });
   }
 
@@ -2216,30 +2399,75 @@ export class SalesService {
       }
 
       if (shouldReverseStock) {
-        for (const item of invoice.items) {
-          await tx.stockBalance.updateMany({
-            where: { branchId: invoice.branchId, variantId: item.variantId },
-            data: {
-              quantity: STOCK_OUT_DOCUMENT_TYPES.has(invoice.invoiceType)
-                ? { increment: item.quantity }
-                : { decrement: item.quantity },
-            },
-          });
+        if (STOCK_OUT_DOCUMENT_TYPES.has(invoice.invoiceType)) {
+          const outMovements =
+            typeof tx.stockMovement.findMany === "function"
+              ? await tx.stockMovement.findMany({
+                  where: {
+                    referenceId: invoice.id,
+                    type: StockMovementType.OUT_SALE,
+                  },
+                })
+              : [];
+          if (outMovements.length > 0) {
+            for (const mov of outMovements) {
+              await tx.stockBalance.updateMany({
+                where: { branchId: mov.branchId, variantId: mov.variantId },
+                data: { quantity: { increment: mov.quantity } },
+              });
+              await tx.stockMovement.create({
+                data: {
+                  branchId: mov.branchId,
+                  variantId: mov.variantId,
+                  type: StockMovementType.RETURN_IN_CREDIT_NOTE,
+                  quantity: mov.quantity,
+                  unitCost: mov.unitCost,
+                  totalCost: mov.totalCost,
+                  referenceId: invoice.id,
+                  notes: `Cancelled ${invoice.invoiceNumber}: ${trimmedReason}`,
+                },
+              });
+            }
+          } else {
+            for (const item of invoice.items) {
+              await tx.stockBalance.updateMany({
+                where: { branchId: invoice.branchId, variantId: item.variantId },
+                data: { quantity: { increment: item.quantity } },
+              });
+              await tx.stockMovement.create({
+                data: {
+                  branchId: invoice.branchId,
+                  variantId: item.variantId,
+                  type: StockMovementType.RETURN_IN_CREDIT_NOTE,
+                  quantity: item.quantity,
+                  unitCost: item.unitPrice,
+                  totalCost: item.totalAmount,
+                  referenceId: invoice.id,
+                  notes: `Cancelled ${invoice.invoiceNumber}: ${trimmedReason}`,
+                },
+              });
+            }
+          }
+        } else {
+          for (const item of invoice.items) {
+            await tx.stockBalance.updateMany({
+              where: { branchId: invoice.branchId, variantId: item.variantId },
+              data: { quantity: { decrement: item.quantity } },
+            });
 
-          await tx.stockMovement.create({
-            data: {
-              branchId: invoice.branchId,
-              variantId: item.variantId,
-              type: STOCK_OUT_DOCUMENT_TYPES.has(invoice.invoiceType)
-                ? StockMovementType.RETURN_IN_CREDIT_NOTE
-                : StockMovementType.OUT_SALE,
-              quantity: item.quantity,
-              unitCost: item.unitPrice,
-              totalCost: item.totalAmount,
-              referenceId: invoice.id,
-              notes: `Cancelled ${invoice.invoiceNumber}: ${trimmedReason}`,
-            },
-          });
+            await tx.stockMovement.create({
+              data: {
+                branchId: invoice.branchId,
+                variantId: item.variantId,
+                type: StockMovementType.OUT_SALE,
+                quantity: item.quantity,
+                unitCost: item.unitPrice,
+                totalCost: item.totalAmount,
+                referenceId: invoice.id,
+                notes: `Cancelled ${invoice.invoiceNumber}: ${trimmedReason}`,
+              },
+            });
+          }
         }
       }
 

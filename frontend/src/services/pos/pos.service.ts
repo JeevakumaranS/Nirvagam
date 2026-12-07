@@ -32,34 +32,85 @@ const WALK_IN_CUSTOMER: PosCustomer = {
 
 function mapSalesInvoiceToPosBill(invoice: any): PosBill {
   const customer = invoice.customer || {};
+  const branch = invoice.branch || {};
+  const business = branch.business || {};
   const grandTotal = Number(invoice.grandTotal || 0);
   const paid = Number(invoice.paidAmount || 0);
+  const metaCashier =
+    typeof invoice.deliveryMetadata?.cashierName === 'string'
+      ? invoice.deliveryMetadata.cashierName.trim()
+      : '';
+  const createdByName = [invoice.createdBy?.firstName, invoice.createdBy?.lastName]
+    .filter((s: unknown) => typeof s === 'string' && s.trim().length > 0)
+    .join(' ')
+    .trim();
+  const tradeName =
+    business.tradeName?.trim() || business.legalName?.trim() || branch.name?.trim() || undefined;
+  const branchOrBizPhone = branch.phone?.trim() || business.phone?.trim() || undefined;
+  const resolvedGstin =
+    branch.gstin?.trim() || business.gstRegistrations?.[0]?.gstin?.trim() || undefined;
+  const resolvedAddress = [
+    branch.addressLine1 || business.addressLine1,
+    branch.addressLine2 || business.addressLine2,
+    branch.city || business.city,
+    branch.state || business.state,
+    branch.pincode || business.pincode,
+  ]
+    .filter((part) => typeof part === 'string' && part.trim().length > 0)
+    .join(', ') || undefined;
+
   return {
     id: invoice.id,
     billNumber: invoice.invoiceNumber,
     createdAt: invoice.createdAt || invoice.invoiceDate,
-    cashierName: invoice.createdBy?.firstName || 'Cashier',
+    cashierName: metaCashier || createdByName || 'Cashier',
     customerId: invoice.customerId,
     customerName: customer.name || 'Walk-in Customer',
     customerPhone: customer.phone || undefined,
-    items: (invoice.items || []).map((item: any) => ({
-      productId: item.variantId,
-      name: item.variant?.product?.name || item.variant?.name || 'Item',
-      sku: item.variant?.sku || item.variant?.product?.sku || '',
-      qty: Number(item.quantity || 0),
-      unit: item.unitName || item.variant?.product?.unit?.symbol || 'PCS',
-      rate: Number(item.unitPrice || 0),
-      taxRate: Number(item.gstRate || 0),
-      discountAmount: Number(item.discountAmount || 0),
-      lineTotal: Number(item.totalAmount || 0),
-      returnedQty: 0,
-    })),
+    storeName: tradeName,
+    storePhone: branchOrBizPhone,
+    gstin: resolvedGstin,
+    storeAddress: resolvedAddress,
+    items: (invoice.items || []).map((item: any) => {
+      const productName = item.variant?.product?.name || item.variant?.name || 'Item';
+      const variantName = item.variant?.name;
+      const displayName =
+        variantName && variantName !== 'Standard' && item.variant?.product?.name
+          ? `${item.variant.product.name} — ${variantName}`
+          : productName;
+      return {
+        productId: item.variantId,
+        name: displayName,
+        sku: item.variant?.sku || item.variant?.product?.sku || '',
+        qty: Number(item.quantity || 0),
+        unit: item.unitName || item.variant?.product?.unit?.symbol || 'PCS',
+        rate: Number(item.unitPrice || 0),
+        taxRate: Number(item.gstRate || 0),
+        discountAmount: Number(item.discountAmount || 0),
+        lineTotal: Number(item.totalAmount || 0),
+        returnedQty: 0,
+      };
+    }),
     subtotal: Number(invoice.taxableAmount || 0) + Number(invoice.discountAmount || 0),
     discountTotal: Number(invoice.discountAmount || 0),
     taxTotal: Number(invoice.totalTax || 0),
     roundOff: Number(invoice.roundOff || 0),
     grandTotal,
-    payments: [],
+    payments: Array.isArray(invoice.allocations)
+      ? invoice.allocations
+          .filter((alloc: any) => Number(alloc?.amount || 0) > 0)
+          .map((alloc: any, idx: number) => {
+            const rawMode = String(alloc.payment?.mode || 'CASH').toUpperCase();
+            const mode: PosPaymentMode =
+              rawMode === 'UPI' ? 'UPI' : rawMode === 'CARD' ? 'CARD' : 'CASH';
+            return {
+              id: alloc.id || alloc.paymentId || `alloc-${idx}`,
+              mode,
+              amount: Number(alloc.amount || 0),
+              referenceId: alloc.payment?.reference || undefined,
+            };
+          })
+      : [],
     totalPaid: paid,
     changeReturned: 0,
     balanceDue: Math.max(0, grandTotal - paid),
@@ -85,8 +136,28 @@ function writeStorage<T>(key: string, value: T): void {
   }
 }
 
+function computeVariantStock(variant: any, fallbackTotal = 0): number {
+  if (Array.isArray(variant?.stockBalances) && variant.stockBalances.length > 0) {
+    const sum = variant.stockBalances.reduce(
+      (acc: number, balance: any) => acc + Number(balance?.quantity || 0),
+      0,
+    );
+    return round2(sum);
+  }
+  return round2(Number(variant?.totalStock ?? fallbackTotal ?? 0));
+}
+
 export const PosService = {
-  async getTaxContext(): Promise<{ branchId: string; registered: boolean }> {
+  async getTaxContext(): Promise<{
+    branchId: string;
+    branchName?: string;
+    registered: boolean;
+    tradeName?: string;
+    businessName?: string;
+    phone?: string;
+    gstin?: string;
+    address?: string;
+  }> {
     return apiFetch('/sales/tax-context');
   },
 
@@ -124,29 +195,13 @@ export const PosService = {
           category: categoryName,
           price: Number(p.retailPrice ?? p.mrp ?? 0),
           taxRate: taxRate(p.taxRate?.rate),
-          stock: 0,
+          stock: round2(Number(p.totalStock ?? 0)),
           lowStockThreshold: Number(p.minStockLevel ?? 5),
           unit: unitSymbol,
         });
       } else {
         for (const v of variants) {
-          const branchStock = Array.isArray(v.stockBalances)
-            ? v.stockBalances.reduce(
-                (sum: number, balance: any) =>
-                  sum +
-                  (balance.branchId === taxContext.branchId
-                    ? Number(balance.quantity || 0)
-                    : 0),
-                0,
-              )
-            : 0;
-          const totalStock = Array.isArray(v.stockBalances)
-            ? v.stockBalances.reduce(
-                (sum: number, balance: any) => sum + Number(balance.quantity || 0),
-                0,
-              )
-            : Number(v.totalStock || 0);
-          const stock = branchStock > 0 ? branchStock : totalStock;
+          const stock = computeVariantStock(v, p.totalStock);
           const displayName =
             v.name && v.name !== 'Standard' ? `${p.name} — ${v.name}` : p.name;
           mapped.push({
@@ -200,7 +255,7 @@ export const PosService = {
               category: categoryName,
               price: Number(p.retailPrice ?? p.mrp ?? 0),
               taxRate: taxRate(p.taxRate?.rate),
-              stock: 0,
+              stock: round2(Number(p.totalStock ?? 0)),
               lowStockThreshold: Number(p.minStockLevel ?? 5),
               unit: unitSymbol,
             };
@@ -212,23 +267,7 @@ export const PosService = {
             const vs = (v.sku || '').trim().toLowerCase();
             const ps = (p.sku || '').trim().toLowerCase();
             if (vb === lowerQ || pb === lowerQ || vs === lowerQ || ps === lowerQ) {
-              const branchStock = Array.isArray(v.stockBalances)
-                ? v.stockBalances.reduce(
-                    (sum: number, balance: any) =>
-                      sum +
-                      (balance.branchId === taxContext.branchId
-                        ? Number(balance.quantity || 0)
-                        : 0),
-                    0,
-                  )
-                : 0;
-              const totalStock = Array.isArray(v.stockBalances)
-                ? v.stockBalances.reduce(
-                    (sum: number, balance: any) => sum + Number(balance.quantity || 0),
-                    0,
-                  )
-                : Number(v.totalStock || 0);
-              const stock = branchStock > 0 ? branchStock : totalStock;
+              const stock = computeVariantStock(v, p.totalStock);
               const displayName =
                 v.name && v.name !== 'Standard' ? `${p.name} — ${v.name}` : p.name;
               return {
@@ -395,10 +434,14 @@ export const PosService = {
         })),
         discountAmount: payload.billDiscountAmount,
         pricesIncludeTax: false,
+        deliveryMetadata: {
+          cashierName: payload.cashierName,
+        },
         payments,
       }),
     });
     const bill = mapSalesInvoiceToPosBill({ ...invoice, customer: payload.customer, paidAmount: payload.totalPaid });
+    bill.cashierName = payload.cashierName || bill.cashierName;
     bill.payments = payload.payments;
     bill.totalPaid = payload.totalPaid;
     bill.changeReturned = payload.changeReturned;
