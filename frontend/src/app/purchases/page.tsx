@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { formatSupplierDisplayName } from "@/lib/formatters";
@@ -19,10 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useToast } from "@/components/ui/toast";
-import {
-  PurchaseDocumentDrawer,
-  PurchaseDocKind,
-} from "@/components/purchases/purchase-document-drawer";
+import { PurchaseDocKind } from "@/components/purchases/purchase-document-drawer";
 import { PurchasePrintModal } from "@/components/purchases/purchase-print-modal";
 import {
   Plus,
@@ -42,10 +40,20 @@ type MainTab =
   | "orders"
   | "grns";
 
-export default function PurchasesPage() {
+function PurchasesPageInner() {
   const { t } = useI18n();
   const { toast } = useToast();
-  const [tab, setTab] = useState<MainTab>("requests");
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialTab = searchParams.get("tab");
+  const validTab: MainTab =
+    initialTab === "invoices" ||
+    initialTab === "requests" ||
+    initialTab === "orders" ||
+    initialTab === "grns"
+      ? initialTab
+      : "requests";
+  const [tab, setTab] = useState<MainTab>(validTab);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
 
@@ -58,14 +66,6 @@ export default function PurchasesPage() {
   const [cancelReason, setCancelReason] = useState("");
   const [cancelSubmitting, setCancelSubmitting] = useState(false);
   const [viewingRequest, setViewingRequest] = useState<any | null>(null);
-
-  // Drawer state
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerKind, setDrawerKind] = useState<PurchaseDocKind>("INVOICE");
-  const [drawerMode, setDrawerMode] = useState<"DIRECT" | "AGAINST_PO_GRN">(
-    "DIRECT",
-  );
-  const [drawerPrefill, setDrawerPrefill] = useState<any>(null);
 
   // Print modal
   const [printState, setPrintState] = useState<{
@@ -123,10 +123,20 @@ export default function PurchasesPage() {
     mode: "DIRECT" | "AGAINST_PO_GRN" = "DIRECT",
     prefill: any = null,
   ) => {
-    setDrawerKind(kind);
-    setDrawerMode(mode);
-    setDrawerPrefill(prefill);
-    setDrawerOpen(true);
+    const slugMap: Record<PurchaseDocKind, string> = {
+      PR: "request",
+      PO: "order",
+      GRN: "grn",
+      INVOICE: "invoice",
+    };
+    if (typeof window !== "undefined") {
+      if (prefill) {
+        sessionStorage.setItem("nirvagam_purchase_prefill", JSON.stringify(prefill));
+      } else {
+        sessionStorage.removeItem("nirvagam_purchase_prefill");
+      }
+    }
+    router.push(`/purchases/${slugMap[kind]}?mode=${mode}`);
   };
 
   const runAction = async (url: string, successTitle: string, body?: any) => {
@@ -599,20 +609,6 @@ export default function PurchasesPage() {
           )}
       </>
 
-      {/* Document Drawer */}
-      <PurchaseDocumentDrawer
-        isOpen={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        kind={drawerKind}
-        initialMode={drawerMode}
-        prefill={drawerPrefill}
-        suppliers={suppliers}
-        products={products}
-        branchStateCode={branchStateCode}
-        taxRegime={taxRegime}
-        onSaved={loadTabList}
-      />
-
       {/* Print Voucher Modal */}
       <PurchasePrintModal
         isOpen={printState.open}
@@ -731,5 +727,13 @@ export default function PurchasesPage() {
       </Modal>
 
     </div>
+  );
+}
+
+export default function PurchasesPage() {
+  return (
+    <Suspense fallback={<div className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-64 w-full" /></div>}>
+      <PurchasesPageInner />
+    </Suspense>
   );
 }

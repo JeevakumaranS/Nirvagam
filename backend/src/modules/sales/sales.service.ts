@@ -1275,6 +1275,34 @@ export class SalesService {
         });
 
         if (shouldUpdateStock) {
+          let targetBranchId = branch.id;
+          let balance = await tx.stockBalance.findUnique({
+            where: {
+              branchId_variantId: {
+                branchId: targetBranchId,
+                variantId: item.id,
+              },
+            },
+          });
+
+          if (
+            STOCK_OUT_DOCUMENT_TYPES.has(invoiceType) &&
+            Number(balance?.quantity || 0) < item.quantity
+          ) {
+            const fallbackBalance = await tx.stockBalance.findFirst({
+              where: {
+                variantId: item.id,
+                branch: { businessId, isActive: true },
+                quantity: { gte: item.quantity },
+              },
+              orderBy: { quantity: "desc" },
+            });
+            if (fallbackBalance) {
+              balance = fallbackBalance;
+              targetBranchId = fallbackBalance.branchId;
+            }
+          }
+
           if (STOCK_OUT_DOCUMENT_TYPES.has(invoiceType)) {
             const primaryBalance = await tx.stockBalance.findUnique({
               where: {
@@ -1403,6 +1431,23 @@ export class SalesService {
               },
             });
           }
+
+          await tx.stockMovement.create({
+            data: {
+              branchId: targetBranchId,
+              variantId: item.id,
+              type: STOCK_IN_DOCUMENT_TYPES.has(invoiceType)
+                ? StockMovementType.RETURN_IN_CREDIT_NOTE
+                : StockMovementType.OUT_SALE,
+              quantity: item.quantity,
+              unitCost: item.unitPrice,
+              totalCost: item.totalAmount,
+              referenceId: invoice.id,
+              notes: STOCK_IN_DOCUMENT_TYPES.has(invoiceType)
+                ? `Returned against ${invoiceNumber}`
+                : `Dispatched against ${invoiceNumber}`,
+            },
+          });
         }
       }
 

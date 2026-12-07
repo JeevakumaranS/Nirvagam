@@ -10,9 +10,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { Select } from '@/components/ui/select';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/toast';
-import { Paperclip, Plus, Trash2, Upload, Download, Link2, ChevronDown, ChevronUp } from 'lucide-react';
+import { ArrowLeft, Paperclip, Plus, Trash2, Upload, Download, Link2, ChevronDown, ChevronUp } from 'lucide-react';
+import { PurchaseInvoiceForm } from './invoice/PurchaseInvoiceForm';
 
 export type PurchaseDocKind = 'PR' | 'PO' | 'GRN' | 'INVOICE';
 
@@ -75,22 +77,30 @@ function TaxRateSelect({
   disabled?: boolean;
 }) {
   const hasCurrentRate = taxRates.some((rate) => String(rate.rate) === value);
+  const options = [
+    ...(!taxRates.length
+      ? [
+          { value, label: `${value}% (not configured)` },
+          ...(value !== '0' ? [{ value: '0', label: '0%' }] : []),
+        ]
+      : !hasCurrentRate
+        ? [{ value, label: `${value}% (not active)` }]
+        : []),
+    ...taxRates.map((rate) => ({
+      value: String(rate.rate),
+      label: `${rate.name} (${Number(rate.rate)}%)`,
+    })),
+  ];
   return (
-    <select value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={className}>
-      {!taxRates.length ? (
-        <>
-          <option value={value}>{value}% (not configured)</option>
-          {value !== '0' && <option value="0">0%</option>}
-        </>
-      ) : (
-        !hasCurrentRate && <option value={value}>{value}% (not active)</option>
-      )}
-      {taxRates.map((rate) => (
-        <option key={rate.id} value={String(rate.rate)}>
-          {rate.name} ({Number(rate.rate)}%)
-        </option>
-      ))}
-    </select>
+    <SearchableSelect
+      aria-label="GST rate"
+      value={value}
+      disabled={disabled}
+      onChange={onChange}
+      options={options}
+      searchPlaceholder="Search GST..."
+      className={className}
+    />
   );
 }
 
@@ -134,6 +144,7 @@ interface PurchaseDocumentDrawerProps {
   branchStateCode: string;
   taxRegime?: 'GST' | 'VAT';
   onSaved: () => void;
+  asPage?: boolean;
 }
 
 export function PurchaseDocumentDrawer({
@@ -147,6 +158,7 @@ export function PurchaseDocumentDrawer({
   branchStateCode,
   taxRegime = 'GST',
   onSaved,
+  asPage = false,
 }: PurchaseDocumentDrawerProps) {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<'form' | 'attachments'>('form');
@@ -224,6 +236,7 @@ export function PurchaseDocumentDrawer({
       purchasePrice: number;
       taxRate: number;
       isTaxInclusive: boolean;
+      unit: string;
     }> = [];
     for (const p of products) {
       for (const v of p.variants || []) {
@@ -233,6 +246,7 @@ export function PurchaseDocumentDrawer({
           purchasePrice: Number(v.purchasePrice || 0),
           taxRate: Number(v.taxRate?.rate ?? 18),
           isTaxInclusive: Boolean(v.isTaxInclusive ?? p.isTaxInclusive),
+          unit: p.unit?.symbol || '',
         });
       }
     }
@@ -898,14 +912,23 @@ export function PurchaseDocumentDrawer({
     INVOICE: mode === 'DIRECT' ? 'Direct Purchase Invoice' : 'Purchase Invoice (Against PO/GRN)',
   };
 
-  return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title={titles[kind]}
-      maxWidth={kind === 'PO' ? '5xl' : kind === 'PR' ? '3xl' : '2xl'}
-    >
-      <div className="max-h-[80vh] overflow-y-auto pr-1">
+  if (asPage && kind === 'INVOICE') {
+    return (
+      <PurchaseInvoiceForm
+        initialMode={initialMode}
+        prefill={prefill}
+        suppliers={suppliers}
+        products={products}
+        branchStateCode={branchStateCode}
+        taxRegime={taxRegime}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
+  }
+
+  const content = (
+      <div className={asPage ? 'space-y-4' : 'max-h-[80vh] overflow-y-auto pr-1'}>
       {attachmentDocumentId && (
         <div className="flex gap-1 mb-4 border-b border-border pb-2 text-xs">
           {!(kind === 'INVOICE' && invoiceDocumentId) && (
@@ -997,12 +1020,18 @@ export function PurchaseDocumentDrawer({
                       onClick={(e) => e.currentTarget.select()}
                       onChange={(e) => setPaymentAmount(e.target.value)}
                     />
-                    <Select label="Payment Method" value={paymentMode} onChange={(e) => setPaymentMode(e.target.value as typeof paymentMode)}>
-                      <option value="BANK_TRANSFER">Bank Transfer</option>
-                      <option value="CASH">Cash</option>
-                      <option value="UPI">UPI</option>
-                      <option value="CHEQUE">Cheque</option>
-                    </Select>
+                    <SearchableSelect
+                      label="Payment Method"
+                      value={paymentMode}
+                      onChange={(val) => setPaymentMode(val as typeof paymentMode)}
+                      searchPlaceholder="Search method..."
+                      options={[
+                        { value: 'BANK_TRANSFER', label: 'Bank Transfer' },
+                        { value: 'CASH', label: 'Cash' },
+                        { value: 'UPI', label: 'UPI' },
+                        { value: 'CHEQUE', label: 'Cheque' },
+                      ]}
+                    />
                   </div>
                   <div className="flex justify-end">
                     <Button type="submit" loading={paymentSubmitting}>Record Payment</Button>
@@ -1294,23 +1323,21 @@ export function PurchaseDocumentDrawer({
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <Select
+                <SearchableSelect
                   label="Supplier *"
                   value={supplierId}
                   required
                   disabled={isLinkedInvoice || (kind === 'GRN' && Boolean(selectedGrnPoId))}
-                  onChange={(e) => setSupplierId(e.target.value)}
-                >
-                  <option value="" disabled>Select a supplier</option>
-                  {(kind === 'GRN' ? grnSuppliers : supplierMetrics.length ? supplierMetrics : suppliers).map((s: any) => (
-                    <option key={s.id} value={s.id}>
-                      {formatSupplierDisplayName(s)} {s.rating ? `★${s.rating}` : ''} {s.lastPurchasePrice ? `(Last: ₹${s.lastPurchasePrice})` : ''}
-                    </option>
-                  ))}
-                  {kind === 'GRN' && !grnSuppliers.length && (
-                    <option value="" disabled>No suppliers from active purchase orders</option>
-                  )}
-                </Select>
+                  placeholder="Select a supplier"
+                  searchPlaceholder="Search supplier..."
+                  emptyMessage={kind === 'GRN' && !grnSuppliers.length ? 'No suppliers from active purchase orders' : 'No matching suppliers'}
+                  onChange={setSupplierId}
+                  options={(kind === 'GRN' ? grnSuppliers : supplierMetrics.length ? supplierMetrics : suppliers).map((s: any) => ({
+                    value: s.id,
+                    label: formatSupplierDisplayName(s),
+                    sublabel: [s.rating ? `★${s.rating}` : '', s.lastPurchasePrice ? `Last: ₹${s.lastPurchasePrice}` : ''].filter(Boolean).join(' · ') || undefined,
+                  }))}
+                />
                 {selectedSupplier && (
                   <div className="text-[11px] text-text-tertiary mt-1 flex gap-3">
                     <span>Terms: {selectedSupplier.creditPeriodDays || 30}d</span>
@@ -1658,19 +1685,24 @@ export function PurchaseDocumentDrawer({
                           )}
                       </div>
                     ) : (
-                      <input
-                        type="text"
-                        list="inventory-variants-list"
-                        placeholder="Enter item name..."
-                        value={line.itemName}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          const matched = variants.find((x) => x.label === val);
+                      <SearchableSelect
+                        aria-label={`Item ${idx + 1}`}
+                        value={line.variantId || line.itemName}
+                        disabled={isLinkedInvoice}
+                        required
+                        allowCustom
+                        customLabelPrefix="Others"
+                        placeholder="Select item..."
+                        searchPlaceholder="Search product or type new..."
+                        emptyMessage="No matching items"
+                        onChange={(val) => {
+                          const matched = variants.find((x) => x.id === val || x.label === val);
                           const copy = [...lines];
                           copy[idx] = {
                             ...copy[idx],
-                            itemName: val,
+                            itemName: matched ? matched.label : val,
                             variantId: matched ? matched.id : undefined,
+                            unit: matched?.unit || copy[idx].unit,
                             unitRate: matched ? String(matched.purchasePrice) : copy[idx].unitRate,
                             taxRate: matched
                               ? taxRates.some((rate) => String(rate.rate) === String(matched.taxRate))
@@ -1681,9 +1713,11 @@ export function PurchaseDocumentDrawer({
                           };
                           setLines(copy);
                         }}
-                        required
-                        readOnly={isLinkedInvoice}
-                        className="w-full h-8 px-2 rounded border border-border bg-surface text-xs"
+                        options={variants.map((v) => ({
+                          value: v.id,
+                          label: v.label,
+                          sublabel: [v.unit, `₹${Number(v.purchasePrice || 0).toLocaleString('en-IN')}`].filter(Boolean).join(' · '),
+                        }))}
                       />
                     )}
                   </div>
@@ -1712,22 +1746,23 @@ export function PurchaseDocumentDrawer({
                     />
                   </div>
                   <div className="col-span-2">
-                    <select
+                    <SearchableSelect
+                      aria-label={`Unit for line ${idx + 1}`}
                       value={line.unit}
                       disabled={isLinkedInvoice}
-                      onChange={(e) => {
+                      searchPlaceholder="Search unit..."
+                      onChange={(val) => {
                         const copy = [...lines];
-                        copy[idx].unit = e.target.value;
+                        copy[idx].unit = val;
                         setLines(copy);
                       }}
-                      className="w-full h-8 px-1.5 rounded border border-border bg-surface text-xs font-mono"
-                    >
-                      {activeUnitsList.map((u: any) => (
-                        <option key={u.symbol} value={u.symbol}>
-                          {u.symbol}
-                        </option>
-                      ))}
-                    </select>
+                      options={activeUnitsList.map((u: any) => ({
+                        value: u.symbol,
+                        label: u.symbol,
+                        sublabel: u.name,
+                      }))}
+                      className="font-mono"
+                    />
                   </div>
                   {kind === 'PR' ? (
                     <div className="col-span-3">
@@ -1916,19 +1951,23 @@ export function PurchaseDocumentDrawer({
                     placeholder="Amt"
                   />
                   {kind !== 'PO' && (
-                    <select
-                      value={ch.allocationMethod || 'VALUE'}
-                      onChange={(e) => {
-                        const copy = [...charges];
-                        copy[idx].allocationMethod = e.target.value as any;
-                        setCharges(copy);
-                      }}
-                      className="col-span-3 h-8 px-2 rounded border border-border bg-surface"
-                    >
-                      <option value="VALUE">By Value</option>
-                      <option value="QUANTITY">By Qty</option>
-                      <option value="WEIGHT">By Weight</option>
-                    </select>
+                    <div className="col-span-3">
+                      <SearchableSelect
+                        aria-label="Allocation method"
+                        value={ch.allocationMethod || 'VALUE'}
+                        searchPlaceholder="Search..."
+                        onChange={(val) => {
+                          const copy = [...charges];
+                          copy[idx].allocationMethod = val as any;
+                          setCharges(copy);
+                        }}
+                        options={[
+                          { value: 'VALUE', label: 'By Value' },
+                          { value: 'QUANTITY', label: 'By Qty' },
+                          { value: 'WEIGHT', label: 'By Weight' },
+                        ]}
+                      />
+                    </div>
                   )}
                   <button type="button" onClick={() => setCharges(charges.filter((_, i) => i !== idx))} className="col-span-1 text-danger flex justify-center">
                     <Trash2 className="w-3.5 h-3.5" />
@@ -1937,14 +1976,16 @@ export function PurchaseDocumentDrawer({
               ))}
 
               <div className="grid grid-cols-2 gap-2 pt-2">
-                <Select
+                <SearchableSelect
                   label="Inv. Discount Type"
                   value={invoiceDiscountType}
-                  onChange={(e) => setInvoiceDiscountType(e.target.value as any)}
-                >
-                  <option value="PERCENT">Percent (%)</option>
-                  <option value="AMOUNT">Flat (₹)</option>
-                </Select>
+                  searchPlaceholder="Search..."
+                  onChange={(val) => setInvoiceDiscountType(val as any)}
+                  options={[
+                    { value: 'PERCENT', label: 'Percent (%)' },
+                    { value: 'AMOUNT', label: 'Flat (₹)' },
+                  ]}
+                />
                 <Input
                   label={invoiceDiscountType === 'PERCENT' ? 'Inv. Discount (%)' : 'Inv. Discount (₹)'}
                   type="number"
@@ -2051,6 +2092,33 @@ export function PurchaseDocumentDrawer({
         </form>
       )}
       </div>
+  );
+
+  if (asPage) {
+    return (
+      <div className="w-full space-y-4">
+        <div className="flex items-center justify-between gap-3 pb-2">
+          <div className="flex items-center gap-3">
+            <Button type="button" size="sm" variant="secondary" onClick={onClose}>
+              <ArrowLeft className="w-3.5 h-3.5 mr-1" />
+              Back
+            </Button>
+            <h1 className="text-lg font-semibold text-text-primary">{titles[kind]}</h1>
+          </div>
+        </div>
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={titles[kind]}
+      maxWidth={kind === 'PO' ? '5xl' : kind === 'PR' ? '3xl' : '2xl'}
+    >
+      {content}
     </Modal>
   );
 }
