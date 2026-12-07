@@ -130,7 +130,7 @@ export const PosService = {
         });
       } else {
         for (const v of variants) {
-          const stock = Array.isArray(v.stockBalances)
+          const branchStock = Array.isArray(v.stockBalances)
             ? v.stockBalances.reduce(
                 (sum: number, balance: any) =>
                   sum +
@@ -140,6 +140,13 @@ export const PosService = {
                 0,
               )
             : 0;
+          const totalStock = Array.isArray(v.stockBalances)
+            ? v.stockBalances.reduce(
+                (sum: number, balance: any) => sum + Number(balance.quantity || 0),
+                0,
+              )
+            : Number(v.totalStock || 0);
+          const stock = branchStock > 0 ? branchStock : totalStock;
           const displayName =
             v.name && v.name !== 'Standard' ? `${p.name} — ${v.name}` : p.name;
           mapped.push({
@@ -205,7 +212,7 @@ export const PosService = {
             const vs = (v.sku || '').trim().toLowerCase();
             const ps = (p.sku || '').trim().toLowerCase();
             if (vb === lowerQ || pb === lowerQ || vs === lowerQ || ps === lowerQ) {
-              const stock = Array.isArray(v.stockBalances)
+              const branchStock = Array.isArray(v.stockBalances)
                 ? v.stockBalances.reduce(
                     (sum: number, balance: any) =>
                       sum +
@@ -215,6 +222,13 @@ export const PosService = {
                     0,
                   )
                 : 0;
+              const totalStock = Array.isArray(v.stockBalances)
+                ? v.stockBalances.reduce(
+                    (sum: number, balance: any) => sum + Number(balance.quantity || 0),
+                    0,
+                  )
+                : Number(v.totalStock || 0);
+              const stock = branchStock > 0 ? branchStock : totalStock;
               const displayName =
                 v.name && v.name !== 'Standard' ? `${p.name} — ${v.name}` : p.name;
               return {

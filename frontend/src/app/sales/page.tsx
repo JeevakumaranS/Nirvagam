@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { BarcodeScannerModal } from "@/components/pos/BarcodeScannerModal";
+import { playPosBeep } from "@/services/pos/hardware";
 import { apiFetch } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
@@ -234,6 +236,8 @@ export default function SalesPage() {
   const [paymentReference, setPaymentReference] = useState("");
   const [paymentSubmitting, setPaymentSubmitting] = useState(false);
   const [barcodeInput, setBarcodeInput] = useState("");
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scanShaking, setScanShaking] = useState(false);
   const [taxContext, setTaxContext] = useState<{
     stateCode: string;
     registered: boolean;
@@ -445,7 +449,7 @@ export default function SalesPage() {
         await Promise.all([
           apiFetch("/sales/invoices", { params: { search } }),
           apiFetch("/customers"),
-          apiFetch("/products"),
+          apiFetch("/products", { params: { limit: 200 } }),
           apiFetch("/products/meta/units"),
           apiFetch("/sales/tax-context"),
           apiFetch("/products/meta/tax-rates"),
@@ -1045,35 +1049,80 @@ export default function SalesPage() {
     }, new Map<number, { taxableValue: number; taxAmount: number }>()),
   ).sort(([firstRate], [secondRate]) => firstRate - secondRate);
 
-  const scanBarcode = () => {
-    const code = barcodeInput.trim().toLowerCase();
-    if (!code) return;
-    const product = products.find(
-      (candidate) =>
-        candidate.barcode?.toLowerCase() === code ||
-        candidate.variants?.some(
-          (variant: any) =>
-            variant.barcode?.toLowerCase() === code ||
-            variant.sku?.toLowerCase() === code,
-        ),
-    );
-    const variant =
-      product?.variants?.find(
-        (candidate: any) =>
-          candidate.barcode?.toLowerCase() === code ||
-          candidate.sku?.toLowerCase() === code,
-      ) || product?.variants?.[0];
-    if (!product || !variant) {
+  const scanBarcode = useCallback(
+    async (rawCode?: string) => {
+      const q = (rawCode ?? barcodeInput).trim();
+      if (!q) return;
+      const code = q.toLowerCase();
+
+      const findMatch = (list: any[]) => {
+        for (const candidate of list) {
+          const matchedVariant = candidate.variants?.find(
+            (variant: any) =>
+              variant.barcode?.trim().toLowerCase() === code ||
+              variant.sku?.trim().toLowerCase() === code,
+          );
+          if (matchedVariant) {
+            return { product: candidate, variant: matchedVariant };
+          }
+          if (
+            candidate.barcode?.trim().toLowerCase() === code ||
+            candidate.sku?.trim().toLowerCase() === code
+          ) {
+            return { product: candidate, variant: candidate.variants?.[0] };
+          }
+        }
+        return null;
+      };
+
+      let match = findMatch(products);
+      if (!match) {
+        try {
+          const res = await apiFetch("/products", {
+            params: { search: q, limit: 50 },
+          });
+          const remoteList = Array.isArray(res?.data)
+            ? res.data
+            : Array.isArray(res)
+              ? res
+              : [];
+          match = findMatch(remoteList);
+        } catch {
+          // Fall through to unknown barcode feedback
+        }
+      }
+
+      if (match?.product && match?.variant) {
+        addItem(match.product, match.variant);
+        playPosBeep("success", true);
+        if (rawCode === undefined) setBarcodeInput("");
+        return;
+      }
+
+      playPosBeep("error", true);
+      setScanShaking(true);
+      setTimeout(() => setScanShaking(false), 360);
       toast({
-        type: "warning",
-        title: "Not Found",
-        message: `No item found for code: ${barcodeInput}`,
+        type: "error",
+        title: "Unknown Barcode / SKU",
+        message: `No item found for "${q}"`,
       });
-      return;
-    }
-    addItem(product, variant);
-    setBarcodeInput("");
-  };
+    },
+    [barcodeInput, products, addItem, toast],
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "F2" && isDrawerOpen) {
+        e.preventDefault();
+        setScannerOpen((prev) => !prev);
+      } else if (e.key === "Escape" && scannerOpen) {
+        setScannerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isDrawerOpen, scannerOpen]);
 
   const handleRelatedInvoiceSelect = async (id: string) => {
     setRelatedInvoiceId(id);
@@ -3771,7 +3820,7 @@ export default function SalesPage() {
                     </div>
                   )}
                 </div>
-                <div className="w-36 sm:w-44">
+                <div className={`w-36 sm:w-44 transition-transform ${scanShaking ? "animate-pulse ring-2 ring-danger rounded-sm" : ""}`}>
                   <Input
                     aria-label="Scan barcode or SKU"
                     value={barcodeInput}
@@ -3782,19 +3831,19 @@ export default function SalesPage() {
                         scanBarcode();
                       }
                     }}
-                    placeholder="Scan barcode..."
+                    placeholder="Scan barcode or SKU..."
                   />
                 </div>
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={scanBarcode}
+                  onClick={() => setScannerOpen(true)}
                   className="h-8 w-8 shrink-0 !px-0"
-                  title="Add scanned product"
-                  aria-label="Add scanned product"
+                  title="Open camera barcode scanner (F2)"
+                  aria-label="Open camera barcode scanner"
                   icon={<Camera className="h-4 w-4" />}
                 >
-                  <span className="sr-only">Add scanned product</span>
+                  <span className="sr-only">Open camera barcode scanner</span>
                 </Button>
               </div>
             )}
@@ -5885,6 +5934,20 @@ export default function SalesPage() {
                 : "Supply of exempted/nil-rated goods or services. No GST charged."
               : undefined,
         }}
+      />
+      <BarcodeScannerModal
+        isOpen={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onDetected={(code) => {
+          scanBarcode(code);
+        }}
+        onError={(message) =>
+          toast({
+            type: "warning",
+            title: "Camera scanner unavailable",
+            message,
+          })
+        }
       />
     </div>
   );
