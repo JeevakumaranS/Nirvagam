@@ -712,13 +712,19 @@ export function PurchaseInvoiceForm({
       {/* Header & Mode Switch */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
-          <Button type="button" size="md" variant="secondary" onClick={handleCancelClick} className="min-h-[2.5rem]">
-            <ArrowLeft className="w-4 h-4 mr-1" />
-            Back
-          </Button>
+          <button
+            type="button"
+            onClick={handleCancelClick}
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium text-text-secondary hover:text-text-primary hover:bg-surface-secondary transition-colors shrink-0"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back</span>
+          </button>
           <div>
-            <h1 className="text-xl font-semibold text-text-primary">New Purchase Invoice</h1>
-            <p className="text-sm text-text-secondary">
+            <h1 className="font-heading text-2xl font-bold text-text-primary leading-tight">
+              New Purchase Invoice
+            </h1>
+            <p className="mt-0.5 text-sm text-text-secondary">
               Record a supplier bill to add stock and track what you owe.
             </p>
           </div>
@@ -1002,70 +1008,67 @@ export function PurchaseInvoiceForm({
                 </p>
               </div>
             ) : (
-              <div className="space-y-2 overflow-x-auto">
-                <div className="md:min-w-[590px] space-y-2">
-                  {/* Desktop Fixed Header */}
-                  <div
-                    className={`hidden ${INVOICE_ITEMS_GRID} px-3 py-2 text-xs font-semibold uppercase tracking-wide text-text-secondary border-b border-border`}
-                  >
-                    <div>Item</div>
-                    <div className="text-right">Qty</div>
-                    <div>Unit</div>
-                    <div className="text-right">Rate (₹)</div>
-                    <div>GST %</div>
-                    <div className="text-right">Amount (₹)</div>
-                    <div />
-                  </div>
+              <div className="space-y-1">
+                {/* Desktop Fixed Header */}
+                <div
+                  className={`hidden ${INVOICE_ITEMS_GRID} px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-text-secondary bg-surface-secondary/40 rounded-t-lg border-b border-border`}
+                >
+                  <div>Item</div>
+                  <div className="text-center">Qty</div>
+                  <div>Unit</div>
+                  <div className="text-right">Rate (₹)</div>
+                  <div>GST %</div>
+                  <div className="text-right">Amount (₹)</div>
+                  <div />
+                </div>
 
-                  <div className="space-y-2">
-                    {lines.map((line, idx) => (
-                      <LineItemRow
-                        key={idx}
-                        index={idx}
-                        line={line}
-                        variants={variants}
-                        units={activeUnitsList}
-                        taxRates={taxRates}
-                        defaultTaxRate={defaultTaxRate}
-                        readOnly={isLinkedInvoice}
-                        canDelete={!isLinkedInvoice && lines.length > 1}
-                        isLastRow={idx === lines.length - 1}
-                        errorMessage={fieldErrors.lineErrors[idx] || null}
-                        submitAttempted={submitAttempted}
-                        onChange={(updated) => {
-                          const copy = [...lines];
-                          copy[idx] = updated;
-                          setLines(copy);
-                          if (fieldErrors.lineErrors[idx]) {
-                            setFieldErrors((prev) => {
-                              const next = { ...prev.lineErrors };
-                              delete next[idx];
-                              return { ...prev, lineErrors: next };
-                            });
-                          }
-                        }}
-                        onRemove={() => {
-                          setLines(lines.filter((_, i) => i !== idx));
-                        }}
-                        onAddNextRow={addEmptyRow}
-                        onAddNewItem={() => openAddItemModal(idx)}
-                      />
-                    ))}
-                  </div>
+                <div className="divide-y divide-border/70">
+                  {lines.map((line, idx) => (
+                    <LineItemRow
+                      key={idx}
+                      index={idx}
+                      line={line}
+                      variants={variants}
+                      units={activeUnitsList}
+                      taxRates={taxRates}
+                      defaultTaxRate={defaultTaxRate}
+                      readOnly={isLinkedInvoice}
+                      canDelete={!isLinkedInvoice && lines.length > 1}
+                      isLastRow={idx === lines.length - 1}
+                      errorMessage={fieldErrors.lineErrors[idx] || null}
+                      submitAttempted={submitAttempted}
+                      onChange={(updated) => {
+                        const copy = [...lines];
+                        copy[idx] = updated;
+                        setLines(copy);
+                        if (fieldErrors.lineErrors[idx]) {
+                          setFieldErrors((prev) => {
+                            const next = { ...prev.lineErrors };
+                            delete next[idx];
+                            return { ...prev, lineErrors: next };
+                          });
+                        }
+                      }}
+                      onRemove={() => {
+                        setLines(lines.filter((_, i) => i !== idx));
+                      }}
+                      onAddNextRow={addEmptyRow}
+                      onAddNewItem={() => openAddItemModal(idx)}
+                    />
+                  ))}
                 </div>
               </div>
             )}
 
             {!isLinkedInvoice && (
-              <Button
+              <button
                 type="button"
-                variant="secondary"
                 onClick={addEmptyRow}
-                className="w-full min-h-[42px] text-sm font-medium border-dashed rounded-lg hover:border-accent hover:text-accent focus-visible:ring-2 focus-visible:ring-accent"
-                icon={<Plus className="w-4 h-4" />}
+                className="w-full h-11 rounded-lg border border-dashed border-accent/45 bg-accent/5 hover:bg-accent/10 hover:border-accent text-sm font-semibold text-accent flex items-center justify-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
-                Add another item
-              </Button>
+                <Plus className="w-4 h-4" />
+                <span>Add another item</span>
+              </button>
             )}
           </section>
 
@@ -1306,7 +1309,7 @@ export function PurchaseInvoiceForm({
               Stay on Page
             </Button>
             <Button type="button" variant="danger" onClick={onClose}>
-              Discard &amp; Leave
+              Discard & Leave
             </Button>
           </div>
         </div>

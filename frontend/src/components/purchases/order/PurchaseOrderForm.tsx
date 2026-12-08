@@ -442,71 +442,26 @@ export function PurchaseOrderForm({
     else onClose();
   };
 
-  const statusUpper = String(prefill?.status || 'DRAFT').toUpperCase();
-  const stepperSteps = [
-    { label: 'Draft', active: true },
-    {
-      label: 'Sent',
-      active: ['ORDER_PLACED', 'APPROVED', 'CONFIRMED', 'PARTIALLY_RECEIVED', 'CLOSED', 'COMPLETED'].includes(statusUpper),
-    },
-    {
-      label: 'Partially Received',
-      active: ['PARTIALLY_RECEIVED', 'CLOSED', 'COMPLETED'].includes(statusUpper),
-    },
-    {
-      label: 'Completed',
-      active: ['CLOSED', 'COMPLETED'].includes(statusUpper),
-    },
-  ];
-
   return (
-    <div className="mx-auto max-w-[1200px] space-y-6 pb-24">
+    <div className="mx-auto max-w-[1200px] space-y-5 pb-24">
       {/* Header */}
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <Button
+            <button
               type="button"
-              size="md"
-              variant="secondary"
               onClick={handleCancelClick}
-              className="min-h-[40px]"
-              icon={<ArrowLeft className="w-4 h-4" />}
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium text-text-secondary hover:text-text-primary hover:bg-surface-secondary transition-colors"
             >
-              Back
-            </Button>
-            <div className="flex flex-wrap items-center gap-3">
-              <h1 className="font-heading text-2xl font-bold text-text-primary leading-tight">
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back</span>
+            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="font-heading text-xl font-bold text-text-primary leading-tight">
                 Purchase Order (PO)
               </h1>
               <StatusBadge status={prefill?.status || 'DRAFT'} />
             </div>
-          </div>
-        </div>
-
-        {/* Status Stepper */}
-        <div className="rounded-xl border border-border bg-surface p-4 shadow-subtle">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {stepperSteps.map((step, idx) => (
-              <div key={step.label} className="flex items-center gap-2.5">
-                <span
-                  className={`h-7 w-7 rounded-full inline-flex items-center justify-center text-xs font-semibold shrink-0 ${
-                    step.active
-                      ? 'bg-accent text-white'
-                      : 'bg-surface-secondary text-text-tertiary border border-border'
-                  }`}
-                >
-                  {idx + 1}
-                </span>
-                <span
-                  className={`text-sm font-medium ${
-                    step.active ? 'text-text-primary' : 'text-text-tertiary'
-                  }`}
-                >
-                  {step.label}
-                </span>
-              </div>
-            ))}
           </div>
         </div>
 
@@ -657,57 +612,54 @@ export function PurchaseOrderForm({
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <div className="lg:min-w-[880px]">
-                  <div
-                    className={`hidden ${PO_ITEMS_GRID} px-2 py-2.5 text-xs font-semibold uppercase tracking-section text-[#4B5563] dark:text-text-secondary border-b border-border`}
-                  >
-                    <div>Item</div>
-                    <div className="text-right">Qty</div>
-                    <div>Unit</div>
-                    <div className="text-right">Rate (₹)</div>
-                    <div>GST %</div>
-                    <div className="text-right">Amount (₹)</div>
-                    <div />
-                  </div>
+              <div>
+                <div
+                  className={`hidden ${PO_ITEMS_GRID} px-2 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-text-secondary bg-surface-secondary/40 rounded-t-lg border-b border-border`}
+                >
+                  <div>Item</div>
+                  <div className="text-center">Qty</div>
+                  <div>Unit</div>
+                  <div className="text-right">Rate (₹)</div>
+                  <div>GST %</div>
+                  <div className="text-right">Amount (₹)</div>
+                  <div className="text-center sr-only">Delete</div>
+                </div>
 
-                  <div className="divide-y divide-border">
-                    {lines.map((line, idx) => (
-                      <PoLineItemRow
-                        key={idx}
-                        index={idx}
-                        line={line}
-                        variants={variants}
-                        units={activeUnitsList}
-                        taxRates={taxRates}
-                        defaultTaxRate={defaultTaxRate}
-                        canDelete={lines.length > 1}
-                        isLastRow={idx === lines.length - 1}
-                        submitAttempted={submitAttempted}
-                        onChange={(updated) => {
-                          const copy = [...lines];
-                          copy[idx] = updated;
-                          setLines(copy);
-                        }}
-                        onRemove={() => setLines(lines.filter((_, i) => i !== idx))}
-                        onAddNextRow={addEmptyRow}
-                        onAddNewItem={() => openAddItemModal(idx)}
-                      />
-                    ))}
-                  </div>
+                <div className="divide-y divide-border/70">
+                  {lines.map((line, idx) => (
+                    <PoLineItemRow
+                      key={idx}
+                      index={idx}
+                      line={line}
+                      variants={variants}
+                      units={activeUnitsList}
+                      taxRates={taxRates}
+                      defaultTaxRate={defaultTaxRate}
+                      canDelete={lines.length > 1}
+                      isLastRow={idx === lines.length - 1}
+                      submitAttempted={submitAttempted}
+                      onChange={(updated) => {
+                        const copy = [...lines];
+                        copy[idx] = updated;
+                        setLines(copy);
+                      }}
+                      onRemove={() => setLines(lines.filter((_, i) => i !== idx))}
+                      onAddNextRow={addEmptyRow}
+                      onAddNewItem={() => openAddItemModal(idx)}
+                    />
+                  ))}
                 </div>
               </div>
             )}
 
-            <Button
+            <button
               type="button"
-              variant="secondary"
               onClick={addEmptyRow}
-              className="w-full min-h-[44px] h-11 text-md font-medium border-dashed rounded-lg hover:border-accent hover:text-accent focus-visible:ring-2 focus-visible:ring-accent"
-              icon={<Plus className="w-4 h-4" />}
+              className="w-full h-11 rounded-lg border border-dashed border-accent/45 bg-accent/5 hover:bg-accent/10 hover:border-accent text-sm font-semibold text-accent flex items-center justify-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
-              Add another item
-            </Button>
+              <Plus className="w-4 h-4" />
+              <span>Add another item</span>
+            </button>
           </section>
 
           {/* Card 3: Discount & Extra Charges */}
@@ -952,7 +904,7 @@ export function PurchaseOrderForm({
               Stay on Page
             </Button>
             <Button type="button" variant="danger" onClick={onClose}>
-              Discard &amp; Leave
+              Discard & Leave
             </Button>
           </div>
         </div>

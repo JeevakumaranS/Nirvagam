@@ -14,7 +14,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useToast } from '@/components/ui/toast';
 
 const PR_ITEMS_GRID =
-  'lg:grid lg:grid-cols-[minmax(240px,2.5fr)_110px_140px_minmax(200px,2fr)_48px] lg:items-start lg:gap-4';
+  'lg:grid lg:grid-cols-[minmax(220px,2.2fr)_100px_130px_minmax(250px,2.5fr)_44px] lg:items-center lg:gap-3.5';
 
 const DEFAULT_UNITS = [
   { symbol: 'PCS', name: 'Pieces', decimalPlaces: 0 },
@@ -377,19 +377,17 @@ export function PurchaseRequestForm({
   };
 
   return (
-    <div className="mx-auto max-w-[1200px] space-y-6 pb-24">
+    <div className="mx-auto max-w-[1200px] space-y-6 pb-28">
       {/* Page Header */}
       <div className="flex items-start gap-3">
-        <Button
+        <button
           type="button"
-          size="md"
-          variant="secondary"
           onClick={handleCancelClick}
-          className="min-h-[40px] shrink-0"
-          icon={<ArrowLeft className="w-4 h-4" />}
+          className="mt-0.5 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium text-text-secondary hover:text-text-primary hover:bg-surface-secondary transition-colors shrink-0"
         >
-          Back
-        </Button>
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Back</span>
+        </button>
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h1 className="font-heading text-2xl font-bold text-text-primary leading-tight">
@@ -411,21 +409,21 @@ export function PurchaseRequestForm({
       {/* Card 1: Request Details */}
       <section
         ref={detailsRef}
-        className="rounded-xl border border-border bg-surface p-6 shadow-card space-y-5"
+        className="rounded-xl border border-border bg-surface p-5 sm:p-6 shadow-subtle space-y-5"
       >
-        <div className="flex items-center gap-2.5 border-b border-border pb-3">
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-xs font-semibold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
+        <div className="flex items-center gap-2.5 border-b border-border/70 pb-3.5">
+          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-accent/10 text-xs font-semibold text-accent">
             1
           </span>
-          <h2 className="font-heading text-lg font-semibold text-text-primary">
+          <h2 className="font-heading text-base font-semibold text-text-primary">
             Request Details
           </h2>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 sm:gap-5 items-start">
           {/* Supplier (Optional) */}
           <div className="md:col-span-6 flex flex-col gap-1.5">
-            <label className="text-sm font-medium text-text-primary leading-snug">
+            <label className="text-xs font-semibold text-text-secondary tracking-wide">
               Supplier (Optional)
             </label>
             <SearchableSelect
@@ -437,14 +435,14 @@ export function PurchaseRequestForm({
               searchPlaceholder="Search supplier..."
               className="min-h-[44px] h-11 rounded-lg"
             />
-            <p className="text-xs text-text-tertiary">
+            <p className="text-[11px] text-text-tertiary">
               Leave blank if you haven&apos;t chosen a supplier yet
             </p>
           </div>
 
           {/* Request Date (Required) */}
           <div className="md:col-span-3 flex flex-col gap-1.5">
-            <label className="text-sm font-medium text-text-primary leading-snug">
+            <label className="text-xs font-semibold text-text-secondary tracking-wide">
               Request Date <span className="text-danger">*</span>
             </label>
             <CalendarPicker
@@ -465,7 +463,7 @@ export function PurchaseRequestForm({
 
           {/* Required By */}
           <div className="md:col-span-3 flex flex-col gap-1.5">
-            <label className="text-sm font-medium text-text-primary leading-snug">
+            <label className="text-xs font-semibold text-text-secondary tracking-wide">
               Required By
             </label>
             <CalendarPicker
@@ -487,13 +485,13 @@ export function PurchaseRequestForm({
 
           {/* Priority Segmented Toggle */}
           <div className="md:col-span-4 flex flex-col gap-1.5">
-            <label className="text-sm font-medium text-text-primary leading-snug">
+            <label className="text-xs font-semibold text-text-secondary tracking-wide">
               Priority
             </label>
             <div
               role="radiogroup"
               aria-label="Priority"
-              className="grid grid-cols-2 gap-1 min-h-[44px] rounded-lg border border-border bg-surface-secondary/60 p-0.5"
+              className="grid grid-cols-2 gap-1 h-11 rounded-lg border border-border bg-surface-secondary/70 p-1"
             >
               {(
                 [
@@ -510,12 +508,12 @@ export function PurchaseRequestForm({
                     aria-checked={active}
                     onClick={() => setPriority(opt.id)}
                     className={clsx(
-                      'min-h-[40px] rounded-md text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                      'h-full rounded-md text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
                       active
                         ? opt.id === 'URGENT'
                           ? 'bg-danger text-white shadow-subtle'
-                          : 'bg-success text-white shadow-subtle'
-                        : 'text-text-secondary hover:text-text-primary hover:bg-surface/60',
+                          : 'bg-accent text-white shadow-subtle'
+                        : 'text-text-secondary hover:text-text-primary hover:bg-surface/80',
                     )}
                   >
                     {opt.label}
@@ -529,7 +527,7 @@ export function PurchaseRequestForm({
           <div className="md:col-span-8 flex flex-col gap-1.5">
             <label
               htmlFor="pr-notes"
-              className="text-sm font-medium text-text-primary leading-snug"
+              className="text-xs font-semibold text-text-secondary tracking-wide"
             >
               Notes (Optional)
             </label>
@@ -539,7 +537,7 @@ export function PurchaseRequestForm({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Any delivery instructions or context for approval..."
-              className="w-full h-11 px-3 rounded-lg border border-border bg-surface text-md text-text-primary placeholder:text-text-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:border-accent"
+              className="w-full h-11 px-3 rounded-lg border border-border bg-surface text-sm text-text-primary placeholder:text-text-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 focus-visible:border-accent"
             />
           </div>
         </div>
@@ -548,33 +546,21 @@ export function PurchaseRequestForm({
       {/* Card 2: Items Requested */}
       <section
         ref={itemsSectionRef}
-        className="rounded-xl border border-border bg-surface p-6 shadow-card space-y-4"
+        className="rounded-xl border border-border bg-surface p-5 sm:p-6 shadow-subtle space-y-4"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3.5">
           <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-xs font-semibold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-accent/10 text-xs font-semibold text-accent">
               2
             </span>
-            <h2 className="font-heading text-lg font-semibold text-text-primary">
+            <h2 className="font-heading text-base font-semibold text-text-primary">
               Items Requested
             </h2>
           </div>
 
-          <div className="flex items-center gap-3">
-            <span className="text-xs font-medium text-text-secondary tabular-nums">
-              {lines.length} {lines.length === 1 ? 'item added' : 'items added'}
-            </span>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={addEmptyRow}
-              className="min-h-[40px]"
-              icon={<Plus className="w-4 h-4" />}
-            >
-              Add Row
-            </Button>
-          </div>
+          <span className="inline-flex items-center rounded-full bg-surface-secondary px-2.5 py-1 text-xs font-medium text-text-secondary tabular-nums">
+            {lines.length} {lines.length === 1 ? 'item' : 'items'}
+          </span>
         </div>
 
         {lines.length === 0 ? (
@@ -585,20 +571,20 @@ export function PurchaseRequestForm({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <div className="lg:min-w-[750px]">
+            <div className="lg:min-w-[780px]">
               {/* Desktop Header */}
               <div
-                className={`hidden ${PR_ITEMS_GRID} px-2 py-2.5 text-xs font-semibold uppercase tracking-section text-[#4B5563] dark:text-text-secondary border-b border-border`}
+                className={`hidden ${PR_ITEMS_GRID} px-2.5 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-text-secondary bg-surface-secondary/40 rounded-t-lg border-b border-border`}
               >
                 <div>Item</div>
                 <div className="text-right">Qty</div>
                 <div>Unit</div>
-                <div>Specs</div>
+                <div>Specifications (Optional)</div>
                 <div />
               </div>
 
               {/* Rows */}
-              <div className="divide-y divide-border">
+              <div className="divide-y divide-border/70">
                 {lines.map((line, idx) => {
                   const rowError = getRowError(line, idx);
                   const qty = Number(line.quantity || 0);
@@ -684,8 +670,8 @@ export function PurchaseRequestForm({
                         <div>
                           <input
                             type="text"
-                            aria-label={`Specs for row ${idx + 1}`}
-                            placeholder="Brand, size, or specs..."
+                            aria-label={`Specifications for row ${idx + 1}`}
+                            placeholder="Brand, size, model, colour or other requirements..."
                             value={line.description}
                             onChange={(e) => {
                               const copy = [...lines];
@@ -698,7 +684,7 @@ export function PurchaseRequestForm({
                                 addEmptyRow();
                               }
                             }}
-                            className="w-full h-11 px-3 rounded-lg border border-border bg-surface text-md text-text-primary placeholder:text-text-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:border-accent"
+                            className="w-full h-11 px-3 rounded-lg border border-border bg-surface text-sm text-text-primary placeholder:text-text-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 focus-visible:border-accent"
                           />
                         </div>
 
@@ -708,7 +694,8 @@ export function PurchaseRequestForm({
                             disabled={lines.length <= 1}
                             onClick={() => setLines(lines.filter((_, i) => i !== idx))}
                             aria-label={`Remove row ${idx + 1}`}
-                            className="min-h-[40px] min-w-[40px] h-11 w-11 inline-flex items-center justify-center rounded-lg text-text-tertiary hover:text-danger hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                            title="Remove item"
+                            className="h-11 w-11 inline-flex items-center justify-center rounded-lg text-text-secondary/70 hover:text-danger hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-30 disabled:pointer-events-none transition-colors"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -792,11 +779,11 @@ export function PurchaseRequestForm({
 
                         <div>
                           <label className="block text-xs font-medium text-text-secondary mb-1">
-                            Specs
+                            Specifications (Optional)
                           </label>
                           <input
                             type="text"
-                            placeholder="Brand, size, or specs..."
+                            placeholder="Brand, size, model, colour or other requirements..."
                             value={line.description}
                             onChange={(e) => {
                               const copy = [...lines];
@@ -809,7 +796,7 @@ export function PurchaseRequestForm({
                                 addEmptyRow();
                               }
                             }}
-                            className="w-full h-11 px-3 rounded-lg border border-border bg-surface text-md placeholder:text-text-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            className="w-full h-11 px-3 rounded-lg border border-border bg-surface text-sm placeholder:text-text-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 focus-visible:border-accent"
                           />
                         </div>
                       </div>
@@ -828,15 +815,14 @@ export function PurchaseRequestForm({
           </div>
         )}
 
-        <Button
+        <button
           type="button"
-          variant="secondary"
           onClick={addEmptyRow}
-          className="w-full min-h-[44px] h-11 text-md font-medium border-dashed rounded-lg hover:border-accent hover:text-accent focus-visible:ring-2 focus-visible:ring-accent"
-          icon={<Plus className="w-4 h-4" />}
+          className="w-full h-11 rounded-lg border border-dashed border-accent/45 bg-accent/5 hover:bg-accent/10 hover:border-accent text-sm font-semibold text-accent flex items-center justify-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
-          Add another item
-        </Button>
+          <Plus className="w-4 h-4" />
+          <span>Add another item</span>
+        </button>
       </section>
 
       {/* Sticky Bottom Action Bar */}
@@ -891,7 +877,7 @@ export function PurchaseRequestForm({
               Stay on Page
             </Button>
             <Button type="button" variant="danger" onClick={onClose}>
-              Discard &amp; Leave
+              Discard & Leave
             </Button>
           </div>
         </div>

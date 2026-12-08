@@ -136,6 +136,7 @@ model Business {
   jurisdiction   String?
   pincode        String
   country        String       @default("India")
+  invoiceTemplate String      @default("MODERN_CLASSIC") @map("invoice_template")
   enabledModules Json         @default("[\"sales\", \"purchase\", \"inventory\", \"accounting\", \"pos\", \"gst\"]") @map("enabled_modules")
   taxSettings    Json         @default("{}") @map("tax_settings")
   isActive       Boolean      @default(true) @map("is_active")
@@ -144,6 +145,7 @@ model Business {
 
   tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branches          Branch[]
+  customInvoiceTemplates BusinessInvoiceTemplate[]
   gstRegistrations  GstRegistration[]
   fiscalPeriods     FiscalPeriod[]
   documentSequences DocumentSequence[]
@@ -166,6 +168,23 @@ model Business {
   importExportJobs  ImportExportJob[]
 
   @@map("businesses")
+}
+
+model BusinessInvoiceTemplate {
+  id            String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId    String   @map("business_id") @db.Uuid
+  name          String
+  description   String   @default("")
+  fileFormat    String   @map("file_format")
+  css           String   @db.Text
+  configuration Json?
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, createdAt])
+  @@map("business_invoice_templates")
 }
 
 model Branch {

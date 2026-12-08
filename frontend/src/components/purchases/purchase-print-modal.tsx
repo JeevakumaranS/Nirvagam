@@ -2,10 +2,13 @@
 
 import React, { useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
-import { formatSupplierDisplayName } from '@/lib/formatters';
 import { Modal } from '@/components/ui/modal';
 import { Button } from '@/components/ui/button';
 import { Printer } from 'lucide-react';
+import { PoPrintDocument } from './po-print-document';
+import { PurchaseVoucherPrintDocument } from './purchase-voucher-print-document';
+import { InvoiceTemplateFrame } from '@/components/invoice-templates/invoice-template-renderer';
+import { useInvoiceTemplate } from '@/components/invoice-templates/use-invoice-template';
 
 interface PurchasePrintModalProps {
   isOpen: boolean;
@@ -15,16 +18,57 @@ interface PurchasePrintModalProps {
 }
 
 export function PurchasePrintModal({ isOpen, onClose, documentType, documentId }: PurchasePrintModalProps) {
+  const {
+    templateId,
+    customTemplate,
+    loading: templateLoading,
+    error: templateError,
+  } = useInvoiceTemplate(isOpen);
   const [data, setData] = useState<any>(null);
+  const [orderDetail, setOrderDetail] = useState<any>(null);
+  const [prDetail, setPrDetail] = useState<any>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (!isOpen || !documentId) return;
+    let active = true;
     setLoading(true);
-    apiFetch(`/purchases/print/${documentType}/${documentId}`)
-      .then((res) => setData(res))
-      .catch(() => setData(null))
-      .finally(() => setLoading(false));
+    setOrderDetail(null);
+    setPrDetail(null);
+
+    const printPromise = apiFetch(`/purchases/print/${documentType}/${documentId}`);
+    const detailPromise =
+      documentType === 'PO'
+        ? apiFetch(`/purchases/orders/${documentId}`).catch(() => null)
+        : Promise.resolve(null);
+
+    Promise.all([printPromise, detailPromise])
+      .then(([printRes, poRes]) => {
+        if (!active) return;
+        setData(printRes);
+        setOrderDetail(poRes);
+        const prId =
+          poRes?.purchaseRequestId ||
+          printRes?.document?.purchaseRequestId ||
+          printRes?.conversionTrail?.purchaseRequest?.id;
+        if (documentType === 'PO' && prId) {
+          apiFetch(`/purchases/requests/${prId}`)
+            .then((prRes) => {
+              if (active) setPrDetail(prRes);
+            })
+            .catch(() => undefined);
+        }
+      })
+      .catch(() => {
+        if (active) setData(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [isOpen, documentType, documentId]);
 
   const doc = data?.document;
@@ -36,154 +80,111 @@ export function PurchasePrintModal({ isOpen, onClose, documentType, documentId }
     INVOICE: 'PURCHASE INVOICE / VENDOR BILL',
   };
 
+  if (documentType === 'PO') {
+    return (
+      <Modal
+        isOpen={isOpen}
+        onClose={onClose}
+        title={`Print ${titles.PO}`}
+        maxWidth="5xl"
+        bodyClassName="bg-slate-100/75 p-4 sm:p-6 print:bg-white print:p-0"
+      >
+        {loading || templateLoading ? (
+          <div className="py-16 text-center text-xs text-text-secondary bg-white rounded-lg border border-slate-200">
+            Loading printable Purchase Order and saved template...
+          </div>
+        ) : templateError ? (
+          <div role="alert" className="py-8 px-4 text-center text-sm text-danger bg-white rounded-lg border border-danger/30">
+            Could not load the saved invoice template: {templateError}
+          </div>
+        ) : !doc ? (
+          <div className="py-16 text-center text-xs text-text-tertiary bg-white rounded-lg border border-slate-200">
+            Unable to load document for printing.
+          </div>
+        ) : (
+          <div className="space-y-4 print:space-y-0">
+            <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+              <div className="text-xs text-slate-600">
+                A4 Print Preview · <span className="font-semibold text-slate-800">2 Pages</span> (Purchase Order &amp; Conversion Trail)
+              </div>
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => window.print()}
+                icon={<Printer className="w-3.5 h-3.5" />}
+              >
+                Print / Save PDF
+              </Button>
+            </div>
+
+            <InvoiceTemplateFrame templateId={templateId} customCss={customTemplate?.css}>
+              <PoPrintDocument
+                business={business}
+                doc={doc}
+                orderDetail={orderDetail}
+                prDetail={prDetail}
+                conversionTrail={data?.conversionTrail}
+              />
+            </InvoiceTemplateFrame>
+          </div>
+        )}
+      </Modal>
+    );
+  }
+
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={`Print ${titles[documentType] || documentType}`} maxWidth="2xl">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={`Print ${titles[documentType] || documentType}`}
+      maxWidth="5xl"
+      bodyClassName="bg-slate-100/75 p-4 sm:p-6 print:bg-white print:p-0"
+    >
       <div className="max-h-[82vh] overflow-y-auto pr-1">
-      {loading ? (
-        <div className="py-12 text-center text-xs text-text-secondary">Loading printable voucher...</div>
-      ) : !doc ? (
-        <div className="py-12 text-center text-xs text-text-tertiary">Unable to load document for printing.</div>
-      ) : (
-        <div className="space-y-4">
-          <div className="flex justify-end print:hidden">
-            <Button size="sm" variant="primary" onClick={() => window.print()} icon={<Printer className="w-3.5 h-3.5" />}>
-              Print / Save PDF
-            </Button>
+        {loading || templateLoading ? (
+          <div className="py-16 text-center text-xs text-text-secondary bg-white rounded-lg border border-slate-200">
+            Loading printable voucher and saved template...
           </div>
-
-          <div className="p-6 bg-white text-slate-900 border border-slate-200 rounded-lg space-y-5 text-xs">
-            {/* Header with Branding */}
-            <div className="flex items-start justify-between border-b border-slate-200 pb-4">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">{business?.tradeName || business?.legalName || 'Nirvagam Business'}</h2>
-                <p className="text-[11px] text-slate-600">{doc.branch?.name} — {doc.branch?.city}, {doc.branch?.state}</p>
-                {business?.pan && <p className="text-[11px] font-mono text-slate-600">PAN: {business.pan}</p>}
-              </div>
-              <div className="text-right">
-                <div className="text-xs font-bold tracking-wider text-blue-700">{titles[documentType]}</div>
-                <div className="font-mono font-semibold text-sm mt-1">
-                  {doc.docNo || doc.orderNumber || doc.grnNumber || doc.invoiceNumber}
-                </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  Date: {new Date(doc.orderDate || doc.grnDate || doc.invoiceDate).toLocaleDateString()}
-                </div>
-              </div>
-            </div>
-
-            {/* Supplier Info */}
-            <div className="grid grid-cols-2 gap-4 bg-slate-50 p-3 rounded border border-slate-100">
-              <div>
-                <div className="text-[10px] font-semibold uppercase text-slate-500">Supplier</div>
-                <div className="font-semibold text-slate-900">{formatSupplierDisplayName(doc.supplier)}</div>
-                <div className="text-[11px] text-slate-600">{doc.supplier?.addressStreet}, {doc.supplier?.city}, {doc.supplier?.state}</div>
-                {doc.supplier?.gstin && <div className="font-mono text-[11px] text-slate-700">GSTIN: {doc.supplier.gstin}</div>}
-              </div>
-              <div className="text-right">
-                <div className="text-[10px] font-semibold uppercase text-slate-500">Status / Reference</div>
-                <div className="font-semibold">{doc.status}</div>
-                {doc.supplierBillNumber && <div className="text-[11px] font-mono">Bill #: {doc.supplierBillNumber}</div>}
-                {doc.mode && <div className="text-[11px]">Mode: {doc.mode}</div>}
-              </div>
-            </div>
-
-            {/* Line Items */}
-            {doc.items?.length > 0 && (
-              <table className="w-full border-collapse text-[11px]">
-                <thead>
-                  <tr className="border-b border-slate-300 bg-slate-100 text-left">
-                    <th className="py-1.5 px-2">#</th>
-                    <th className="py-1.5 px-2">Item</th>
-                    <th className="py-1.5 px-2 text-right">Qty</th>
-                    <th className="py-1.5 px-2 text-right">Rate</th>
-                    <th className="py-1.5 px-2 text-right">Tax %</th>
-                    <th className="py-1.5 px-2 text-right">Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {doc.items.map((item: any, idx: number) => (
-                    <tr key={item.id} className="border-b border-slate-100">
-                      <td className="py-1.5 px-2">{idx + 1}</td>
-                      <td className="py-1.5 px-2 font-medium">
-                        {item.itemName || item.variant?.product?.name || item.description || 'Manual Item'}
-                        {item.variant?.name ? ` (${item.variant.name})` : ''}
-                      </td>
-                      <td className="py-1.5 px-2 text-right font-mono">{Number(item.quantity)}</td>
-                      <td className="py-1.5 px-2 text-right font-mono">₹ {Number(item.unitRate ?? item.unitCost ?? 0).toFixed(2)}</td>
-                      <td className="py-1.5 px-2 text-right font-mono">{Number(item.taxRate || 0)}%</td>
-                      <td className="py-1.5 px-2 text-right font-mono font-semibold">
-                        ₹ {Number(item.totalAmount ?? Number(item.quantity) * Number(item.unitCost || 0)).toFixed(2)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-
-            {/* Payment Allocations */}
-            {doc.allocations?.length > 0 && (
-              <table className="w-full border-collapse text-[11px]">
-                <thead>
-                  <tr className="border-b border-slate-300 bg-slate-100 text-left">
-                    <th className="py-1.5 px-2">Invoice #</th>
-                    <th className="py-1.5 px-2">Vendor Bill #</th>
-                    <th className="py-1.5 px-2 text-right">Allocated Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {doc.allocations.map((a: any) => (
-                    <tr key={a.id} className="border-b border-slate-100">
-                      <td className="py-1.5 px-2 font-mono">{a.purchaseInvoice?.docNo || a.purchaseInvoice?.invoiceNumber}</td>
-                      <td className="py-1.5 px-2 font-mono">{a.purchaseInvoice?.supplierBillNumber}</td>
-                      <td className="py-1.5 px-2 text-right font-mono font-semibold">₹ {Number(a.amount).toFixed(2)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-
-            {/* Totals */}
-            <div className="flex justify-end pt-2 border-t border-slate-200">
-              <div className="w-64 space-y-1 text-xs">
-                {doc.taxableAmount !== undefined && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Taxable Amount:</span>
-                    <span className="font-mono">₹ {Number(doc.taxableAmount).toFixed(2)}</span>
-                  </div>
-                )}
-                {Number(doc.totalTax || 0) > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Total Input Tax:</span>
-                    <span className="font-mono">₹ {Number(doc.totalTax).toFixed(2)}</span>
-                  </div>
-                )}
-                {Number(doc.additionalCharges || 0) > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Freight & Charges:</span>
-                    <span className="font-mono">₹ {Number(doc.additionalCharges).toFixed(2)}</span>
-                  </div>
-                )}
-                <div className="flex justify-between font-bold text-sm border-t border-slate-300 pt-1">
-                  <span>Grand Total ({doc.currencyCode || 'INR'}):</span>
-                  <span className="font-mono">₹ {Number(doc.grandTotal ?? doc.totalAmount ?? doc.amount ?? 0).toFixed(2)}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Footer / Signature */}
-            <div className="pt-8 flex justify-between items-end text-[11px] text-slate-500 border-t border-slate-100">
-              <div>Generated by Nirvagam ERP</div>
-              <div className="text-right">
-                <div className="w-36 border-b border-slate-300 mb-1" />
-                <div>Authorized Signatory</div>
-              </div>
-            </div>
+        ) : templateError ? (
+          <div role="alert" className="py-8 px-4 text-center text-sm text-danger bg-white rounded-lg border border-danger/30">
+            Could not load the saved invoice template: {templateError}
           </div>
+        ) : !doc ? (
+          <div className="py-16 text-center text-xs text-text-tertiary bg-white rounded-lg border border-slate-200">
+            Unable to load document for printing.
+          </div>
+        ) : (
+          <div className="space-y-4 print:space-y-0">
+            <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+              <div className="text-xs text-slate-600">
+                A4 Print Preview ·{' '}
+                <span className="font-semibold text-slate-800">
+                  {data?.conversionTrail ? '2 Pages' : '1 Page'}
+                </span>
+                {data?.conversionTrail ? ' (Document & Conversion Trail)' : ''}
+              </div>
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => window.print()}
+                icon={<Printer className="w-3.5 h-3.5" />}
+              >
+                Print / Save PDF
+              </Button>
+            </div>
+
+            <InvoiceTemplateFrame templateId={templateId} customCss={customTemplate?.css}>
+              <div className="po-print-a4-root space-y-6 print:space-y-0">
+                <PurchaseVoucherPrintDocument
+                  documentType={documentType}
+                  business={business}
+                  doc={doc}
+                />
 
           {/* Page 2: Visual Conversion & Source Trail */}
           {data?.conversionTrail && (
             <div
-              className="p-6 bg-white text-slate-900 border border-slate-200 rounded-lg space-y-5 text-xs"
-              style={{ pageBreakBefore: 'always', breakBefore: 'page' }}
+              className="purchase-print-a4-page w-full max-w-[210mm] min-h-[297mm] mx-auto bg-white border border-slate-200/90 rounded-lg shadow-md p-6 sm:p-[12mm_14mm] space-y-5 text-xs text-slate-900"
             >
               <div className="border-b border-slate-200 pb-3 flex items-center justify-between">
                 <div>
@@ -197,7 +198,7 @@ export function PurchasePrintModal({ isOpen, onClose, documentType, documentId }
                 <span className="text-[11px] text-slate-500">PR → PO → GRN → Purchase Invoice</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-stretch">
+              <div className="grid grid-cols-1 sm:grid-cols-4 print:grid-cols-4 gap-3 items-stretch">
                 {/* Stage 1: PR */}
                 <div
                   className={`rounded-lg border p-3 space-y-1.5 ${
@@ -233,11 +234,9 @@ export function PurchasePrintModal({ isOpen, onClose, documentType, documentId }
                 {/* Stage 2: PO */}
                 <div
                   className={`rounded-lg border p-3 space-y-1.5 ${
-                    documentType === 'PO'
-                      ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-600'
-                      : data.conversionTrail.purchaseOrder
-                        ? 'border-blue-200 bg-blue-50/50'
-                        : 'border-slate-200 bg-slate-50/60'
+                    data.conversionTrail.purchaseOrder
+                      ? 'border-blue-200 bg-blue-50/50'
+                      : 'border-slate-200 bg-slate-50/60'
                   }`}
                 >
                   <div className="text-[10px] font-semibold uppercase text-slate-500">
@@ -343,8 +342,10 @@ export function PurchasePrintModal({ isOpen, onClose, documentType, documentId }
               </div>
             </div>
           )}
-        </div>
-      )}
+            </div>
+            </InvoiceTemplateFrame>
+          </div>
+        )}
       </div>
     </Modal>
   );
