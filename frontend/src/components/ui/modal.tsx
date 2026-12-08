@@ -1,17 +1,20 @@
-'use client';
+"use client";
 
-import React, { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { clsx } from 'clsx';
-import { X } from 'lucide-react';
+import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { clsx } from "clsx";
+import { X } from "lucide-react";
 
 export interface ModalProps {
   isOpen: boolean;
   onClose: () => void;
   title: string;
   description?: string;
+  headerLeft?: React.ReactNode;
   children: React.ReactNode;
-  maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '5xl';
+  maxWidth?: "sm" | "md" | "lg" | "xl" | "2xl" | "3xl" | "5xl";
+  panelClassName?: string;
+  bodyClassName?: string;
 }
 
 export function Modal({
@@ -19,8 +22,11 @@ export function Modal({
   onClose,
   title,
   description,
+  headerLeft,
   children,
-  maxWidth = 'md',
+  maxWidth = "md",
+  panelClassName,
+  bodyClassName,
 }: ModalProps) {
   const [mounted, setMounted] = useState(false);
 
@@ -35,33 +41,33 @@ export function Modal({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
+      if (e.key === "Escape" && isOpen) {
         onClose();
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!mounted || typeof document === 'undefined') return null;
+  if (!mounted || typeof document === "undefined") return null;
 
   const maxWidths = {
-    sm: 'max-w-sm',
-    md: 'max-w-md',
-    lg: 'max-w-lg',
-    xl: 'max-w-xl',
-    '2xl': 'max-w-2xl',
-    '3xl': 'max-w-3xl',
-    '5xl': 'max-w-5xl',
+    sm: "max-w-sm",
+    md: "max-w-md",
+    lg: "max-w-lg",
+    xl: "max-w-xl",
+    "2xl": "max-w-2xl",
+    "3xl": "max-w-3xl",
+    "5xl": "max-w-5xl",
   };
 
   return createPortal(
     <div
       className={clsx(
-        'fixed inset-0 z-50 flex items-center justify-center p-4 transition-all duration-[200ms]',
+        "fixed inset-0 z-50 flex items-center justify-center p-4 transition-all duration-[200ms]",
         isOpen
-          ? 'bg-black/35 opacity-100 pointer-events-auto'
-          : 'bg-black/0 opacity-0 pointer-events-none'
+          ? "bg-black/35 opacity-100 pointer-events-auto"
+          : "bg-black/0 opacity-0 pointer-events-none",
       )}
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
@@ -73,18 +79,28 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         className={clsx(
-          'flex max-h-[calc(100dvh-2rem)] w-full flex-col overflow-hidden rounded-[14px] border border-border/80 bg-surface shadow-modal transform transition-all',
+          "flex max-h-[calc(100dvh-2rem)] w-full flex-col overflow-hidden rounded-[14px] border border-border/80 bg-surface shadow-modal transform transition-all",
           isOpen
-            ? 'opacity-100 scale-100 translate-y-0 duration-[200ms] ease-[cubic-bezier(0.34,1.56,0.64,1)]'
-            : 'opacity-0 scale-95 translate-y-1 duration-[140ms] ease-[cubic-bezier(0.2,0,0,1)]',
-          maxWidths[maxWidth]
+            ? "opacity-100 scale-100 translate-y-0 duration-[200ms] ease-[cubic-bezier(0.34,1.56,0.64,1)]"
+            : "opacity-0 scale-95 translate-y-1 duration-[140ms] ease-[cubic-bezier(0.2,0,0,1)]",
+          maxWidths[maxWidth],
+          panelClassName,
         )}
       >
         {/* macOS Style Title Bar */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-border/70 bg-surface-secondary/60">
-          <div>
-            <h3 className="text-[13px] font-semibold text-text-primary tracking-[-0.01em]">{title}</h3>
-            {description && <p className="text-[11px] text-text-tertiary mt-0.5">{description}</p>}
+        <div className="shrink-0 flex items-center justify-between px-5 py-3.5 border-b border-border/70 bg-surface-secondary/60">
+          <div className="flex items-center gap-2 min-w-0">
+            {headerLeft}
+            <div className="min-w-0">
+              <h3 className="text-[13px] font-semibold text-text-primary tracking-[-0.01em] truncate">
+                {title}
+              </h3>
+              {description && (
+                <p className="text-[11px] text-text-tertiary mt-0.5">
+                  {description}
+                </p>
+              )}
+            </div>
           </div>
           <button
             onClick={onClose}
@@ -94,9 +110,13 @@ export function Modal({
             <X className="w-3.5 h-3.5 stroke-[1.5]" />
           </button>
         </div>
-        <div className="min-h-0 overflow-y-auto p-5">{children}</div>
+        <div
+          className={clsx("flex-1 min-h-0 overflow-y-auto p-5", bodyClassName)}
+        >
+          {children}
+        </div>
       </div>
     </div>,
-    document.body
+    document.body,
   );
 }

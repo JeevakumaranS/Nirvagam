@@ -148,17 +148,18 @@ export default function PosBillingPage() {
       setBills([]);
       setCart([]);
       setSelectedCustomerId('cust-walkin');
+      const activeShift = PosService.getActiveShift();
       const [prods, custs, pastBills, taxContext] = await Promise.all([
         PosService.getProducts(),
         PosService.getCustomers(),
-        PosService.getBills(),
+        activeShift ? PosService.getBills(activeShift.id) : Promise.resolve([]),
         PosService.getTaxContext().catch(() => null),
       ]);
       if (!mounted) return;
       setProducts(prods);
       setCustomers(custs);
       setBills(pastBills);
-      setShift(PosService.getActiveShift());
+      setShift(activeShift);
       const baseSettings = PosService.getSettings();
       setSettings(
         taxContext
@@ -436,7 +437,7 @@ export default function PosBillingPage() {
         if (!removed) return;
         setCart((prev) => prev.filter((_, i) => i !== idx));
         setUndoState({ item: removed, index: idx });
-        setSelectedCartIdx((prev) => Math.max(0, Math.min(prev, cart.length - 2)));
+        setSelectedCartIdx(Math.max(0, Math.min(idx, cart.length - 2)));
         return;
       }
       const item = cart[idx];
@@ -452,6 +453,7 @@ export default function PosBillingPage() {
         });
         return;
       }
+      setSelectedCartIdx(idx);
       setCart((prev) => prev.map((c, i) => (i === idx ? { ...c, qty: nextQty } : c)));
     },
     [cart, products, settings.soundEnabled, toast],
@@ -477,6 +479,12 @@ export default function PosBillingPage() {
     });
     setUndoState(null);
   };
+
+  useEffect(() => {
+    if (!lastAddedProductId) return;
+    const timer = window.setTimeout(() => setLastAddedProductId(null), 1500);
+    return () => window.clearTimeout(timer);
+  }, [lastAddedProductId]);
 
   useEffect(() => {
     if (!undoState) return;
@@ -666,6 +674,7 @@ export default function PosBillingPage() {
         .trim() ||
       'Cashier';
     const res = await PosService.completeBill({
+      shiftId: shift?.id,
       cashierName: activeCashierName,
       customer: selectedCustomer,
       items: cart,
@@ -691,36 +700,42 @@ export default function PosBillingPage() {
   return (
     <div className="h-[calc(100vh-5.25rem)] flex flex-col gap-2.5 overflow-hidden select-none">
       {/* TOP BAR */}
-      <header className="shrink-0 px-3 py-2 rounded-xl border border-border bg-surface shadow-subtle flex flex-wrap items-center justify-between gap-2">
+      <header className="shrink-0 px-3.5 py-2.5 rounded-xl border border-border/80 bg-surface shadow-subtle flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-accent/15 text-accent flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-accent/10 text-accent flex items-center justify-center shrink-0">
             <Store className="w-5 h-5" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h1 className="text-sm font-bold text-text-primary truncate">{settings.storeName}</h1>
+              <h1 className="text-sm font-bold text-text-primary tracking-tight truncate">
+                {settings.storeName || activeBusiness?.tradeName || 'POS Terminal'}
+              </h1>
               <Badge size="sm" variant={shift ? 'success' : 'danger'}>
                 {shift ? 'Shift Open' : 'Shift Closed'}
               </Badge>
             </div>
-            <div className="text-[11px] text-text-secondary flex items-center gap-2 flex-wrap">
-              <span>Branch: <strong>{activeBusiness?.branchName || '—'}</strong></span>
-              <span>•</span>
-              <span>Cashier: <strong>{shift?.cashierName || '—'}</strong></span>
-              <span>•</span>
-              <span className="font-mono">
+            <div className="text-[11px] text-text-secondary flex items-center gap-2 flex-wrap mt-0.5">
+              <span>
+                Branch: <strong className="font-medium text-text-primary">{activeBusiness?.branchName || '—'}</strong>
+              </span>
+              <span className="text-border">•</span>
+              <span>
+                Cashier: <strong className="font-medium text-text-primary">{shift?.cashierName || '—'}</strong>
+              </span>
+              <span className="text-border">•</span>
+              <span className="font-mono text-text-tertiary">
                 {now.toLocaleDateString()} {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
               </span>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <div
-            className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${
+            className={`h-9 px-2.5 rounded-lg text-xs font-medium flex items-center gap-1.5 ${
               isOnline
-                ? 'border-success/30 bg-success/10 text-success'
-                : 'border-danger/30 bg-danger/10 text-danger'
+                ? 'bg-success/10 text-success'
+                : 'bg-danger/10 text-danger'
             }`}
           >
             {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
@@ -731,7 +746,8 @@ export default function PosBillingPage() {
             type="button"
             onClick={() => setShortcutsOpen(true)}
             aria-label="Keyboard shortcuts"
-            className="min-w-[44px] min-h-[44px] rounded-xl border border-border bg-surface hover:bg-surface-secondary flex items-center justify-center text-text-secondary"
+            title="Keyboard shortcuts (?)"
+            className="w-9 h-9 rounded-lg hover:bg-surface-secondary flex items-center justify-center text-text-secondary hover:text-text-primary transition-colors"
           >
             <HelpCircle className="w-4 h-4" />
           </button>
@@ -740,7 +756,7 @@ export default function PosBillingPage() {
             <button
               type="button"
               onClick={() => setMenuOpen((p) => !p)}
-              className="min-h-[44px] px-3 rounded-xl border border-border bg-surface hover:bg-surface-secondary text-xs font-semibold text-text-primary flex items-center gap-1.5"
+              className="h-9 px-3 rounded-lg bg-surface-secondary/70 hover:bg-surface-secondary text-xs font-semibold text-text-primary flex items-center gap-1.5 transition-colors"
             >
               <Menu className="w-4 h-4" />
               <span>Menu</span>
@@ -756,7 +772,7 @@ export default function PosBillingPage() {
                   className="w-full min-h-[44px] px-3.5 text-left hover:bg-surface-secondary flex items-center gap-2.5 text-text-primary font-medium"
                 >
                   <RotateCcw className="w-4 h-4 text-accent" />
-                  <span>Sales Return / Refund</span>
+                  <span>Sales Return / History</span>
                 </button>
                 {settings.cashDrawerEnabled && (
                   <button
@@ -1128,6 +1144,16 @@ export default function PosBillingPage() {
         onOpenShift={(name, openingCash) => {
           const opened = PosService.openShift(name, openingCash);
           setShift(opened);
+          setBills([]);
+          setHeldBills([]);
+          if (activeBusiness?.id) {
+            PosService.saveHeldBills(activeBusiness.id, []);
+          }
+          setReceiptBill(null);
+          resetCurrentBill();
+          void PosService.getBills(opened.id)
+            .then((shiftBills) => setBills(shiftBills))
+            .catch(() => setBills([]));
           toast({ type: 'success', title: 'Shift Opened', message: `Welcome ${opened.cashierName}!` });
         }}
       />
@@ -1171,6 +1197,7 @@ export default function PosBillingPage() {
           const res = await PosService.processReturn({
             ...payload,
             products,
+            shiftId: shift?.id,
             cashierName: shift?.cashierName || 'Cashier',
           });
           setProducts(res.products);
@@ -1190,6 +1217,14 @@ export default function PosBillingPage() {
         onConfirmCloseShift={(countedCash) => {
           PosService.closeShift(countedCash);
           setShift(null);
+          setBills([]);
+          setHeldBills([]);
+          if (activeBusiness?.id) {
+            PosService.saveHeldBills(activeBusiness.id, []);
+          }
+          setReceiptBill(null);
+          setReturnOpen(false);
+          setPaymentOpen(false);
           setCloseShiftOpen(false);
           resetCurrentBill();
           toast({ type: 'info', title: 'Shift Closed', message: 'End-of-day shift closed.' });

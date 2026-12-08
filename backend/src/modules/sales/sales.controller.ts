@@ -26,7 +26,10 @@ export class SalesController {
   @Get('invoices')
   @RequirePermissions('sales_invoice:view')
   @ApiOperation({ summary: 'List sales invoices' })
-  async findAll(@CurrentUser() user: AuthUser, @Query() query: PaginationParams) {
+  async findAll(
+    @CurrentUser() user: AuthUser,
+    @Query() query: PaginationParams & { shiftId?: string },
+  ) {
     return this.salesService.findAll(user.businessId, user.branchId, query);
   }
 

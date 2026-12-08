@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Minus, PauseCircle, Percent, Plus, ShoppingCart, Tag, Trash2 } from 'lucide-react';
 import { CartTotals, computeLineDiscount, computeLineNet } from '@/services/pos/calculations';
 import { PosCartItem, PosDiscountType } from '@/services/pos/types';
@@ -44,16 +44,48 @@ export function Cart({
 }: CartProps) {
   const [editingDiscountIdx, setEditingDiscountIdx] = useState<number | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const listContainerRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  useEffect(() => {
+    const targetProductId = items[selectedIndex]?.productId;
+    if (!targetProductId) return;
+
+    const raf = window.requestAnimationFrame(() => {
+      const container = listContainerRef.current;
+      const rowEl = rowRefs.current.get(targetProductId);
+      if (!container || !rowEl) return;
+
+      const cRect = container.getBoundingClientRect();
+      const rRect = rowEl.getBoundingClientRect();
+      if (rRect.top < cRect.top) {
+        container.scrollBy({
+          top: rRect.top - cRect.top - 4,
+          behavior: 'smooth',
+        });
+      } else if (rRect.bottom > cRect.bottom) {
+        container.scrollBy({
+          top: rRect.bottom - cRect.bottom + 4,
+          behavior: 'smooth',
+        });
+      }
+    });
+
+    return () => window.cancelAnimationFrame(raf);
+  }, [items, selectedIndex, lastAddedProductId]);
 
   return (
     <div
       ref={cartContainerRef}
       tabIndex={-1}
       aria-label="Current bill cart"
-      className="flex flex-col flex-1 min-h-0 focus:outline-none focus:ring-2 focus:ring-accent/30 rounded-lg"
+      className="flex flex-col flex-1 min-h-0 focus:outline-none focus:ring-1 focus:ring-accent/40 rounded-lg"
     >
       {/* Cart Items List */}
-      <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-border/60 pr-1">
+      <div
+        ref={listContainerRef}
+        className="flex-1 min-h-0 overflow-y-auto divide-y divide-border/60 pr-1"
+      >
         {items.length === 0 ? (
           <div className="h-full min-h-[180px] flex flex-col items-center justify-center text-center p-6 text-text-tertiary">
             <ShoppingCart className="w-10 h-10 mb-2 opacity-30" />
@@ -71,6 +103,10 @@ export function Cart({
             return (
               <div
                 key={item.productId}
+                ref={(el) => {
+                  if (el) rowRefs.current.set(item.productId, el);
+                  else rowRefs.current.delete(item.productId);
+                }}
                 onClick={() => onSelectIndex(idx)}
                 className={`px-2.5 py-1.5 transition-colors duration-150 cursor-pointer ${
                   isSelected

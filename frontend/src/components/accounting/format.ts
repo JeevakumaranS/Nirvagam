@@ -8,6 +8,13 @@ export function formatINR(amount: number): string {
   }).format(abs);
   return amount < 0 ? `-₹${formatted}` : `₹${formatted}`;
 }
+
+export function getJournalTotals(lines: Array<{ debit?: number | string; credit?: number | string }>) {
+  const totalDebit = Math.round(lines.reduce((sum, line) => sum + Number(line.debit || 0), 0) * 100) / 100;
+  const totalCredit = Math.round(lines.reduce((sum, line) => sum + Number(line.credit || 0), 0) * 100) / 100;
+  return { totalDebit, totalCredit, isBalanced: totalDebit > 0 && Math.abs(totalDebit - totalCredit) < 0.01 };
+}
+
 export function exportToExcel(filename: string, headers: string[], rows: Array<Array<string | number>>) {
   const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
   worksheet['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length, c: headers.length - 1 } }) };

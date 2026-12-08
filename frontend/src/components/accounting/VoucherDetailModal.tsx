@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { AuditLogPanel } from './AuditLogPanel';
-import { formatINR } from './format';
+import { formatINR, getJournalTotals } from './format';
 import { useToast } from '@/components/ui/toast';
 import { loadAuditHistory } from '@/services/accounting/accounting-api';
 import { RotateCcw, PlusCircle } from 'lucide-react';
@@ -231,9 +231,17 @@ export function VoucherDetailModal({
                   </tr>
                 );
               })}
+              {(() => {
+                const totals = getJournalTotals(voucher.lines);
+                return <tr className="border-t border-border bg-surface-secondary/50 font-semibold"><td className="px-3 py-3" colSpan={2}>Total</td><td className="px-3 py-3 text-right font-mono">{formatINR(totals.totalDebit)}</td><td className="px-3 py-3 text-right font-mono">{formatINR(totals.totalCredit)}</td></tr>;
+              })()}
             </tbody>
           </table>
           </div>
+          {(() => {
+            const totals = getJournalTotals(voucher.lines);
+            return <div className="mt-3 flex justify-end"><Badge variant={totals.isBalanced ? "success" : "danger"}>{totals.isBalanced ? "Journal Balanced" : "Journal Unbalanced"}</Badge></div>;
+          })()}
         </section>
 
         <section>

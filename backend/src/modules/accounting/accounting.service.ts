@@ -62,6 +62,16 @@ export class AccountingService {
     return value.toFixed(2);
   }
 
+  /**
+   * Return an account's balance in its normal (positive) direction.
+   * Assets and expenses normally carry debit balances; liabilities, equity,
+   * and income normally carry credit balances.
+   */
+  private normalBalance(group: string, debit: Prisma.Decimal, credit: Prisma.Decimal): Prisma.Decimal {
+    const net = debit.sub(credit);
+    return ['LIABILITY', 'EQUITY', 'INCOME'].includes(group) ? net.neg() : net;
+  }
+
   /** Treat date-only UI filters as full calendar days in UTC storage. */
   private queryDate(value: unknown, endOfDay = false): Date {
     const raw = String(value || '');
@@ -1190,6 +1200,7 @@ export class AccountingService {
             journalEntry: {
               businessId,
               status: 'POSTED',
+              OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }],
               ...(to || from ? { date: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
               ...(query.branchId ? { branchId: query.branchId } : {}),
             },
@@ -1465,18 +1476,19 @@ export class AccountingService {
     if (!account) throw new BadRequestException('Account not found');
     const where: any = {
       accountId,
-      journalEntry: { businessId, status: 'POSTED', date: { lte: to }, ...(query.branchId ? { branchId: query.branchId } : {}) },
+      journalEntry: { businessId, status: 'POSTED', OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }], date: { lte: to }, ...(query.branchId ? { branchId: query.branchId } : {}) },
     };
     const [before, rows] = await Promise.all([
       this.prisma.journalLine.findMany({ where: { ...where, journalEntry: { ...where.journalEntry, date: { lt: from } } }, include: { journalEntry: true }, orderBy: { journalEntry: { date: 'asc' } } }),
       this.prisma.journalLine.findMany({ where: { ...where, journalEntry: { ...where.journalEntry, date: { gte: from, lte: to } } }, include: { journalEntry: true }, orderBy: [{ journalEntry: { date: 'asc' } }, { id: 'asc' }] }),
     ]);
-    const opening = before.reduce((sum, line) => sum.add(this.decimal(line.debit).sub(this.decimal(line.credit))), this.decimal(0));
+    const openingRaw = before.reduce((sum, line) => sum.add(this.decimal(line.debit).sub(this.decimal(line.credit))), this.decimal(0));
+    const opening = this.normalBalance(account.group, openingRaw, this.decimal(0));
     let running = opening;
     const entries = rows.map((line) => {
       const debit = this.decimal(line.debit);
       const credit = this.decimal(line.credit);
-      running = running.add(debit).sub(credit);
+      running = running.add(this.normalBalance(account.group, debit, credit));
       return { id: line.id, voucherId: line.journalEntryId, date: line.journalEntry.date, voucherNumber: line.journalEntry.entryNumber, reference: line.journalEntry.reference, narration: line.journalEntry.narration, debit: this.money(debit), credit: this.money(credit), runningBalance: this.money(running) };
     });
     return { account, openingBalance: this.money(opening), closingBalance: this.money(running), entries };
@@ -1528,7 +1540,7 @@ export class AccountingService {
         overdueDays: Math.max(0, Math.floor((asOf.getTime() - invoice.dueDate.getTime()) / 86400000)),
         status: balance.lte(0) ? 'PAID' : paid.gt(0) ? 'PARTIALLY_PAID' : 'UNPAID',
       };
-    });
+    }).filter((invoice) => this.decimal(invoice.balance).gt(0.005));
   }
 
   async getPayables(businessId: string, query: any = {}) {
@@ -1570,7 +1582,7 @@ export class AccountingService {
         overdueDays: Math.max(0, Math.floor((asOf.getTime() - invoice.dueDate.getTime()) / 86400000)),
         status: balance.lte(0) ? 'PAID' : paid.gt(0) ? 'PARTIALLY_PAID' : 'UNPAID',
       };
-    });
+    }).filter((invoice) => this.decimal(invoice.balance).gt(0.005));
   }
 
   async getPartyLedger(businessId: string, query: any = {}) {
@@ -1579,23 +1591,120 @@ export class AccountingService {
     const from = query.from ? this.queryDate(query.from) : new Date('1970-01-01T00:00:00.000Z');
     const to = query.to ? this.queryDate(query.to, true) : new Date();
     const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
+    const branchId = query.branchId && query.branchId !== 'ALL' ? query.branchId : undefined;
     const baseWhere: any = {
       partyType,
       partyId: query.partyId,
-      journalEntry: { businessId, status: 'POSTED', ...branch, date: { lte: to } },
+      journalEntry: { businessId, status: 'POSTED', OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }], ...branch, date: { lte: to } },
     };
-    const [openingLines, lines] = await Promise.all([
-      this.prisma.journalLine.findMany({ where: { ...baseWhere, journalEntry: { ...baseWhere.journalEntry, date: { lt: from } } }, include: { journalEntry: true } }),
-      this.prisma.journalLine.findMany({ where: { ...baseWhere, journalEntry: { ...baseWhere.journalEntry, date: { gte: from, lte: to } } }, include: { journalEntry: true }, orderBy: [{ journalEntry: { date: 'asc' } }, { id: 'asc' }] }),
+    const [openingLines, lines, customerPayments] = await Promise.all([
+      this.prisma.journalLine.findMany({ where: { ...baseWhere, journalEntry: { ...baseWhere.journalEntry, date: { lt: from } } }, include: { journalEntry: true, account: { select: { isCash: true, isBank: true } } } }),
+      this.prisma.journalLine.findMany({ where: { ...baseWhere, journalEntry: { ...baseWhere.journalEntry, date: { gte: from, lte: to } } }, include: { journalEntry: true, account: { select: { isCash: true, isBank: true } } }, orderBy: [{ journalEntry: { date: 'asc' } }, { id: 'asc' }] }),
+      partyType === 'CUSTOMER'
+        ? this.prisma.payment.findMany({
+            where: {
+              customerId: query.partyId,
+              type: 'CUSTOMER_RECEIPT',
+              branch: { businessId, ...(branchId ? { id: branchId } : {}) },
+              paymentDate: { lte: to },
+            },
+            include: {
+              allocations: {
+                include: { salesInvoice: { select: { invoiceNumber: true, branchId: true, documentStatus: true, grandTotal: true, journalEntryId: true } } },
+              },
+            },
+            orderBy: { paymentDate: 'asc' },
+          })
+        : Promise.resolve([]),
     ]);
-    let opening = openingLines.reduce((sum, line) => sum.add(this.decimal(line.debit).sub(this.decimal(line.credit))), this.decimal(0));
-    let running = opening;
-    const entries = lines.map((line) => {
+    const partyGroup = partyType === 'CUSTOMER' ? 'ASSET' : 'LIABILITY';
+    const partyAmounts = (line: any) => {
       const debit = this.decimal(line.debit);
       const credit = this.decimal(line.credit);
-      running = running.add(debit).sub(credit);
+      // Billing-time receipts carry the customer reference on the selected
+      // Cash/Bank debit line. Present that cash movement as an AR credit in
+      // the customer subledger while leaving the GL posting unchanged.
+      if (partyType === 'CUSTOMER' && (line.account?.isCash || line.account?.isBank) && debit.gt(0)) {
+        return { debit: this.decimal(0), credit: debit };
+      }
+      return { debit, credit };
+    };
+    const openingRaw = openingLines.reduce((sum, line) => {
+      const amounts = partyAmounts(line);
+      return sum.add(amounts.debit).sub(amounts.credit);
+    }, this.decimal(0));
+    let opening = this.normalBalance(partyGroup, openingRaw, this.decimal(0));
+    let running = opening;
+    const entries = lines.map((line) => {
+      const amounts = partyAmounts(line);
+      const debit = amounts.debit;
+      const credit = amounts.credit;
+      running = running.add(this.normalBalance(partyGroup, debit, credit));
       return { id: line.id, voucherId: line.journalEntryId, date: line.journalEntry.date, voucherNumber: line.journalEntry.entryNumber, reference: line.journalEntry.reference, narration: line.journalEntry.narration, debit: this.money(debit), credit: this.money(credit), runningBalance: this.money(running) };
     });
+
+    // Billing-time customer receipts are allocated to the invoice, but the
+    // sale journal only carries the outstanding AR line. Include those real
+    // allocations in the party history without changing posted journals.
+    if (partyType === 'CUSTOMER') {
+      const statementJournalIds = new Set<string>([
+        ...openingLines.map((line: any) => line.journalEntryId),
+        ...lines.map((line: any) => line.journalEntryId),
+      ]);
+      const representedPaymentIds = new Set<string>();
+      for (const line of lines as any[]) {
+        const key = line.journalEntry?.idempotencyKey;
+        if (!key) continue;
+        const normalizedKey = String(key);
+        representedPaymentIds.add(normalizedKey);
+        if (normalizedKey.startsWith('sales-payment:')) {
+          representedPaymentIds.add(normalizedKey.slice('sales-payment:'.length));
+        }
+      }
+      for (const payment of customerPayments as any[]) {
+        const representedByPartyLine = lines.some((line: any) =>
+          line.partyType === 'CUSTOMER' &&
+          line.partyId === query.partyId &&
+          (this.decimal(line.credit).eq(this.decimal(payment.amount)) || this.decimal(line.debit).eq(this.decimal(payment.amount))),
+        );
+        if (representedPaymentIds.has(payment.id) || (payment.idempotencyKey && representedPaymentIds.has(payment.idempotencyKey)) || representedByPartyLine) continue;
+        const allocations = (payment.allocations || []).filter((allocation: any) => {
+          const invoice = allocation.salesInvoice;
+          const amount = this.decimal(allocation.amount);
+          return invoice?.documentStatus === 'POSTED' &&
+            (!branchId || invoice.branchId === branchId) &&
+            Boolean(invoice.journalEntryId && statementJournalIds.has(invoice.journalEntryId)) &&
+            amount.gt(0) &&
+            amount.lte(this.decimal(invoice.grandTotal));
+        });
+        for (const allocation of allocations) {
+          const amount = this.decimal(allocation.amount);
+          if (!amount.gt(0)) continue;
+          const synthetic = {
+            id: `payment-allocation:${payment.id}:${allocation.id}`,
+            voucherId: payment.id,
+            date: payment.paymentDate,
+            voucherNumber: payment.reference || `PAY-${payment.id}`,
+            reference: payment.reference,
+            narration: `Payment received for ${allocation.salesInvoice?.invoiceNumber || 'customer invoice'}`,
+            debit: this.money(this.decimal(0)),
+            credit: this.money(amount),
+            runningBalance: '',
+          };
+          if (payment.paymentDate < from) {
+            opening = opening.sub(amount);
+          } else {
+            entries.push(synthetic);
+          }
+        }
+      }
+      entries.sort((a: any, b: any) => new Date(a.date).getTime() - new Date(b.date).getTime() || String(a.id).localeCompare(String(b.id)));
+      running = opening;
+      for (const entry of entries) {
+        running = running.add(this.normalBalance(partyGroup, this.decimal(entry.debit), this.decimal(entry.credit)));
+        entry.runningBalance = this.money(running);
+      }
+    }
     return { partyType, partyId: query.partyId, openingBalance: this.money(opening), closingBalance: this.money(running), entries };
   }
 
@@ -1611,7 +1720,7 @@ export class AccountingService {
     const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const accounts = await this.prisma.chartOfAccount.findMany({
       where: { businessId },
-      include: { journalLines: { where: { journalEntry: { businessId, status: 'POSTED', ...branch, date: { lte: asOf } } }, select: { debit: true, credit: true } } },
+      include: { journalLines: { where: { journalEntry: { businessId, status: 'POSTED', OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }], ...branch, date: { lte: asOf } } }, select: { debit: true, credit: true } } },
       orderBy: { code: 'asc' },
     });
     const rows = accounts.map((account) => {
@@ -1629,7 +1738,7 @@ export class AccountingService {
     const equityTotal = statementRows
       .filter((row) => row.group === 'EQUITY')
       .reduce((sum, row) => sum.add(this.decimal(row.balance)), this.decimal(0));
-    const income = await this.getProfitLoss(businessId, { to: asOf });
+    const income = await this.getProfitLoss(businessId, { to: asOf, ...(query.branchId ? { branchId: query.branchId } : {}) });
     const totalEquity = equityTotal.add(this.decimal(income.netProfit));
     return {
       asOf,
@@ -1655,8 +1764,8 @@ export class AccountingService {
     const configuredClassifications = (settings?.cashFlowClassifications || {}) as Record<string, string>;
     const cashIds = new Set(cashAccounts.map((account) => account.id));
     const [openingRows, rows] = await Promise.all([
-      this.prisma.journalEntry.findMany({ where: { businessId, status: 'POSTED', ...branch, date: { lt: from } }, include: { lines: { select: { accountId: true, debit: true, credit: true } } } }),
-      this.prisma.journalEntry.findMany({ where: { businessId, status: 'POSTED', ...branch, date: { gte: from, lte: to } }, include: { lines: { include: { account: { select: { id: true, group: true } } } } }, orderBy: [{ date: 'asc' }, { entryNumber: 'asc' }] }),
+      this.prisma.journalEntry.findMany({ where: { businessId, status: 'POSTED', OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }], ...branch, date: { lt: from } }, include: { lines: { select: { accountId: true, debit: true, credit: true } } } }),
+      this.prisma.journalEntry.findMany({ where: { businessId, status: 'POSTED', OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }], ...branch, date: { gte: from, lte: to } }, include: { lines: { include: { account: { select: { id: true, group: true } } } } }, orderBy: [{ date: 'asc' }, { entryNumber: 'asc' }] }),
     ]);
     const openingCash = openingRows.reduce((total, journal) => total.add(journal.lines.filter((line) => cashIds.has(line.accountId)).reduce((sum, line) => sum.add(this.decimal(line.debit).sub(this.decimal(line.credit))), this.decimal(0))), this.decimal(0));
     let operatingInflow = this.decimal(0);
@@ -1711,8 +1820,9 @@ export class AccountingService {
           businessId,
           branchId: statement.branchId,
           status: 'POSTED',
-          date: { gte: periodStart, lte: periodEnd },
           OR: [{ sourceType: null }, { sourceType: { not: 'OPENING_BALANCE' } }],
+          NOT: { sourceType: 'REVERSAL' },
+          date: { gte: periodStart, lte: periodEnd },
         },
       },
       select: { debit: true, credit: true },
@@ -2145,7 +2255,7 @@ export class AccountingService {
     const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const accounts = await this.prisma.chartOfAccount.findMany({
       where: { businessId },
-      include: { journalLines: { where: { journalEntry: { businessId, status: 'POSTED', ...branch, date: { lte: to } }, }, select: { debit: true, credit: true, journalEntry: { select: { date: true } } } } },
+      include: { journalLines: { where: { journalEntry: { businessId, status: 'POSTED', OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }], ...branch, date: { lte: to } }, }, select: { debit: true, credit: true, journalEntry: { select: { date: true } } } } },
       orderBy: { code: 'asc' },
     });
     let totalDebit = this.decimal(0);
