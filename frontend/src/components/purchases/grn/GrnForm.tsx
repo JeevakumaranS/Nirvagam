@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { clsx } from 'clsx';
-import { AlertCircle, ArrowLeft, Check, Lock, PackageCheck, Plus, Trash2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Lock, PackageCheck, Plus, Trash2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { generateUuidV7 } from '@/lib/uuidv7';
 import { formatSupplierDisplayName } from '@/lib/formatters';
@@ -15,7 +15,7 @@ import { useToast } from '@/components/ui/toast';
 import { GrnSummaryCard } from './GrnSummaryCard';
 
 const GRN_ITEMS_GRID =
-  'lg:grid lg:grid-cols-[minmax(180px,2.5fr)_84px_84px_84px_140px] xl:grid-cols-[minmax(220px,2.5fr)_90px_90px_90px_150px] lg:items-start lg:gap-4';
+  'lg:grid lg:grid-cols-[minmax(0,3fr)_minmax(76px,0.9fr)_minmax(76px,0.9fr)_minmax(76px,0.9fr)_minmax(130px,1.4fr)] lg:items-center lg:gap-3';
 
 interface GrnLineItem {
   variantId?: string;
@@ -392,88 +392,28 @@ export function GrnForm({
     else onClose();
   };
 
-  const poStatusUpper = String(selectedPo?.status || 'ORDER_PLACED').toUpperCase();
-  const currentStepIdx =
-    poStatusUpper === 'CLOSED' || poStatusUpper === 'COMPLETED'
-      ? 2
-      : poStatusUpper === 'PARTIALLY_RECEIVED'
-        ? 1
-        : 0;
-
-  const stepperSteps = [
-    { label: 'Order Placed' },
-    { label: 'Partially Received' },
-    { label: 'Fully Received' },
-  ];
-
   return (
     <div className="mx-auto max-w-[1200px] space-y-6 pb-24">
       {/* Page Header */}
-      <div className="flex flex-col gap-4">
-        <div className="flex items-start gap-3">
-          <Button
-            type="button"
-            size="md"
-            variant="secondary"
-            onClick={handleCancelClick}
-            className="min-h-[40px] shrink-0"
-            icon={<ArrowLeft className="w-4 h-4" />}
-          >
-            Back
-          </Button>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-3">
-              <h1 className="font-heading text-2xl font-bold text-text-primary leading-tight">
-                Goods Received Note (GRN)
-              </h1>
-              <StatusBadge status={selectedPo?.status || 'ORDER_PLACED'} />
-            </div>
-            <p className="mt-1 text-sm text-text-secondary">
-              Record the goods that arrived. Stock increases when you confirm.
-            </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={handleCancelClick}
+          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium text-text-secondary hover:text-text-primary hover:bg-surface-secondary transition-colors shrink-0"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Back</span>
+        </button>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="font-heading text-2xl font-bold text-text-primary leading-tight">
+              Goods Received Note (GRN)
+            </h1>
+            <StatusBadge status={selectedPo?.status || 'ORDER_PLACED'} />
           </div>
-        </div>
-
-        {/* Status Stepper with Connecting Line */}
-        <div className="rounded-xl border border-border bg-surface p-4 shadow-subtle">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-0">
-            {stepperSteps.map((step, idx) => {
-              const isCompleted = idx < currentStepIdx;
-              const isCurrent = idx === currentStepIdx;
-              return (
-                <React.Fragment key={step.label}>
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    <span
-                      className={clsx(
-                        'h-7 w-7 rounded-full inline-flex items-center justify-center text-xs font-semibold shrink-0',
-                        isCompleted
-                          ? 'bg-success text-white'
-                          : isCurrent
-                            ? 'bg-accent text-white'
-                            : 'bg-surface-secondary text-text-tertiary border border-border',
-                      )}
-                    >
-                      {isCompleted ? <Check className="w-4 h-4" /> : idx + 1}
-                    </span>
-                    <span
-                      className={clsx(
-                        'text-sm font-medium',
-                        isCurrent || isCompleted ? 'text-text-primary' : 'text-text-tertiary',
-                      )}
-                    >
-                      {step.label}
-                    </span>
-                  </div>
-                  {idx < stepperSteps.length - 1 && (
-                    <div
-                      aria-hidden="true"
-                      className="hidden sm:block flex-1 h-0.5 mx-4 bg-border"
-                    />
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </div>
+          <p className="mt-0.5 text-sm text-text-secondary">
+            Record the goods that arrived. Stock increases when you confirm.
+          </p>
         </div>
       </div>
 
@@ -716,9 +656,9 @@ export function GrnForm({
               </div>
             ) : (
               <div>
-                {/* Desktop Fixed Header (no horizontal scroll on desktop) */}
+                {/* Desktop Fixed Header */}
                 <div
-                  className={`hidden ${GRN_ITEMS_GRID} px-2 py-2.5 text-xs font-semibold uppercase tracking-section text-[#4B5563] dark:text-text-secondary border-b border-border`}
+                  className={`hidden ${GRN_ITEMS_GRID} px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-text-secondary bg-surface-secondary/40 rounded-t-lg border-b border-border`}
                 >
                   <div className="min-w-0">Item</div>
                   <div className="min-w-0 text-right">Ordered</div>
@@ -727,7 +667,7 @@ export function GrnForm({
                   <div className="min-w-0 text-right">Receiving Now</div>
                 </div>
 
-                <div className="divide-y divide-border">
+                <div className="divide-y divide-border/70">
                   {lines.map((line, idx) => {
                     const recQty = Number(line.receivingNow || 0);
                     const isOver = !line.isUnlisted && recQty > line.pending;
@@ -1040,15 +980,14 @@ export function GrnForm({
               </div>
             )}
 
-            <Button
+            <button
               type="button"
-              variant="secondary"
               onClick={handleAddUnlistedItem}
-              className="w-full min-h-[44px] h-11 text-md font-medium border-dashed rounded-lg hover:border-accent hover:text-accent focus-visible:ring-2 focus-visible:ring-accent"
-              icon={<Plus className="w-4 h-4" />}
+              className="w-full h-11 rounded-lg border border-dashed border-accent/45 bg-accent/5 hover:bg-accent/10 hover:border-accent text-sm font-semibold text-accent flex items-center justify-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
-              Add unlisted item
-            </Button>
+              <Plus className="w-4 h-4" />
+              <span>Add unlisted item</span>
+            </button>
           </section>
         </div>
 
@@ -1136,7 +1075,7 @@ export function GrnForm({
               Stay on Page
             </Button>
             <Button type="button" variant="danger" onClick={onClose}>
-              Discard &amp; Leave
+              Discard & Leave
             </Button>
           </div>
         </div>

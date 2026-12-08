@@ -6,7 +6,7 @@ import { Trash2 } from 'lucide-react';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 
 export const INVOICE_ITEMS_GRID =
-  'md:grid md:grid-cols-[minmax(120px,2fr)_64px_78px_82px_78px_92px_40px] md:items-start md:gap-2';
+  'md:grid md:grid-cols-[minmax(0,3fr)_minmax(60px,0.9fr)_minmax(78px,1.2fr)_minmax(84px,1.2fr)_minmax(74px,1.1fr)_minmax(90px,1.6fr)_36px] md:items-start md:gap-2';
 
 export interface InvoiceLineItem {
   variantId?: string;
@@ -203,7 +203,7 @@ export function LineItemRow({
             onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => onChange({ ...line, quantity: sanitizeDecimalInput(e.target.value) })}
             className={clsx(
-              'w-full h-10 px-2.5 rounded-lg border bg-surface text-right text-sm font-mono tabular-nums text-text-primary placeholder:text-slate-400 dark:placeholder:text-slate-500',
+              'w-full h-10 px-2.5 rounded-lg border bg-surface text-center text-sm font-mono tabular-nums text-text-primary placeholder:text-slate-400 dark:placeholder:text-slate-500',
               'focus-visible:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent',
               invalid && qty <= 0 ? 'border-danger' : 'border-border',
             )}

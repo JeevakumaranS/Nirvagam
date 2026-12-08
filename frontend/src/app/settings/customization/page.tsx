@@ -9,6 +9,7 @@ import { Select } from '@/components/ui/select';
 import { Modal } from '@/components/ui/modal';
 import { Switch } from '@/components/ui/switch';
 import { Skeleton } from '@/components/ui/skeleton';
+import { InvoiceTemplatesPanel } from '@/components/invoice-templates/invoice-templates-panel';
 import {
   Layers,
   Plus,
@@ -27,6 +28,7 @@ import {
   Ruler,
   Trash2,
   Receipt,
+  FileText,
 } from 'lucide-react';
 
 export default function CustomizationPage() {
@@ -43,7 +45,7 @@ export default function CustomizationPage() {
   const [additionalCharges, setAdditionalCharges] = useState<any[]>([]);
   const [newCharge, setNewCharge] = useState({ name: '' });
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'units' | 'taxes' | 'charges' | 'fields' | 'entities' | 'templates' | 'history'>('units');
+  const [activeTab, setActiveTab] = useState<'units' | 'taxes' | 'charges' | 'fields' | 'entities' | 'templates' | 'history' | 'invoiceTemplates'>('units');
 
   // Modals
   const [isAddFieldModalOpen, setIsAddFieldModalOpen] = useState(false);
@@ -74,6 +76,12 @@ export default function CustomizationPage() {
     loadUnits();
     loadTaxRates();
     loadAdditionalCharges();
+  }, []);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('tab') === 'invoice-templates') {
+      setActiveTab('invoiceTemplates');
+    }
   }, []);
 
   async function loadTaxRates() {
@@ -406,15 +414,17 @@ export default function CustomizationPage() {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-[17px] font-semibold text-text-primary tracking-[-0.01em]">
-            Settings
+            {activeTab === 'invoiceTemplates' ? 'Invoice Templates' : 'Settings'}
           </h2>
           <p className="text-[12px] text-text-secondary mt-0.5">
-            Configure active measurement units, custom fields, and workspace schema settings.
+            {activeTab === 'invoiceTemplates'
+              ? 'Manage, import and customize the printing templates used across your business documents.'
+              : 'Configure active measurement units, custom fields, and workspace schema settings.'}
           </p>
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2.5">
+        {activeTab !== 'invoiceTemplates' && <div className="flex items-center gap-2.5">
           <Button
             size="sm"
             variant="secondary"
@@ -433,7 +443,7 @@ export default function CustomizationPage() {
             <Plus className="w-3.5 h-3.5 stroke-[1.5]" />
             <span>Add Field</span>
           </Button>
-        </div>
+        </div>}
       </div>
 
       {/* Segmented Navigation Tabs */}
@@ -510,6 +520,17 @@ export default function CustomizationPage() {
           }`}
         >
           Change History
+        </button>
+        <button
+          onClick={() => setActiveTab('invoiceTemplates')}
+          className={`px-3 py-1.5 rounded-md text-[12px] font-medium transition-all flex items-center gap-1.5 ${
+            activeTab === 'invoiceTemplates'
+              ? 'bg-surface text-accent shadow-subtle'
+              : 'text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          <FileText className="w-3.5 h-3.5" />
+          Invoice Templates
         </button>
       </div>
 
@@ -932,6 +953,8 @@ export default function CustomizationPage() {
           </table>
         </div>
       )}
+
+      {activeTab === 'invoiceTemplates' && <InvoiceTemplatesPanel />}
 
       {/* MODAL 1: ADD CUSTOM FIELD */}
       <Modal

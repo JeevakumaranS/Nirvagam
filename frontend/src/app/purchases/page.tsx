@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -29,6 +29,9 @@ import {
   Printer,
   ArrowRight,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  MoreVertical,
   XCircle,
   Send,
   Eye,
@@ -56,6 +59,12 @@ function PurchasesPageInner() {
   const [tab, setTab] = useState<MainTab>(validTab);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [dateFilter, setDateFilter] = useState<string>("ALL");
+  const [page, setPage] = useState(1);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [convertingId, setConvertingId] = useState<string | null>(null);
+  const pageSize = 10;
 
   const [rows, setRows] = useState<any[]>([]);
   const [suppliers, setSuppliers] = useState<any[]>([]);
@@ -117,6 +126,66 @@ function PurchasesPageInner() {
   useEffect(() => {
     loadTabList();
   }, [loadTabList]);
+
+  useEffect(() => {
+    setPage(1);
+    setOpenMenuId(null);
+  }, [tab, search, statusFilter, dateFilter]);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const close = () => setOpenMenuId(null);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [openMenuId]);
+
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
+    return rows.filter((row) => {
+      if (statusFilter !== "ALL" && row.status !== statusFilter) return false;
+
+      if (dateFilter !== "ALL") {
+        const rawDate =
+          row.invoiceDate || row.orderDate || row.grnDate || row.requestDate || row.createdAt;
+        const rowTime = rawDate ? new Date(rawDate).getTime() : 0;
+        if (!rowTime) return false;
+        if (dateFilter === "TODAY" && rowTime < startOfToday) return false;
+        if (dateFilter === "7D" && rowTime < startOfToday - 6 * 86400000) return false;
+        if (dateFilter === "30D" && rowTime < startOfToday - 29 * 86400000) return false;
+        if (dateFilter === "MONTH" && rowTime < startOfMonth) return false;
+      }
+
+      if (q) {
+        const docNo = String(
+          row.docNo ||
+            row.invoiceNumber ||
+            row.orderNumber ||
+            row.grnNumber ||
+            row.requestNumber ||
+            "",
+        ).toLowerCase();
+        const suppName = String(
+          formatSupplierDisplayName(row.supplier) || row.department || "",
+        ).toLowerCase();
+        const billNo = String(row.supplierBillNumber || "").toLowerCase();
+        if (!docNo.includes(q) && !suppName.includes(q) && !billNo.includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [rows, search, statusFilter, dateFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedRows = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredRows.slice(start, start + pageSize);
+  }, [filteredRows, safePage]);
 
   const openNewDoc = (
     kind: PurchaseDocKind,
@@ -208,21 +277,34 @@ function PurchasesPageInner() {
               status === "PARTIALLY_RECEIVED"
             ? "warning"
             : "neutral";
+    const labelMap: Record<string, string> = {
+      APPROVED: "Approved",
+      ORDER_PLACED: "Order Placed",
+      POSTED: "Posted",
+      PAID: "Paid",
+      FULLY_RECEIVED: "Fully Received",
+      PENDING_APPROVAL: "Pending",
+      PARTIALLY_PAID: "Partially Paid",
+      PARTIALLY_RECEIVED: "Partially Received",
+      REJECTED: "Rejected",
+      CANCELLED: "Cancelled",
+      DRAFT: "Draft",
+    };
     return (
-      <Badge size="sm" variant={variant}>
-        {status === "ORDER_PLACED" ? "Order Placed" : status}
+      <Badge size="sm" variant={variant} className="rounded-full px-2.5 py-0.5 text-[11px] font-medium">
+        {labelMap[status] || status}
       </Badge>
     );
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-text-primary">
+          <h1 className="text-lg font-bold text-text-primary tracking-tight">
             {t("page_purchasesTitle")}
-          </h2>
+          </h1>
           <p className="text-xs text-text-secondary mt-0.5">
             {t("page_purchasesSub")}
           </p>
@@ -233,6 +315,7 @@ function PurchasesPageInner() {
             variant="secondary"
             onClick={loadTabList}
             icon={<RefreshCw className="w-3.5 h-3.5" />}
+            className="h-9"
           >
             Refresh
           </Button>
@@ -241,6 +324,7 @@ function PurchasesPageInner() {
             variant="primary"
             onClick={() => openNewDoc("INVOICE", "DIRECT")}
             icon={<Plus className="w-3.5 h-3.5" />}
+            className="h-9"
           >
             Direct Purchase Invoice
           </Button>
@@ -250,6 +334,7 @@ function PurchasesPageInner() {
               variant="secondary"
               onClick={() => openNewDoc("PR")}
               icon={<Plus className="w-3.5 h-3.5" />}
+              className="h-9"
             >
               New Purchase Request
             </Button>
@@ -260,6 +345,7 @@ function PurchasesPageInner() {
               variant="secondary"
               onClick={() => openNewDoc("PO")}
               icon={<Plus className="w-3.5 h-3.5" />}
+              className="h-9"
             >
               New Purchase Order
             </Button>
@@ -270,6 +356,7 @@ function PurchasesPageInner() {
               variant="secondary"
               onClick={() => openNewDoc("GRN")}
               icon={<Plus className="w-3.5 h-3.5" />}
+              className="h-9"
             >
               New GRN
             </Button>
@@ -278,115 +365,188 @@ function PurchasesPageInner() {
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex flex-wrap gap-1 p-1 bg-surface-secondary/70 rounded-xl border border-border text-xs">
+      <div className="border-b border-border flex flex-wrap gap-1 sm:gap-2">
         {[
           { id: "requests", label: "Purchase Requests (PR)" },
           { id: "orders", label: "Purchase Orders (PO)" },
           { id: "grns", label: "Goods Received (GRN)" },
           { id: "invoices", label: "Purchase Invoices" },
-        ].map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setTab(t.id as MainTab)}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all ${tab === t.id ? "bg-surface text-accent shadow-xs" : "text-text-secondary hover:text-text-primary"}`}
-          >
-            {t.label}
-          </button>
-        ))}
+        ].map((tItem) => {
+          const active = tab === tItem.id;
+          return (
+            <button
+              key={tItem.id}
+              type="button"
+              onClick={() => {
+                setTab(tItem.id as MainTab);
+                setStatusFilter("ALL");
+              }}
+              className={`relative px-3.5 py-2.5 text-xs font-medium transition-colors border-b-2 -mb-px ${
+                active
+                  ? "border-accent text-accent font-semibold"
+                  : "border-transparent text-text-secondary hover:text-text-primary hover:border-border"
+              }`}
+            >
+              {tItem.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Sub-views */}
-      <>
-          <div className="max-w-sm">
+      {/* Main Card: Search, Filters, Table, Pagination */}
+      <div className="rounded-xl border border-border bg-surface shadow-subtle overflow-hidden">
+        {/* Search & Filters */}
+        <div className="p-3.5 border-b border-border/70 bg-surface-secondary/30 flex flex-col md:flex-row items-stretch md:items-center gap-2.5">
+          <div className="flex-1 min-w-0">
             <Input
-              placeholder="Search document number..."
+              placeholder="Search document number or supplier..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              prefixIcon={<Search className="w-3.5 h-3.5" />}
+              prefixIcon={<Search className="w-4 h-4" />}
+              className="h-9 rounded-lg text-xs"
             />
           </div>
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+            <select
+              aria-label="Filter by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="h-9 px-3 rounded-lg border border-border bg-surface text-xs font-medium text-text-primary focus:outline-none focus:border-accent"
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="DRAFT">Draft</option>
+              <option value="PENDING_APPROVAL">Pending</option>
+              <option value="APPROVED">Approved</option>
+              <option value="ORDER_PLACED">Order Placed</option>
+              <option value="PARTIALLY_RECEIVED">Partially Received</option>
+              <option value="FULLY_RECEIVED">Fully Received</option>
+              <option value="POSTED">Posted</option>
+              <option value="PAID">Paid</option>
+              <option value="REJECTED">Rejected</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
+            <select
+              aria-label="Filter by date range"
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value)}
+              className="h-9 px-3 rounded-lg border border-border bg-surface text-xs font-medium text-text-primary focus:outline-none focus:border-accent"
+            >
+              <option value="ALL">All Dates</option>
+              <option value="TODAY">Today</option>
+              <option value="7D">Last 7 Days</option>
+              <option value="30D">Last 30 Days</option>
+              <option value="MONTH">This Month</option>
+            </select>
+          </div>
+        </div>
 
-          {loading ? (
-            <div className="space-y-2">
-              <Skeleton className="h-9 w-full" />
-              <Skeleton className="h-12 w-full" />
-            </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Document</TableHead>
-                  <TableHead>Supplier</TableHead>
-                  <TableHead>Date</TableHead>
-                  {tab !== "requests" && (
-                    <TableHead className="text-right">Total</TableHead>
-                  )}
-                  <TableHead className="text-center">Status</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.length === 0 ? (
-                  <TableEmptyState message={`No ${tab} records found.`} />
-                ) : (
-                  rows.map((row) => (
-                    <TableRow key={row.id}>
-                      <TableCell className="tabular-nums text-accent font-semibold">
-                        {row.docNo ||
-                          row.invoiceNumber ||
-                          row.orderNumber ||
-                          row.grnNumber ||
-                          row.requestNumber}
-                        {row.supplierBillNumber && (
-                          <div className="text-xs text-text-tertiary">
-                            Bill: {row.supplierBillNumber}
+        {/* Table */}
+        {loading ? (
+          <div className="p-4 space-y-2.5">
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-12 w-full" />
+          </div>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-surface-secondary/40">
+                <TableHead className="text-[11px] font-semibold uppercase tracking-wider">Document</TableHead>
+                <TableHead className="text-[11px] font-semibold uppercase tracking-wider">Supplier</TableHead>
+                <TableHead className="text-[11px] font-semibold uppercase tracking-wider">Date</TableHead>
+                {tab !== "requests" && (
+                  <TableHead className="text-right text-[11px] font-semibold uppercase tracking-wider">Total</TableHead>
+                )}
+                <TableHead className="text-center text-[11px] font-semibold uppercase tracking-wider">Status</TableHead>
+                <TableHead className="text-right text-[11px] font-semibold uppercase tracking-wider">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {paginatedRows.length === 0 ? (
+                <TableEmptyState message={`No ${tab} records found.`} />
+              ) : (
+                paginatedRows.map((row) => {
+                  const canSubmitDraft =
+                    (tab === "requests" || tab === "orders") && row.status === "DRAFT";
+                  const canCancelDoc =
+                    ["requests", "orders", "grns", "invoices"].includes(tab) &&
+                    ["DRAFT", "PENDING_APPROVAL"].includes(row.status);
+                  const canPrintDoc = ["orders", "grns", "invoices"].includes(tab);
+                  const hasRequestOverflowMenu =
+                    tab === "requests" && (canSubmitDraft || canCancelDoc);
+
+                  return (
+                    <TableRow
+                      key={row.id}
+                      className="hover:bg-surface-secondary/40 transition-colors"
+                    >
+                      <TableCell className="py-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono text-sm font-semibold text-accent tabular-nums">
+                              {row.docNo ||
+                                row.invoiceNumber ||
+                                row.orderNumber ||
+                                row.grnNumber ||
+                                row.requestNumber}
+                            </span>
+                            {row.mode && (
+                              <Badge
+                                size="sm"
+                                variant="neutral"
+                                className="text-[9px]"
+                              >
+                                {row.mode}
+                              </Badge>
+                            )}
                           </div>
-                        )}
-                        {tab === "orders" && (row.purchaseRequest?.docNo || row.purchaseRequest?.requestNumber) && (
-                          <div className="text-xs text-text-tertiary">
-                            From {row.purchaseRequest.docNo || row.purchaseRequest.requestNumber}
-                          </div>
-                        )}
-                        {tab === "grns" && (row.purchaseOrder?.docNo || row.purchaseOrder?.orderNumber) && (
-                          <div className="text-xs text-text-tertiary">
-                            From {row.purchaseOrder.docNo || row.purchaseOrder.orderNumber}
-                          </div>
-                        )}
-                        {tab === "invoices" && (row.grnLinks?.length || row.purchaseOrder?.docNo || row.purchaseOrder?.orderNumber) && (
-                          <div className="text-xs text-text-tertiary">
-                            From{" "}
-                            {row.grnLinks?.length
-                              ? row.grnLinks
-                                  .map((l: any) => l.grn?.docNo || l.grn?.grnNumber)
-                                  .filter(Boolean)
-                                  .join(", ")
-                              : row.purchaseOrder?.docNo || row.purchaseOrder?.orderNumber}
-                          </div>
-                        )}
-                        {row.mode && (
-                          <Badge
-                            size="sm"
-                            variant="neutral"
-                            className="ml-1.5 text-[9px]"
-                          >
-                            {row.mode}
-                          </Badge>
-                        )}
+                          {row.supplierBillNumber && (
+                            <div className="text-[11px] text-text-tertiary mt-0.5">
+                              Bill: {row.supplierBillNumber}
+                            </div>
+                          )}
+                          {tab === "orders" &&
+                            (row.purchaseRequest?.docNo || row.purchaseRequest?.requestNumber) && (
+                              <div className="text-[11px] text-text-tertiary mt-0.5">
+                                From {row.purchaseRequest.docNo || row.purchaseRequest.requestNumber}
+                              </div>
+                            )}
+                          {tab === "grns" &&
+                            (row.purchaseOrder?.docNo || row.purchaseOrder?.orderNumber) && (
+                              <div className="text-[11px] text-text-tertiary mt-0.5">
+                                From {row.purchaseOrder.docNo || row.purchaseOrder.orderNumber}
+                              </div>
+                            )}
+                          {tab === "invoices" &&
+                            (row.grnLinks?.length ||
+                              row.purchaseOrder?.docNo ||
+                              row.purchaseOrder?.orderNumber) && (
+                              <div className="text-[11px] text-text-tertiary mt-0.5">
+                                From{" "}
+                                {row.grnLinks?.length
+                                  ? row.grnLinks
+                                      .map((l: any) => l.grn?.docNo || l.grn?.grnNumber)
+                                      .filter(Boolean)
+                                      .join(", ")
+                                  : row.purchaseOrder?.docNo || row.purchaseOrder?.orderNumber}
+                              </div>
+                            )}
+                        </div>
                       </TableCell>
-                      <TableCell className="font-medium text-text-primary">
+                      <TableCell className="font-medium text-xs text-text-primary">
                         {formatSupplierDisplayName(row.supplier) || row.department || "—"}
                       </TableCell>
-                      <TableCell className="text-xs text-text-secondary">
+                      <TableCell className="text-xs font-mono text-text-secondary whitespace-nowrap">
                         {new Date(
                           row.invoiceDate ||
                             row.orderDate ||
                             row.grnDate ||
                             row.requestDate,
-                        ).toLocaleDateString()}
+                        ).toLocaleDateString("en-GB")}
                       </TableCell>
                       {tab !== "requests" && (
-                        <TableCell className="text-right font-mono font-semibold">
-                          ₹{" "}
+                        <TableCell className="text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap">
+                          ₹
                           {Number(
                             row.grandTotal ?? row.totalAmount ?? row.amount ?? 0,
                           ).toFixed(2)}
@@ -402,64 +562,37 @@ function PurchasesPageInner() {
                         {statusBadge(row.status)}
                       </TableCell>
                       <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          {/* PR Actions */}
-                          {tab === "requests" && row.status === "DRAFT" && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() =>
-                                runAction(
-                                  `/purchases/requests/${row.id}/submit`,
-                                  "PR Submitted",
-                                )
-                              }
-                              icon={<Send className="w-3 h-3" />}
-                            >
-                              Submit
-                            </Button>
-                          )}
+                        <div className="flex items-center justify-end gap-1.5">
+                          {/* PR Primary Actions */}
                           {tab === "requests" &&
                             ["APPROVED", "PENDING_APPROVAL"].includes(row.status) &&
                             !row.isConvertedToPo && (
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              onClick={() =>
-                                openNewDoc("PO", "AGAINST_PO_GRN", {
-                                  purchaseRequestId: row.id,
-                                  chainId: row.chainId,
-                                  requestNumber: row.docNo || row.requestNumber,
-                                  supplierId: row.supplierId,
-                                  items: row.items?.map((i: any) => ({
-                                    ...i,
-                                    sourcePrItemId: i.id,
-                                    unitRate: 0,
-                                  })),
-                                })
-                              }
-                              icon={<ArrowRight className="w-3 h-3" />}
-                            >
-                              Convert to PO
-                            </Button>
-                          )}
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                disabled={convertingId === row.id}
+                                onClick={() => {
+                                  if (convertingId === row.id) return;
+                                  setConvertingId(row.id);
+                                  openNewDoc("PO", "AGAINST_PO_GRN", {
+                                    purchaseRequestId: row.id,
+                                    chainId: row.chainId,
+                                    requestNumber: row.docNo || row.requestNumber,
+                                    supplierId: row.supplierId,
+                                    items: row.items?.map((i: any) => ({
+                                      ...i,
+                                      sourcePrItemId: i.id,
+                                      unitRate: 0,
+                                    })),
+                                  });
+                                }}
+                                icon={<ArrowRight className="w-3 h-3" />}
+                              >
+                                Convert to PO
+                              </Button>
+                            )}
 
                           {/* PO Actions */}
-                          {tab === "orders" && row.status === "DRAFT" && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() =>
-                                runAction(
-                                  `/purchases/orders/${row.id}/submit`,
-                                  "PO Submitted",
-                                )
-                              }
-                              icon={<Send className="w-3 h-3" />}
-                            >
-                              Submit
-                            </Button>
-                          )}
                           {tab === "orders" &&
                             (row.status === "ORDER_PLACED" ||
                               row.status === "APPROVED" ||
@@ -499,20 +632,20 @@ function PurchasesPageInner() {
                           {tab === "grns" &&
                             row.status === "DRAFT" &&
                             row.purchaseOrder?.status !== "CLOSED" && (
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              onClick={() =>
-                                runAction(
-                                  `/purchases/grns/${row.id}/post`,
-                                  "GRN Posted",
-                                )
-                              }
-                              icon={<CheckCircle2 className="w-3 h-3" />}
-                            >
-                              Post GRN
-                            </Button>
-                          )}
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                onClick={() =>
+                                  runAction(
+                                    `/purchases/grns/${row.id}/post`,
+                                    "GRN Posted",
+                                  )
+                                }
+                                icon={<CheckCircle2 className="w-3 h-3" />}
+                              >
+                                Post GRN
+                              </Button>
+                            )}
                           {tab === "grns" &&
                             row.status === "POSTED" &&
                             Array.isArray(row.items) &&
@@ -588,11 +721,40 @@ function PurchasesPageInner() {
                               Post
                             </Button>
                           )}
-                          {/* Print */}
-                          {["orders", "grns", "invoices"].includes(tab) && (
+
+                          {tab === "requests" && (
+                            <button
+                              type="button"
+                              aria-label="View details"
+                              title="View details"
+                              onClick={() => setViewingRequest(row)}
+                              className="w-8 h-8 rounded-lg hover:bg-surface-secondary flex items-center justify-center text-text-secondary hover:text-text-primary transition-colors"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+                          )}
+
+                          {tab !== "requests" && canSubmitDraft && (
                             <Button
                               size="sm"
                               variant="ghost"
+                              onClick={() =>
+                                runAction(
+                                  `/purchases/${tab}/${row.id}/submit`,
+                                  "PO Submitted",
+                                )
+                              }
+                              icon={<Send className="w-3 h-3" />}
+                            >
+                              Submit
+                            </Button>
+                          )}
+
+                          {tab !== "requests" && canPrintDoc && (
+                            <button
+                              type="button"
+                              aria-label="Print"
+                              title="Print"
                               onClick={() =>
                                 setPrintState({
                                   open: true,
@@ -605,50 +767,131 @@ function PurchasesPageInner() {
                                   id: row.id,
                                 })
                               }
-                              icon={<Printer className="w-3 h-3" />}
+                              className="w-8 h-8 rounded-lg hover:bg-surface-secondary flex items-center justify-center text-text-secondary hover:text-text-primary transition-colors"
                             >
-                              Print
-                            </Button>
+                              <Printer className="w-4 h-4" />
+                            </button>
                           )}
 
-                          {/* Cancel (only allowed while DRAFT / PENDING_APPROVAL, never once posted/approved) */}
-                          {["requests", "orders", "grns", "invoices"].includes(
-                            tab,
-                          ) &&
-                            ["DRAFT", "PENDING_APPROVAL"].includes(row.status) && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
+                          {tab !== "requests" && canCancelDoc && (
+                            <button
+                              type="button"
+                              aria-label="Cancel document"
+                              title="Cancel"
+                              onClick={() =>
+                                handleCancel(`/purchases/${tab}/${row.id}/cancel`)
+                              }
+                              className="w-8 h-8 rounded-lg hover:bg-danger/10 flex items-center justify-center text-danger transition-colors"
+                            >
+                              <XCircle className="w-4 h-4" />
+                            </button>
+                          )}
+
+                          {hasRequestOverflowMenu && (
+                            <div
+                              className="relative"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                aria-label="More actions"
                                 onClick={() =>
-                                  handleCancel(
-                                    `/purchases/${tab}/${row.id}/cancel`,
+                                  setOpenMenuId((prev) =>
+                                    prev === row.id ? null : row.id,
                                   )
                                 }
-                                className="text-danger"
-                                icon={<XCircle className="w-3 h-3" />}
+                                className="w-8 h-8 rounded-lg hover:bg-surface-secondary flex items-center justify-center text-text-secondary hover:text-text-primary transition-colors"
                               >
-                                Cancel
-                              </Button>
-                            )}
-                          {tab === "requests" && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => setViewingRequest(row)}
-                              icon={<Eye className="w-3 h-3" />}
-                            >
-                              View Details
-                            </Button>
+                                <MoreVertical className="w-4 h-4" />
+                              </button>
+                              {openMenuId === row.id && (
+                                <div className="absolute right-0 top-full mt-1 w-44 z-30 rounded-xl border border-border bg-surface shadow-modal py-1 text-xs text-left">
+                                  {canSubmitDraft && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenMenuId(null);
+                                        runAction(
+                                          `/purchases/${tab}/${row.id}/submit`,
+                                          "PR Submitted",
+                                        );
+                                      }}
+                                      className="w-full px-3 py-2 flex items-center gap-2 hover:bg-surface-secondary text-text-primary font-medium"
+                                    >
+                                      <Send className="w-3.5 h-3.5 text-accent" />
+                                      <span>Submit</span>
+                                    </button>
+                                  )}
+                                  {canCancelDoc && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenMenuId(null);
+                                        handleCancel(
+                                          `/purchases/${tab}/${row.id}/cancel`,
+                                        );
+                                      }}
+                                      className="w-full px-3 py-2 flex items-center gap-2 hover:bg-danger/10 text-danger font-medium"
+                                    >
+                                      <XCircle className="w-3.5 h-3.5" />
+                                      <span>Cancel</span>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           )}
                         </div>
                       </TableCell>
                     </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          )}
-      </>
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
+        )}
+
+        {/* Footer Pagination */}
+        <div className="px-4 py-3 border-t border-border/70 bg-surface-secondary/20 flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
+          <div className="tabular-nums">
+            {filteredRows.length === 0
+              ? "0 records"
+              : `Showing ${(safePage - 1) * pageSize + 1}–${Math.min(
+                  safePage * pageSize,
+                  filteredRows.length,
+                )} of ${filteredRows.length} records`}
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="tabular-nums">
+              Page {safePage} of {totalPages}
+            </span>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                icon={<ChevronLeft className="w-3.5 h-3.5" />}
+                className="h-8 px-2.5"
+              >
+                Prev
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="h-8 px-2.5"
+              >
+                <span>Next</span>
+                <ChevronRight className="w-3.5 h-3.5 ml-1" />
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
 
       {/* Print Voucher Modal */}
       <PurchasePrintModal
