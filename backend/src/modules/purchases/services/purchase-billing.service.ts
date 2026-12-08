@@ -4,6 +4,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { assertPurchaseTransition } from '../purchase-status';
 import { PurchaseCoreService, JournalLineInput } from './purchase-core.service';
 import { PURCHASE_INVOICE_BILL_MIME_TYPES } from './purchase-attachments.service';
+import { generateUuidV7 } from '../../../common/uuidv7';
 import {
   CreateInvoicePaymentDto,
   CreatePurchaseInvoiceDto,
@@ -12,12 +13,15 @@ import {
 
 const purchaseInvoiceScalars = {
   id: true,
+  chainId: true,
   businessId: true,
   branchId: true,
   supplierId: true,
   purchaseOrderId: true,
+  grnId: true,
   journalEntryId: true,
   invoiceNumber: true,
+  docNo: true,
   supplierBillNumber: true,
   invoiceDate: true,
   dueDate: true,
@@ -123,7 +127,7 @@ export class PurchaseBillingService {
           ...purchaseInvoiceScalars,
           supplier: true,
           branch: true,
-          purchaseOrder: { select: { id: true, orderNumber: true, status: true } },
+          purchaseOrder: { select: { id: true, orderNumber: true, status: true, purchaseRequestId: true } },
           charges: true,
           grnLinks: {
             include: {
@@ -264,92 +268,140 @@ export class PurchaseBillingService {
         })),
       });
 
+      const id = dto.id || generateUuidV7();
+      let chainId = dto.chainId || id;
+      const primaryGrnId = dto.grnIds?.[0] || null;
+      if (!dto.chainId) {
+        if (primaryGrnId) {
+          const sourceGrn = await tx.grn.findFirst({
+            where: { id: primaryGrnId, businessId: user.businessId, isDeleted: false },
+            select: { id: true, chainId: true },
+          });
+          if (sourceGrn?.chainId) chainId = sourceGrn.chainId;
+        } else if (dto.purchaseOrderId) {
+          const sourcePo = await tx.purchaseOrder.findFirst({
+            where: { id: dto.purchaseOrderId, businessId: user.businessId, isDeleted: false },
+            select: { id: true, chainId: true },
+          });
+          if (sourcePo?.chainId) chainId = sourcePo.chainId;
+        }
+      }
+
       const invoiceNumber = dto.invoiceNumber || (await this.core.nextNumber(tx, user.businessId, branchId, 'PI'));
       const dueDate = dto.dueDate
         ? new Date(dto.dueDate)
         : new Date(invoiceDate.getTime() + Number(supplier.creditPeriodDays || 30) * 86400000);
 
-      const invoice = await tx.purchaseInvoice.create({
-        data: {
-          businessId: user.businessId,
-          branchId,
-          supplierId: supplier.id,
-          purchaseOrderId: dto.purchaseOrderId || null,
-          invoiceNumber,
-          supplierBillNumber: dto.supplierBillNumber,
-          invoiceDate,
-          dueDate,
-          mode,
-          currencyCode: dto.currencyCode || 'INR',
-          status: 'DRAFT',
-          pricesIncludeTax: dto.pricesIncludeTax === true,
-          invoiceDiscountType: dto.invoiceDiscountType || null,
-          invoiceDiscountValue: String(dto.invoiceDiscountValue || 0),
-          discountAmount: calc.discountAmount,
-          roundOff: calc.roundOff,
-          taxableAmount: calc.taxableAmount,
-          cgstAmount: calc.cgstAmount,
-          sgstAmount: calc.sgstAmount,
-          igstAmount: calc.igstAmount,
-          vatAmount: calc.vatAmount,
-          totalTax: calc.totalTax,
-          additionalCharges: calc.additionalCharges,
-          grandTotal: calc.grandTotal,
-          paidAmount: 0,
-          balanceAmount: calc.grandTotal,
-          calculationRule: calc.rule as any,
-          taxSummary: calc.taxSummary as any,
-          idempotencyKey: dto.idempotencyKey || null,
-          notes: dto.notes || null,
-          terms: dto.terms || null,
-          createdById: user.id,
-          items: {
-            create: dto.items.map((item, idx) => {
-              const c = calc.items[idx];
-              return {
-                variantId: item.variantId || null,
-                itemName: item.itemName || null,
-                unit: item.unit || 'PCS',
-                grnItemId: item.grnItemId || null,
-                purchaseOrderItemId: item.purchaseOrderItemId || null,
-                description: item.description || null,
-                quantity: String(item.quantity),
-                unitRate: String(item.unitRate),
-                taxableValue: c.taxableValue,
-                taxRate: String(item.taxRate || 0),
-                cgstAmount: c.cgstAmount,
-                sgstAmount: c.sgstAmount,
-                igstAmount: c.igstAmount,
-                vatAmount: c.vatAmount,
-                landedCost: c.landedCost,
-                totalAmount: c.totalAmount,
-              };
-            }),
-          },
-          charges: dto.charges?.length
-            ? {
-                create: dto.charges.map((ch) => ({
-                  name: ch.name,
-                  amount: String(ch.amount),
-                  isTaxable: ch.isTaxable === true,
-                  taxRate: String(ch.taxRate || 0),
-                  taxAmount: ch.isTaxable ? ((Number(ch.amount) * Number(ch.taxRate || 0)) / 100).toFixed(2) : '0',
-                  allocationMethod: ch.allocationMethod || null,
-                  accountId: ch.accountId || null,
-                })),
-              }
-            : undefined,
-          grnLinks: dto.grnIds?.length
-            ? { create: dto.grnIds.map((grnId) => ({ grnId })) }
-            : undefined,
-        },
-        include: { items: true, charges: true, grnLinks: true, supplier: true },
-      });
+      const invoice = await this.core.idempotentCreate(
+        () =>
+          tx.purchaseInvoice.create({
+            data: {
+              id,
+              chainId,
+              businessId: user.businessId,
+              branchId,
+              supplierId: supplier.id,
+              purchaseOrderId: dto.purchaseOrderId || null,
+              grnId: primaryGrnId,
+              invoiceNumber,
+              docNo: null,
+              supplierBillNumber: dto.supplierBillNumber,
+              invoiceDate,
+              dueDate,
+              mode,
+              currencyCode: dto.currencyCode || 'INR',
+              status: 'DRAFT',
+              pricesIncludeTax: dto.pricesIncludeTax === true,
+              invoiceDiscountType: dto.invoiceDiscountType || null,
+              invoiceDiscountValue: String(dto.invoiceDiscountValue || 0),
+              discountAmount: calc.discountAmount,
+              roundOff: calc.roundOff,
+              taxableAmount: calc.taxableAmount,
+              cgstAmount: calc.cgstAmount,
+              sgstAmount: calc.sgstAmount,
+              igstAmount: calc.igstAmount,
+              vatAmount: calc.vatAmount,
+              totalTax: calc.totalTax,
+              additionalCharges: calc.additionalCharges,
+              grandTotal: calc.grandTotal,
+              paidAmount: 0,
+              balanceAmount: calc.grandTotal,
+              calculationRule: calc.rule as any,
+              taxSummary: calc.taxSummary as any,
+              idempotencyKey: dto.idempotencyKey || null,
+              notes: dto.notes || null,
+              terms: dto.terms || null,
+              createdById: user.id,
+              items: {
+                create: dto.items.map((item, idx) => {
+                  const c = calc.items[idx];
+                  return {
+                    variantId: item.variantId || null,
+                    itemName: item.itemName || null,
+                    unit: item.unit || 'PCS',
+                    grnItemId: item.grnItemId || null,
+                    purchaseOrderItemId: item.purchaseOrderItemId || null,
+                    description: item.description || null,
+                    quantity: String(item.quantity),
+                    unitRate: String(item.unitRate),
+                    taxableValue: c.taxableValue,
+                    taxRate: String(item.taxRate || 0),
+                    cgstAmount: c.cgstAmount,
+                    sgstAmount: c.sgstAmount,
+                    igstAmount: c.igstAmount,
+                    vatAmount: c.vatAmount,
+                    landedCost: c.landedCost,
+                    totalAmount: c.totalAmount,
+                  };
+                }),
+              },
+              charges: dto.charges?.length
+                ? {
+                    create: dto.charges.map((ch) => ({
+                      name: ch.name,
+                      amount: String(ch.amount),
+                      isTaxable: ch.isTaxable === true,
+                      taxRate: String(ch.taxRate || 0),
+                      taxAmount: ch.isTaxable ? ((Number(ch.amount) * Number(ch.taxRate || 0)) / 100).toFixed(2) : '0',
+                      allocationMethod: ch.allocationMethod || null,
+                      accountId: ch.accountId || null,
+                    })),
+                  }
+                : undefined,
+              grnLinks: dto.grnIds?.length
+                ? { create: dto.grnIds.map((grnId) => ({ grnId })) }
+                : undefined,
+            },
+            include: { items: true, charges: true, grnLinks: true, supplier: true },
+          }),
+        () =>
+          tx.purchaseInvoice.findFirst({
+            where: { id },
+            include: { items: true, charges: true, grnLinks: true, supplier: true },
+          }),
+      );
 
-      if (dto.post === true) {
+      if (dto.post === true && invoice.status === 'DRAFT') {
         return this.postInvoiceInTx(tx, user, invoice.id);
       }
       return invoice;
+    });
+  }
+
+  async createDirectInvoice(user: any, dto: CreatePurchaseInvoiceDto) {
+    return this.createInvoice(user, {
+      ...dto,
+      mode: 'DIRECT',
+      purchaseOrderId: undefined,
+      grnIds: undefined,
+    });
+  }
+
+  async createInvoiceFromGrn(user: any, grnId: string, dto: CreatePurchaseInvoiceDto) {
+    return this.createInvoice(user, {
+      ...dto,
+      mode: 'AGAINST_PO_GRN',
+      grnIds: Array.from(new Set([...(dto.grnIds || []), grnId])),
     });
   }
 
@@ -616,7 +668,14 @@ export class PurchaseBillingService {
     }
 
     const journalLines: JournalLineInput[] = [];
-    const baseNet = Number(invoice.taxableAmount) + Number(invoice.additionalCharges) + Number(invoice.roundOff);
+    const round2 = (n: number) => Number(n.toFixed(2));
+    const cgstAmt = round2(Number(invoice.cgstAmount));
+    const sgstAmt = round2(Number(invoice.sgstAmount));
+    const igstAmt = round2(Number(invoice.igstAmount));
+    const vatAmt = round2(Number(invoice.vatAmount));
+    const grandTotalAmt = round2(Number(invoice.grandTotal));
+    // Derive baseNet from grandTotal minus posted tax lines so debits always equal credit exactly
+    const baseNet = round2(grandTotalAmt - cgstAmt - sgstAmt - igstAmt - vatAmt);
 
     if (invoice.mode === 'AGAINST_PO_GRN') {
       let grnAccrualCleared = 0;
@@ -646,6 +705,8 @@ export class PurchaseBillingService {
         }
       }
 
+      grnAccrualCleared = round2(grnAccrualCleared);
+
       if (settings.enableGrnAccrual && grnAccrualCleared > 0 && accounts.grnClearing) {
         journalLines.push({
           accountId: accounts.grnClearing.id,
@@ -653,8 +714,8 @@ export class PurchaseBillingService {
           credit: 0,
           notes: `Clear GRN Accrual (${invoice.invoiceNumber})`,
         });
-        const variance = baseNet - grnAccrualCleared;
-        if (Math.abs(variance) > 0.004) {
+        const variance = round2(baseNet - grnAccrualCleared);
+        if (Math.abs(variance) >= 0.01) {
           const ppvAccount = accounts.priceVariance || accounts.purchase;
           journalLines.push({
             accountId: ppvAccount.id,
@@ -698,23 +759,23 @@ export class PurchaseBillingService {
       }
     }
 
-    if (Number(invoice.cgstAmount) > 0 && accounts.cgst) {
-      journalLines.push({ accountId: accounts.cgst.id, debit: Number(invoice.cgstAmount), credit: 0, notes: 'Input CGST' });
+    if (cgstAmt > 0 && accounts.cgst) {
+      journalLines.push({ accountId: accounts.cgst.id, debit: cgstAmt, credit: 0, notes: 'Input CGST' });
     }
-    if (Number(invoice.sgstAmount) > 0 && accounts.sgst) {
-      journalLines.push({ accountId: accounts.sgst.id, debit: Number(invoice.sgstAmount), credit: 0, notes: 'Input SGST' });
+    if (sgstAmt > 0 && accounts.sgst) {
+      journalLines.push({ accountId: accounts.sgst.id, debit: sgstAmt, credit: 0, notes: 'Input SGST' });
     }
-    if (Number(invoice.igstAmount) > 0 && accounts.igst) {
-      journalLines.push({ accountId: accounts.igst.id, debit: Number(invoice.igstAmount), credit: 0, notes: 'Input IGST' });
+    if (igstAmt > 0 && accounts.igst) {
+      journalLines.push({ accountId: accounts.igst.id, debit: igstAmt, credit: 0, notes: 'Input IGST' });
     }
-    if (Number(invoice.vatAmount) > 0 && accounts.vat) {
-      journalLines.push({ accountId: accounts.vat.id, debit: Number(invoice.vatAmount), credit: 0, notes: 'Input VAT' });
+    if (vatAmt > 0 && accounts.vat) {
+      journalLines.push({ accountId: accounts.vat.id, debit: vatAmt, credit: 0, notes: 'Input VAT' });
     }
 
     journalLines.push({
       accountId: accounts.ap.id,
       debit: 0,
-      credit: Number(invoice.grandTotal),
+      credit: grandTotalAmt,
       partyType: 'SUPPLIER',
       partyId: invoice.supplierId,
       notes: `Payable to ${invoice.supplier?.name || 'Supplier'}`,
@@ -733,10 +794,13 @@ export class PurchaseBillingService {
       lines: journalLines,
     });
 
+    const docNo = invoice.docNo || (await this.core.nextDocNo(tx, user.businessId, invoice.branchId, 'PI', invoice.invoiceDate));
+
     return tx.purchaseInvoice.update({
       where: { id: invoice.id },
       data: {
         status: 'APPROVED',
+        docNo,
         journalEntryId: journal.id,
         postedAt: new Date(),
         balanceAmount: invoice.grandTotal,
@@ -755,6 +819,9 @@ export class PurchaseBillingService {
         include: { items: true, paymentAllocations: true },
       });
       if (!invoice) throw new NotFoundException('Purchase invoice not found');
+      if (!['DRAFT', 'PENDING_APPROVAL'].includes(invoice.status)) {
+        throw new BadRequestException('Cancel is only allowed while in DRAFT or PENDING_APPROVAL');
+      }
       if ((invoice.paymentAllocations?.length || 0) > 0) {
         throw new BadRequestException('Cannot cancel an invoice with payment allocations');
       }

@@ -58,12 +58,12 @@ function PurchaseDocPageInner() {
       setLoading(true);
       try {
         const [supRes, prodRes, taxRes] = await Promise.all([
-          apiFetch("/customers?type=SUPPLIER&limit=200").catch(() => ({ data: [] })),
+          apiFetch("/suppliers").catch(() => ({ data: [] })),
           apiFetch("/products?limit=200").catch(() => ({ data: [] })),
           apiFetch("/sales/tax-context").catch(() => null),
         ]);
         if (cancelled) return;
-        setSuppliers(supRes?.data || []);
+        setSuppliers(Array.isArray(supRes) ? supRes : supRes?.data || []);
         setProducts(prodRes?.data || []);
         if (taxRes?.stateCode) setBranchStateCode(taxRes.stateCode);
         if (taxRes?.taxRegime) setTaxRegime(taxRes.taxRegime);

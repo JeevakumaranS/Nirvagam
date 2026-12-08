@@ -245,9 +245,9 @@ export function CalendarPicker(props: CalendarPickerProps) {
               if (!isOpen) openCalendar();
             }
           }}
-          className={`h-8 w-full rounded-sm border border-border bg-surface px-2.5 pr-8 text-xs text-text-primary placeholder:text-text-tertiary/80 transition-colors hover:border-text-tertiary/50 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 disabled:cursor-not-allowed disabled:bg-surface-secondary disabled:opacity-50 ${props.className || ""}`}
+          className={`h-11 w-full rounded-lg border border-border bg-surface px-3 pr-9 text-md text-text-primary placeholder:text-text-tertiary/80 transition-colors hover:border-text-tertiary/50 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/35 disabled:cursor-not-allowed disabled:bg-surface-secondary disabled:opacity-50 ${props.className || ""}`}
         />
-        <CalendarDays className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-text-tertiary" />
+        <CalendarDays className="pointer-events-none absolute right-3 h-4 w-4 text-text-tertiary" />
       </div>
 
       {isOpen &&

@@ -89,7 +89,10 @@ export class PurchaseFinancialsReportsService {
         where: { id, businessId: user.businessId },
         select: {
           id: true,
+          chainId: true,
+          purchaseRequestId: true,
           orderNumber: true,
+          docNo: true,
           orderDate: true,
           status: true,
           currencyCode: true,
@@ -120,7 +123,10 @@ export class PurchaseFinancialsReportsService {
         where: { id, businessId: user.businessId },
         select: {
           id: true,
+          chainId: true,
+          purchaseOrderId: true,
           grnNumber: true,
+          docNo: true,
           grnDate: true,
           status: true,
           totalAmount: true,
@@ -146,7 +152,12 @@ export class PurchaseFinancialsReportsService {
       doc = await this.prisma.purchaseInvoice.findFirst({
         where: { id, businessId: user.businessId },
         select: {
+          id: true,
+          chainId: true,
+          purchaseOrderId: true,
+          grnId: true,
           invoiceNumber: true,
+          docNo: true,
           supplierBillNumber: true,
           invoiceDate: true,
           status: true,
@@ -176,6 +187,157 @@ export class PurchaseFinancialsReportsService {
       });
     }
     if (!doc) throw new NotFoundException(`${documentType} not found`);
-    return { business, documentType, document: doc };
+
+    // Single chain query when chainId is present; fallback to link walk for legacy rows
+    if (doc.chainId && typeof this.prisma.purchaseRequest?.findFirst === 'function') {
+      const conversionTrail = await this.getChain(user, doc.chainId);
+      return { business, documentType, document: doc, conversionTrail };
+    }
+
+    // Build upstream/downstream conversion trail (PR -> PO -> GRN -> Invoice)
+    const conversionTrail: {
+      purchaseRequest?: { id: string; requestNumber: string; requestDate: Date; status: string } | null;
+      purchaseOrder?: { id: string; orderNumber: string; orderDate: Date; status: string; grandTotal: any } | null;
+      grns: Array<{ id: string; grnNumber: string; grnDate: Date; status: string; grandTotal: any; purchaseOrderId?: string | null }>;
+      invoices: Array<{ id: string; invoiceNumber: string; invoiceDate: Date; status: string; grandTotal: any }>;
+    } = { grns: [], invoices: [] };
+
+    let poId: string | null =
+      documentType === 'PO' ? doc.id : doc.purchaseOrderId || null;
+
+    if (documentType === 'INVOICE' && !poId && doc.id) {
+      const invLinks = await this.prisma.purchaseInvoiceGrn.findMany({
+        where: { purchaseInvoiceId: doc.id },
+        include: {
+          grn: {
+            select: { id: true, grnNumber: true, grnDate: true, status: true, grandTotal: true, purchaseOrderId: true },
+          },
+        },
+      });
+      conversionTrail.grns = invLinks.map((l) => l.grn).filter(Boolean);
+      poId = conversionTrail.grns.find((g: any) => g.purchaseOrderId)?.purchaseOrderId || null;
+    } else if (documentType === 'GRN') {
+      conversionTrail.grns = [
+        { id: doc.id, grnNumber: doc.grnNumber, grnDate: doc.grnDate, status: doc.status, grandTotal: doc.grandTotal },
+      ];
+      const invLinks = await this.prisma.purchaseInvoiceGrn.findMany({
+        where: { grnId: doc.id },
+        include: {
+          purchaseInvoice: {
+            select: { id: true, invoiceNumber: true, invoiceDate: true, status: true, grandTotal: true },
+          },
+        },
+      });
+      conversionTrail.invoices = invLinks.map((l) => l.purchaseInvoice).filter(Boolean);
+    }
+
+    if (poId) {
+      const po = await this.prisma.purchaseOrder.findFirst({
+        where: { id: poId, businessId: user.businessId },
+        select: { id: true, orderNumber: true, orderDate: true, status: true, grandTotal: true, purchaseRequestId: true },
+      });
+      if (po) {
+        conversionTrail.purchaseOrder = {
+          id: po.id,
+          orderNumber: po.orderNumber,
+          orderDate: po.orderDate,
+          status: po.status,
+          grandTotal: po.grandTotal,
+        };
+        if (po.purchaseRequestId) {
+          conversionTrail.purchaseRequest = await this.prisma.purchaseRequest.findFirst({
+            where: { id: po.purchaseRequestId, businessId: user.businessId },
+            select: { id: true, requestNumber: true, requestDate: true, status: true },
+          });
+        }
+        if (documentType === 'PO') {
+          conversionTrail.grns = this.prisma.grn?.findMany
+            ? await this.prisma.grn.findMany({
+                where: { purchaseOrderId: po.id, isDeleted: false },
+                select: { id: true, grnNumber: true, grnDate: true, status: true, grandTotal: true },
+              })
+            : [];
+          conversionTrail.invoices = this.prisma.purchaseInvoice?.findMany
+            ? await this.prisma.purchaseInvoice.findMany({
+                where: { purchaseOrderId: po.id, isDeleted: false },
+                select: { id: true, invoiceNumber: true, invoiceDate: true, status: true, grandTotal: true },
+              })
+            : [];
+        }
+      }
+    }
+
+    if (documentType === 'INVOICE') {
+      conversionTrail.invoices = [
+        { id: doc.id, invoiceNumber: doc.invoiceNumber, invoiceDate: doc.invoiceDate, status: doc.status, grandTotal: doc.grandTotal },
+      ];
+    }
+
+    return { business, documentType, document: doc, conversionTrail };
+  }
+
+  /**
+   * Single query returning the full procurement chain (PR, all POs, all GRNs, all Invoices)
+   * sharing a common chainId.
+   */
+  async getChain(user: any, chainId: string) {
+    const [purchaseRequest, purchaseOrders, grns, invoices] = await Promise.all([
+      this.prisma.purchaseRequest.findFirst({
+        where: { chainId, businessId: user.businessId, isDeleted: false },
+        select: { id: true, chainId: true, requestNumber: true, docNo: true, requestDate: true, status: true },
+      }),
+      this.prisma.purchaseOrder.findMany({
+        where: { chainId, businessId: user.businessId, isDeleted: false },
+        select: {
+          id: true,
+          chainId: true,
+          purchaseRequestId: true,
+          orderNumber: true,
+          docNo: true,
+          orderDate: true,
+          status: true,
+          grandTotal: true,
+        },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.prisma.grn.findMany({
+        where: { chainId, businessId: user.businessId, isDeleted: false },
+        select: {
+          id: true,
+          chainId: true,
+          purchaseOrderId: true,
+          grnNumber: true,
+          docNo: true,
+          grnDate: true,
+          status: true,
+          grandTotal: true,
+        },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.prisma.purchaseInvoice.findMany({
+        where: { chainId, businessId: user.businessId, isDeleted: false },
+        select: {
+          id: true,
+          chainId: true,
+          purchaseOrderId: true,
+          grnId: true,
+          invoiceNumber: true,
+          docNo: true,
+          invoiceDate: true,
+          status: true,
+          grandTotal: true,
+        },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
+
+    return {
+      chainId,
+      purchaseRequest: purchaseRequest || null,
+      purchaseOrders,
+      purchaseOrder: purchaseOrders[0] || null,
+      grns,
+      invoices,
+    };
   }
 }

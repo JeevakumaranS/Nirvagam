@@ -11,6 +11,7 @@ export interface SearchableSelectOption {
   label: string;
   sublabel?: string;
   keywords?: string;
+  group?: string;
   disabled?: boolean;
 }
 
@@ -20,6 +21,7 @@ export interface SearchableSelectProps {
   hint?: string;
   value: string;
   onChange: (value: string) => void;
+  onSearchChange?: (query: string) => void;
   options: SearchableSelectOption[];
   placeholder?: string;
   searchPlaceholder?: string;
@@ -40,6 +42,7 @@ export function SearchableSelect({
   hint,
   value,
   onChange,
+  onSearchChange,
   options,
   placeholder = 'Select...',
   searchPlaceholder = 'Search...',
@@ -70,11 +73,25 @@ export function SearchableSelect({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return options;
-    return options.filter((opt) => {
-      const hay = `${opt.label} ${opt.sublabel || ''} ${opt.keywords || ''}`.toLowerCase();
-      return hay.includes(q);
-    });
+    const matched = !q
+      ? options
+      : options.filter((opt) => {
+          const hay = `${opt.label} ${opt.sublabel || ''} ${opt.keywords || ''} ${opt.group || ''}`.toLowerCase();
+          return hay.includes(q);
+        });
+
+    // Preserve first-seen group order so keyboard navigation matches grouped visual order
+    const groupOrder: string[] = [];
+    const byGroup = new Map<string, SearchableSelectOption[]>();
+    for (const opt of matched) {
+      const g = opt.group || '';
+      if (!byGroup.has(g)) {
+        byGroup.set(g, []);
+        groupOrder.push(g);
+      }
+      byGroup.get(g)!.push(opt);
+    }
+    return groupOrder.flatMap((g) => byGroup.get(g)!);
   }, [options, query]);
 
   const updatePosition = () => {
@@ -253,8 +270,10 @@ export function SearchableSelect({
                 type="text"
                 value={query}
                 onChange={(e) => {
-                  setQuery(e.target.value);
+                  const nextQ = e.target.value;
+                  setQuery(nextQ);
                   setHighlighted(0);
+                  onSearchChange?.(nextQ);
                 }}
                 placeholder={searchPlaceholder}
                 className="w-full bg-transparent text-xs text-text-primary placeholder:text-text-tertiary focus:outline-none"
@@ -268,35 +287,44 @@ export function SearchableSelect({
                   {filtered.map((opt, idx) => {
                     const isSelected = opt.value === value;
                     const isHighlighted = idx === highlighted;
+                    const prevGroup = idx > 0 ? (filtered[idx - 1].group || '') : '';
+                    const curGroup = opt.group || '';
+                    const showGroupHeader = Boolean(curGroup) && (idx === 0 || curGroup !== prevGroup);
                     return (
-                      <button
-                        key={`${opt.value}-${idx}`}
-                        type="button"
-                        role="option"
-                        aria-selected={isSelected}
-                        disabled={opt.disabled}
-                        onMouseEnter={() => setHighlighted(idx)}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => choose(opt)}
-                        className={clsx(
-                          'flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs transition-colors',
-                          opt.disabled
-                            ? 'opacity-50 cursor-not-allowed text-text-tertiary'
-                            : isHighlighted
-                              ? 'bg-accent/10 text-accent'
-                              : 'text-text-primary hover:bg-surface-secondary',
+                      <React.Fragment key={`${opt.value}-${idx}`}>
+                        {showGroupHeader && (
+                          <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-text-secondary bg-surface-secondary/60 border-y border-border/40 first:border-t-0">
+                            {curGroup}
+                          </div>
                         )}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate font-medium">{opt.label}</div>
-                          {opt.sublabel && (
-                            <div className="truncate text-[10px] text-text-tertiary">
-                              {opt.sublabel}
-                            </div>
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          disabled={opt.disabled}
+                          onMouseEnter={() => setHighlighted(idx)}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => choose(opt)}
+                          className={clsx(
+                            'flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[13px] transition-colors',
+                            opt.disabled
+                              ? 'opacity-50 cursor-not-allowed text-text-tertiary'
+                              : isHighlighted
+                                ? 'bg-accent/10 text-accent'
+                                : 'text-text-primary hover:bg-surface-secondary',
                           )}
-                        </div>
-                        {isSelected && <Check className="w-3.5 h-3.5 shrink-0 text-accent" />}
-                      </button>
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium">{opt.label}</div>
+                            {opt.sublabel && (
+                              <div className="truncate text-[11px] text-text-tertiary">
+                                {opt.sublabel}
+                              </div>
+                            )}
+                          </div>
+                          {isSelected && <Check className="w-3.5 h-3.5 shrink-0 text-accent" />}
+                        </button>
+                      </React.Fragment>
                     );
                   })}
                   {allowCustom &&

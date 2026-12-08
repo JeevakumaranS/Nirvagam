@@ -20,6 +20,7 @@ import {
   PurchaseCalculationLine,
 } from '@nirvagam/shared';
 import { apiFetch } from '@/lib/api';
+import { generateUuidV7 } from '@/lib/uuidv7';
 import { formatSupplierDisplayName } from '@/lib/formatters';
 import { Button } from '@/components/ui/button';
 import { CalendarPicker } from '@/components/ui/calendar-picker';
@@ -103,6 +104,7 @@ export function PurchaseInvoiceForm({
   const [productsList, setProductsList] = useState<any[]>(products);
   useEffect(() => setProductsList(products), [products]);
 
+  const [clientDocId] = useState<string>(() => prefill?.id || generateUuidV7());
   const [mode, setMode] = useState<'DIRECT' | 'AGAINST_PO_GRN'>(initialMode);
   const [supplierId, setSupplierId] = useState('');
   const [supplierBillNumber, setSupplierBillNumber] = useState('');
@@ -197,10 +199,12 @@ export function PurchaseInvoiceForm({
     return list;
   }, [productsList]);
 
-  const mergedSuppliers = useMemo(
-    () => (supplierMetrics.length ? supplierMetrics : suppliersList),
-    [supplierMetrics, suppliersList],
-  );
+  const mergedSuppliers = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const s of suppliersList) map.set(s.id, s);
+    for (const m of supplierMetrics) map.set(m.id, { ...map.get(m.id), ...m });
+    return Array.from(map.values());
+  }, [supplierMetrics, suppliersList]);
 
   const selectedSupplier = useMemo(
     () => mergedSuppliers.find((s) => s.id === supplierId),
@@ -213,7 +217,12 @@ export function PurchaseInvoiceForm({
   }, [availableUnits]);
 
   useEffect(() => {
-    apiFetch('/purchases/charges').then((res) => setAvailableCharges(res || [])).catch(() => undefined);
+    apiFetch('/purchases/additional-charges')
+      .then((res) => {
+        const list = Array.isArray(res) ? res : res?.data || [];
+        setAvailableCharges(list.filter((c: any) => c.isActive !== false));
+      })
+      .catch(() => undefined);
     apiFetch('/purchases/suppliers/metrics').then((res) => setSupplierMetrics(res || [])).catch(() => undefined);
     apiFetch('/products/meta/units?activeOnly=true').then((res) => setAvailableUnits(res || [])).catch(() => undefined);
     apiFetch('/products/meta/tax-rates?activeOnly=true').then((res) => setTaxRates(res || [])).catch(() => undefined);
@@ -514,6 +523,8 @@ export function PurchaseInvoiceForm({
       const saved = await apiFetch('/purchases/invoices', {
         method: 'POST',
         body: JSON.stringify({
+          id: clientDocId,
+          chainId: prefill?.chainId,
           supplierId,
           mode,
           purchaseOrderId: prefill?.purchaseOrderId,
@@ -1102,13 +1113,23 @@ export function PurchaseInvoiceForm({
                       onChange={(e) => setInvoiceDiscountValue(e.target.value)}
                       className="flex-1 h-[42px] px-3 rounded-lg border border-border bg-surface text-right text-sm font-mono tabular-nums text-text-primary placeholder:text-text-tertiary/60 focus:outline-none focus:ring-2 focus:ring-accent/35 focus:border-accent"
                     />
-                    <div className="inline-flex h-[42px] rounded-lg border border-border bg-surface-secondary/50 p-1">
+                    <div className="inline-flex min-h-[44px] items-stretch rounded-lg border border-border bg-surface-secondary/50 p-[1px]">
                       <button
                         type="button"
-                        onClick={() => setInvoiceDiscountType('PERCENT')}
-                        className={`px-3 rounded-md text-xs font-semibold transition-colors ${
+                        onClick={() => {
+                          if (invoiceDiscountType === 'PERCENT') return;
+                          const val = Number(invoiceDiscountValue || 0);
+                          if (val > 0 && subtotalAmount > 0) {
+                            const pct = Math.min(100, (val / subtotalAmount) * 100);
+                            setInvoiceDiscountValue(Number(pct.toFixed(2)).toString());
+                          } else if (val > 100) {
+                            setInvoiceDiscountValue('100');
+                          }
+                          setInvoiceDiscountType('PERCENT');
+                        }}
+                        className={`min-h-[40px] px-3.5 rounded-[7px] text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                           invoiceDiscountType === 'PERCENT'
-                            ? 'bg-accent text-white'
+                            ? 'bg-accent text-white shadow-subtle'
                             : 'text-text-secondary hover:text-text-primary'
                         }`}
                       >
@@ -1116,10 +1137,18 @@ export function PurchaseInvoiceForm({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setInvoiceDiscountType('AMOUNT')}
-                        className={`px-3 rounded-md text-xs font-semibold transition-colors ${
+                        onClick={() => {
+                          if (invoiceDiscountType === 'AMOUNT') return;
+                          const val = Number(invoiceDiscountValue || 0);
+                          if (val > 0 && subtotalAmount > 0) {
+                            const amt = (subtotalAmount * val) / 100;
+                            setInvoiceDiscountValue(Number(amt.toFixed(2)).toString());
+                          }
+                          setInvoiceDiscountType('AMOUNT');
+                        }}
+                        className={`min-h-[40px] px-3.5 rounded-[7px] text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                           invoiceDiscountType === 'AMOUNT'
-                            ? 'bg-accent text-white'
+                            ? 'bg-accent text-white shadow-subtle'
                             : 'text-text-secondary hover:text-text-primary'
                         }`}
                       >
@@ -1154,56 +1183,59 @@ export function PurchaseInvoiceForm({
                     </Button>
                   </div>
 
-                  {charges.map((ch, idx) => (
-                    <div key={idx} className="grid grid-cols-1 sm:grid-cols-[1fr_140px_130px_40px] gap-2 items-center">
-                      <input
-                        type="text"
-                        value={ch.name}
-                        onChange={(e) => {
-                          const copy = [...charges];
-                          copy[idx].name = e.target.value;
-                          setCharges(copy);
-                        }}
-                        placeholder="Charge name (e.g. Freight)"
-                        className="h-10 px-3 rounded-lg border border-border bg-surface text-sm"
-                      />
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={ch.amount}
-                        onChange={(e) => {
-                          const copy = [...charges];
-                          copy[idx].amount = e.target.value;
-                          setCharges(copy);
-                        }}
-                        placeholder="0.00"
-                        className="h-10 px-3 rounded-lg border border-border bg-surface text-right text-sm font-mono tabular-nums"
-                      />
-                      <SearchableSelect
-                        value={ch.allocationMethod || 'VALUE'}
-                        onChange={(val) => {
-                          const copy = [...charges];
-                          copy[idx].allocationMethod = val as any;
-                          setCharges(copy);
-                        }}
-                        options={[
-                          { value: 'VALUE', label: 'By Value' },
-                          { value: 'QUANTITY', label: 'By Qty' },
-                          { value: 'WEIGHT', label: 'By Weight' },
-                        ]}
-                        className="min-h-[40px] h-10 text-sm rounded-lg"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setCharges(charges.filter((_, i) => i !== idx))}
-                        className="h-10 w-10 inline-flex items-center justify-center rounded-lg text-text-tertiary hover:text-danger hover:bg-danger/10"
-                        aria-label="Remove charge"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
+                  {charges.map((ch, idx) => {
+                    const chargeChoices = availableCharges.length
+                      ? availableCharges
+                      : DEFAULT_ADDITIONAL_CHARGES;
+                    const chargeOptions = [
+                      ...(ch.name && !chargeChoices.some((c) => c.name === ch.name)
+                        ? [{ value: ch.name, label: ch.name }]
+                        : []),
+                      ...chargeChoices.map((c) => ({ value: c.name, label: c.name })),
+                    ];
+                    return (
+                      <div key={idx} className="grid grid-cols-1 sm:grid-cols-[1fr_160px_44px] gap-2 items-center">
+                        <SearchableSelect
+                          aria-label={`Charge type ${idx + 1}`}
+                          value={ch.name}
+                          placeholder="Select charge type..."
+                          searchPlaceholder="Search charge..."
+                          onChange={(name) => {
+                            const copy = [...charges];
+                            copy[idx] = { ...copy[idx], name, allocationMethod: 'VALUE' };
+                            setCharges(copy);
+                          }}
+                          options={chargeOptions}
+                          className="min-h-[44px] h-11 text-md rounded-lg"
+                        />
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          aria-label={`Charge amount ${idx + 1}`}
+                          value={ch.amount}
+                          onFocus={(e) => e.currentTarget.select()}
+                          onChange={(e) => {
+                            const copy = [...charges];
+                            copy[idx] = {
+                              ...copy[idx],
+                              amount: e.target.value.replace(/[^0-9.]/g, ''),
+                            };
+                            setCharges(copy);
+                          }}
+                          placeholder="0.00"
+                          className="h-11 px-3 rounded-lg border border-border bg-surface text-right text-md font-sans tabular-nums text-text-primary placeholder:text-text-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:border-accent"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCharges(charges.filter((_, i) => i !== idx))}
+                          className="min-h-[40px] min-w-[40px] h-11 w-11 inline-flex items-center justify-center rounded-lg text-text-tertiary hover:text-danger hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          aria-label="Remove charge"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
 
                 <div>
@@ -1229,6 +1261,7 @@ export function PurchaseInvoiceForm({
             calculation={calculation as any}
             subtotalAmount={subtotalAmount}
             discountAmount={discountAmount}
+            charges={charges}
             submitting={submitting}
             isLinkedInvoice={isLinkedInvoice}
             onSavePrimary={() => validateAndSubmit(postImmediately)}

@@ -145,13 +145,12 @@ export function SupplierSelect({
     if (!newName.trim()) return;
     setSavingSupplier(true);
     try {
-      const created = await apiFetch('/customers', {
+      const created = await apiFetch('/suppliers', {
         method: 'POST',
         body: JSON.stringify({
-          type: 'SUPPLIER',
           name: newName.trim(),
-          companyName: newCompany.trim() || undefined,
-          phone: newPhone.trim() || undefined,
+          companyName: newCompany.trim() || newName.trim(),
+          phone: newPhone.trim(),
           gstin: newGstin.trim() || undefined,
           creditPeriodDays: Number(newCreditDays || 30),
         }),
@@ -317,10 +316,11 @@ export function SupplierSelect({
           />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
-              label="Phone Number"
+              label="Phone Number *"
+              required
               value={newPhone}
               onChange={(e) => setNewPhone(e.target.value)}
-              placeholder="e.g. 9876543210"
+              placeholder="10-digit mobile number"
             />
             <Input
               label="Payment Terms (Days)"

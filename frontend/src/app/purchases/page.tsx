@@ -332,13 +332,35 @@ function PurchasesPageInner() {
                   rows.map((row) => (
                     <TableRow key={row.id}>
                       <TableCell className="tabular-nums text-accent font-semibold">
-                        {row.invoiceNumber ||
+                        {row.docNo ||
+                          row.invoiceNumber ||
                           row.orderNumber ||
                           row.grnNumber ||
                           row.requestNumber}
                         {row.supplierBillNumber && (
-                          <div className="text-[10px] text-text-tertiary">
+                          <div className="text-xs text-text-tertiary">
                             Bill: {row.supplierBillNumber}
+                          </div>
+                        )}
+                        {tab === "orders" && row.purchaseRequest?.requestNumber && (
+                          <div className="text-xs text-text-tertiary">
+                            From {row.purchaseRequest.requestNumber}
+                          </div>
+                        )}
+                        {tab === "grns" && row.purchaseOrder?.orderNumber && (
+                          <div className="text-xs text-text-tertiary">
+                            From {row.purchaseOrder.orderNumber}
+                          </div>
+                        )}
+                        {tab === "invoices" && (row.grnLinks?.length || row.purchaseOrder?.orderNumber) && (
+                          <div className="text-xs text-text-tertiary">
+                            From{" "}
+                            {row.grnLinks?.length
+                              ? row.grnLinks
+                                  .map((l: any) => l.grn?.grnNumber)
+                                  .filter(Boolean)
+                                  .join(", ")
+                              : row.purchaseOrder?.orderNumber}
                           </div>
                         )}
                         {row.mode && (
@@ -406,9 +428,12 @@ function PurchasesPageInner() {
                               onClick={() =>
                                 openNewDoc("PO", "AGAINST_PO_GRN", {
                                   purchaseRequestId: row.id,
+                                  chainId: row.chainId,
+                                  requestNumber: row.docNo || row.requestNumber,
                                   supplierId: row.supplierId,
                                   items: row.items?.map((i: any) => ({
                                     ...i,
+                                    sourcePrItemId: i.id,
                                     unitRate: 0,
                                   })),
                                 })
@@ -446,6 +471,7 @@ function PurchasesPageInner() {
                                 onClick={() =>
                                   openNewDoc("GRN", "AGAINST_PO_GRN", {
                                     purchaseOrderId: row.id,
+                                    chainId: row.chainId,
                                     supplierId: row.supplierId,
                                     items: row.items
                                       ?.filter(
@@ -470,7 +496,9 @@ function PurchasesPageInner() {
                             )}
 
                           {/* GRN Actions */}
-                          {tab === "grns" && row.status === "DRAFT" && (
+                          {tab === "grns" &&
+                            row.status === "DRAFT" &&
+                            row.purchaseOrder?.status !== "CLOSED" && (
                             <Button
                               size="sm"
                               variant="primary"
@@ -485,7 +513,15 @@ function PurchasesPageInner() {
                               Post GRN
                             </Button>
                           )}
-                          {tab === "grns" && row.status === "POSTED" && (
+                          {tab === "grns" &&
+                            row.status === "POSTED" &&
+                            Array.isArray(row.items) &&
+                            row.items.some(
+                              (i: any) =>
+                                !i.isInvoiced &&
+                                Number(i.quantity || 0) >
+                                  Number(i.invoicedQuantity || 0),
+                            ) ? (
                             <Button
                               size="sm"
                               variant="primary"
@@ -493,6 +529,7 @@ function PurchasesPageInner() {
                                 openNewDoc("INVOICE", "AGAINST_PO_GRN", {
                                   purchaseOrderId: row.purchaseOrderId,
                                   grnIds: [row.id],
+                                  chainId: row.chainId,
                                   supplierId: row.supplierId,
                                   items: row.items
                                     ?.filter(
@@ -515,7 +552,13 @@ function PurchasesPageInner() {
                                         Number(i.quantity) -
                                         Number(i.invoicedQuantity || 0),
                                       unitRate: i.unitCost,
-                                      taxRate: "0",
+                                      taxRate: String(
+                                        i.taxRate ??
+                                          i.purchaseOrderItem?.taxRate ??
+                                          i.variant?.taxRate?.rate ??
+                                          i.variant?.product?.taxRate?.rate ??
+                                          18,
+                                      ),
                                     })),
                                 })
                               }
@@ -523,7 +566,11 @@ function PurchasesPageInner() {
                             >
                               Create Invoice
                             </Button>
-                          )}
+                          ) : tab === "grns" && row.status === "POSTED" ? (
+                            <Badge variant="success" size="sm">
+                              Invoiced
+                            </Badge>
+                          ) : null}
 
                           {/* Invoice Actions */}
                           {tab === "invoices" && row.status === "DRAFT" && (
@@ -564,17 +611,11 @@ function PurchasesPageInner() {
                             </Button>
                           )}
 
-                          {/* Cancel */}
+                          {/* Cancel (only allowed while DRAFT / PENDING_APPROVAL, never once posted/approved) */}
                           {["requests", "orders", "grns", "invoices"].includes(
                             tab,
                           ) &&
-                            !(tab === "requests" && row.status === "APPROVED") &&
-                            ![
-                              "CANCELLED",
-                              "PAID",
-                              "CONVERTED",
-                              "CLOSED",
-                            ].includes(row.status) && (
+                            ["DRAFT", "PENDING_APPROVAL"].includes(row.status) && (
                               <Button
                                 size="sm"
                                 variant="ghost"

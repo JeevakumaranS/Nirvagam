@@ -62,7 +62,7 @@ export function PurchasePrintModal({ isOpen, onClose, documentType, documentId }
               <div className="text-right">
                 <div className="text-xs font-bold tracking-wider text-blue-700">{titles[documentType]}</div>
                 <div className="font-mono font-semibold text-sm mt-1">
-                  {doc.orderNumber || doc.grnNumber || doc.invoiceNumber}
+                  {doc.docNo || doc.orderNumber || doc.grnNumber || doc.invoiceNumber}
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
                   Date: {new Date(doc.orderDate || doc.grnDate || doc.invoiceDate).toLocaleDateString()}
@@ -178,6 +178,171 @@ export function PurchasePrintModal({ isOpen, onClose, documentType, documentId }
               </div>
             </div>
           </div>
+
+          {/* Page 2: Visual Conversion & Source Trail */}
+          {data?.conversionTrail && (
+            <div
+              className="p-6 bg-white text-slate-900 border border-slate-200 rounded-lg space-y-5 text-xs"
+              style={{ pageBreakBefore: 'always', breakBefore: 'page' }}
+            >
+              <div className="border-b border-slate-200 pb-3 flex items-center justify-between">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-blue-700">
+                    Page 2 · Document Conversion Trail
+                  </div>
+                  <h3 className="text-sm font-bold text-slate-900 mt-0.5">
+                    Procurement Flow for {doc.docNo || doc.orderNumber || doc.grnNumber || doc.invoiceNumber}
+                  </h3>
+                </div>
+                <span className="text-[11px] text-slate-500">PR → PO → GRN → Purchase Invoice</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-stretch">
+                {/* Stage 1: PR */}
+                <div
+                  className={`rounded-lg border p-3 space-y-1.5 ${
+                    data.conversionTrail.purchaseRequest
+                      ? 'border-blue-200 bg-blue-50/50'
+                      : 'border-slate-200 bg-slate-50/60'
+                  }`}
+                >
+                  <div className="text-[10px] font-semibold uppercase text-slate-500">
+                    1. Purchase Request
+                  </div>
+                  {data.conversionTrail.purchaseRequest ? (
+                    <>
+                      <div className="font-mono font-bold text-slate-900">
+                        {data.conversionTrail.purchaseRequest.docNo || data.conversionTrail.purchaseRequest.requestNumber}
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        {new Date(data.conversionTrail.purchaseRequest.requestDate).toLocaleDateString('en-GB', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                      </div>
+                      <span className="inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold border border-slate-200">
+                        {data.conversionTrail.purchaseRequest.status}
+                      </span>
+                    </>
+                  ) : (
+                    <div className="text-[11px] text-slate-400 italic">Not created via PR</div>
+                  )}
+                </div>
+
+                {/* Stage 2: PO */}
+                <div
+                  className={`rounded-lg border p-3 space-y-1.5 ${
+                    documentType === 'PO'
+                      ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-600'
+                      : data.conversionTrail.purchaseOrder
+                        ? 'border-blue-200 bg-blue-50/50'
+                        : 'border-slate-200 bg-slate-50/60'
+                  }`}
+                >
+                  <div className="text-[10px] font-semibold uppercase text-slate-500">
+                    2. Purchase Order
+                  </div>
+                  {data.conversionTrail.purchaseOrder ? (
+                    <>
+                      <div className="font-mono font-bold text-slate-900">
+                        {data.conversionTrail.purchaseOrder.docNo || data.conversionTrail.purchaseOrder.orderNumber}
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        {new Date(data.conversionTrail.purchaseOrder.orderDate).toLocaleDateString('en-GB', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                      </div>
+                      <div className="font-mono font-semibold text-slate-800">
+                        ₹ {Number(data.conversionTrail.purchaseOrder.grandTotal || 0).toFixed(2)}
+                      </div>
+                      <span className="inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold border border-slate-200">
+                        {data.conversionTrail.purchaseOrder.status}
+                      </span>
+                    </>
+                  ) : (
+                    <div className="text-[11px] text-slate-400 italic">Direct (No PO)</div>
+                  )}
+                </div>
+
+                {/* Stage 3: GRN */}
+                <div
+                  className={`rounded-lg border p-3 space-y-1.5 ${
+                    documentType === 'GRN'
+                      ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-600'
+                      : data.conversionTrail.grns?.length
+                        ? 'border-blue-200 bg-blue-50/50'
+                        : 'border-slate-200 bg-slate-50/60'
+                  }`}
+                >
+                  <div className="text-[10px] font-semibold uppercase text-slate-500">
+                    3. Goods Received (GRN)
+                  </div>
+                  {data.conversionTrail.grns?.length ? (
+                    <div className="space-y-2">
+                      {data.conversionTrail.grns.map((g: any) => (
+                        <div key={g.id} className="border-b border-slate-200/70 pb-1 last:border-0 last:pb-0">
+                          <div className="font-mono font-bold text-slate-900">{g.docNo || g.grnNumber}</div>
+                          <div className="text-[11px] text-slate-600">
+                            {new Date(g.grnDate).toLocaleDateString('en-GB', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                            })}{' '}
+                            · ₹ {Number(g.grandTotal || 0).toFixed(2)}
+                          </div>
+                          <span className="inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold border border-slate-200">
+                            {g.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-400 italic">No GRN linked</div>
+                  )}
+                </div>
+
+                {/* Stage 4: Purchase Invoice */}
+                <div
+                  className={`rounded-lg border p-3 space-y-1.5 ${
+                    documentType === 'INVOICE'
+                      ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-600'
+                      : data.conversionTrail.invoices?.length
+                        ? 'border-emerald-200 bg-emerald-50/50'
+                        : 'border-slate-200 bg-slate-50/60'
+                  }`}
+                >
+                  <div className="text-[10px] font-semibold uppercase text-slate-500">
+                    4. Purchase Invoice
+                  </div>
+                  {data.conversionTrail.invoices?.length ? (
+                    <div className="space-y-2">
+                      {data.conversionTrail.invoices.map((inv: any) => (
+                        <div key={inv.id} className="border-b border-slate-200/70 pb-1 last:border-0 last:pb-0">
+                          <div className="font-mono font-bold text-slate-900">{inv.docNo || inv.invoiceNumber}</div>
+                          <div className="text-[11px] text-slate-600">
+                            {new Date(inv.invoiceDate).toLocaleDateString('en-GB', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                            })}{' '}
+                            · ₹ {Number(inv.grandTotal || 0).toFixed(2)}
+                          </div>
+                          <span className="inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold border border-slate-200">
+                            {inv.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-400 italic">Not invoiced yet</div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
       </div>

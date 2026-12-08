@@ -3,6 +3,7 @@ import { calculatePurchaseDocument, PaginationParams, PurchaseCalculationLine } 
 import { PrismaService } from '../../../prisma/prisma.service';
 import { assertPurchaseTransition } from '../purchase-status';
 import { PurchaseCoreService } from './purchase-core.service';
+import { generateUuidV7 } from '../../../common/uuidv7';
 import {
   CreateGrnDto,
   CreatePurchaseOrderDto,
@@ -14,11 +15,13 @@ import {
 
 const purchaseOrderScalars = {
   id: true,
+  chainId: true,
   businessId: true,
   branchId: true,
   supplierId: true,
   purchaseRequestId: true,
   orderNumber: true,
+  docNo: true,
   orderDate: true,
   expectedDate: true,
   status: true,
@@ -51,11 +54,13 @@ const purchaseOrderScalars = {
 
 const grnScalars = {
   id: true,
+  chainId: true,
   businessId: true,
   branchId: true,
   supplierId: true,
   purchaseOrderId: true,
   grnNumber: true,
+  docNo: true,
   grnDate: true,
   deliveryDate: true,
   status: true,
@@ -142,34 +147,43 @@ export class PurchaseProcurementService {
 
   async createRequest(user: any, dto: CreatePurchaseRequestDto) {
     const branchId = this.core.requireBranch(user);
+    const id = dto.id || generateUuidV7();
+    const chainId = dto.chainId || id;
     return this.prisma.$transaction(async (tx) => {
       const requestNumber = dto.requestNumber || (await this.core.nextNumber(tx, user.businessId, branchId, 'PR'));
-      return tx.purchaseRequest.create({
-        data: {
-          businessId: user.businessId,
-          branchId,
-          supplierId: dto.supplierId || null,
-          requestNumber,
-          requestDate: new Date(dto.requestDate || new Date()),
-          department: dto.department || null,
-          currencyCode: dto.currencyCode || 'INR',
-          status: 'DRAFT',
-          notes: dto.notes || null,
-          createdById: user.id,
-          items: {
-            create: dto.items.map((item) => ({
-              variantId: item.variantId || null,
-              itemName: item.itemName || null,
-              unit: item.unit || 'PCS',
-              description: item.description || null,
-              quantity: String(item.quantity),
-              requiredDate: item.requiredDate ? new Date(item.requiredDate) : null,
-              preferredRate: String(item.preferredRate || 0),
-            })),
-          },
-        },
-        include: { items: true, supplier: true },
-      });
+      return this.core.idempotentCreate(
+        () =>
+          tx.purchaseRequest.create({
+            data: {
+              id,
+              chainId,
+              businessId: user.businessId,
+              branchId,
+              supplierId: dto.supplierId || null,
+              requestNumber,
+              docNo: null,
+              requestDate: new Date(dto.requestDate || new Date()),
+              department: dto.department || null,
+              currencyCode: dto.currencyCode || 'INR',
+              status: 'DRAFT',
+              notes: dto.notes || null,
+              createdById: user.id,
+              items: {
+                create: dto.items.map((item) => ({
+                  variantId: item.variantId || null,
+                  itemName: item.itemName || null,
+                  unit: item.unit || 'PCS',
+                  description: item.description || null,
+                  quantity: String(item.quantity),
+                  requiredDate: item.requiredDate ? new Date(item.requiredDate) : null,
+                  preferredRate: String(item.preferredRate || 0),
+                })),
+              },
+            },
+            include: { items: true, supplier: true },
+          }),
+        () => tx.purchaseRequest.findFirst({ where: { id }, include: { items: true, supplier: true } }),
+      );
     });
   }
 
@@ -215,9 +229,10 @@ export class PurchaseProcurementService {
       });
       if (!pr) throw new NotFoundException('Purchase request not found');
       assertPurchaseTransition('PR', pr.status, 'APPROVED');
+      const docNo = pr.docNo || (await this.core.nextDocNo(tx, user.businessId, pr.branchId, 'PR', pr.requestDate));
       return tx.purchaseRequest.update({
         where: { id },
-        data: { status: 'APPROVED', updatedById: user.id, version: { increment: 1 } },
+        data: { status: 'APPROVED', docNo, updatedById: user.id, version: { increment: 1 } },
         include: { items: true },
       });
     });
@@ -227,6 +242,9 @@ export class PurchaseProcurementService {
     return this.prisma.$transaction(async (tx) => {
       const pr = await tx.purchaseRequest.findFirst({ where: { id, businessId: user.businessId, isDeleted: false } });
       if (!pr) throw new NotFoundException('Purchase request not found');
+      if (!['DRAFT', 'PENDING_APPROVAL'].includes(pr.status)) {
+        throw new BadRequestException('Cancel is only allowed while in DRAFT or PENDING_APPROVAL');
+      }
       assertPurchaseTransition('PR', pr.status, 'CANCELLED');
       return tx.purchaseRequest.update({
         where: { id },
@@ -304,12 +322,28 @@ export class PurchaseProcurementService {
           branch: true,
           charges: true,
           items: { include: { variant: { include: { product: true } } } },
+          grns: { select: { id: true, grnNumber: true, status: true } },
+          invoices: { select: { id: true, invoiceNumber: true, status: true } },
         },
         orderBy: { createdAt: 'desc' },
       }),
     ]);
+    const prIds = Array.from(
+      new Set(data.map((o: any) => o.purchaseRequestId).filter(Boolean)),
+    ) as string[];
+    const prs = prIds.length
+      ? await this.prisma.purchaseRequest.findMany({
+          where: { id: { in: prIds } },
+          select: { id: true, requestNumber: true, status: true },
+        })
+      : [];
+    const prMap = new Map(prs.map((p) => [p.id, p]));
+    const enriched = data.map((o: any) => ({
+      ...o,
+      purchaseRequest: o.purchaseRequestId ? prMap.get(o.purchaseRequestId) || null : null,
+    }));
     return {
-      data,
+      data: enriched,
       meta: { total, page, limit, totalPages: Math.ceil(total / limit), hasNextPage: page * limit < total, hasPrevPage: page > 1 },
     };
   }
@@ -367,83 +401,122 @@ export class PurchaseProcurementService {
       })),
     });
 
+    const id = dto.id || generateUuidV7();
+    let chainId = dto.chainId || id;
+    if (dto.purchaseRequestId && !dto.chainId) {
+      const sourcePr = await tx.purchaseRequest.findFirst({
+        where: { id: dto.purchaseRequestId, businessId: user.businessId, isDeleted: false },
+        select: { id: true, chainId: true },
+      });
+      if (sourcePr?.chainId) chainId = sourcePr.chainId;
+    }
+
     const orderNumber = dto.orderNumber || (await this.core.nextNumber(tx, user.businessId, branchId, 'PO'));
 
-    return tx.purchaseOrder.create({
-      data: {
-        businessId: user.businessId,
-        branchId,
-        supplierId: supplier.id,
-        purchaseRequestId: dto.purchaseRequestId || null,
-        orderNumber,
-        orderDate: new Date(dto.orderDate || new Date()),
-        expectedDate: dto.expectedDate ? new Date(dto.expectedDate) : null,
-        status: 'DRAFT',
-        currencyCode: dto.currencyCode || 'INR',
-        overReceiptTolerance: String(dto.overReceiptTolerance ?? settings.defaultOverReceiptTolerance ?? 5),
-        pricesIncludeTax: dto.pricesIncludeTax === true,
-        invoiceDiscountType: dto.invoiceDiscountType || null,
-        invoiceDiscountValue: String(dto.invoiceDiscountValue || 0),
-        discountAmount: calc.discountAmount,
-        roundOff: calc.roundOff,
-        taxableAmount: calc.taxableAmount,
-        cgstAmount: calc.cgstAmount,
-        sgstAmount: calc.sgstAmount,
-        igstAmount: calc.igstAmount,
-        vatAmount: calc.vatAmount,
-        totalTax: calc.totalTax,
-        additionalCharges: calc.additionalCharges,
-        grandTotal: calc.grandTotal,
-        calculationRule: calc.rule as any,
-        taxSummary: calc.taxSummary as any,
-        notes: dto.notes || null,
-        terms: dto.terms || null,
-        createdById: user.id,
-        items: {
-          create: dto.items.map((item, idx) => {
-            const c = calc.items[idx];
-            return {
-              variantId: item.variantId || null,
-              itemName: item.itemName || null,
-              unit: item.unit || 'PCS',
-              description: item.description || null,
-              quantity: String(item.quantity),
-              overReceiptTolerance:
-                item.overReceiptTolerance !== undefined && item.overReceiptTolerance !== null
-                  ? String(item.overReceiptTolerance)
-                  : null,
-              unitRate: String(item.unitRate),
-              taxableValue: c.taxableValue,
-              taxRate: String(item.taxRate || 0),
-              cgstAmount: c.cgstAmount,
-              sgstAmount: c.sgstAmount,
-              igstAmount: c.igstAmount,
-              vatAmount: c.vatAmount,
-              totalAmount: c.totalAmount,
-            };
-          }),
-        },
-        charges: dto.charges?.length
-          ? {
-              create: dto.charges.map((ch) => ({
-                name: ch.name,
-                amount: String(ch.amount),
-                isTaxable: ch.isTaxable === true,
-                taxRate: String(ch.taxRate || 0),
-                taxAmount: ch.isTaxable ? ((Number(ch.amount) * Number(ch.taxRate || 0)) / 100).toFixed(2) : '0',
-                allocationMethod: ch.allocationMethod || null,
-                accountId: ch.accountId || null,
-              })),
-            }
-          : undefined,
-      },
-      select: {
-        ...purchaseOrderScalars,
-        items: true,
-        charges: true,
-        supplier: true,
-      },
-    });
+    return this.core.idempotentCreate(
+      () =>
+        tx.purchaseOrder.create({
+          data: {
+            id,
+            chainId,
+            businessId: user.businessId,
+            branchId,
+            supplierId: supplier.id,
+            purchaseRequestId: dto.purchaseRequestId || null,
+            orderNumber,
+            docNo: null,
+            orderDate: new Date(dto.orderDate || new Date()),
+            expectedDate: dto.expectedDate ? new Date(dto.expectedDate) : null,
+            status: 'DRAFT',
+            currencyCode: dto.currencyCode || 'INR',
+            overReceiptTolerance: String(dto.overReceiptTolerance ?? settings.defaultOverReceiptTolerance ?? 5),
+            pricesIncludeTax: dto.pricesIncludeTax === true,
+            invoiceDiscountType: dto.invoiceDiscountType || null,
+            invoiceDiscountValue: String(dto.invoiceDiscountValue || 0),
+            discountAmount: calc.discountAmount,
+            roundOff: calc.roundOff,
+            taxableAmount: calc.taxableAmount,
+            cgstAmount: calc.cgstAmount,
+            sgstAmount: calc.sgstAmount,
+            igstAmount: calc.igstAmount,
+            vatAmount: calc.vatAmount,
+            totalTax: calc.totalTax,
+            additionalCharges: calc.additionalCharges,
+            grandTotal: calc.grandTotal,
+            calculationRule: calc.rule as any,
+            taxSummary: calc.taxSummary as any,
+            notes: dto.notes || null,
+            terms: dto.terms || null,
+            createdById: user.id,
+            items: {
+              create: dto.items.map((item, idx) => {
+                const c = calc.items[idx];
+                return {
+                  sourcePrItemId: item.sourcePrItemId || null,
+                  variantId: item.variantId || null,
+                  itemName: item.itemName || null,
+                  unit: item.unit || 'PCS',
+                  description: item.description || null,
+                  quantity: String(item.quantity),
+                  overReceiptTolerance:
+                    item.overReceiptTolerance !== undefined && item.overReceiptTolerance !== null
+                      ? String(item.overReceiptTolerance)
+                      : null,
+                  unitRate: String(item.unitRate),
+                  taxableValue: c.taxableValue,
+                  taxRate: String(item.taxRate || 0),
+                  cgstAmount: c.cgstAmount,
+                  sgstAmount: c.sgstAmount,
+                  igstAmount: c.igstAmount,
+                  vatAmount: c.vatAmount,
+                  totalAmount: c.totalAmount,
+                };
+              }),
+            },
+            charges: dto.charges?.length
+              ? {
+                  create: dto.charges.map((ch) => ({
+                    name: ch.name,
+                    amount: String(ch.amount),
+                    isTaxable: ch.isTaxable === true,
+                    taxRate: String(ch.taxRate || 0),
+                    taxAmount: ch.isTaxable ? ((Number(ch.amount) * Number(ch.taxRate || 0)) / 100).toFixed(2) : '0',
+                    allocationMethod: ch.allocationMethod || null,
+                    accountId: ch.accountId || null,
+                  })),
+                }
+              : undefined,
+          },
+          select: {
+            ...purchaseOrderScalars,
+            items: true,
+            charges: true,
+            supplier: true,
+          },
+        }),
+      () =>
+        tx.purchaseOrder.findFirst({
+          where: { id },
+          select: {
+            ...purchaseOrderScalars,
+            items: true,
+            charges: true,
+            supplier: true,
+          },
+        }),
+    );
+  }
+
+  async createDirectPo(user: any, dto: CreatePurchaseOrderDto) {
+    return this.createOrder(user, { ...dto, purchaseRequestId: undefined });
+  }
+
+  async convertPrToPo(user: any, prId: string, dto: Partial<CreatePurchaseOrderDto>) {
+    return this.convertRequestToPo(user, prId, dto);
+  }
+
+  async createGrnFromPo(user: any, poId: string, dto: CreateGrnDto) {
+    return this.createGrn(user, { ...dto, purchaseOrderId: poId });
   }
 
   async createOrder(user: any, dto: CreatePurchaseOrderDto) {
@@ -573,9 +646,10 @@ export class PurchaseProcurementService {
       });
       if (!po) throw new NotFoundException('Purchase order not found');
       assertPurchaseTransition('PO', po.status, 'ORDER_PLACED');
+      const docNo = po.docNo || (await this.core.nextDocNo(tx, user.businessId, po.branchId, 'PO', po.orderDate));
       return tx.purchaseOrder.update({
         where: { id },
-        data: { status: 'ORDER_PLACED', updatedById: user.id, version: { increment: 1 } },
+        data: { status: 'ORDER_PLACED', docNo, updatedById: user.id, version: { increment: 1 } },
         select: purchaseOrderScalars,
       });
     });
@@ -604,6 +678,9 @@ export class PurchaseProcurementService {
         select: purchaseOrderScalars,
       });
       if (!po) throw new NotFoundException('Purchase order not found');
+      if (!['DRAFT', 'PENDING_APPROVAL'].includes(po.status)) {
+        throw new BadRequestException('Cancel is only allowed while in DRAFT or PENDING_APPROVAL');
+      }
       const postedGrns = await tx.grn.count({ where: { purchaseOrderId: id, status: 'POSTED', isDeleted: false } });
       if (postedGrns > 0) throw new BadRequestException('Cannot cancel a PO that has posted GRNs');
       assertPurchaseTransition('PO', po.status, 'CANCELLED');
@@ -641,15 +718,55 @@ export class PurchaseProcurementService {
           supplier: true,
           branch: true,
           purchaseOrder: {
-            select: { id: true, orderNumber: true, status: true },
+            select: { id: true, orderNumber: true, status: true, purchaseRequestId: true },
           },
-          items: { include: { variant: { include: { product: true } } } },
+          invoiceLinks: {
+            include: {
+              purchaseInvoice: { select: { id: true, invoiceNumber: true, status: true } },
+            },
+          },
+          items: {
+            include: {
+              variant: { include: { product: { include: { taxRate: true } }, taxRate: true } },
+            },
+          },
         },
         orderBy: { createdAt: 'desc' },
       }),
     ]);
+    const grnItemIds = data.flatMap((g: any) => (g.items || []).map((i: any) => i.id)).filter(Boolean);
+    const invItems =
+      grnItemIds.length && this.prisma.purchaseInvoiceItem?.findMany
+        ? await this.prisma.purchaseInvoiceItem.findMany({
+            where: {
+              grnItemId: { in: grnItemIds },
+              purchaseInvoice: { isDeleted: false, status: { not: 'CANCELLED' } },
+            },
+            select: { grnItemId: true, quantity: true },
+          })
+        : [];
+    const billedByGrnItem = new Map<string, number>();
+    for (const ii of invItems) {
+      if (ii.grnItemId) {
+        billedByGrnItem.set(
+          ii.grnItemId,
+          (billedByGrnItem.get(ii.grnItemId) || 0) + Number(ii.quantity || 0),
+        );
+      }
+    }
+    const enrichedData = data.map((g: any) => ({
+      ...g,
+      items: (g.items || []).map((i: any) => {
+        const derivedBilled = billedByGrnItem.get(i.id) ?? Number(i.invoicedQuantity || 0);
+        return {
+          ...i,
+          invoicedQuantity: derivedBilled,
+          isInvoiced: derivedBilled >= Number(i.quantity || 0) && Number(i.quantity || 0) > 0,
+        };
+      }),
+    }));
     return {
-      data,
+      data: enrichedData,
       meta: { total, page, limit, totalPages: Math.ceil(total / limit), hasNextPage: page * limit < total, hasPrevPage: page > 1 },
     };
   }
@@ -737,80 +854,75 @@ export class PurchaseProcurementService {
           poItem,
           unitCost,
           landedCost: Number(item.landedCost ?? unitCost),
-          taxRate: purchaseOrder ? 0 : Number(item.taxRate ?? poItem?.taxRate ?? 0),
+          taxRate: Number(item.taxRate ?? poItem?.taxRate ?? 0),
         };
       });
       const totalAmount = resolvedItems.reduce(
         (sum, resolved) => sum + Number(resolved.item.quantity) * resolved.landedCost,
         0,
       );
-      const calculation = purchaseOrder
-        ? {
-            taxableAmount: totalAmount.toFixed(2),
-            totalTax: '0',
-            grandTotal: totalAmount.toFixed(2),
-            items: resolvedItems.map((r) => ({
-              taxableValue: (Number(r.item.quantity) * r.unitCost).toFixed(2),
-              cgstAmount: '0',
-              sgstAmount: '0',
-              igstAmount: '0',
-              vatAmount: '0',
-              taxAmount: '0',
-            })),
-          }
-        : this.calculateGrnTax(
-            resolvedItems.map(({ item, unitCost, taxRate }) => ({
-              ...item,
-              quantity: item.quantity,
-              unitCost,
-              taxRate,
-            })),
-            branch,
-            supplier,
-            settings,
-          );
+      const calculation = this.calculateGrnTax(
+        resolvedItems.map(({ item, unitCost, taxRate }) => ({
+          ...item,
+          quantity: item.quantity,
+          unitCost,
+          taxRate,
+        })),
+        branch,
+        supplier,
+        settings,
+      );
 
-      const grn = await tx.grn.create({
-        data: {
-          businessId: user.businessId,
-          branchId,
-          supplierId,
-          purchaseOrderId: purchaseOrder?.id || null,
-          grnNumber,
-          grnDate: new Date(dto.grnDate || new Date()),
-          deliveryDate: dto.deliveryDate ? new Date(dto.deliveryDate) : null,
-          status: 'DRAFT',
-          totalAmount: totalAmount.toFixed(2),
-          taxableAmount: calculation.taxableAmount,
-          totalTax: calculation.totalTax,
-          grandTotal: calculation.grandTotal,
-          notes: dto.notes || null,
-          createdById: user.id,
-          items: {
-            create: resolvedItems.map(({ item, poItem, unitCost, landedCost, taxRate }, index) => {
-              const calculatedItem = calculation.items[index];
-              return {
-                variantId: item.variantId || null,
-                itemName: item.itemName || poItem?.itemName || null,
-                unit: item.unit || poItem?.unit || 'PCS',
-                purchaseOrderItemId: item.purchaseOrderItemId || poItem?.id || null,
-                quantity: String(item.quantity),
-                rejectedQuantity: String(item.rejectedQuantity || 0),
-                unitCost: unitCost.toFixed(4),
-                landedCost: landedCost.toFixed(4),
-                taxRate: String(taxRate),
-                taxableValue: calculatedItem.taxableValue,
-                cgstAmount: calculatedItem.cgstAmount,
-                sgstAmount: calculatedItem.sgstAmount,
-                igstAmount: calculatedItem.igstAmount,
-                vatAmount: calculatedItem.vatAmount,
-                totalTax: calculatedItem.taxAmount,
-              };
-            }),
-          },
-        },
-        select: { ...grnScalars, items: true, supplier: true },
-      });
+      const id = dto.id || generateUuidV7();
+      const chainId = purchaseOrder?.chainId || dto.chainId || id;
+      const grn = await this.core.idempotentCreate(
+        () =>
+          tx.grn.create({
+            data: {
+              id,
+              chainId,
+              businessId: user.businessId,
+              branchId,
+              supplierId,
+              purchaseOrderId: purchaseOrder?.id || null,
+              grnNumber,
+              docNo: null,
+              grnDate: new Date(dto.grnDate || new Date()),
+              deliveryDate: dto.deliveryDate ? new Date(dto.deliveryDate) : null,
+              status: 'DRAFT',
+              totalAmount: totalAmount.toFixed(2),
+              taxableAmount: calculation.taxableAmount,
+              totalTax: calculation.totalTax,
+              grandTotal: calculation.grandTotal,
+              notes: dto.notes || null,
+              createdById: user.id,
+              items: {
+                create: resolvedItems.map(({ item, poItem, unitCost, landedCost, taxRate }, index) => {
+                  const calculatedItem = calculation.items[index];
+                  return {
+                    variantId: item.variantId || null,
+                    itemName: item.itemName || poItem?.itemName || null,
+                    unit: item.unit || poItem?.unit || 'PCS',
+                    purchaseOrderItemId: item.purchaseOrderItemId || poItem?.id || null,
+                    quantity: String(item.quantity),
+                    rejectedQuantity: String(item.rejectedQuantity || 0),
+                    unitCost: unitCost.toFixed(4),
+                    landedCost: landedCost.toFixed(4),
+                    taxRate: String(taxRate),
+                    taxableValue: calculatedItem.taxableValue,
+                    cgstAmount: calculatedItem.cgstAmount,
+                    sgstAmount: calculatedItem.sgstAmount,
+                    igstAmount: calculatedItem.igstAmount,
+                    vatAmount: calculatedItem.vatAmount,
+                    totalTax: calculatedItem.taxAmount,
+                  };
+                }),
+              },
+            },
+            select: { ...grnScalars, items: true, supplier: true },
+          }),
+        () => tx.grn.findFirst({ where: { id }, select: { ...grnScalars, items: true, supplier: true } }),
+      );
 
       if (dto.post) {
         return this.postGrnInTx(tx, user, grn.id);
@@ -855,38 +967,24 @@ export class PurchaseProcurementService {
           poItem,
           unitCost,
           landedCost: Number(item.landedCost ?? unitCost),
-          taxRate: purchaseOrder ? 0 : Number(item.taxRate ?? poItem?.taxRate ?? 0),
+          taxRate: Number(item.taxRate ?? poItem?.taxRate ?? 0),
         };
       });
       const totalAmount = resolvedItems.reduce(
         (sum, resolved) => sum + Number(resolved.item.quantity) * resolved.landedCost,
         0,
       );
-      const calculation = purchaseOrder
-        ? {
-            taxableAmount: totalAmount.toFixed(2),
-            totalTax: '0',
-            grandTotal: totalAmount.toFixed(2),
-            items: resolvedItems.map((r) => ({
-              taxableValue: (Number(r.item.quantity) * r.unitCost).toFixed(2),
-              cgstAmount: '0',
-              sgstAmount: '0',
-              igstAmount: '0',
-              vatAmount: '0',
-              taxAmount: '0',
-            })),
-          }
-        : this.calculateGrnTax(
-            resolvedItems.map(({ item, unitCost, taxRate }) => ({
-              ...item,
-              quantity: item.quantity,
-              unitCost,
-              taxRate,
-            })),
-            branch,
-            supplier,
-            settings,
-          );
+      const calculation = this.calculateGrnTax(
+        resolvedItems.map(({ item, unitCost, taxRate }) => ({
+          ...item,
+          quantity: item.quantity,
+          unitCost,
+          taxRate,
+        })),
+        branch,
+        supplier,
+        settings,
+      );
 
       return tx.grn.update({
         where: { id },
@@ -1032,10 +1130,13 @@ export class PurchaseProcurementService {
       journalId = journal.id;
     }
 
+    const docNo = grn.docNo || (await this.core.nextDocNo(tx, user.businessId, grn.branchId, 'GRN', grn.grnDate));
+
     return tx.grn.update({
       where: { id: grn.id },
       data: {
         status: 'POSTED',
+        docNo,
         totalAmount: totalAccrualValue.toFixed(2),
         journalEntryId: journalId,
         updatedById: user.id,
@@ -1061,6 +1162,9 @@ export class PurchaseProcurementService {
         },
       });
       if (!grn) throw new NotFoundException('GRN not found');
+      if (!['DRAFT', 'PENDING_APPROVAL'].includes(grn.status)) {
+        throw new BadRequestException('Cancel is only allowed while in DRAFT or PENDING_APPROVAL');
+      }
 
       const linkedInvoices = await tx.purchaseInvoiceGrn.count({
         where: { grnId: id, purchaseInvoice: { status: { not: 'CANCELLED' }, isDeleted: false } },

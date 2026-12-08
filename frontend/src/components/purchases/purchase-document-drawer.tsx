@@ -14,7 +14,10 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/toast';
 import { ArrowLeft, Paperclip, Plus, Trash2, Upload, Download, Link2, ChevronDown, ChevronUp } from 'lucide-react';
+import { GrnForm } from './grn/GrnForm';
 import { PurchaseInvoiceForm } from './invoice/PurchaseInvoiceForm';
+import { PurchaseOrderForm } from './order/PurchaseOrderForm';
+import { PurchaseRequestForm } from './request/PurchaseRequestForm';
 
 export type PurchaseDocKind = 'PR' | 'PO' | 'GRN' | 'INVOICE';
 
@@ -911,6 +914,44 @@ export function PurchaseDocumentDrawer({
     GRN: 'Goods Received Note (GRN)',
     INVOICE: mode === 'DIRECT' ? 'Direct Purchase Invoice' : 'Purchase Invoice (Against PO/GRN)',
   };
+
+  if (asPage && kind === 'GRN') {
+    return (
+      <GrnForm
+        prefill={prefill}
+        suppliers={suppliers}
+        products={products}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
+  }
+
+  if (asPage && kind === 'PO') {
+    return (
+      <PurchaseOrderForm
+        prefill={prefill}
+        suppliers={suppliers}
+        products={products}
+        branchStateCode={branchStateCode}
+        taxRegime={taxRegime}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
+  }
+
+  if (asPage && kind === 'PR') {
+    return (
+      <PurchaseRequestForm
+        prefill={prefill}
+        suppliers={suppliers}
+        products={products}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
+  }
 
   if (asPage && kind === 'INVOICE') {
     return (

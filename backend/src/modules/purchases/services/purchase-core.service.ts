@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { AccountingService } from '../../accounting/accounting.service';
+import { generateUuidV7, getIndianFinancialYear } from '../../../common/uuidv7';
 
 export interface JournalLineInput {
   accountId: string;
@@ -110,6 +111,79 @@ export class PurchaseCoreService {
     });
 
     return `${series.prefix}${String(nextSeq).padStart(series.padding, '0')}${series.suffix || ''}`;
+  }
+
+  /**
+   * Atomically assigns an India FY (Apr-Mar) human-readable document number
+   * inside the caller's DB transaction using doc_sequences.
+   * Example: PO-2026-27-0001.
+   */
+  async nextDocNo(
+    tx: any,
+    businessId: string,
+    branchId: string,
+    docType: 'PR' | 'PO' | 'GRN' | 'PI',
+    docDate?: Date | string | null,
+  ): Promise<string> {
+    const parsedDate = docDate ? new Date(docDate) : new Date();
+    const fy = getIndianFinancialYear(
+      Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate,
+    );
+
+    if (typeof tx?.$queryRawUnsafe === 'function') {
+      const seqId = generateUuidV7();
+      const rows: Array<{ last_no: number }> = await tx.$queryRawUnsafe(
+        `INSERT INTO "doc_sequences" ("id", "business_id", "branch_id", "doc_type", "fy", "last_no")
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 1)
+         ON CONFLICT ("business_id", "branch_id", "doc_type", "fy")
+         DO UPDATE SET "last_no" = "doc_sequences"."last_no" + 1
+         RETURNING "last_no"`,
+        seqId,
+        businessId,
+        branchId,
+        docType,
+        fy,
+      );
+      const seq = Number(rows?.[0]?.last_no || 1);
+      return `${docType}-${fy}-${String(seq).padStart(4, '0')}`;
+    }
+
+    // Fallback for in-memory test mocks without $queryRawUnsafe
+    if (tx?.docSequence?.upsert) {
+      const upserted = await tx.docSequence.upsert({
+        where: { businessId_branchId_docType_fy: { businessId, branchId, docType, fy } },
+        create: { id: generateUuidV7(), businessId, branchId, docType, fy, lastNo: 1 },
+        update: { lastNo: { increment: 1 } },
+      });
+      return `${docType}-${fy}-${String(upserted.lastNo).padStart(4, '0')}`;
+    }
+
+    const fallback = await this.nextNumber(tx, businessId, branchId, docType);
+    const numPart = fallback.split('-').pop() || '0001';
+    return `${docType}-${fy}-${numPart}`;
+  }
+
+  /**
+   * Idempotent create relying on primary key constraint:
+   * attempts insert; if PK conflict (P2002) occurs, returns the existing record.
+   */
+  async idempotentCreate<T = any>(
+    createFn: () => Promise<T>,
+    findExistingFn: () => Promise<T | null>,
+  ): Promise<any> {
+    try {
+      return await createFn();
+    } catch (err: any) {
+      const isUniqueConflict =
+        err?.code === 'P2002' ||
+        String(err?.message || '').toLowerCase().includes('unique constraint') ||
+        String(err?.message || '').toLowerCase().includes('duplicate key');
+      if (isUniqueConflict) {
+        const existing = await findExistingFn();
+        if (existing) return existing;
+      }
+      throw err;
+    }
   }
 
   /**
