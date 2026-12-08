@@ -28,7 +28,10 @@ import { TenantResolverGuard } from "../../tenancy/tenant-resolver.guard";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { PrismaService } from "../../prisma/prisma.service";
 import { PermissionsGuard } from "../../common/guards/permissions.guard";
-import { RequirePermissions } from "../../common/decorators/permissions.decorator";
+import {
+  RequireAnyPermissions,
+  RequirePermissions,
+} from "../../common/decorators/permissions.decorator";
 import { PurchaseCoreService } from "./services/purchase-core.service";
 import { PurchaseProcurementService } from "./services/purchase-procurement.service";
 import { PurchaseBillingService } from "./services/purchase-billing.service";
@@ -430,7 +433,7 @@ export class PurchasesController {
   /* --------------------------- ADDITIONAL CHARGES --------------------------- */
 
   @Get("additional-charges")
-  @RequirePermissions("purchase_order:view")
+  @RequireAnyPermissions("purchase_order:view", "sales_invoice:create")
   getAdditionalCharges(
     @CurrentUser() user: AuthUser,
     @Query("activeOnly") activeOnly?: string,

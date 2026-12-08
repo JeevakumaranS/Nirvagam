@@ -4,13 +4,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
-  ChevronDown,
   Download,
   Info,
   Link2,
   Paperclip,
   Plus,
-  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -29,6 +27,10 @@ import { Switch } from '@/components/ui/switch';
 import { Modal } from '@/components/ui/modal';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useToast } from '@/components/ui/toast';
+import {
+  BillChargeRow,
+  DiscountChargesCard,
+} from '@/components/shared/DiscountChargesCard';
 import { SupplierSelect } from './SupplierSelect';
 import {
   INVOICE_ITEMS_GRID,
@@ -1070,189 +1072,135 @@ export function PurchaseInvoiceForm({
           </section>
 
           {/* Card 3: Discount & Extra Charges (Collapsible) */}
-          <section className="rounded-xl border border-border bg-surface shadow-sm">
-            <button
-              type="button"
-              aria-expanded={showExtras}
-              onClick={() => setShowExtras((v) => !v)}
-              className="flex w-full items-center justify-between p-6 text-left rounded-xl hover:bg-surface-secondary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition-colors"
-            >
-              <div className="flex items-center gap-2.5">
-                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-xs font-semibold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
-                  3
-                </span>
-                <div>
-                  <h2 className="text-base font-semibold text-text-primary">
-                    Add discount or extra charges (optional)
-                  </h2>
-                  <p className="text-xs text-text-tertiary">
-                    Bill-level discount, freight, packing, or internal notes
-                  </p>
-                </div>
-              </div>
-              <ChevronDown
-                className={`w-4 h-4 text-text-tertiary transition-transform duration-200 ${
-                  showExtras ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
+          <DiscountChargesCard
+            step={3}
+            expanded={showExtras}
+            onExpandedChange={setShowExtras}
+            discountValue={invoiceDiscountValue}
+            discountUnit={invoiceDiscountType}
+            onDiscountValueChange={setInvoiceDiscountValue}
+            onDiscountUnitChange={(unit) => {
+              if (unit === "PERCENT") {
+                if (invoiceDiscountType === "PERCENT") return;
+                const value = Number(invoiceDiscountValue || 0);
+                if (value > 0 && subtotalAmount > 0) {
+                  const percent = Math.min(100, (value / subtotalAmount) * 100);
+                  setInvoiceDiscountValue(Number(percent.toFixed(2)).toString());
+                } else if (value > 100) {
+                  setInvoiceDiscountValue("100");
+                }
+                setInvoiceDiscountType("PERCENT");
+                return;
+              }
+              if (invoiceDiscountType === "AMOUNT") return;
+              const value = Number(invoiceDiscountValue || 0);
+              if (value > 0 && subtotalAmount > 0) {
+                const amount = (subtotalAmount * value) / 100;
+                setInvoiceDiscountValue(Number(amount.toFixed(2)).toString());
+              }
+              setInvoiceDiscountType("AMOUNT");
+            }}
+            collapsedHint={
+              discountAmount > 0 || charges.length > 0
+                ? "Discount or charges added"
+                : "No discount or charges added"
+            }
+            onAddCharge={() =>
+              setCharges((previous) => [
+                ...previous,
+                {
+                  name:
+                    availableCharges[0]?.name || DEFAULT_ADDITIONAL_CHARGES[0].name,
+                  amount: "",
+                  allocationMethod: "VALUE",
+                },
+              ])
+            }
+            chargeRows={charges.map((charge, index) => {
+              const chargeChoices = availableCharges.length
+                ? availableCharges
+                : DEFAULT_ADDITIONAL_CHARGES;
+              const chargeOptions = [
+                ...(charge.name &&
+                !chargeChoices.some((option) => option.name === charge.name)
+                  ? [{ value: charge.name, label: charge.name }]
+                  : []),
+                ...chargeChoices.map((option) => ({
+                  value: option.name,
+                  label: option.name,
+                })),
+              ];
+              const typeControl = (
+                <SearchableSelect
+                  aria-label={`Charge type ${index + 1}`}
+                  value={charge.name}
+                  placeholder="Select charge type..."
+                  searchPlaceholder="Search charge..."
+                  onChange={(name) => {
+                    const updated = [...charges];
+                    updated[index] = {
+                      ...updated[index],
+                      name,
+                      allocationMethod: "VALUE",
+                    };
+                    setCharges(updated);
+                  }}
+                  options={chargeOptions}
+                  className="h-[44px] min-h-[44px] w-full rounded-lg text-md"
+                />
+              );
+              const amountControl = (
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  aria-label={`Charge amount ${index + 1}`}
+                  value={charge.amount}
+                  onFocus={(event) => event.currentTarget.select()}
+                  onChange={(event) => {
+                    const updated = [...charges];
+                    updated[index] = {
+                      ...updated[index],
+                      amount: event.target.value.replace(/[^0-9.]/g, ""),
+                    };
+                    setCharges(updated);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && index === charges.length - 1) {
+                      event.preventDefault();
+                      setCharges((previous) => [
+                        ...previous,
+                        {
+                          name:
+                            availableCharges[0]?.name ||
+                            DEFAULT_ADDITIONAL_CHARGES[0].name,
+                          amount: "",
+                          allocationMethod: "VALUE",
+                        },
+                      ]);
+                    }
+                  }}
+                  placeholder="0.00"
+                  className="h-[44px] w-full rounded-lg border border-border bg-surface px-3 text-right text-md font-sans tabular-nums text-text-primary placeholder:text-text-tertiary focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                />
+              );
 
-            {showExtras && (
-              <div className="border-t border-border p-6 space-y-5">
-                <div className="max-w-sm space-y-1.5">
-                  <label className="block text-sm font-medium text-text-primary">
-                    Overall Bill Discount
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      placeholder="0"
-                      value={invoiceDiscountValue}
-                      onChange={(e) => setInvoiceDiscountValue(e.target.value)}
-                      className="flex-1 h-[42px] px-3 rounded-lg border border-border bg-surface text-right text-sm font-mono tabular-nums text-text-primary placeholder:text-text-tertiary/60 focus:outline-none focus:ring-2 focus:ring-accent/35 focus:border-accent"
-                    />
-                    <div className="inline-flex min-h-[44px] items-stretch rounded-lg border border-border bg-surface-secondary/50 p-[1px]">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (invoiceDiscountType === 'PERCENT') return;
-                          const val = Number(invoiceDiscountValue || 0);
-                          if (val > 0 && subtotalAmount > 0) {
-                            const pct = Math.min(100, (val / subtotalAmount) * 100);
-                            setInvoiceDiscountValue(Number(pct.toFixed(2)).toString());
-                          } else if (val > 100) {
-                            setInvoiceDiscountValue('100');
-                          }
-                          setInvoiceDiscountType('PERCENT');
-                        }}
-                        className={`min-h-[40px] px-3.5 rounded-[7px] text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                          invoiceDiscountType === 'PERCENT'
-                            ? 'bg-accent text-white shadow-subtle'
-                            : 'text-text-secondary hover:text-text-primary'
-                        }`}
-                      >
-                        %
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (invoiceDiscountType === 'AMOUNT') return;
-                          const val = Number(invoiceDiscountValue || 0);
-                          if (val > 0 && subtotalAmount > 0) {
-                            const amt = (subtotalAmount * val) / 100;
-                            setInvoiceDiscountValue(Number(amt.toFixed(2)).toString());
-                          }
-                          setInvoiceDiscountType('AMOUNT');
-                        }}
-                        className={`min-h-[40px] px-3.5 rounded-[7px] text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                          invoiceDiscountType === 'AMOUNT'
-                            ? 'bg-accent text-white shadow-subtle'
-                            : 'text-text-secondary hover:text-text-primary'
-                        }`}
-                      >
-                        ₹
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <label className="text-sm font-medium text-text-primary">
-                      Extra Charges (Freight, Packing, etc.)
-                    </label>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() =>
-                        setCharges((prev) => [
-                          ...prev,
-                          {
-                            name: availableCharges[0]?.name || DEFAULT_ADDITIONAL_CHARGES[0].name,
-                            amount: '',
-                            allocationMethod: 'VALUE',
-                          },
-                        ])
-                      }
-                      icon={<Plus className="w-3.5 h-3.5" />}
-                    >
-                      Add charge
-                    </Button>
-                  </div>
-
-                  {charges.map((ch, idx) => {
-                    const chargeChoices = availableCharges.length
-                      ? availableCharges
-                      : DEFAULT_ADDITIONAL_CHARGES;
-                    const chargeOptions = [
-                      ...(ch.name && !chargeChoices.some((c) => c.name === ch.name)
-                        ? [{ value: ch.name, label: ch.name }]
-                        : []),
-                      ...chargeChoices.map((c) => ({ value: c.name, label: c.name })),
-                    ];
-                    return (
-                      <div key={idx} className="grid grid-cols-1 sm:grid-cols-[1fr_160px_44px] gap-2 items-center">
-                        <SearchableSelect
-                          aria-label={`Charge type ${idx + 1}`}
-                          value={ch.name}
-                          placeholder="Select charge type..."
-                          searchPlaceholder="Search charge..."
-                          onChange={(name) => {
-                            const copy = [...charges];
-                            copy[idx] = { ...copy[idx], name, allocationMethod: 'VALUE' };
-                            setCharges(copy);
-                          }}
-                          options={chargeOptions}
-                          className="min-h-[44px] h-11 text-md rounded-lg"
-                        />
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          aria-label={`Charge amount ${idx + 1}`}
-                          value={ch.amount}
-                          onFocus={(e) => e.currentTarget.select()}
-                          onChange={(e) => {
-                            const copy = [...charges];
-                            copy[idx] = {
-                              ...copy[idx],
-                              amount: e.target.value.replace(/[^0-9.]/g, ''),
-                            };
-                            setCharges(copy);
-                          }}
-                          placeholder="0.00"
-                          className="h-11 px-3 rounded-lg border border-border bg-surface text-right text-md font-sans tabular-nums text-text-primary placeholder:text-text-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:border-accent"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setCharges(charges.filter((_, i) => i !== idx))}
-                          className="min-h-[40px] min-w-[40px] h-11 w-11 inline-flex items-center justify-center rounded-lg text-text-tertiary hover:text-danger hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                          aria-label="Remove charge"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-text-primary mb-1.5">
-                    Notes (Optional)
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Any delivery remarks or notes for your reference..."
-                    className="w-full rounded-lg border border-border bg-surface p-3 text-sm text-text-primary placeholder:text-text-tertiary/60 focus:outline-none focus:ring-2 focus:ring-accent/35 focus:border-accent"
-                  />
-                </div>
-              </div>
-            )}
-          </section>
+              return (
+                <BillChargeRow
+                  key={index}
+                  typeControl={typeControl}
+                  amountControl={amountControl}
+                  onRemove={() =>
+                    setCharges((current) =>
+                      current.filter((_, itemIndex) => itemIndex !== index),
+                    )
+                  }
+                  removeLabel={`Remove charge ${index + 1}`}
+                />
+              );
+            })}
+            notes={notes}
+            onNotesChange={setNotes}
+          />
         </div>
 
         {/* Right Column: Sticky Summary Card */}

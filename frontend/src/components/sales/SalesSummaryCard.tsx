@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { ChevronDown, Info } from "lucide-react";
 import { InvoiceType } from "@nirvagam/shared";
 import { amountInWordsINR } from "@/lib/indian-states";
 import { Button } from "@/components/ui/button";
@@ -14,8 +15,15 @@ export interface SalesSummaryCardProps {
   cgstAmount: number;
   sgstAmount: number;
   igstAmount: number;
+  taxRateLabels?: {
+    cgst?: string;
+    sgst?: string;
+    igst?: string;
+  };
   isInterState: boolean;
+  pricesIncludeTax: boolean;
   additionalCharges: number;
+  charges: Array<{ name: string; amount: string }>;
   roundOffAmount: number;
   grandTotal: number;
   amountReceived: number;
@@ -36,18 +44,18 @@ export function formatInr(amount: number): string {
   })}`;
 }
 
-function getPrimaryButtonLabel(
+export function getPrimaryButtonLabel(
   invoiceType: InvoiceType,
   isEditingDraft?: boolean,
 ): string {
   if (isEditingDraft) {
-    if (invoiceType === InvoiceType.TAX_INVOICE) return "Update & Post Invoice";
-    if (invoiceType === InvoiceType.BILL_OF_SUPPLY) return "Update & Post Bill";
+    if (invoiceType === InvoiceType.TAX_INVOICE) return "Update Tax Invoice";
+    if (invoiceType === InvoiceType.BILL_OF_SUPPLY) return "Update Bill of Supply";
     return "Update Document";
   }
   switch (invoiceType) {
     case InvoiceType.TAX_INVOICE:
-      return "Create Invoice";
+      return "Create Tax Invoice";
     case InvoiceType.BILL_OF_SUPPLY:
       return "Create Bill of Supply";
     case InvoiceType.QUOTATION:
@@ -65,7 +73,7 @@ function getPrimaryButtonLabel(
     case InvoiceType.SALES_RETURN:
       return "Create Sales Return";
     case InvoiceType.RECURRING_INVOICE:
-      return "Save Recurring Template";
+      return "Save Recurring Invoice";
     default:
       return "Create Document";
   }
@@ -80,8 +88,11 @@ export function SalesSummaryCard({
   cgstAmount,
   sgstAmount,
   igstAmount,
+  taxRateLabels,
   isInterState,
+  pricesIncludeTax,
   additionalCharges,
+  charges,
   roundOffAmount,
   grandTotal,
   amountReceived,
@@ -93,82 +104,264 @@ export function SalesSummaryCard({
   onSaveAndPrint,
   onCancel,
 }: SalesSummaryCardProps) {
-  const valueCls = (val: number) =>
-    Math.abs(val) < 0.005
-      ? "tabular-nums text-text-tertiary"
-      : "tabular-nums font-medium text-text-primary";
+  const [gstExpanded, setGstExpanded] = useState(false);
+  const [chargesExpanded, setChargesExpanded] = useState(false);
+  const [isScrollable, setIsScrollable] = useState(true);
+  const summaryCardRef = useRef<HTMLElement>(null);
 
+  const valueCls = (value: number) =>
+    Math.abs(value) < 0.005
+      ? "font-sans tabular-nums text-text-tertiary"
+      : "font-sans tabular-nums font-medium text-text-primary";
   const primaryLabel = getPrimaryButtonLabel(invoiceType, isEditingDraft);
+  const cgstLabel = taxRateLabels?.cgst
+    ? `CGST (${taxRateLabels.cgst})`
+    : "CGST";
+  const sgstLabel = taxRateLabels?.sgst
+    ? `SGST (${taxRateLabels.sgst})`
+    : "SGST";
+  const igstLabel = taxRateLabels?.igst
+    ? `IGST (${taxRateLabels.igst})`
+    : "IGST";
+  const totalTax = isInterState ? igstAmount : cgstAmount + sgstAmount;
+  const hasTax = Number(totalTax.toFixed(2)) > 0;
+  const activeCharges = charges.filter(
+    (charge) =>
+      Number(charge.amount || 0) > 0 || Boolean(charge.name.trim()),
+  );
+  const hasCharges = activeCharges.length > 0;
+
+  useEffect(() => {
+    if (!hasTax) setGstExpanded(false);
+  }, [hasTax]);
+
+  useEffect(() => {
+    if (!hasCharges) setChargesExpanded(false);
+  }, [hasCharges]);
+
+  useEffect(() => {
+    const card = summaryCardRef.current;
+    if (!card) return;
+
+    const updateScrollable = () => {
+      setIsScrollable(card.scrollHeight > card.clientHeight + 1);
+    };
+    const resizeObserver = new ResizeObserver(updateScrollable);
+    const mutationObserver = new MutationObserver(updateScrollable);
+    resizeObserver.observe(card);
+    mutationObserver.observe(card, {
+      attributes: true,
+      attributeFilter: ["class"],
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+    window.addEventListener("resize", updateScrollable);
+    updateScrollable();
+
+    return () => {
+      resizeObserver.disconnect();
+      mutationObserver.disconnect();
+      window.removeEventListener("resize", updateScrollable);
+    };
+  }, []);
 
   return (
-    <aside className="rounded-xl border border-border bg-surface p-6 shadow-sm font-sans">
+    <aside
+      ref={summaryCardRef}
+      className={`rounded-xl border border-border bg-surface p-6 shadow-sm font-sans lg:sticky lg:top-4 lg:self-start max-h-[calc(100vh-32px)] ${
+        isScrollable ? "overflow-y-auto" : "overflow-y-hidden"
+      }`}
+      data-scrollable={isScrollable}
+    >
       <h2 className="font-heading text-lg font-semibold text-text-primary">
         Summary
       </h2>
       <div className="my-3 border-t border-border" />
 
-      <div className="text-[14px]">
-        <div className="h-[40px] flex items-center justify-between gap-3">
-          <span className="text-text-secondary">Subtotal</span>
+      <div className="text-[14px] font-sans" data-summary-rows>
+        <div
+          className="h-[40px] flex items-center justify-between gap-3"
+          data-summary-row="subtotal"
+        >
+          <span className="text-text-secondary">
+            {pricesIncludeTax ? "Subtotal (incl. GST)" : "Subtotal"}
+          </span>
           <span className={valueCls(subtotal)}>{formatInr(subtotal)}</span>
         </div>
 
-        <div className="h-[40px] flex items-center justify-between gap-3">
+        <div
+          className="h-[40px] flex items-center justify-between gap-3"
+          data-summary-row="discount"
+        >
           <span className="text-text-secondary">Discount</span>
           <span
             className={
               discountAmount > 0.005
-                ? "tabular-nums font-medium text-emerald-600 dark:text-emerald-400"
-                : "tabular-nums text-text-tertiary"
+                ? "font-sans tabular-nums font-medium text-emerald-600 dark:text-emerald-400"
+                : "font-sans tabular-nums text-text-tertiary"
             }
           >
             {discountAmount > 0.005
-              ? `- ${formatInr(discountAmount)}`
+              ? `−${formatInr(discountAmount)}`
               : formatInr(0)}
           </span>
         </div>
 
-        <div className="h-[40px] flex items-center justify-between gap-3">
-          <span className="text-text-secondary">Taxable amount</span>
-          <span className={valueCls(taxableAmount)}>
-            {formatInr(taxableAmount)}
-          </span>
-        </div>
-
-        {isInterState ? (
-          <div className="h-[40px] flex items-center justify-between gap-3">
-            <span className="text-text-secondary">IGST</span>
-            <span className={valueCls(igstAmount)}>{formatInr(igstAmount)}</span>
+        {hasTax ? (
+          <div data-summary-section="gst">
+            <button
+              type="button"
+              aria-expanded={gstExpanded}
+              aria-controls="sales-summary-gst-breakdown"
+              data-summary-row="gst"
+              id="sales-summary-gst-row"
+              onClick={() => setGstExpanded((expanded) => !expanded)}
+              className="h-[40px] w-full p-0 flex items-center justify-between gap-3 text-left"
+            >
+              <span className="inline-flex items-center gap-1.5 text-text-secondary">
+                <span>GST</span>
+                <span
+                  title="Goods and Services Tax calculated on your items"
+                  className="h-5 w-5 p-0 inline-flex items-center justify-center shrink-0"
+                >
+                  <Info className="h-3.5 w-3.5 text-text-tertiary" />
+                </span>
+                <span className="h-5 w-5 p-0 inline-flex items-center justify-center shrink-0">
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 text-text-tertiary transition-transform duration-200 ${
+                      gstExpanded ? "rotate-180" : ""
+                    }`}
+                  />
+                </span>
+              </span>
+              <span className={valueCls(totalTax)}>{formatInr(totalTax)}</span>
+            </button>
+            <div
+              id="sales-summary-gst-breakdown"
+              aria-labelledby="sales-summary-gst-row"
+              className={
+                gstExpanded
+                  ? "pl-4 text-[13px] text-text-secondary"
+                  : "hidden"
+              }
+            >
+              <div className="h-[32px] flex items-center justify-between">
+                <span>Taxable amount</span>
+                <span className="font-sans tabular-nums">
+                  {formatInr(taxableAmount)}
+                </span>
+              </div>
+              {isInterState ? (
+                <div className="h-[32px] flex items-center justify-between">
+                  <span>{igstLabel}</span>
+                  <span className="font-sans tabular-nums">
+                    {formatInr(igstAmount)}
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <div className="h-[32px] flex items-center justify-between">
+                    <span>{cgstLabel}</span>
+                    <span className="font-sans tabular-nums">
+                      {formatInr(cgstAmount)}
+                    </span>
+                  </div>
+                  <div className="h-[32px] flex items-center justify-between">
+                    <span>{sgstLabel}</span>
+                    <span className="font-sans tabular-nums">
+                      {formatInr(sgstAmount)}
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         ) : (
-          <>
-            <div className="h-[40px] flex items-center justify-between gap-3">
-              <span className="text-text-secondary">CGST</span>
-              <span className={valueCls(cgstAmount)}>
-                {formatInr(cgstAmount)}
+          <div
+            className="h-[40px] flex items-center justify-between gap-3"
+            data-summary-row="gst"
+          >
+            <span className="inline-flex items-center gap-1.5 text-text-secondary">
+              <span>GST</span>
+              <span
+                title="Goods and Services Tax calculated on your items"
+                className="h-5 w-5 p-0 inline-flex items-center justify-center shrink-0"
+              >
+                <Info className="h-3.5 w-3.5 text-text-tertiary" />
               </span>
-            </div>
-            <div className="h-[40px] flex items-center justify-between gap-3">
-              <span className="text-text-secondary">SGST</span>
-              <span className={valueCls(sgstAmount)}>
-                {formatInr(sgstAmount)}
-              </span>
-            </div>
-          </>
+            </span>
+            <span className={valueCls(totalTax)}>{formatInr(totalTax)}</span>
+          </div>
         )}
 
-        <div className="h-[40px] flex items-center justify-between gap-3">
-          <span className="text-text-secondary">Extra charges</span>
-          <span className={valueCls(additionalCharges)}>
-            {formatInr(additionalCharges)}
-          </span>
-        </div>
+        {hasCharges ? (
+          <div data-summary-section="charges">
+            <button
+              type="button"
+              aria-expanded={chargesExpanded}
+              aria-controls="sales-summary-charges-breakdown"
+              data-summary-row="charges"
+              id="sales-summary-charges-row"
+              onClick={() => setChargesExpanded((expanded) => !expanded)}
+              className="h-[40px] w-full p-0 flex items-center justify-between gap-3 text-left"
+            >
+              <span className="inline-flex items-center gap-1.5 text-text-secondary">
+                <span>Extra charges</span>
+                <span className="h-5 w-5 p-0 inline-flex items-center justify-center shrink-0">
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 text-text-tertiary transition-transform duration-200 ${
+                      chargesExpanded ? "rotate-180" : ""
+                    }`}
+                  />
+                </span>
+              </span>
+              <span className={valueCls(additionalCharges)}>
+                {formatInr(additionalCharges)}
+              </span>
+            </button>
+            <div
+              id="sales-summary-charges-breakdown"
+              aria-labelledby="sales-summary-charges-row"
+              className={
+                chargesExpanded
+                  ? "pl-4 text-[13px] text-text-secondary"
+                  : "hidden"
+              }
+            >
+              {activeCharges.map((charge, index) => (
+                <div
+                  key={`${charge.name}-${index}`}
+                  className="h-[32px] flex items-center justify-between gap-2"
+                >
+                  <span className="min-w-0 truncate">
+                    {charge.name || "Extra charge"}
+                  </span>
+                  <span className="shrink-0 font-sans tabular-nums">
+                    {formatInr(Number(charge.amount || 0))}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div
+            className="h-[40px] flex items-center justify-between gap-3"
+            data-summary-row="charges"
+          >
+            <span className="text-text-secondary">Extra charges</span>
+            <span className={valueCls(0)}>{formatInr(0)}</span>
+          </div>
+        )}
 
-        <div className="h-[40px] flex items-center justify-between gap-3">
+        <div
+          className="h-[40px] flex items-center justify-between gap-3"
+          data-summary-row="rounding"
+        >
           <span className="text-text-secondary">Round off</span>
           <span className={valueCls(roundOffAmount)}>
             {roundOffAmount < -0.005
-              ? `- ${formatInr(Math.abs(roundOffAmount))}`
+              ? `−${formatInr(Math.abs(roundOffAmount))}`
               : formatInr(roundOffAmount)}
           </span>
         </div>
@@ -176,36 +369,54 @@ export function SalesSummaryCard({
 
       <div className="my-3 border-t border-border" />
 
-      <div className="py-1">
-        <div className="flex items-baseline justify-between gap-3">
+      <div>
+        <div
+          className="h-[40px] flex items-center justify-between gap-3"
+          data-summary-row="grand-total"
+        >
           <span className="text-[14px] font-semibold text-text-primary">
             Grand Total
           </span>
-          <span className="font-heading text-[28px] sm:text-[32px] font-bold leading-tight tracking-tight tabular-nums text-text-primary">
+          <span
+            className={`font-sans text-[28px] sm:text-[32px] font-bold leading-tight tracking-tight tabular-nums ${
+              Math.abs(grandTotal) < 0.005
+                ? "text-text-tertiary"
+                : "text-text-primary"
+            }`}
+          >
             {formatInr(grandTotal)}
           </span>
         </div>
-        <p className="mt-1.5 text-[13px] leading-snug text-text-secondary">
+        <p
+          title={amountInWordsINR(grandTotal)}
+          className="mt-1 text-[13px] leading-snug text-text-secondary"
+        >
           {amountInWordsINR(grandTotal)}
         </p>
       </div>
 
       <div className="my-3 border-t border-border" />
 
-      <div className="text-[14px]">
-        <div className="h-[40px] flex items-center justify-between gap-3">
+      <div className="text-[14px] font-sans">
+        <div
+          className="h-[40px] flex items-center justify-between gap-3"
+          data-summary-row="amount-received"
+        >
           <span className="text-text-secondary">Amount received</span>
           <span className={valueCls(amountReceived)}>
             {formatInr(amountReceived)}
           </span>
         </div>
-        <div className="h-[40px] flex items-center justify-between gap-3">
+        <div
+          className="h-[40px] flex items-center justify-between gap-3"
+          data-summary-row="balance-due"
+        >
           <span className="text-text-secondary font-medium">Balance due</span>
           <span
             className={
               balanceDue > 0.005
-                ? "tabular-nums font-semibold text-amber-600 dark:text-amber-400"
-                : "tabular-nums text-text-tertiary"
+                ? "font-sans tabular-nums font-semibold text-amber-600 dark:text-amber-400"
+                : "font-sans tabular-nums text-text-tertiary"
             }
           >
             {formatInr(balanceDue)}
@@ -224,17 +435,20 @@ export function SalesSummaryCard({
           {primaryLabel}
         </Button>
 
-        {canSaveDraft && (
+        <div
+          className={canSaveDraft ? "" : "invisible"}
+          aria-hidden={!canSaveDraft}
+        >
           <Button
             type="button"
             variant="secondary"
             className="w-full h-[44px] text-[15px] font-medium"
-            disabled={submitting}
+            disabled={submitting || !canSaveDraft}
             onClick={onSaveDraft}
           >
             Save as Draft
           </Button>
-        )}
+        </div>
 
         <Button
           type="button"

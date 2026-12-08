@@ -960,6 +960,7 @@ model SalesInvoice {
   totalTax       Decimal       @default(0) @map("total_tax") @db.Decimal(15, 2)
   discountAmount Decimal       @default(0) @map("discount_amount") @db.Decimal(15, 2)
   additionalCharges Decimal    @default(0) @map("additional_charges") @db.Decimal(15, 2)
+  additionalChargeLines Json?   @map("additional_charge_lines")
   pricesIncludeTax Boolean     @default(false) @map("prices_include_tax")
   roundOff       Decimal       @default(0) @map("round_off") @db.Decimal(15, 2)
   grandTotal     Decimal       @default(0) @map("grand_total") @db.Decimal(15, 2)

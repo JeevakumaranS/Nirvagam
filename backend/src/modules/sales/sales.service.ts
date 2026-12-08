@@ -668,7 +668,11 @@ export class SalesService {
       customer.shippingStateCode ||
       customer.billingStateCode ||
       businessStateCode;
-    const additionalCharges = dto.additionalCharges || 0;
+    const additionalChargeLines = dto.additionalChargeLines;
+    const additionalCharges = additionalChargeLines
+      ? additionalChargeLines.reduce((total, charge) => total + charge.amount, 0)
+      : dto.additionalCharges || 0;
+    const otherChargesRevenueBase = additionalCharges;
     const resolveItemTaxInclusive = (item: CreateInvoiceDto["items"][number]) =>
       invoiceType === InvoiceType.BILL_OF_SUPPLY
         ? false
@@ -1106,7 +1110,7 @@ export class SalesService {
                 {
                   journalEntryId: journal.id,
                   accountId: targetSalesAccountId,
-                  debit: gstCalculation.totalTaxable + additionalCharges,
+                  debit: gstCalculation.totalTaxable + otherChargesRevenueBase,
                   credit: 0,
                   notes: "Sales reversal and other charges",
                 },
@@ -1128,7 +1132,7 @@ export class SalesService {
                   journalEntryId: journal.id,
                   accountId: targetSalesAccountId,
                   debit: 0,
-                  credit: gstCalculation.totalTaxable + additionalCharges,
+                  credit: gstCalculation.totalTaxable + otherChargesRevenueBase,
                   notes:
                     invoiceType === InvoiceType.BILL_OF_SUPPLY
                       ? "Sales - Exempted Sales and Other Charges"
@@ -1230,6 +1234,14 @@ export class SalesService {
           discountAmount:
             (dto.discountAmount || 0) * (isCreditDocument ? -1 : 1),
           additionalCharges: additionalCharges * (isCreditDocument ? -1 : 1),
+          additionalChargeLines: additionalChargeLines
+            ? (additionalChargeLines.map((charge) => ({
+                type: charge.type,
+                name: charge.name || "",
+                amount: charge.amount,
+                gstRate: 0,
+              })) as Prisma.InputJsonValue)
+            : undefined,
           pricesIncludeTax: dto.pricesIncludeTax || false,
           roundOff: gstCalculation.roundOffAmount * (isCreditDocument ? -1 : 1),
           grandTotal: gstCalculation.netTotal * (isCreditDocument ? -1 : 1),
@@ -1842,6 +1854,11 @@ export class SalesService {
       throw new NotFoundException("Customer not found");
     }
 
+    const additionalChargeLines = dto.additionalChargeLines;
+    const additionalCharges = additionalChargeLines
+      ? additionalChargeLines.reduce((total, charge) => total + charge.amount, 0)
+      : dto.additionalCharges || 0;
+
     const gstCalculation = calculateGstInvoice(
       existing.branch.stateCode,
       dto.placeOfSupplyCode ||
@@ -1860,8 +1877,10 @@ export class SalesService {
       dto.discountAmount || 0,
       {
         pricesIncludeTax: Boolean(dto.pricesIncludeTax),
-        sellerRegisteredForGst: invoiceType !== InvoiceType.BILL_OF_SUPPLY,
-        otherCharges: dto.additionalCharges || 0,
+        sellerRegisteredForGst:
+          invoiceType !== InvoiceType.BILL_OF_SUPPLY &&
+          invoiceType !== InvoiceType.NON_GST,
+        otherCharges: additionalCharges,
         taxMode: invoiceType === InvoiceType.BILL_OF_SUPPLY ? "NONE" : "GST",
       },
     );
@@ -1882,7 +1901,15 @@ export class SalesService {
           igstAmount: gstCalculation.totalIgst,
           totalTax: gstCalculation.totalTax,
           discountAmount: dto.discountAmount || 0,
-          additionalCharges: dto.additionalCharges || 0,
+          additionalCharges,
+          additionalChargeLines: additionalChargeLines
+            ? (additionalChargeLines.map((charge) => ({
+                type: charge.type,
+                name: charge.name || "",
+                amount: charge.amount,
+                gstRate: 0,
+              })) as Prisma.InputJsonValue)
+            : undefined,
           pricesIncludeTax: Boolean(dto.pricesIncludeTax),
           roundOff: gstCalculation.roundOffAmount,
           grandTotal: gstCalculation.netTotal,

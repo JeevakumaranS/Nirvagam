@@ -123,6 +123,7 @@ export interface GstCalculationOptions {
   pricesIncludeTax?: boolean;
   sellerRegisteredForGst?: boolean;
   otherCharges?: number;
+  taxableCharges?: Array<{ amount: number; gstRate: number }>;
   taxMode?: "GST" | "NONE";
 }
 
@@ -316,16 +317,46 @@ export function calculateGstInvoice(
     },
   );
 
+  let taxableChargeAmount = 0;
+  let chargeCgst = 0;
+  let chargeSgst = 0;
+  let chargeIgst = 0;
+  if (sellerRegistered && options.taxMode !== "NONE") {
+    for (const charge of options.taxableCharges || []) {
+      const amount = roundMoney(Math.max(0, charge.amount || 0));
+      const rate = Math.max(0, charge.gstRate || 0);
+      if (amount <= 0 || rate <= 0) continue;
+
+      const taxAmount = roundMoney((amount * rate) / 100);
+      taxableChargeAmount += amount;
+      if (isInterState) {
+        chargeIgst += taxAmount;
+      } else {
+        const cgstAmount = roundMoney(taxAmount / 2);
+        chargeCgst += cgstAmount;
+        chargeSgst += roundMoney(taxAmount - cgstAmount);
+      }
+    }
+  }
+
+  totalTaxable += taxableChargeAmount;
+  totalCgst += chargeCgst;
+  totalSgst += chargeSgst;
+  totalIgst += chargeIgst;
   totalTaxable = roundMoney(totalTaxable);
   totalCgst = roundMoney(totalCgst);
   totalSgst = roundMoney(totalSgst);
   totalIgst = roundMoney(totalIgst);
+  const untaxedAdditionalCharges = Math.max(
+    0,
+    Math.max(0, options.otherCharges || 0) - taxableChargeAmount,
+  );
   const rawTotal =
     totalTaxable +
     totalCgst +
     totalSgst +
     totalIgst +
-    Math.max(0, options.otherCharges || 0);
+    untaxedAdditionalCharges;
   const roundedNetTotal = Math.round(rawTotal);
   const roundOffAmount = roundMoney(roundedNetTotal - rawTotal);
 

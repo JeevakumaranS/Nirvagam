@@ -1,6 +1,26 @@
+import { createHash } from "crypto";
+import { readFileSync } from "fs";
+import { resolve } from "path";
 import { getTenantSchemaMigrations } from "./tenant-schema-migrations";
 
 describe("tenant schema migrations", () => {
+  it("strips transaction wrappers for execution without changing source checksums", () => {
+    const name = "20261208_purchase_accounting_single_identity";
+    const migration = getTenantSchemaMigrations().find(
+      (item) => item.name === name,
+    );
+    const sourceSql = readFileSync(
+      resolve(__dirname, "../../prisma/migrations", name, "migration.sql"),
+      "utf8",
+    ).replace(/\r\n/g, "\n");
+
+    expect(migration).toBeDefined();
+    expect(migration?.sql).not.toMatch(/^\s*(BEGIN|COMMIT)\s*;\s*$/im);
+    expect(migration?.checksum).toBe(
+      createHash("sha256").update(sourceSql).digest("hex"),
+    );
+  });
+
   it("adds customization metadata tables to tenant schemas", () => {
     const migration = getTenantSchemaMigrations().find(
       (item) => item.name === "20261127110000_customization_metadata",

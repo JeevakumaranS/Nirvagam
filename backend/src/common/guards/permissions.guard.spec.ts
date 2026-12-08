@@ -1,5 +1,6 @@
 import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { ANY_PERMISSIONS_KEY } from '../decorators/permissions.decorator';
 import { PermissionsGuard } from './permissions.guard';
 
 describe('PermissionsGuard', () => {
@@ -32,5 +33,30 @@ describe('PermissionsGuard', () => {
     expect(
       guard.canActivate(contextFor({ roles: ['BUSINESS_ADMIN'], permissions: ['customer:view'] }))
     ).toBe(true);
+  });
+
+  it('allows a request when any one of the declared alternative permissions is granted', () => {
+    const reflector = {
+      getAllAndOverride: jest.fn((key: string) =>
+        key === ANY_PERMISSIONS_KEY
+          ? ['purchase_order:view', 'sales_invoice:create']
+          : undefined,
+      ),
+    } as unknown as Reflector;
+    const guard = new PermissionsGuard(reflector);
+
+    expect(
+      guard.canActivate(
+        contextFor({
+          roles: ['BUSINESS_ADMIN'],
+          permissions: ['sales_invoice:create'],
+        }),
+      ),
+    ).toBe(true);
+    expect(() =>
+      guard.canActivate(
+        contextFor({ roles: ['BUSINESS_ADMIN'], permissions: ['sales_invoice:view'] }),
+      ),
+    ).toThrow(ForbiddenException);
   });
 });

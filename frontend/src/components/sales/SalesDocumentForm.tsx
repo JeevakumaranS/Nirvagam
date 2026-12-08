@@ -29,6 +29,10 @@ import {
 } from "@/lib/indian-states";
 import { playPosBeep } from "@/services/pos/hardware";
 import { BarcodeScannerModal } from "@/components/pos/BarcodeScannerModal";
+import {
+  BillChargeRow,
+  DiscountChargesCard,
+} from "@/components/shared/DiscountChargesCard";
 import { Button } from "@/components/ui/button";
 import { CalendarPicker } from "@/components/ui/calendar-picker";
 import { Input } from "@/components/ui/input";
@@ -38,7 +42,11 @@ import {
   SearchableSelectOption,
 } from "@/components/ui/searchable-select";
 import { useToast } from "@/components/ui/toast";
-import { formatInr, SalesSummaryCard } from "./SalesSummaryCard";
+import {
+  formatInr,
+  getPrimaryButtonLabel,
+  SalesSummaryCard,
+} from "./SalesSummaryCard";
 import {
   INDIAN_STATE_GROUPED_OPTIONS,
   SALES_DOC_TYPE_GROUPED_OPTIONS,
@@ -86,6 +94,32 @@ const invoiceTypeOptions = [
 ];
 
 type UiPaymentMode = PaymentMode | "CREDIT";
+interface SalesExtraCharge {
+  name: string;
+  amount: string;
+}
+
+const normalizeSalesExtraCharge = (
+  charge: {
+    type?: unknown;
+    name?: unknown;
+    amount?: unknown;
+  },
+): SalesExtraCharge => {
+  const savedName = typeof charge.name === "string" ? charge.name.trim() : "";
+  const savedType = typeof charge.type === "string" ? charge.type : "";
+  const name =
+    savedName ||
+    (savedType === "Other"
+      ? ""
+      : savedType === "Delivery"
+        ? "Delivery Charges"
+        : savedType);
+  return {
+    name,
+    amount: String(charge.amount ?? ""),
+  };
+};
 
 const PAYMENT_MODE_BUTTONS: Array<{ value: UiPaymentMode; label: string }> = [
   { value: PaymentMode.CASH, label: "Cash" },
@@ -150,7 +184,7 @@ const paymentDocumentTypes = new Set<InvoiceType>([
 ]);
 
 const ITEMS_GRID_CLS =
-  "md:grid md:grid-cols-[minmax(200px,2.4fr)_84px_72px_108px_78px_76px_112px_40px] md:items-start md:gap-2.5";
+  "md:grid md:grid-cols-[minmax(240px,2.5fr)_80px_80px_110px_80px_80px_130px_48px] md:items-center md:gap-x-[12px]";
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const normalizeNumericInput = (value: string) => value.replace(/^0+(?=\d)/, "");
@@ -161,13 +195,65 @@ const parseNumericInput = (value: string) => {
   const parsed = Number(normalizeNumericInput(value));
   return Number.isFinite(parsed) ? parsed : 0;
 };
+const sanitizeDecimalInput = (value: string) => {
+  const cleaned = value.replace(/[^0-9.]/g, "");
+  const parts = cleaned.split(".");
+  return parts.length <= 2 ? cleaned : `${parts[0]}.${parts.slice(1).join("")}`;
+};
 const getProductUnitPrice = (product: any, variant = product?.variants?.[0]) => {
   const variantSalesPrice = Number(variant?.retailPrice ?? variant?.salesPrice);
   return Number.isFinite(variantSalesPrice) ? variantSalesPrice : 0;
 };
 
+const DOC_TYPE_SUBTITLES: Record<string, string> = {
+  [InvoiceType.TAX_INVOICE]: "Record a GST tax invoice to deduct stock and track customer receivable.",
+  [InvoiceType.BILL_OF_SUPPLY]: "Issue a nil-rated or composition bill of supply without charging GST.",
+  [InvoiceType.QUOTATION]: "Prepare a price quotation for your customer without affecting stock or ledgers.",
+  [InvoiceType.PROFORMA]: "Send a proforma invoice and request an advance before final billing.",
+  [InvoiceType.SALES_ORDER]: "Confirm a customer order and track fulfillment and delivery.",
+  [InvoiceType.DELIVERY_CHALLAN]: "Record goods dispatched to a customer without generating an invoice.",
+  [InvoiceType.CREDIT_NOTE]: "Issue a credit note to adjust a customer's invoice balance or return.",
+  [InvoiceType.DEBIT_NOTE]: "Issue a debit note for additional charges or price differences.",
+  [InvoiceType.SALES_RETURN]: "Record returned goods from a customer and restock inventory.",
+  [InvoiceType.RECURRING_INVOICE]: "Save a recurring billing template for scheduled invoices.",
+};
+
+function getDocFlowSteps(invoiceType: InvoiceType, isEditing: boolean, isPaid: boolean): Array<{ label: string; state: "done" | "current" | "future" }> {
+  if (invoiceType === InvoiceType.QUOTATION || invoiceType === InvoiceType.PROFORMA) {
+    return [
+      { label: "Draft", state: isEditing ? "done" : "current" },
+      { label: isEditing ? "Ready to Issue" : "Issue", state: isEditing ? "current" : "future" },
+      { label: "Convert to Invoice", state: "future" },
+    ];
+  }
+  if (invoiceType === InvoiceType.SALES_ORDER) {
+    return [
+      { label: "Draft", state: isEditing ? "done" : "current" },
+      { label: "Confirmed", state: isEditing ? "current" : "future" },
+      { label: "Dispatched", state: "future" },
+    ];
+  }
+  if (adjustmentDocumentTypes.has(invoiceType) || invoiceType === InvoiceType.DELIVERY_CHALLAN) {
+    return [
+      { label: "Draft", state: isEditing ? "done" : "current" },
+      { label: "Posted", state: isEditing ? "current" : "future" },
+    ];
+  }
+  return [
+    { label: "Draft", state: isEditing ? "done" : "current" },
+    { label: "Posted", state: isPaid ? "done" : isEditing ? "current" : "future" },
+    { label: "Paid", state: isPaid ? "current" : "future" },
+  ];
+}
+
 const INPUT_BASE_CLS =
   "h-[44px] w-full rounded-lg border border-border bg-surface px-3 text-[15px] text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary transition-colors";
+const SALES_ITEM_INPUT_WRAPPER_CLS =
+  "relative flex h-[44px] w-full min-w-0 items-center rounded-lg border border-border bg-surface transition-colors focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/40";
+const SALES_ITEM_QUANTITY_INPUT_WRAPPER_CLS =
+  `${SALES_ITEM_INPUT_WRAPPER_CLS} gap-1 pr-2`;
+const SALES_ITEM_INPUT_CLS =
+  "h-[44px] min-w-0 flex-1 border-0 bg-transparent px-2 text-right text-[15px] tabular-nums text-text-primary placeholder:text-text-tertiary focus:outline-none";
 
 export function SalesDocumentForm({
   initialType = InvoiceType.TAX_INVOICE,
@@ -318,7 +404,9 @@ export function SalesDocumentForm({
 
   // Card 4: Discount & Charges (collapsible)
   const [discountOpen, setDiscountOpen] = useState(false);
-  const [invoiceDiscountInputMode, setInvoiceDiscountInputMode] = useState<"percent" | "amount">("percent");
+  const [invoiceDiscountInputMode, setInvoiceDiscountInputMode] = useState<
+    "percent" | "amount"
+  >(() => (Number(draftDoc?.discountAmount || 0) > 0 ? "amount" : "percent"));
   const [invoiceDiscount, setInvoiceDiscount] = useState<number>(
     Number(draftDoc?.discountAmount || 0),
   );
@@ -329,13 +417,36 @@ export function SalesDocumentForm({
       : "",
   );
   const [invoiceDiscountPercentInput, setInvoiceDiscountPercentInput] = useState<string>("");
-  const [charges, setCharges] = useState<Array<{ name: string; amount: string }>>([]);
+  const [discountTouched, setDiscountTouched] = useState(false);
+  const [charges, setCharges] = useState<SalesExtraCharge[]>(() =>
+    Array.isArray(draftDoc?.additionalChargeLines)
+      ? draftDoc.additionalChargeLines.map((charge: any) =>
+          normalizeSalesExtraCharge(charge),
+        )
+      : Array.isArray(draftDoc?.charges)
+        ? draftDoc.charges.map((charge: any) => normalizeSalesExtraCharge(charge))
+        : Number(draftDoc?.additionalCharges || 0) > 0
+          ? [
+              normalizeSalesExtraCharge({
+                type: "Other",
+                name: "Additional charges",
+                amount: draftDoc.additionalCharges,
+              }),
+            ]
+          : [],
+  );
+  const [availableAdditionalCharges, setAvailableAdditionalCharges] = useState<
+    string[]
+  >([]);
+  const [additionalChargesLoading, setAdditionalChargesLoading] =
+    useState(true);
+  const [additionalChargesError, setAdditionalChargesError] = useState("");
 
-  // Card 5: Payment
-  const [paymentMode, setPaymentMode] = useState<UiPaymentMode>(PaymentMode.CASH);
-  const [amountReceivedInput, setAmountReceivedInput] = useState<string>("");
+  // Card 5: Payment — default to Credit / 0 received unless Walk-in Customer
+  const [paymentMode, setPaymentMode] = useState<UiPaymentMode>("CREDIT");
+  const [amountReceivedInput, setAmountReceivedInput] = useState<string>("0");
   const [paymentReference, setPaymentReference] = useState<string>("");
-  const [paymentAmountManuallyChanged, setPaymentAmountManuallyChanged] = useState(false);
+  const [paymentAmountManuallyChanged, setPaymentAmountManuallyChanged] = useState(true);
 
   // Card 6: Notes & Terms (collapsible)
   const [notesOpen, setNotesOpen] = useState(Boolean(draftDoc?.notes || draftDoc?.terms));
@@ -422,6 +533,49 @@ export function SalesDocumentForm({
     };
   }, [draftDoc]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setAdditionalChargesLoading(true);
+    apiFetch("/purchases/additional-charges?activeOnly=true")
+      .then((response) => {
+        const list = Array.isArray(response) ? response : response?.data;
+        if (!Array.isArray(list)) {
+          throw new Error("The additional charges setting returned invalid data.");
+        }
+        const names = list
+          .filter(
+            (charge: any) =>
+              charge.isActive !== false &&
+              typeof charge.name === "string" &&
+              charge.name.trim().length > 0,
+          )
+          .map((charge: any) => charge.name.trim());
+        if (cancelled) return;
+        setAvailableAdditionalCharges(names);
+        setAdditionalChargesError("");
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Unable to load the additional charges setting.";
+        console.error("Failed to load sales additional charge settings", error);
+        setAdditionalChargesError(message);
+        toast({
+          type: "error",
+          title: "Unable to load additional charges",
+          message,
+        });
+      })
+      .finally(() => {
+        if (!cancelled) setAdditionalChargesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [toast]);
+
   // Customer search debounce
   useEffect(() => {
     let active = true;
@@ -481,7 +635,11 @@ export function SalesDocumentForm({
       if (d.placeOfSupplyCode) setPlaceOfSupplyCode(d.placeOfSupplyCode);
       if (d.selectedBillingAddress !== undefined) setSelectedBillingAddress(d.selectedBillingAddress);
       if (Array.isArray(d.items)) setItems(d.items);
-      if (Array.isArray(d.charges)) setCharges(d.charges);
+      if (Array.isArray(d.charges)) {
+        setCharges(
+          d.charges.map((charge: any) => normalizeSalesExtraCharge(charge)),
+        );
+      }
       if (d.notes !== undefined) setNotes(d.notes);
       if (d.terms !== undefined) setTerms(d.terms);
       setLocalDraftBanner(false);
@@ -590,7 +748,6 @@ export function SalesDocumentForm({
     const primary = [
       customer.billingAddress,
       customer.billingCity,
-      customer.billingState,
       customer.billingPincode,
     ]
       .filter(Boolean)
@@ -605,7 +762,6 @@ export function SalesDocumentForm({
             addr.label ? `[${addr.label}]` : "",
             addr.street || addr.addressLine1 || addr.address,
             addr.city,
-            addr.state,
             addr.pincode,
           ]
             .filter(Boolean)
@@ -633,6 +789,17 @@ export function SalesDocumentForm({
       setCustomerId(customer.id);
       setCustomerSearch("");
       setCustomerMenuOpen(false);
+      const isWalkInCust =
+        String(customer.name || "").trim().toLowerCase() === "walk-in customer";
+      if (isWalkInCust) {
+        setIsWalkIn(true);
+        setPaymentMode(PaymentMode.CASH);
+        setPaymentAmountManuallyChanged(false);
+      } else {
+        setPaymentMode("CREDIT");
+        setPaymentAmountManuallyChanged(true);
+        setAmountReceivedInput("0");
+      }
       const creditDays = Number(customer.creditPeriodDays ?? 30);
       const baseDate = new Date(`${invoiceDate || todayIso()}T00:00:00`);
       if (!Number.isNaN(baseDate.getTime())) {
@@ -641,11 +808,11 @@ export function SalesDocumentForm({
       }
       const addrs = getCustomerBillingAddresses(customer);
       const singleAddr = addrs.length === 1 ? addrs[0] : undefined;
-      setSelectedBillingAddress(singleAddr?.label || addrs[0]?.label || "");
+      setSelectedBillingAddress(singleAddr?.label || "");
       setPlaceOfSupplyCode(
-        singleAddr?.stateCode ||
-          customer.shippingStateCode ||
           customer.billingStateCode ||
+          singleAddr?.stateCode ||
+          customer.shippingStateCode ||
           taxContext.stateCode ||
           "33",
       );
@@ -968,13 +1135,7 @@ export function SalesDocumentForm({
       return;
     }
     const amount = Math.max(0, invoiceDiscount);
-    if (invoiceDiscountableBase > 0 && amount > invoiceDiscountableBase) {
-      setInvoiceDiscount(invoiceDiscountableBase);
-      setInvoiceDiscountAmountInput(formatNumericInput(invoiceDiscountableBase));
-      setInvoiceDiscountPercent(100);
-      setInvoiceDiscountPercentInput("100");
-      return;
-    }
+    if (amount !== invoiceDiscount) setInvoiceDiscount(amount);
     const percent =
       invoiceDiscountableBase > 0 ? (amount / invoiceDiscountableBase) * 100 : 0;
     if (percent !== invoiceDiscountPercent) setInvoiceDiscountPercent(percent);
@@ -994,6 +1155,27 @@ export function SalesDocumentForm({
   const appliedInvoiceDiscount = Math.min(
     invoiceDiscountableBase,
     Math.max(0, invoiceDiscount),
+  );
+  const discountPercentValue = parseNumericInput(invoiceDiscountPercentInput);
+  const discountAmountValue = parseNumericInput(invoiceDiscountAmountInput);
+  const discountInputValidationError =
+    invoiceDiscountInputMode === "percent"
+      ? discountPercentValue < 0 || discountPercentValue > 100
+        ? "Discount percentage must be between 0 and 100."
+        : ""
+      : discountAmountValue < 0 ||
+          discountAmountValue > invoiceDiscountableBase
+        ? "Discount must be zero or more and cannot exceed the subtotal before tax."
+        : "";
+  const discountValidationError = discountTouched
+    ? discountInputValidationError
+    : "";
+  const discountHasInput =
+    invoiceDiscountInputMode === "percent"
+      ? invoiceDiscountPercentInput.trim().length > 0
+      : invoiceDiscountAmountInput.trim().length > 0;
+  const activeChargeRows = charges.filter(
+    (charge) => Number(charge.amount || 0) > 0,
   );
   const additionalChargesTotal = charges.reduce(
     (sum, ch) => sum + Math.max(0, Number(ch.amount || 0)),
@@ -1079,6 +1261,23 @@ export function SalesDocumentForm({
       : amountReceived > 0
         ? "Partial"
         : "Unpaid";
+
+  const taxRateLabels = useMemo(() => {
+    const activeRates = Array.from(
+      new Set(
+        gstCalculation.items
+          .map((it) => Number(it.gstRate || 0))
+          .filter((r) => r > 0),
+      ),
+    ).sort((a, b) => a - b);
+    if (activeRates.length === 0) return {};
+    const fmtPct = (r: number) => (Number.isInteger(r) ? `${r}%` : `${r}%`);
+    if (isInterState) {
+      return { igst: activeRates.map(fmtPct).join(", ") };
+    }
+    const half = activeRates.map((r) => fmtPct(r / 2)).join(", ");
+    return { cgst: half, sgst: half };
+  }, [gstCalculation.items, isInterState]);
 
   const isRegularBillOfSupply =
     invoiceType === InvoiceType.BILL_OF_SUPPLY &&
@@ -1233,6 +1432,17 @@ export function SalesDocumentForm({
   const handleSubmit = async (saveAsDraft: boolean, printAfterSave: boolean) => {
     setSubmitAttempted(true);
 
+    if (discountInputValidationError) {
+      setDiscountTouched(true);
+      setDiscountOpen(true);
+      toast({
+        type: "warning",
+        title: "Invalid Discount",
+        message: discountInputValidationError,
+      });
+      setTimeout(scrollToFirstError, 20);
+      return;
+    }
     if (!customerId) {
       toast({ type: "warning", title: "Customer Required", message: "Please select a customer." });
       setTimeout(scrollToFirstError, 20);
@@ -1400,6 +1610,16 @@ export function SalesDocumentForm({
           adjustmentDocumentTypes.has(invoiceType)
             ? 0
             : additionalChargesTotal,
+        additionalChargeLines:
+          invoiceType === InvoiceType.DELIVERY_CHALLAN ||
+          adjustmentDocumentTypes.has(invoiceType)
+            ? []
+            : charges.map((charge) => ({
+                type: "Other",
+                name: charge.name,
+                amount: Math.max(0, Number(charge.amount || 0)),
+                gstRate: 0,
+              })),
         deliveryMetadata:
           invoiceType === InvoiceType.DELIVERY_CHALLAN
             ? {
@@ -1562,49 +1782,76 @@ export function SalesDocumentForm({
     invoiceType === InvoiceType.PROFORMA ||
     invoiceType === InvoiceType.SALES_ORDER ||
     invoiceType === InvoiceType.RECURRING_INVOICE;
+  const showDueDateField =
+    !paymentDocumentTypes.has(invoiceType) || balanceDue > 0.01 || grandTotal === 0;
+  const hasPaymentCollection = paymentDocumentTypes.has(invoiceType);
+  const showPaymentReference = paymentMode !== "CREDIT" && amountReceived > 0;
+  const customerDetailsLoading = Boolean(
+    customerId && !selectedCustomer && (customersLoading || masterLoading),
+  );
 
   return (
     <div className="min-h-screen bg-background font-sans">
       <div className="mx-auto max-w-[1280px] px-4 sm:px-6 pt-6 pb-[96px]">
-        {/* Breadcrumb & Page Header */}
-        <nav
-          aria-label="Breadcrumb"
-          className="mb-3 flex items-center gap-1.5 text-[13px] text-text-secondary"
-        >
-          <Link href="/sales" className="hover:text-text-primary transition-colors">
-            Sales
-          </Link>
-          <ChevronRight className="w-3.5 h-3.5 text-text-tertiary" />
-          <span className="font-medium text-text-primary">
-            {isEditing ? "Edit" : "New"}
-          </span>
-        </nav>
-
-        <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        {/* Page Header */}
+        <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
-            <button
+            <Button
               type="button"
+              size="md"
+              variant="secondary"
               onClick={handleLeave}
-              aria-label="Back to Sales"
-              className="mt-0.5 flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-text-primary hover:bg-surface-secondary transition-colors focus:outline-none focus:ring-2 focus:ring-primary/40"
+              className="min-h-[2.5rem] shrink-0"
             >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
+              <ArrowLeft className="w-4 h-4 mr-1" />
+              Back
+            </Button>
             <div>
-              <h1 className="font-heading text-2xl sm:text-[26px] font-bold tracking-tight text-text-primary">
-                {isEditing ? "Edit Sales Document" : "New Sales Document"}
-              </h1>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="font-heading text-xl sm:text-2xl font-semibold tracking-tight text-text-primary">
+                  {isEditing ? "Edit Sales Document" : "New Sales Document"}
+                </h1>
+                <span className="inline-flex items-center rounded-full bg-blue-100 px-3 py-0.5 text-[13px] font-semibold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
+                  {invoiceTypeOptions.find((o) => o.value === invoiceType)?.label || "Document"}
+                </span>
+              </div>
               <p className="mt-0.5 text-[14px] text-text-secondary">
-                Create an invoice, quotation or bill for your customer.
+                {DOC_TYPE_SUBTITLES[invoiceType] || "Create an invoice, quotation or bill for your customer."}
               </p>
             </div>
           </div>
 
-          {autoSavedAt && (
-            <span className="text-[13px] text-text-secondary">
-              Draft auto-saved locally at {autoSavedAt}
-            </span>
-          )}
+          <div className="flex flex-col sm:items-end gap-1.5">
+            <div className="flex items-center gap-2 text-[13px]">
+              {getDocFlowSteps(
+                invoiceType,
+                isEditing,
+                paymentDocumentTypes.has(invoiceType) && grandTotal > 0 && balanceDue <= 0.01,
+              ).map((step, i, arr) => (
+                <React.Fragment key={step.label}>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-medium ${
+                      step.state === "current"
+                        ? "bg-accent text-white"
+                        : step.state === "done"
+                          ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                          : "bg-surface-secondary text-text-secondary"
+                    }`}
+                  >
+                    {step.label}
+                  </span>
+                  {i < arr.length - 1 && (
+                    <span className="h-px w-4 bg-border" aria-hidden="true" />
+                  )}
+                </React.Fragment>
+              ))}
+            </div>
+            {autoSavedAt && (
+              <span className="text-[13px] text-text-secondary">
+                Draft auto-saved locally at {autoSavedAt}
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Local Draft Restore Banner */}
@@ -1625,13 +1872,13 @@ export function SalesDocumentForm({
         )}
 
         {/* Two-column layout: 70% cards left, 30% sticky summary right */}
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px] gap-6 items-start">
+        <div className="sales-document-layout grid grid-cols-1 gap-6 items-start">
           {/* LEFT COLUMN */}
           <div className="space-y-6 min-w-0">
             {/* CARD 1: DOCUMENT DETAILS */}
-            <section className="rounded-xl border border-border bg-surface p-6 shadow-sm">
-              <div className="mb-5 flex items-center gap-3">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-[13px] font-bold text-primary">
+            <section className="rounded-xl border border-border bg-surface p-6 shadow-sm space-y-5">
+              <div className="flex items-center gap-2.5 border-b border-border pb-3">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-[13px] font-semibold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
                   1
                 </span>
                 <h2 className="font-heading text-base font-semibold text-text-primary">
@@ -1664,32 +1911,14 @@ export function SalesDocumentForm({
 
                 <div className="sm:col-span-4">
                   <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
-                    Document No.
-                  </label>
-                  <input
-                    type="text"
-                    readOnly
-                    value={draftDoc?.invoiceNumber || "Auto-generated on save"}
-                    className="h-[44px] w-full rounded-lg border border-border bg-surface-secondary/60 px-3 text-[15px] text-text-secondary cursor-default focus:outline-none"
-                  />
-                </div>
-
-                <div className="sm:col-span-4">
-                  <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
-                    Reference / PO No.
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. PO-2026-104"
-                    value={referenceNo}
-                    onChange={(e) => setReferenceNo(e.target.value)}
-                    className={INPUT_BASE_CLS}
-                  />
-                </div>
-
-                <div className="sm:col-span-6">
-                  <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
-                    Issue Date <span className="text-rose-500">*</span>
+                    {invoiceType === InvoiceType.QUOTATION
+                      ? "Quotation Date"
+                      : invoiceType === InvoiceType.SALES_ORDER
+                        ? "Order Date"
+                        : invoiceType === InvoiceType.SALES_RETURN
+                          ? "Return Date"
+                          : "Issue Date"}{" "}
+                    <span className="text-rose-500">*</span>
                   </label>
                   <CalendarPicker
                     mode="date"
@@ -1705,11 +1934,16 @@ export function SalesDocumentForm({
                 </div>
 
                 <div
-                  className="sm:col-span-6"
-                  data-field-error={Boolean(fieldErrors.dueDate)}
+                  className={`sm:col-span-4 ${showDueDateField ? "" : "invisible"}`}
+                  data-field-error={showDueDateField && Boolean(fieldErrors.dueDate)}
+                  aria-hidden={!showDueDateField}
                 >
                   <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
-                    Due Date
+                    {invoiceType === InvoiceType.QUOTATION
+                      ? "Valid Until"
+                      : invoiceType === InvoiceType.SALES_ORDER
+                        ? "Expected Delivery"
+                        : "Due Date"}
                   </label>
                   <CalendarPicker
                     mode="date"
@@ -1721,9 +1955,13 @@ export function SalesDocumentForm({
                     }}
                     className="[&_button]:h-[44px] [&_button]:text-[15px]"
                   />
-                  {(touchedFields.dueDate || submitAttempted) && fieldErrors.dueDate && (
-                    <p className="mt-1 text-[13px] text-rose-600">{fieldErrors.dueDate}</p>
-                  )}
+                  <div className="mt-1 h-5 overflow-hidden">
+                    {(touchedFields.dueDate || submitAttempted) && fieldErrors.dueDate && (
+                      <p className="truncate text-[13px] leading-5 text-rose-600">
+                        {fieldErrors.dueDate}
+                      </p>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -1947,30 +2185,31 @@ export function SalesDocumentForm({
 
             {/* CARD 2: CUSTOMER */}
             <section
-              className="rounded-xl border border-border bg-surface p-6 shadow-sm"
+              className="rounded-xl border border-border bg-surface p-6 shadow-sm space-y-5"
               data-field-error={Boolean(fieldErrors.customerId)}
             >
-              <div className="mb-5 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-[13px] font-bold text-primary">
+              <div className="flex items-center justify-between gap-3 border-b border-border pb-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-[13px] font-semibold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
                     2
                   </span>
                   <h2 className="font-heading text-base font-semibold text-text-primary">
                     Customer
                   </h2>
                 </div>
-                <button
+                <Button
                   type="button"
+                  size="sm"
+                  variant="secondary"
+                  icon={<UserPlus className="w-4 h-4" />}
                   onClick={() => setShowNewCustomerModal(true)}
-                  className="inline-flex items-center gap-1.5 text-[14px] font-medium text-primary hover:underline"
                 >
-                  <UserPlus className="w-4 h-4" />
-                  + Add new customer
-                </button>
+                  Add new customer
+                </Button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-                <div className="sm:col-span-8">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+                <div className="min-w-0 md:col-span-8">
                   <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
                     Select Customer <span className="text-rose-500">*</span>
                   </label>
@@ -2020,17 +2259,22 @@ export function SalesDocumentForm({
                     }}
                   />
 
-                  {(touchedFields.customerId || submitAttempted) &&
-                    fieldErrors.customerId && (
-                      <p className="mt-1 text-[13px] text-rose-600">
-                        {fieldErrors.customerId}
-                      </p>
-                    )}
+                  <div className="mt-1 h-5 overflow-hidden">
+                    {(touchedFields.customerId || submitAttempted) &&
+                      fieldErrors.customerId && (
+                        <p
+                          className="truncate text-[13px] leading-5 text-rose-600"
+                          title={fieldErrors.customerId}
+                        >
+                          {fieldErrors.customerId}
+                        </p>
+                      )}
+                  </div>
                 </div>
 
-                <div className="sm:col-span-4">
+                <div className="min-w-0 md:col-span-4">
                   <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
-                    Place of Supply
+                    State (Place of Supply)
                   </label>
                   <SearchableSelect
                     aria-label="Place of Supply"
@@ -2039,76 +2283,108 @@ export function SalesDocumentForm({
                     options={INDIAN_STATE_GROUPED_OPTIONS}
                     searchPlaceholder="Search state or code (e.g. 33)..."
                   />
-                  <p className="mt-1 text-[13px] text-text-secondary">
+                  <p className="h-5 overflow-hidden text-[13px] leading-5 text-text-secondary">
                     {isInterState ? "Inter-state (IGST)" : "Intra-state (CGST + SGST)"}
                   </p>
                 </div>
               </div>
 
-              {/* Read-only customer info strip */}
-              {selectedCustomer && (
-                <div className="mt-4 grid grid-cols-2 sm:grid-cols-5 gap-4 rounded-lg border border-border bg-surface-secondary/40 px-4 py-3">
-                  <div>
-                    <div className="text-[13px] text-text-secondary">GSTIN</div>
-                    <div className="mt-0.5 text-[14px] font-semibold text-text-primary">
-                      {selectedCustomer.gstin || (isWalkIn ? "Unregistered" : "—")}
-                    </div>
-                  </div>
-                  <div className="col-span-2 sm:col-span-1">
-                    <div className="text-[13px] text-text-secondary">State</div>
-                    <div className="mt-0.5 text-[14px] font-semibold text-text-primary">
-                      {INDIAN_STATES.find(
-                        (s) => s.code === (selectedCustomer.billingStateCode || placeOfSupplyCode),
-                      )?.name ||
-                        selectedCustomer.billingState ||
-                        "—"}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[13px] text-text-secondary">Payment terms</div>
-                    <div className="mt-0.5 text-[14px] font-semibold text-text-primary">
-                      {selectedCustomer.creditPeriodDays ?? 30} days
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[13px] text-text-secondary">Outstanding</div>
-                    <div className="mt-0.5 text-[14px] font-semibold tabular-nums text-text-primary">
-                      {formatInr(Number(selectedCustomer.outstandingBalance || 0))}
-                    </div>
-                  </div>
-                  <div className="col-span-2 sm:col-span-1">
-                    <div className="text-[13px] text-text-secondary">Billing address</div>
-                    {customerBillingAddresses.length > 1 ? (
-                      <div className="mt-0.5">
-                        <SearchableSelect
-                          aria-label="Billing address"
-                          value={selectedBillingAddress}
-                          onChange={(val) => setSelectedBillingAddress(val)}
-                          options={customerBillingAddresses.map((addr) => ({
-                            value: addr.label,
-                            label: addr.label,
-                            group: "Saved Addresses",
-                          }))}
-                        />
-                      </div>
-                    ) : (
-                      <div className="mt-0.5 truncate text-[14px] font-semibold text-text-primary" title={selectedBillingAddress || selectedCustomer.billingAddress || "—"}>
-                        {selectedBillingAddress || selectedCustomer.billingAddress || "—"}
-                      </div>
-                    )}
+              <div
+                data-customer-info-strip
+                className="grid min-h-[88px] grid-cols-2 gap-3 rounded-lg border border-border bg-surface-secondary/40 px-4 py-3 font-sans md:grid-cols-4"
+              >
+                <div className="min-w-0">
+                  <div className="text-[13px] text-text-secondary">GSTIN</div>
+                  <div
+                    className={`mt-0.5 h-5 truncate text-[15px] font-semibold ${
+                      selectedCustomer ? "text-text-primary" : "text-text-tertiary"
+                    }`}
+                  >
+                    {selectedCustomer
+                      ? selectedCustomer.gstin || (isWalkIn ? "Unregistered" : "—")
+                      : "—"}
                   </div>
                 </div>
-              )}
+                <div className="min-w-0">
+                  <div className="text-[13px] text-text-secondary">Payment terms</div>
+                  <div
+                    className={`mt-0.5 h-5 truncate text-[15px] font-semibold ${
+                      selectedCustomer ? "text-text-primary" : "text-text-tertiary"
+                    }`}
+                  >
+                    {selectedCustomer ? `${selectedCustomer.creditPeriodDays ?? 30} days` : "—"}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[13px] text-text-secondary">Outstanding</div>
+                  <div
+                    className={`mt-0.5 h-5 truncate text-[15px] font-semibold tabular-nums ${
+                      !selectedCustomer
+                        ? "text-text-tertiary"
+                        : Number(selectedCustomer.outstandingBalance || 0) > 0
+                          ? "text-amber-600 dark:text-amber-400"
+                          : "text-text-primary"
+                    }`}
+                  >
+                    {selectedCustomer
+                      ? formatInr(Number(selectedCustomer.outstandingBalance || 0))
+                      : "—"}
+                  </div>
+                </div>
+                <div className="relative min-w-0">
+                  <div className="h-5 truncate pr-12 text-[13px] text-text-secondary">
+                    Billing address
+                  </div>
+                  <div
+                    className={`mt-0.5 h-9 overflow-hidden text-[15px] font-semibold leading-[18px] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] ${
+                      selectedCustomer ? "text-text-primary" : "text-text-tertiary"
+                    }`}
+                    title={
+                      selectedBillingAddress ||
+                      [
+                        selectedCustomer?.billingAddress,
+                        selectedCustomer?.billingCity,
+                        selectedCustomer?.billingPincode,
+                      ]
+                        .filter(Boolean)
+                        .join(", ") ||
+                      (selectedCustomer ? "—" : "")
+                    }
+                  >
+                    {selectedCustomer
+                      ? selectedBillingAddress ||
+                        [
+                          selectedCustomer.billingAddress,
+                          selectedCustomer.billingCity,
+                          selectedCustomer.billingPincode,
+                        ]
+                          .filter(Boolean)
+                          .join(", ") ||
+                        "—"
+                      : "—"}
+                  </div>
+                </div>
+                <p
+                  aria-live="polite"
+                  className={`col-span-2 h-4 truncate text-[12px] leading-4 text-text-secondary md:col-span-4 ${
+                    selectedCustomer ? "invisible" : ""
+                  }`}
+                >
+                  {customerDetailsLoading
+                    ? "Loading customer details..."
+                    : "Select a customer to see their details"}
+                </p>
+              </div>
             </section>
 
             {/* CARD 3: ITEMS */}
             <section
-              className="rounded-xl border border-border bg-surface p-6 shadow-sm"
+              className="sales-items-container rounded-xl border border-border bg-surface p-4 shadow-sm space-y-5 xl:p-6"
               data-field-error={Boolean(fieldErrors.items)}
             >
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-[13px] font-bold text-primary">
+              <div className="flex items-center justify-between gap-3 border-b border-border pb-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-[13px] font-semibold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
                     3
                   </span>
                   <h2 className="font-heading text-base font-semibold text-text-primary">
@@ -2119,45 +2395,74 @@ export function SalesDocumentForm({
 
               {/* Search & Barcode row */}
               <div className="mb-5 flex flex-col sm:flex-row gap-3">
-                <div className="flex-1 min-w-0">
-                  <SearchableSelect
-                    aria-label="Search and add product"
-                    value=""
+                <div className="relative flex-1 min-w-0" ref={productBoxRef}>
+                  <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-tertiary" />
+                  <input
+                    type="text"
+                    value={productSearch}
                     placeholder="Search products by name, SKU, or HSN..."
-                    searchPlaceholder="Type product name, SKU, HSN, or barcode..."
-                    emptyMessage={
-                      masterLoading ? "Loading products..." : "No matching products."
-                    }
-                    onChange={(val) => {
-                      const prod = products.find((p) => p.id === val);
-                      if (prod) addItem(prod, prod.variants?.[0]);
+                    onFocus={() => setProductMenuOpen(true)}
+                    onChange={(e) => {
+                      setProductSearch(e.target.value);
+                      setProductMenuOpen(true);
                     }}
-                    options={products.map((prod): SearchableSelectOption => {
-                      const v = prod.variants?.[0];
-                      const stock = Number(prod.totalStock ?? v?.totalStock ?? 0);
-                      const price = getProductUnitPrice(prod, v);
-                      const cat = prod.category?.name || "General";
-                      return {
-                        value: prod.id,
-                        label: prod.name,
-                        sublabel: `${formatInr(price)} · In stock: ${stock}${v?.sku || prod.sku ? ` · ${v?.sku || prod.sku}` : ""}`,
-                        group: cat,
-                        keywords: [
-                          prod.name,
-                          prod.sku,
-                          prod.hsnCode,
-                          prod.barcode,
-                          ...(prod.variants || []).flatMap((vr: any) => [
-                            vr.sku,
-                            vr.barcode,
-                            vr.name,
-                          ]),
-                        ]
-                          .filter(Boolean)
-                          .join(" "),
-                      };
-                    })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && filteredProducts.length > 0) {
+                        e.preventDefault();
+                        addItem(filteredProducts[0], filteredProducts[0].variants?.[0]);
+                      } else if (e.key === "Escape") {
+                        setProductMenuOpen(false);
+                      }
+                    }}
+                    className={`${INPUT_BASE_CLS} pl-9`}
                   />
+                  {productMenuOpen && (
+                    <div className="absolute z-30 mt-1.5 w-full rounded-xl border border-border bg-surface shadow-lg max-h-72 overflow-y-auto divide-y divide-border/60">
+                      {filteredProducts.length === 0 ? (
+                        <div className="px-4 py-3 text-[14px] text-text-secondary">
+                          {masterLoading ? "Loading products..." : "No matching products."}
+                        </div>
+                      ) : (
+                        filteredProducts.map((prod) => {
+                          const v = prod.variants?.[0];
+                          const stock = Number(prod.totalStock ?? v?.totalStock ?? 0);
+                          const price = getProductUnitPrice(prod, v);
+                          const cat = prod.category?.name || "General";
+                          return (
+                            <button
+                              key={prod.id}
+                              type="button"
+                              onClick={() => addItem(prod, v)}
+                              className="w-full px-4 py-2.5 text-left hover:bg-surface-secondary transition-colors flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate text-[15px] font-semibold text-text-primary">
+                                  {prod.name}
+                                </div>
+                                <div className="text-[13px] text-text-secondary">
+                                  {[cat, v?.sku || prod.sku, prod.hsnCode ? `HSN ${prod.hsnCode}` : ""]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <div className="text-[14px] font-semibold tabular-nums text-text-primary">
+                                  {formatInr(price)}
+                                </div>
+                                <div
+                                  className={`text-[13px] tabular-nums ${
+                                    stock <= 0 ? "text-rose-600" : "text-text-secondary"
+                                  }`}
+                                >
+                                  In stock: {stock}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div
@@ -2197,29 +2502,31 @@ export function SalesDocumentForm({
                   <p className="text-[15px] font-medium text-text-primary">
                     No items yet. Search or scan a product above to add it.
                   </p>
-                  {submitAttempted && fieldErrors.items && (
-                    <p className="mt-1.5 text-[13px] font-medium text-rose-600">
-                      {fieldErrors.items}
-                    </p>
-                  )}
+                  <div className="mt-1.5 h-5 overflow-hidden">
+                    {submitAttempted && fieldErrors.items && (
+                      <p className="truncate text-[13px] font-medium leading-5 text-rose-600">
+                        {fieldErrors.items}
+                      </p>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div>
-                  {/* Desktop shared grid header */}
-                  <div
-                    className={`hidden ${ITEMS_GRID_CLS} border-b border-border pb-2.5 text-[13px] font-semibold text-text-secondary`}
-                  >
+                  {/* Desktop shared grid header (>= 660px container width) */}
+                  <div className="sales-items-grid border-b border-border pb-2.5 text-[13px] font-semibold text-text-secondary">
                     <div className="min-w-0 text-left">Item</div>
-                    <div className="min-w-0 text-right">Qty</div>
-                    <div className="min-w-0 text-left">Unit</div>
-                    <div className="min-w-0 text-right">Rate (₹)</div>
-                    <div className="min-w-0 text-right">Disc %</div>
+                    <div className="min-w-0 pr-[69px] text-right">Qty</div>
+                    <div className="min-w-0 pr-2 text-right">Rate (₹)</div>
+                    <div className="min-w-0 pr-2 text-right">Disc %</div>
                     <div className="min-w-0 text-right">GST %</div>
-                    <div className="min-w-0 text-right">Amount (₹)</div>
-                    <div />
+                    <div className="min-w-0 text-right leading-tight">
+                      <div>Total</div>
+                      <div className="text-[13px] font-normal text-text-tertiary">incl. GST</div>
+                    </div>
+                    <div className="min-w-0" />
                   </div>
 
-                  {/* Rows (Desktop grid + Mobile stacked cards <= 768px) */}
+                  {/* Rows (Container-queried grid >= 660px, stacked cards < 660px) */}
                   <div className="divide-y divide-border/70">
                     {items.map((item, idx) => {
                       const calcItem = gstCalculation.items[idx];
@@ -2228,6 +2535,13 @@ export function SalesDocumentForm({
                         isStockOutDoc &&
                         item.availableStock !== undefined &&
                         item.quantity > item.availableStock;
+                      const stockNear =
+                        !stockExceeded &&
+                        isStockOutDoc &&
+                        item.availableStock !== undefined &&
+                        item.availableStock > 0 &&
+                        (item.availableStock - item.quantity <= 2 ||
+                          item.quantity >= item.availableStock * 0.8);
                       const rateInvalid =
                         invoiceType !== InvoiceType.DELIVERY_CHALLAN &&
                         invoiceType !== InvoiceType.DEBIT_NOTE &&
@@ -2235,97 +2549,123 @@ export function SalesDocumentForm({
                         (touchedFields[`rate-${idx}`] || submitAttempted);
 
                       return (
-                        <div key={`${item.variantId}-${idx}`} className="py-3">
-                          {/* Desktop row */}
-                          <div className={`hidden ${ITEMS_GRID_CLS}`}>
-                            <div className="min-w-0 pr-1">
+                        <div
+                          key={`${item.variantId}-${idx}`}
+                          className="flex min-h-[88px] items-center py-3"
+                        >
+                          {/* Desktop row (>= 760px container width) */}
+                          <div className="sales-items-grid min-h-[64px] w-full">
+                            <div className="flex min-w-0 flex-col justify-center pr-1">
                               <div
-                                className="text-[15px] font-medium text-text-primary leading-snug line-clamp-2"
+                                className="text-[15px] font-semibold text-text-primary leading-snug line-clamp-2"
                                 title={item.name}
                               >
                                 {item.name}
                               </div>
-                              <div className="mt-0.5 text-[13px] text-text-secondary">
+                              <div className="mt-0.5 truncate text-[13px] text-text-secondary">
                                 {[item.sku, item.hsnCode ? `HSN ${item.hsnCode}` : ""]
                                   .filter(Boolean)
                                   .join(" · ") || "—"}
                               </div>
                               {item.availableStock !== undefined && (
-                                <div
-                                  className={`mt-0.5 text-[13px] tabular-nums ${
-                                    stockExceeded
-                                      ? "font-medium text-amber-600"
-                                      : "text-text-secondary"
-                                  }`}
-                                >
-                                  In stock: {item.availableStock}
-                                  {stockExceeded ? " (Exceeds stock!)" : ""}
+                                <div className="mt-1 h-6 overflow-hidden">
+                                  <span
+                                    title={`In stock: ${item.availableStock}${stockExceeded ? " — exceeds stock" : ""}`}
+                                    className={`inline-flex h-6 max-w-full items-center truncate whitespace-nowrap rounded px-2 text-[13px] font-medium tabular-nums ${
+                                      stockExceeded
+                                        ? "bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
+                                        : stockNear
+                                          ? "bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"
+                                          : "bg-surface-secondary text-text-secondary"
+                                    }`}
+                                  >
+                                    In stock: {item.availableStock}
+                                    {stockExceeded ? " — exceeds stock" : ""}
+                                  </span>
                                 </div>
                               )}
                             </div>
 
                             <div className="min-w-0">
-                              <input
-                                ref={(el) => {
-                                  qtyInputRefs.current[idx] = el;
-                                }}
-                                type="text"
-                                inputMode="decimal"
-                                value={item.quantityInput}
-                                onChange={(e) =>
-                                  updateLine(idx, { quantityInput: e.target.value })
-                                }
-                                className={`${INPUT_BASE_CLS} px-2 text-right tabular-nums`}
-                              />
-                            </div>
-
-                            <div className="min-w-0 flex h-[44px] items-center text-[14px] text-text-secondary">
-                              {item.unitName || "PCS"}
+                              <div className={SALES_ITEM_QUANTITY_INPUT_WRAPPER_CLS}>
+                                <input
+                                  ref={(el) => {
+                                    qtyInputRefs.current[idx] = el;
+                                  }}
+                                  aria-label={`Quantity for ${item.name}`}
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={item.quantityInput}
+                                  onChange={(e) =>
+                                    updateLine(idx, { quantityInput: e.target.value })
+                                  }
+                                  className={SALES_ITEM_INPUT_CLS}
+                                />
+                                <span
+                                  title={item.unitName || "PCS"}
+                                  className="w-12 flex-none whitespace-nowrap text-right text-[13px] text-text-secondary"
+                                >
+                                  {item.unitName || "PCS"}
+                                </span>
+                              </div>
                             </div>
 
                             <div className="min-w-0">
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                value={item.unitPriceInput}
-                                onBlur={() =>
-                                  setTouchedFields((p) => ({ ...p, [`rate-${idx}`]: true }))
-                                }
-                                onChange={(e) =>
-                                  updateLine(idx, { unitPriceInput: e.target.value })
-                                }
-                                className={`${INPUT_BASE_CLS} px-2 text-right tabular-nums ${
+                              <div
+                                className={`${SALES_ITEM_INPUT_WRAPPER_CLS} ${
                                   rateInvalid ? "border-rose-500" : ""
                                 }`}
-                              />
-                              {rateInvalid && (
-                                <p className="mt-1 text-[13px] text-rose-600">
-                                  Rate &gt; 0
-                                </p>
-                              )}
+                              >
+                                <input
+                                  aria-label={`Rate for ${item.name}`}
+                                  aria-invalid={rateInvalid}
+                                  aria-describedby={rateInvalid ? `rate-error-${idx}` : undefined}
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={item.unitPriceInput}
+                                  onBlur={() =>
+                                    setTouchedFields((p) => ({ ...p, [`rate-${idx}`]: true }))
+                                  }
+                                  onChange={(e) =>
+                                    updateLine(idx, { unitPriceInput: e.target.value })
+                                  }
+                                  className={SALES_ITEM_INPUT_CLS}
+                                />
+                                {rateInvalid && (
+                                  <p
+                                    id={`rate-error-${idx}`}
+                                    className="absolute left-0 top-[calc(100%+2px)] z-10 h-5 whitespace-nowrap rounded bg-surface px-1 text-[13px] leading-5 text-rose-600"
+                                  >
+                                    Rate &gt; 0
+                                  </p>
+                                )}
+                              </div>
                             </div>
 
                             <div className="min-w-0">
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                value={item.discountPercentInput}
-                                onChange={(e) =>
-                                  updateLine(idx, { discountPercentInput: e.target.value })
-                                }
-                                className={`${INPUT_BASE_CLS} px-2 text-right tabular-nums`}
-                              />
+                              <div className={SALES_ITEM_INPUT_WRAPPER_CLS}>
+                                <input
+                                  aria-label={`Discount percentage for ${item.name}`}
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={item.discountPercentInput}
+                                  onChange={(e) =>
+                                    updateLine(idx, { discountPercentInput: e.target.value })
+                                  }
+                                  className={SALES_ITEM_INPUT_CLS}
+                                />
+                              </div>
                             </div>
 
-                            <div className="min-w-0 flex h-[44px] items-center justify-end text-[14px] tabular-nums text-text-secondary">
+                            <div className="min-w-0 flex h-[44px] items-center justify-end text-[14px] tabular-nums text-text-secondary whitespace-nowrap">
                               {getEffectiveGstRate(item)}%
                             </div>
 
-                            <div className="min-w-0 flex h-[44px] items-center justify-end text-[15px] font-semibold tabular-nums text-text-primary">
+                            <div className="min-w-0 flex h-[44px] items-center justify-end text-[15px] font-semibold tabular-nums text-text-primary whitespace-nowrap">
                               {formatInr(lineAmount)}
                             </div>
 
-                            <div className="flex h-[44px] items-center justify-center">
+                            <div className="min-w-0 flex h-[44px] items-center justify-center">
                               <button
                                 type="button"
                                 onClick={() => removeItem(idx)}
@@ -2337,80 +2677,118 @@ export function SalesDocumentForm({
                             </div>
                           </div>
 
-                          {/* Mobile stacked card (<= 768px) */}
-                          <div className="md:hidden rounded-lg border border-border bg-surface-secondary/20 p-3.5 space-y-3">
+                          {/* Stacked card (< 760px container width) */}
+                          <div className="sales-items-stacked rounded-lg border border-border bg-surface-secondary/20 p-3.5 space-y-3">
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0">
                                 <div className="text-[15px] font-semibold text-text-primary">
                                   {item.name}
                                 </div>
                                 <div className="text-[13px] text-text-secondary">
-                                  {[item.sku, item.unitName || "PCS", `GST ${getEffectiveGstRate(item)}%`]
+                                  {[item.sku, item.hsnCode ? `HSN ${item.hsnCode}` : ""]
                                     .filter(Boolean)
-                                    .join(" · ")}
+                                    .join(" · ") || "—"}
                                 </div>
                               </div>
                               <button
                                 type="button"
                                 onClick={() => removeItem(idx)}
                                 aria-label={`Remove ${item.name}`}
-                                className="flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-lg text-text-secondary hover:text-rose-600"
+                                className="flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-lg text-text-secondary hover:bg-rose-50 hover:text-rose-600"
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
                             </div>
-                            <div className="grid grid-cols-3 gap-2.5">
+
+                            <div className="grid grid-cols-2 gap-3">
                               <div>
-                                <label className="mb-1 block text-[13px] text-text-secondary">
-                                  Qty
+                                <label className="mb-1 block text-[13px] font-medium text-text-secondary">
+                                  Qty ({item.unitName || "PCS"})
                                 </label>
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  value={item.quantityInput}
-                                  onChange={(e) =>
-                                    updateLine(idx, { quantityInput: e.target.value })
-                                  }
-                                  className={`${INPUT_BASE_CLS} px-2 text-right tabular-nums`}
-                                />
+                                <div className={SALES_ITEM_QUANTITY_INPUT_WRAPPER_CLS}>
+                                  <input
+                                    aria-label={`Quantity for ${item.name}`}
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={item.quantityInput}
+                                    onChange={(e) =>
+                                      updateLine(idx, { quantityInput: e.target.value })
+                                    }
+                                    className={SALES_ITEM_INPUT_CLS}
+                                  />
+                                  <span
+                                    title={item.unitName || "PCS"}
+                                    className="w-12 flex-none whitespace-nowrap text-right text-[13px] text-text-secondary"
+                                  >
+                                    {item.unitName || "PCS"}
+                                  </span>
+                                </div>
                               </div>
                               <div>
-                                <label className="mb-1 block text-[13px] text-text-secondary">
+                                <label className="mb-1 block text-[13px] font-medium text-text-secondary">
                                   Rate (₹)
                                 </label>
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  value={item.unitPriceInput}
-                                  onChange={(e) =>
-                                    updateLine(idx, { unitPriceInput: e.target.value })
-                                  }
-                                  className={`${INPUT_BASE_CLS} px-2 text-right tabular-nums`}
-                                />
+                                <div className={SALES_ITEM_INPUT_WRAPPER_CLS}>
+                                  <input
+                                    aria-label={`Rate for ${item.name}`}
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={item.unitPriceInput}
+                                    onChange={(e) =>
+                                      updateLine(idx, { unitPriceInput: e.target.value })
+                                    }
+                                    className={SALES_ITEM_INPUT_CLS}
+                                  />
+                                </div>
                               </div>
                               <div>
-                                <label className="mb-1 block text-[13px] text-text-secondary">
+                                <label className="mb-1 block text-[13px] font-medium text-text-secondary">
                                   Disc %
                                 </label>
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  value={item.discountPercentInput}
-                                  onChange={(e) =>
-                                    updateLine(idx, { discountPercentInput: e.target.value })
-                                  }
-                                  className={`${INPUT_BASE_CLS} px-2 text-right tabular-nums`}
-                                />
+                                <div className={SALES_ITEM_INPUT_WRAPPER_CLS}>
+                                  <input
+                                    aria-label={`Discount percentage for ${item.name}`}
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={item.discountPercentInput}
+                                    onChange={(e) =>
+                                      updateLine(idx, { discountPercentInput: e.target.value })
+                                    }
+                                    className={SALES_ITEM_INPUT_CLS}
+                                  />
+                                </div>
+                              </div>
+                              <div>
+                                <label className="mb-1 block text-[13px] font-medium text-text-secondary">
+                                  GST %
+                                </label>
+                                <div className="flex h-[44px] items-center justify-end rounded-lg border border-border bg-surface-secondary/40 px-3 text-[15px] tabular-nums text-text-secondary">
+                                  {getEffectiveGstRate(item)}%
+                                </div>
                               </div>
                             </div>
+
                             <div className="flex items-center justify-between pt-1 text-[14px]">
-                              <span className="text-text-secondary">
+                              <span
+                                title={
+                                  item.availableStock !== undefined
+                                    ? `In stock: ${item.availableStock}${stockExceeded ? " (exceeds)" : ""}`
+                                    : undefined
+                                }
+                                className={`h-5 min-w-0 max-w-[45%] truncate whitespace-nowrap text-[13px] font-medium tabular-nums ${
+                                  stockExceeded
+                                    ? "text-rose-600"
+                                    : stockNear
+                                      ? "text-amber-600"
+                                      : "text-text-secondary"
+                                }`}
+                              >
                                 {item.availableStock !== undefined
-                                  ? `In stock: ${item.availableStock}`
+                                  ? `In stock: ${item.availableStock}${stockExceeded ? " (exceeds)" : ""}`
                                   : ""}
                               </span>
-                              <span className="font-semibold tabular-nums text-text-primary">
-                                Amount: {formatInr(lineAmount)}
+                              <span className="shrink-0 whitespace-nowrap text-[15px] font-semibold tabular-nums text-text-primary">
+                                Total (incl. GST): {formatInr(lineAmount)}
                               </span>
                             </div>
                           </div>
@@ -2423,172 +2801,201 @@ export function SalesDocumentForm({
             </section>
 
             {/* CARD 4: DISCOUNT AND CHARGES (collapsible) */}
-            <section className="rounded-xl border border-border bg-surface p-6 shadow-sm">
-              <button
-                type="button"
-                onClick={() => setDiscountOpen((o) => !o)}
-                className="flex w-full items-center justify-between gap-3 text-left focus:outline-none"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-[13px] font-bold text-primary">
-                    4
-                  </span>
-                  <h2 className="font-heading text-base font-semibold text-text-primary">
-                    Discount and Charges
-                  </h2>
-                </div>
-                <div className="flex items-center gap-3 text-[13px] text-text-secondary">
-                  {(appliedInvoiceDiscount > 0 || additionalChargesTotal > 0) && (
-                    <span>
-                      {appliedInvoiceDiscount > 0
-                        ? `Disc -${formatInr(appliedInvoiceDiscount)}`
-                        : ""}
-                      {appliedInvoiceDiscount > 0 && additionalChargesTotal > 0 ? " · " : ""}
-                      {additionalChargesTotal > 0
-                        ? `Charges +${formatInr(additionalChargesTotal)}`
-                        : ""}
+            <DiscountChargesCard
+              step={4}
+              expanded={discountOpen}
+              onExpandedChange={setDiscountOpen}
+              discountValue={
+                invoiceDiscountInputMode === "percent"
+                  ? invoiceDiscountPercentInput
+                  : invoiceDiscountAmountInput
+              }
+              discountUnit={
+                invoiceDiscountInputMode === "percent" ? "PERCENT" : "AMOUNT"
+              }
+              onDiscountValueChange={(value) => {
+                if (invoiceDiscountInputMode === "percent") {
+                  setInvoiceDiscountPercentInput(value);
+                  setInvoiceDiscountPercent(parseNumericInput(value));
+                } else {
+                  setInvoiceDiscountAmountInput(value);
+                  setInvoiceDiscount(Math.max(0, parseNumericInput(value)));
+                }
+              }}
+              onDiscountUnitChange={(unit) => {
+                if (unit === "PERCENT") {
+                  if (invoiceDiscountInputMode === "percent") return;
+                  const percent =
+                    invoiceDiscountableBase > 0
+                      ? (invoiceDiscount / invoiceDiscountableBase) * 100
+                      : 0;
+                  setInvoiceDiscountPercent(percent);
+                  setInvoiceDiscountPercentInput(formatNumericInput(percent));
+                  setInvoiceDiscountInputMode("percent");
+                  return;
+                }
+                if (invoiceDiscountInputMode === "amount") return;
+                const amount =
+                  (invoiceDiscountableBase * invoiceDiscountPercent) / 100;
+                setInvoiceDiscount(amount);
+                setInvoiceDiscountAmountInput(formatNumericInput(amount));
+                setInvoiceDiscountInputMode("amount");
+              }}
+              onDiscountBlur={() => setDiscountTouched(true)}
+              discountError={discountValidationError}
+              discountHelper={
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <span>Applied on the subtotal before tax</span>
+                  {discountHasInput && (
+                    <span className="font-sans tabular-nums">
+                      = {formatInr(appliedInvoiceDiscount)}
                     </span>
                   )}
-                  <ChevronDown
-                    className={`w-4 h-4 transition-transform ${
-                      discountOpen ? "rotate-180" : ""
-                    }`}
+                </div>
+              }
+              collapsedHint={
+                appliedInvoiceDiscount > 0 || additionalChargesTotal > 0
+                  ? [
+                      appliedInvoiceDiscount > 0
+                        ? `Disc −${formatInr(appliedInvoiceDiscount)}`
+                        : "",
+                      additionalChargesTotal > 0
+                        ? `Charges +${formatInr(additionalChargesTotal)}`
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : "No discount or charges added"
+              }
+              addChargeDisabled={
+                additionalChargesLoading ||
+                Boolean(additionalChargesError) ||
+                availableAdditionalCharges.length === 0
+              }
+              chargeNotice={
+                additionalChargesError ? (
+                  <p className="text-[13px] text-rose-600" role="alert">
+                    Unable to load additional charges: {additionalChargesError}
+                  </p>
+                ) : additionalChargesLoading ? (
+                  <p className="text-[13px] text-text-tertiary">
+                    Loading additional charges...
+                  </p>
+                ) : availableAdditionalCharges.length === 0 ? (
+                  <p className="text-[13px] text-text-tertiary">
+                    No active additional charges are configured. Add them in
+                    Settings &gt; Customization.
+                  </p>
+                ) : null
+              }
+              onAddCharge={() =>
+                setCharges((current) => [
+                  ...current,
+                  {
+                    name: availableAdditionalCharges[0] || "",
+                    amount: "",
+                  },
+                ])
+              }
+              chargeRows={charges.map((charge, index) => {
+                const updateCharge = (changes: Partial<SalesExtraCharge>) =>
+                  setCharges((current) =>
+                    current.map((item, itemIndex) =>
+                      itemIndex === index ? { ...item, ...changes } : item,
+                    ),
+                  );
+                const chargeOptions = [
+                  ...(charge.name &&
+                  !availableAdditionalCharges.includes(charge.name)
+                    ? [{ value: charge.name, label: charge.name }]
+                    : []),
+                  ...availableAdditionalCharges.map((name) => ({
+                    value: name,
+                    label: name,
+                  })),
+                ];
+                const typeControl = (
+                  <SearchableSelect
+                    id={`charge-type-${index}`}
+                    aria-label={`Charge type ${index + 1}`}
+                    value={charge.name}
+                    placeholder="Select charge type..."
+                    searchPlaceholder="Search additional charges..."
+                    onChange={(name) => updateCharge({ name })}
+                    options={chargeOptions}
+                    disabled={
+                      additionalChargesLoading ||
+                      Boolean(additionalChargesError) ||
+                      availableAdditionalCharges.length === 0
+                    }
+                    className="h-[44px] min-h-[44px] w-full rounded-lg text-md"
                   />
-                </div>
-              </button>
-
-              {discountOpen && (
-                <div className="mt-5 space-y-5 border-t border-border pt-5">
-                  <div>
-                    <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
-                      Invoice Discount
-                    </label>
-                    <div className="flex items-center gap-2 max-w-sm">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        placeholder={invoiceDiscountInputMode === "percent" ? "0" : "0.00"}
-                        value={
-                          invoiceDiscountInputMode === "percent"
-                            ? invoiceDiscountPercentInput
-                            : invoiceDiscountAmountInput
+                );
+                const amountControl = (
+                  <div
+                    data-charge-amount-wrapper={index}
+                    className="flex h-[44px] w-full min-w-0 items-center rounded-lg border border-border bg-surface focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/40"
+                  >
+                    <span className="shrink-0 pl-3 text-[15px] text-text-secondary">
+                      ₹
+                    </span>
+                    <input
+                      id={`charge-amount-${index}`}
+                      aria-label={`Charge amount ${index + 1}`}
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="0.00"
+                      value={charge.amount}
+                      onFocus={(event) => event.currentTarget.select()}
+                      onChange={(event) =>
+                        updateCharge({
+                          amount: sanitizeDecimalInput(event.target.value),
+                        })
+                      }
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === "Enter" &&
+                          index === charges.length - 1
+                        ) {
+                          event.preventDefault();
+                          setCharges((current) => [
+                            ...current,
+                            {
+                              name: availableAdditionalCharges[0] || "",
+                              amount: "",
+                            },
+                          ]);
                         }
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          if (invoiceDiscountInputMode === "percent") {
-                            setInvoiceDiscountPercentInput(v);
-                            setInvoiceDiscountPercent(
-                              Math.min(100, Math.max(0, parseNumericInput(v))),
-                            );
-                          } else {
-                            setInvoiceDiscountAmountInput(v);
-                            setInvoiceDiscount(Math.max(0, parseNumericInput(v)));
-                          }
-                        }}
-                        className={`${INPUT_BASE_CLS} tabular-nums`}
-                      />
-                      <div className="flex h-[44px] shrink-0 rounded-lg border border-border bg-surface-secondary/50 p-1">
-                        <button
-                          type="button"
-                          onClick={() => setInvoiceDiscountInputMode("percent")}
-                          className={`rounded-md px-3 text-[14px] font-medium transition-colors ${
-                            invoiceDiscountInputMode === "percent"
-                              ? "bg-surface text-text-primary shadow-sm"
-                              : "text-text-secondary hover:text-text-primary"
-                          }`}
-                        >
-                          %
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setInvoiceDiscountInputMode("amount")}
-                          className={`rounded-md px-3 text-[14px] font-medium transition-colors ${
-                            invoiceDiscountInputMode === "amount"
-                              ? "bg-surface text-text-primary shadow-sm"
-                              : "text-text-secondary hover:text-text-primary"
-                          }`}
-                        >
-                          ₹
-                        </button>
-                      </div>
-                    </div>
+                      }}
+                      className="h-full min-w-0 flex-1 border-0 bg-transparent pl-1 pr-3 text-right font-sans tabular-nums text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-0"
+                    />
                   </div>
-
-                  <div>
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <label className="text-[14px] font-medium text-text-primary">
-                        Extra Charges (Freight, Packing, Delivery)
-                      </label>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        icon={<Plus className="w-4 h-4" />}
-                        onClick={() =>
-                          setCharges((prev) => [...prev, { name: "", amount: "" }])
-                        }
-                      >
-                        Add charge
-                      </Button>
-                    </div>
-                    {charges.length > 0 && (
-                      <div className="space-y-2.5">
-                        {charges.map((ch, idx) => (
-                          <div key={idx} className="flex items-center gap-2.5">
-                            <input
-                              type="text"
-                              placeholder="Charge name (e.g. Freight)"
-                              value={ch.name}
-                              onChange={(e) =>
-                                setCharges((prev) =>
-                                  prev.map((c, i) =>
-                                    i === idx ? { ...c, name: e.target.value } : c,
-                                  ),
-                                )
-                              }
-                              className={`${INPUT_BASE_CLS} flex-1`}
-                            />
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              placeholder="0.00"
-                              value={ch.amount}
-                              onChange={(e) =>
-                                setCharges((prev) =>
-                                  prev.map((c, i) =>
-                                    i === idx ? { ...c, amount: e.target.value } : c,
-                                  ),
-                                )
-                              }
-                              className={`${INPUT_BASE_CLS} w-36 text-right tabular-nums`}
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCharges((prev) => prev.filter((_, i) => i !== idx))
-                              }
-                              aria-label="Remove charge"
-                              className="flex h-[40px] w-[40px] items-center justify-center rounded-lg text-text-secondary hover:text-rose-600"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </section>
-
+                );
+                return (
+                  <BillChargeRow
+                    key={index}
+                    typeControl={typeControl}
+                    amountControl={amountControl}
+                    onRemove={() =>
+                      setCharges((current) =>
+                        current.filter((_, itemIndex) => itemIndex !== index),
+                      )
+                    }
+                    removeLabel={`Remove charge ${index + 1}`}
+                  />
+                );
+              })}
+              notes={notes}
+              onNotesChange={setNotes}
+            />
             {/* CARD 5: PAYMENT */}
             <section
-              className="rounded-xl border border-border bg-surface p-6 shadow-sm"
+              className="rounded-xl border border-border bg-surface p-6 shadow-sm space-y-5"
               data-field-error={Boolean(fieldErrors.payment)}
             >
-              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-[13px] font-bold text-primary">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-[13px] font-semibold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
                     5
                   </span>
                   <h2 className="font-heading text-base font-semibold text-text-primary">
@@ -2608,37 +3015,57 @@ export function SalesDocumentForm({
                 </span>
               </div>
 
-              {!paymentDocumentTypes.has(invoiceType) ? (
-                <p className="text-[14px] text-text-secondary">
+              <div className="grid">
+                <p
+                  className={`col-start-1 row-start-1 text-[14px] text-text-secondary ${
+                    hasPaymentCollection ? "invisible" : ""
+                  }`}
+                  aria-hidden={hasPaymentCollection}
+                >
                   Payment collection is recorded when converting or issuing the final invoice.
                 </p>
-              ) : (
-                <div className="space-y-4">
+                <div
+                  className={`col-start-1 row-start-1 space-y-4 ${
+                    hasPaymentCollection ? "" : "invisible pointer-events-none"
+                  }`}
+                  aria-hidden={!hasPaymentCollection}
+                >
                   <div>
                     <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
-                      Payment Mode
+                      Payment Mode{" "}
+                      <span className={amountReceived > 0 ? "text-rose-500" : "invisible"}>
+                        *
+                      </span>
                     </label>
-                    <div className="flex flex-wrap gap-2">
-                      {PAYMENT_MODE_BUTTONS.map((m) => (
-                        <button
-                          key={m.value}
-                          type="button"
-                          onClick={() => {
-                            setPaymentMode(m.value);
-                            if (m.value === "CREDIT") {
-                              setPaymentAmountManuallyChanged(true);
-                              setAmountReceivedInput("0");
-                            }
-                          }}
-                          className={`h-[40px] rounded-lg border px-4 text-[14px] font-medium transition-colors ${
-                            paymentMode === m.value
-                              ? "border-primary bg-primary/10 text-primary"
-                              : "border-border bg-surface text-text-primary hover:bg-surface-secondary"
-                          }`}
-                        >
-                          {m.label}
-                        </button>
-                      ))}
+                    <div
+                      role="group"
+                      aria-label="Payment Mode"
+                      className="flex flex-wrap w-full sm:w-fit rounded-lg border border-border bg-surface-secondary/50 p-1 gap-1"
+                    >
+                      {PAYMENT_MODE_BUTTONS.map((m) => {
+                        const active = paymentMode === m.value;
+                        return (
+                          <button
+                            key={m.value}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => {
+                              setPaymentMode(m.value);
+                              if (m.value === "CREDIT") {
+                                setPaymentAmountManuallyChanged(true);
+                                setAmountReceivedInput("0");
+                              }
+                            }}
+                            className={`min-h-[36px] flex-1 sm:flex-initial rounded-md px-3.5 py-1.5 text-[14px] font-medium whitespace-nowrap transition-colors focus:outline-none focus:ring-2 focus:ring-primary/40 ${
+                              active
+                                ? "bg-accent text-white shadow-sm"
+                                : "text-text-primary hover:bg-surface"
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -2657,30 +3084,38 @@ export function SalesDocumentForm({
                           setAmountReceivedInput(e.target.value);
                         }}
                         placeholder="0.00"
-                        className={`${INPUT_BASE_CLS} tabular-nums text-right`}
+                        className={`${INPUT_BASE_CLS} tabular-nums text-right ${
+                          paymentMode === "CREDIT"
+                            ? "bg-surface-secondary/60 text-text-secondary cursor-not-allowed"
+                            : ""
+                        }`}
                       />
                     </div>
 
-                    {paymentMode !== "CREDIT" && amountReceived > 0 && (
-                      <div className="sm:col-span-5">
-                        <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
-                          {getPaymentReferenceMeta(paymentMode).label}
-                        </label>
-                        <input
-                          type="text"
-                          value={paymentReference}
-                          onChange={(e) => setPaymentReference(e.target.value)}
-                          placeholder={getPaymentReferenceMeta(paymentMode).placeholder}
-                          className={INPUT_BASE_CLS}
-                        />
-                      </div>
-                    )}
+                    <div
+                      className={`sm:col-span-5 ${
+                        showPaymentReference ? "" : "invisible pointer-events-none"
+                      }`}
+                      aria-hidden={!showPaymentReference}
+                    >
+                      <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
+                        {getPaymentReferenceMeta(paymentMode).label}
+                      </label>
+                      <input
+                        type="text"
+                        disabled={!showPaymentReference}
+                        value={paymentReference}
+                        onChange={(e) => setPaymentReference(e.target.value)}
+                        placeholder={getPaymentReferenceMeta(paymentMode).placeholder}
+                        className={INPUT_BASE_CLS}
+                      />
+                    </div>
 
-                    <div className="sm:col-span-3 flex items-center justify-between sm:justify-end gap-3">
+                    <div className="sm:col-span-3 flex items-center justify-start sm:justify-end">
                       <Button
                         type="button"
                         variant="secondary"
-                        className="h-[44px]"
+                        className="h-[44px] w-full sm:w-auto"
                         onClick={() => {
                           if (paymentMode === "CREDIT") setPaymentMode(PaymentMode.CASH);
                           setPaymentAmountManuallyChanged(true);
@@ -2692,100 +3127,95 @@ export function SalesDocumentForm({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between rounded-lg bg-surface-secondary/50 px-4 py-2.5 text-[14px]">
-                    <span className="text-text-secondary">Balance due</span>
-                    <span className="font-semibold tabular-nums text-text-primary">
-                      {formatInr(balanceDue)}
-                    </span>
+                  <div className="h-5 overflow-hidden">
+                    {fieldErrors.payment && (
+                      <p className="flex truncate items-center gap-1.5 text-[13px] leading-5 text-rose-600">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        {fieldErrors.payment}
+                      </p>
+                    )}
                   </div>
-                  {fieldErrors.payment && (
-                    <p className="flex items-center gap-1.5 text-[13px] text-rose-600">
-                      <AlertCircle className="w-4 h-4" />
-                      {fieldErrors.payment}
-                    </p>
-                  )}
                 </div>
-              )}
+              </div>
             </section>
 
-            {/* CARD 6: NOTES AND TERMS (collapsible) */}
+            {/* CARD 6: TERMS AND CONDITIONS (collapsible) */}
             <section className="rounded-xl border border-border bg-surface p-6 shadow-sm">
               <button
                 type="button"
-                onClick={() => setNotesOpen((o) => !o)}
-                className="flex w-full items-center justify-between gap-3 text-left focus:outline-none"
+                aria-expanded={notesOpen}
+                onClick={() => setNotesOpen((open) => !open)}
+                className="flex w-full items-center justify-between gap-3 rounded-lg text-left focus:outline-none focus:ring-2 focus:ring-primary/40"
               >
                 <div className="flex items-center gap-3">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-[13px] font-bold text-primary">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-[13px] font-semibold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
                     6
                   </span>
                   <h2 className="font-heading text-base font-semibold text-text-primary">
-                    Notes and Terms
+                    Terms &amp; Conditions
                   </h2>
                 </div>
-                <ChevronDown
-                  className={`w-4 h-4 text-text-secondary transition-transform ${
-                    notesOpen ? "rotate-180" : ""
-                  }`}
-                />
+                <div className="flex items-center gap-3 text-[13px] text-text-secondary">
+                  {!notesOpen && (
+                    <span>{terms.trim() ? "Terms added" : "No terms added"}</span>
+                  )}
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 transition-transform ${
+                      notesOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                </div>
               </button>
-
               {notesOpen && (
-                <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-border pt-5">
-                  <div>
-                    <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
-                      Customer Notes
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      placeholder="Thank you for your business..."
-                      className="w-full rounded-lg border border-border bg-surface p-3 text-[15px] text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
-                      Terms & Conditions
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={terms}
-                      onChange={(e) => setTerms(e.target.value)}
-                      placeholder="Goods once sold will not be taken back..."
-                      className="w-full rounded-lg border border-border bg-surface p-3 text-[15px] text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary"
-                    />
-                  </div>
+                <div className="mt-5 border-t border-border pt-5">
+                  <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
+                    Terms &amp; Conditions
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={terms}
+                    onChange={(event) => setTerms(event.target.value)}
+                    placeholder="Goods once sold will not be taken back..."
+                    className="w-full rounded-lg border border-border bg-surface p-3 text-[15px] text-text-primary placeholder:text-text-tertiary focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/40"
+                  />
                 </div>
               )}
             </section>
           </div>
 
           {/* RIGHT COLUMN: STICKY SUMMARY */}
-          <div className="lg:sticky lg:top-4 lg:self-start">
-            <SalesSummaryCard
-              invoiceType={invoiceType}
-              isEditingDraft={isEditing}
-              subtotal={subtotal}
-              discountAmount={totalDiscount}
-              taxableAmount={totalTaxable}
-              cgstAmount={totalCgst}
-              sgstAmount={totalSgst}
-              igstAmount={totalIgst}
-              isInterState={isInterState}
-              additionalCharges={additionalChargesTotal}
-              roundOffAmount={roundOffAmount}
-              grandTotal={grandTotal}
-              amountReceived={amountReceived}
-              balanceDue={balanceDue}
-              submitting={submitting}
-              canSaveDraft={canSaveDraft}
-              onCreatePrimary={() => handleSubmit(false, false)}
-              onSaveDraft={() => handleSubmit(true, false)}
-              onSaveAndPrint={() => handleSubmit(false, true)}
-              onCancel={handleLeave}
-            />
-          </div>
+          <SalesSummaryCard
+            invoiceType={invoiceType}
+            isEditingDraft={isEditing}
+            subtotal={subtotal}
+            discountAmount={totalDiscount}
+            taxableAmount={totalTaxable}
+            cgstAmount={totalCgst}
+            sgstAmount={totalSgst}
+            igstAmount={totalIgst}
+            taxRateLabels={taxRateLabels}
+            isInterState={isInterState}
+            pricesIncludeTax={
+              invoiceType !== InvoiceType.BILL_OF_SUPPLY &&
+              items.length > 0 &&
+              items.every((item) => item.isTaxInclusive)
+            }
+            additionalCharges={additionalChargesTotal}
+            charges={activeChargeRows.map((charge) => ({
+              name: charge.name,
+              amount: charge.amount,
+            }))}
+            roundOffAmount={roundOffAmount}
+            grandTotal={grandTotal}
+            amountReceived={amountReceived}
+            balanceDue={balanceDue}
+            submitting={submitting}
+            canSaveDraft={canSaveDraft}
+            onCreatePrimary={() => handleSubmit(false, false)}
+            onSaveDraft={() => handleSubmit(true, false)}
+            onSaveAndPrint={() => handleSubmit(false, true)}
+            onCancel={handleLeave}
+          />
         </div>
       </div>
 
@@ -2805,7 +3235,7 @@ export function SalesDocumentForm({
             loading={submitting}
             onClick={() => handleSubmit(false, false)}
           >
-            {isEditing ? "Update Document" : "Create Invoice"}
+            {getPrimaryButtonLabel(invoiceType, isEditing)}
           </Button>
         </div>
       </div>

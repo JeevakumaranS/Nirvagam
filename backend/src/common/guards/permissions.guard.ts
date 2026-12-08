@@ -1,6 +1,9 @@
 import { Injectable, CanActivate, ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { PERMISSIONS_KEY } from '../decorators/permissions.decorator';
+import {
+  ANY_PERMISSIONS_KEY,
+  PERMISSIONS_KEY,
+} from '../decorators/permissions.decorator';
 import { AuthUser, UserRoleName } from '@nirvagam/shared';
 
 @Injectable()
@@ -12,8 +15,15 @@ export class PermissionsGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
+    const anyRequiredPermissions = this.reflector.getAllAndOverride<string[]>(
+      ANY_PERMISSIONS_KEY,
+      [context.getHandler(), context.getClass()],
+    );
 
-    if (!requiredPermissions || requiredPermissions.length === 0) {
+    if (
+      (!requiredPermissions || requiredPermissions.length === 0) &&
+      (!anyRequiredPermissions || anyRequiredPermissions.length === 0)
+    ) {
       return true;
     }
 
@@ -28,10 +38,24 @@ export class PermissionsGuard implements CanActivate {
     }
 
     const userPermissions = user.permissions || [];
-    const hasPermission = requiredPermissions.every((perm) => userPermissions.includes(perm));
+    const hasAllPermissions =
+      !requiredPermissions ||
+      requiredPermissions.every((perm) => userPermissions.includes(perm));
+    const hasAnyPermission =
+      !anyRequiredPermissions ||
+      anyRequiredPermissions.length === 0 ||
+      anyRequiredPermissions.some((perm) => userPermissions.includes(perm));
 
-    if (!hasPermission) {
-      throw new ForbiddenException(`Missing required permissions: ${requiredPermissions.join(', ')}`);
+    if (!hasAllPermissions || !hasAnyPermission) {
+      const missingPermissions = [
+        ...(hasAllPermissions ? [] : requiredPermissions || []),
+        ...(hasAnyPermission
+          ? []
+          : [`one of: ${anyRequiredPermissions?.join(', ') || ''}`]),
+      ];
+      throw new ForbiddenException(
+        `Missing required permissions: ${missingPermissions.join('; ')}`,
+      );
     }
 
     return true;

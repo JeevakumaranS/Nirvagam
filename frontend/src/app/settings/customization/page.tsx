@@ -653,9 +653,9 @@ export default function CustomizationPage() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
           <div className="lg:col-span-2 bg-surface border border-border/80 rounded-xl p-5 space-y-4">
             <div>
-              <h3 className="text-sm font-semibold text-text-primary">Purchase Additional Charges</h3>
+              <h3 className="text-sm font-semibold text-text-primary">Additional Charges</h3>
               <p className="text-xs text-text-secondary mt-0.5">
-                Enable or disable which additional charges appear in the Add Charge dropdown on Purchase Orders and Invoices.
+                Enable or disable which additional charges appear in the Add Charge dropdown on Sales and Purchase Invoices.
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

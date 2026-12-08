@@ -2876,6 +2876,15 @@ export default function SalesPage() {
               filteredInvoices.map((inv) => {
                 const docStatus = getDocumentStatus(inv);
                 const payStatus = getPaymentStatus(inv);
+                const convertedDoc =
+                  inv.invoiceType === InvoiceType.PROFORMA
+                    ? inv.adjustments?.find(
+                        (adjustment: any) =>
+                          adjustment.invoiceType === InvoiceType.TAX_INVOICE ||
+                          adjustment.invoiceType === InvoiceType.BILL_OF_SUPPLY,
+                      )
+                    : undefined;
+                const isConvertedProforma = Boolean(convertedDoc);
                 return (
                   <TableRow key={inv.id}>
                     <TableCell>
@@ -2903,18 +2912,24 @@ export default function SalesPage() {
                     </TableCell>
                     <TableCell className="text-center">
                       <div className="flex flex-col items-center gap-1">
-                        <Badge
-                          size="sm"
-                          variant={
-                            docStatus === "POSTED"
-                              ? "accent"
-                              : docStatus === "DRAFT"
-                                ? "neutral"
-                                : "danger"
-                          }
-                        >
-                          {docStatus}
-                        </Badge>
+                        {isConvertedProforma ? (
+                          <Badge size="sm" variant="success">
+                            Converted
+                          </Badge>
+                        ) : (
+                          <Badge
+                            size="sm"
+                            variant={
+                              docStatus === "POSTED"
+                                ? "accent"
+                                : docStatus === "DRAFT"
+                                  ? "neutral"
+                                  : "danger"
+                            }
+                          >
+                            {docStatus}
+                          </Badge>
+                        )}
                         {inv.invoiceType === InvoiceType.RECURRING_INVOICE &&
                           docStatus !== "CANCELLED" && (
                             <Badge
@@ -3165,19 +3180,8 @@ export default function SalesPage() {
                           )}
                         {inv.invoiceType === InvoiceType.PROFORMA &&
                           docStatus !== "CANCELLED" &&
+                          !isConvertedProforma &&
                           (() => {
-                            const convertedDoc = inv.adjustments?.find(
-                              (adj: any) =>
-                                adj.invoiceType === InvoiceType.TAX_INVOICE ||
-                                adj.invoiceType === InvoiceType.BILL_OF_SUPPLY,
-                            );
-                            if (convertedDoc) {
-                              return (
-                                <Badge size="sm" variant="success">
-                                  → {convertedDoc.invoiceNumber}
-                                </Badge>
-                              );
-                            }
                             const paid = Number(inv.paidAmount || 0);
                             const reqAdv = Number(inv.requestedAdvance || 0);
                             const advanceMet =
@@ -3231,7 +3235,11 @@ export default function SalesPage() {
                         >
                           <FileText className="w-3.5 h-3.5 text-accent" />
                         </Button>
-                        {docStatus !== "CANCELLED" ? (
+                        {docStatus === "CANCELLED" ? (
+                          <span className="text-[11px] text-text-tertiary">
+                            Cancelled
+                          </span>
+                        ) : !isConvertedProforma ? (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -3240,11 +3248,7 @@ export default function SalesPage() {
                           >
                             <XCircle className="w-3.5 h-3.5 text-red-500" />
                           </Button>
-                        ) : (
-                          <span className="text-[11px] text-text-tertiary">
-                            Cancelled
-                          </span>
-                        )}
+                        ) : null}
                       </div>
                     </TableCell>
                   </TableRow>
