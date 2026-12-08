@@ -48,15 +48,16 @@ export class CreateSupplierDto {
   @MaxLength(30)
   city?: string;
 
-  @ApiProperty({ example: 'Tamil Nadu', required: false })
+  @ApiProperty({ example: 'Tamil Nadu' })
   @IsString()
-  @IsOptional()
-  state?: string;
+  @IsNotEmpty()
+  state!: string;
 
-  @ApiProperty({ example: '33', required: false })
+  @ApiProperty({ example: '33' })
   @IsString()
-  @IsOptional()
-  stateCode?: string;
+  @IsNotEmpty()
+  @Matches(/^\d{2}$/)
+  stateCode!: string;
 
   @ApiProperty({ example: '641604', required: false })
   @IsString()

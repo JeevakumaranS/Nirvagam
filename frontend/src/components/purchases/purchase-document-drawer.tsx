@@ -145,7 +145,6 @@ interface PurchaseDocumentDrawerProps {
   suppliers: any[];
   products: any[];
   branchStateCode: string;
-  taxRegime?: 'GST' | 'VAT';
   onSaved: () => void;
   asPage?: boolean;
 }
@@ -159,7 +158,6 @@ export function PurchaseDocumentDrawer({
   suppliers,
   products,
   branchStateCode,
-  taxRegime = 'GST',
   onSaved,
   asPage = false,
 }: PurchaseDocumentDrawerProps) {
@@ -589,7 +587,6 @@ export function PurchaseDocumentDrawer({
     const baseOptions = {
       businessStateCode: branchStateCode || '33',
       supplierStateCode: selectedSupplier?.stateCode || branchStateCode || '33',
-      taxRegime,
       pricesIncludeTax: false,
       invoiceDiscountType: kind === 'PO' || kind === 'INVOICE' ? invoiceDiscountType : 'AMOUNT',
       invoiceDiscountValue: kind === 'PO' || kind === 'INVOICE' ? invoiceDiscountValue || '0' : '0',
@@ -599,7 +596,7 @@ export function PurchaseDocumentDrawer({
     const rawGrand = Number(rawCalc.grandTotal || 0);
     const autoRoundOff = (Math.round(rawGrand) - rawGrand).toFixed(2);
     return calculatePurchaseDocument(calcLines, { ...baseOptions, roundOff: autoRoundOff });
-  }, [kind, lines, branchStateCode, selectedSupplier, taxRegime, invoiceDiscountType, invoiceDiscountValue, charges]);
+  }, [kind, lines, branchStateCode, selectedSupplier, invoiceDiscountType, invoiceDiscountValue, charges]);
 
   const invoiceDiscountAmount =
     calculation?.items.reduce(
@@ -934,7 +931,6 @@ export function PurchaseDocumentDrawer({
         suppliers={suppliers}
         products={products}
         branchStateCode={branchStateCode}
-        taxRegime={taxRegime}
         onClose={onClose}
         onSaved={onSaved}
       />
@@ -961,7 +957,6 @@ export function PurchaseDocumentDrawer({
         suppliers={suppliers}
         products={products}
         branchStateCode={branchStateCode}
-        taxRegime={taxRegime}
         onClose={onClose}
         onSaved={onSaved}
       />
@@ -2049,7 +2044,7 @@ export function PurchaseDocumentDrawer({
               </div>
               <div className="flex justify-between">
                 <span className="text-text-secondary">
-                  Tax ({calculation.taxRegime} {calculation.isInterState ? 'IGST' : 'CGST+SGST'}):
+                  Tax ({calculation.isInterState ? 'IGST' : 'CGST+SGST'}):
                 </span>
                 <span className="font-mono text-emerald-600 dark:text-emerald-400">₹ {calculation.totalTax}</span>
               </div>
@@ -2069,34 +2064,27 @@ export function PurchaseDocumentDrawer({
               </button>
               {showTaxBreakdown && (
                 <div id="purchase-tax-breakdown" className="space-y-1 border-l border-border pl-3 text-[11px]">
-                  {calculation.taxRegime === 'GST' ? (
-                    calculation.isInterState ? (
-                      <div className="flex justify-between">
-                        <span className="text-text-secondary">IGST:</span>
-                        <span className="font-mono">₹ {calculation.igstAmount}</span>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="flex justify-between">
-                          <span className="text-text-secondary">CGST:</span>
-                          <span className="font-mono">₹ {calculation.cgstAmount}</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-text-secondary">SGST:</span>
-                          <span className="font-mono">₹ {calculation.sgstAmount}</span>
-                        </div>
-                      </>
-                    )
-                  ) : (
+                  {calculation.isInterState ? (
                     <div className="flex justify-between">
-                      <span className="text-text-secondary">VAT:</span>
-                      <span className="font-mono">₹ {calculation.vatAmount}</span>
+                      <span className="text-text-secondary">IGST:</span>
+                      <span className="font-mono">₹ {calculation.igstAmount}</span>
                     </div>
+                  ) : (
+                    <>
+                      <div className="flex justify-between">
+                        <span className="text-text-secondary">CGST:</span>
+                        <span className="font-mono">₹ {calculation.cgstAmount}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-text-secondary">SGST:</span>
+                        <span className="font-mono">₹ {calculation.sgstAmount}</span>
+                      </div>
+                    </>
                   )}
                   {calculation.taxSummary.map((tax, index) => (
                     <div key={`${tax.rate}-${index}`} className="flex justify-between gap-3">
                       <span className="text-text-secondary">
-                        {calculation.taxRegime} {tax.rate}% — taxable ₹ {tax.taxable}:
+                        GST {tax.rate}% — taxable ₹ {tax.taxable}:
                       </span>
                       <span className="font-mono">₹ {tax.tax}</span>
                     </div>

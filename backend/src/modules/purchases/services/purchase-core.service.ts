@@ -197,7 +197,6 @@ export class PurchaseCoreService {
       settings = await tx.purchaseSettings.create({
         data: {
           businessId,
-          taxRegime: 'GST',
           costingMethod: 'WAC',
           enableGrnAccrual: true,
           blockReturnOnInsufficientStock: true,
@@ -234,7 +233,6 @@ export class PurchaseCoreService {
       cgst: pick(settings.inputCgstAccountId, 'INPUT_CGST', '1051'),
       sgst: pick(settings.inputSgstAccountId, 'INPUT_SGST', '1052'),
       igst: pick(settings.inputIgstAccountId, 'INPUT_IGST', '1053'),
-      vat: pick(settings.inputVatAccountId, 'INPUT_VAT', '1054') || pick(settings.inputIgstAccountId, 'INPUT_IGST', '1053'),
       advance: pick(settings.supplierAdvanceAccountId, 'SUPPLIER_ADVANCE', '2020'),
       bank: pick(settings.defaultBankAccountId, 'BANK_DEFAULT', '1000'),
       cash: pick(settings.defaultCashAccountId, 'CASH_DEFAULT', '1010'),

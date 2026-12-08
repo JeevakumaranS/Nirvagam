@@ -42,7 +42,6 @@ describe('Module 3 Purchase Management Integration Flows', () => {
       settings: {
         id: 's1',
         businessId: 'b1',
-        taxRegime: 'GST',
         costingMethod: 'WAC',
         enableGrnAccrual: true,
         blockReturnOnInsufficientStock: true,

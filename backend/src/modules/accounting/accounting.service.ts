@@ -714,7 +714,7 @@ export class AccountingService {
   }
 
   async getFiscalPeriods(businessId: string) {
-    return this.prisma.fiscalPeriod.findMany({ where: { businessId }, orderBy: { startDate: 'asc' } });
+    return this.prisma.fiscalPeriod.findMany({ where: { businessId }, orderBy: [{ startDate: 'desc' }, { endDate: 'desc' }] });
   }
 
   async getAccountingContext(businessId: string) {
@@ -1273,7 +1273,11 @@ export class AccountingService {
     const to = query.to ? this.queryDate(query.to, true) : undefined;
     const from = query.from ? this.queryDate(query.from) : undefined;
     const accounts = await this.prisma.chartOfAccount.findMany({
-      where: { businessId, ...(query.includeInactive ? {} : { isActive: true }) },
+      where: {
+        businessId,
+        NOT: { OR: [{ systemKey: 'INPUT_VAT' }, { code: '1054' }] },
+        ...(query.includeInactive ? {} : { isActive: true }),
+      },
       include: {
         journalLines: {
           where: {
@@ -1571,7 +1575,8 @@ export class AccountingService {
       running = running.add(this.normalBalance(account.group, debit, credit));
       return { id: line.id, voucherId: line.journalEntryId, date: line.journalEntry.date, voucherNumber: line.journalEntry.entryNumber, reference: line.journalEntry.reference, narration: line.journalEntry.narration, debit: this.money(debit), credit: this.money(credit), runningBalance: this.money(running) };
     });
-    return { account, openingBalance: this.money(opening), closingBalance: this.money(running), entries };
+    // Build balances oldest-first, but present the ledger newest-first for list views.
+    return { account, openingBalance: this.money(opening), closingBalance: this.money(running), entries: entries.reverse() };
   }
 
   async getCashBook(businessId: string, query: any) {
@@ -1596,7 +1601,7 @@ export class AccountingService {
         customer: { select: { id: true, name: true, phone: true, gstin: true } },
         allocations: { include: { payment: { select: { amount: true, paymentDate: true } } } },
       },
-      orderBy: [{ dueDate: 'asc' }, { invoiceNumber: 'asc' }],
+      orderBy: [{ invoiceDate: 'desc' }, { dueDate: 'desc' }, { invoiceNumber: 'desc' }],
     });
 
     return invoices.map((invoice) => {
@@ -1625,6 +1630,7 @@ export class AccountingService {
 
   async getPayables(businessId: string, query: any = {}) {
     const asOf = query.asOf ? this.queryDate(query.asOf, true) : new Date();
+    const includeSettled = query.includeSettled === true || query.includeSettled === 'true';
     const branchFilter = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const invoices = await this.prisma.purchaseInvoice.findMany({
       where: {
@@ -1644,8 +1650,84 @@ export class AccountingService {
           },
         },
       },
-      orderBy: [{ dueDate: 'asc' }, { invoiceNumber: 'asc' }],
+      orderBy: [{ invoiceDate: 'desc' }, { dueDate: 'desc' }, { invoiceNumber: 'desc' }],
     });
+
+    // Include advances created by older versions of supplier payments. Those
+    // payments had no bill allocation, so apply their credit FIFO for display
+    // and reconciliation until they are explicitly allocated.
+    const supplierIds = [...new Set(invoices.map((invoice) => invoice.supplierId))];
+    const legacyPayments = supplierIds.length
+      ? await this.prisma.purchasePayment.findMany({
+          where: {
+            businessId,
+            supplierId: { in: supplierIds },
+            ...(query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {}),
+            status: 'POSTED',
+            isDeleted: false,
+            paymentDate: { lte: asOf },
+          },
+          select: {
+            supplierId: true,
+            journalEntryId: true,
+            amount: true,
+            paymentDate: true,
+            allocations: { select: { amount: true } },
+          },
+          orderBy: [{ paymentDate: 'asc' }],
+        })
+      : [];
+    const legacyPaymentJournalIds = new Set(
+      legacyPayments.map((payment: any) => payment.journalEntryId).filter(Boolean),
+    );
+    const orphanSupplierPaymentJournals = supplierIds.length
+      ? await this.prisma.journalEntry.findMany({
+          where: {
+            businessId,
+            OR: [
+              { sourceType: { in: ['BOOKS_PAYMENT_SUPPLIER', 'SUPPLIER_PAYMENT'] } },
+              { entryNumber: { startsWith: 'PAY-' } },
+            ],
+            status: 'POSTED',
+            date: { lte: asOf },
+            ...(query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {}),
+            lines: { some: { partyType: 'SUPPLIER', partyId: { in: supplierIds }, debit: { gt: 0 } } },
+          },
+          select: {
+            id: true,
+            lines: { where: { partyType: 'SUPPLIER', partyId: { in: supplierIds }, debit: { gt: 0 } }, select: { partyId: true, debit: true } },
+            purchasePayments: { select: { id: true } },
+          },
+        })
+      : [];
+    const legacyCredit = new Map<string, number>();
+    for (const payment of legacyPayments as any[]) {
+      const allocated = (payment.allocations || []).reduce((sum: number, allocation: any) => sum + Number(allocation.amount || 0), 0);
+      const unallocated = Math.max(0, Number(payment.amount || 0) - allocated);
+      if (unallocated > 0.005) {
+        legacyCredit.set(payment.supplierId, (legacyCredit.get(payment.supplierId) || 0) + unallocated);
+      }
+    }
+    for (const journal of orphanSupplierPaymentJournals as any[]) {
+      if (journal.purchasePayments?.length || legacyPaymentJournalIds.has(journal.id)) continue;
+      for (const line of journal.lines || []) {
+        legacyCredit.set(line.partyId, (legacyCredit.get(line.partyId) || 0) + Number(line.debit || 0));
+      }
+    }
+    const legacyApplied = new Map<string, number>();
+    for (const invoice of [...invoices].sort((a, b) => a.invoiceDate.getTime() - b.invoiceDate.getTime())) {
+      const available = legacyCredit.get(invoice.supplierId) || 0;
+      if (available <= 0.005) continue;
+      const explicitPaid = invoice.paymentAllocations
+        .filter((allocation) => !allocation.purchasePayment?.isDeleted && allocation.purchasePayment?.status === 'POSTED' && allocation.purchasePayment.paymentDate <= asOf)
+        .reduce((sum, allocation) => sum + Number(allocation.amount || 0), 0);
+      const remaining = Math.max(0, Number(invoice.grandTotal) - explicitPaid);
+      const applied = Math.min(available, remaining);
+      if (applied > 0) {
+        legacyApplied.set(invoice.id, Number(applied.toFixed(2)));
+        legacyCredit.set(invoice.supplierId, Number((available - applied).toFixed(2)));
+      }
+    }
 
     return invoices.map((invoice) => {
       const paid = invoice.paymentAllocations
@@ -1656,8 +1738,10 @@ export class AccountingService {
             allocation.purchasePayment.paymentDate <= asOf,
         )
         .reduce((sum, allocation) => sum.add(this.decimal(allocation.amount)), this.decimal(0));
+      const legacyPaid = this.decimal(legacyApplied.get(invoice.id) || 0);
       const total = this.decimal(invoice.grandTotal);
-      const balance = total.sub(paid);
+      const balance = total.sub(paid).sub(legacyPaid);
+      const paidTotal = paid.add(legacyPaid);
       return {
         id: invoice.id,
         billNumber: invoice.docNo || invoice.invoiceNumber,
@@ -1670,12 +1754,12 @@ export class AccountingService {
         party: invoice.supplier,
         branchId: invoice.branchId,
         total: this.money(total),
-        paid: this.money(paid),
+        paid: this.money(paidTotal),
         balance: this.money(balance),
         overdueDays: Math.max(0, Math.floor((asOf.getTime() - invoice.dueDate.getTime()) / 86400000)),
-        status: balance.lte(0) ? 'PAID' : paid.gt(0) ? 'PARTIALLY_PAID' : 'UNPAID',
+        status: balance.lte(0) ? 'PAID' : paidTotal.gt(0) ? 'PARTIALLY_PAID' : 'UNPAID',
       };
-    }).filter((invoice) => this.decimal(invoice.balance).gt(0.005));
+    }).filter((invoice) => includeSettled || this.decimal(invoice.balance).gt(0.005));
   }
 
   /**
@@ -1929,7 +2013,9 @@ export class AccountingService {
         entry.runningBalance = this.money(running);
       }
     }
-    return { partyType, partyId: query.partyId, openingBalance: this.money(opening), closingBalance: this.money(running), entries };
+    // Running balances are calculated in chronological order; list consumers should
+    // see the latest party activity first.
+    return { partyType, partyId: query.partyId, openingBalance: this.money(opening), closingBalance: this.money(running), entries: entries.reverse() };
   }
 
   private async getBookByAccountFlag(businessId: string, query: any, flag: 'isCash' | 'isBank') {
@@ -2021,7 +2107,7 @@ export class AccountingService {
       ...(query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {}),
       ...(from || to ? { statementEnd: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
     };
-    const statements = await this.prisma.bankStatement.findMany({ where, include: { lines: { orderBy: [{ transactionDate: 'asc' }, { id: 'asc' }] }, bankAccount: { select: { id: true, code: true, name: true } } }, orderBy: [{ statementEnd: 'desc' }, { createdAt: 'desc' }] });
+    const statements = await this.prisma.bankStatement.findMany({ where, include: { lines: { orderBy: [{ transactionDate: 'desc' }, { id: 'desc' }] }, bankAccount: { select: { id: true, code: true, name: true } } }, orderBy: [{ statementEnd: 'desc' }, { createdAt: 'desc' }] });
     return Promise.all(statements.map(async (statement) => ({
       ...statement,
       reconciliation: await this.getBankStatementReconciliation(this.prisma, statement, businessId),

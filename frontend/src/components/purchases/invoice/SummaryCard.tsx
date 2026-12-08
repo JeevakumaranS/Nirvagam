@@ -16,9 +16,7 @@ export interface PurchaseCalculationSummary {
   cgstAmount: string;
   sgstAmount: string;
   igstAmount: string;
-  vatAmount: string;
   isInterstate: boolean;
-  taxRegime: string;
   taxSummary: TaxSummaryEntry[];
   additionalCharges: string;
   roundOff: string;
@@ -85,11 +83,9 @@ export function SummaryCard({
   const [chargesExpanded, setChargesExpanded] = useState(false);
 
   const totalTax = calculation
-    ? calculation.taxRegime === 'VAT'
-      ? Number(calculation.vatAmount || 0)
-      : Number(calculation.cgstAmount || 0) +
-        Number(calculation.sgstAmount || 0) +
-        Number(calculation.igstAmount || 0)
+    ? Number(calculation.cgstAmount || 0) +
+      Number(calculation.sgstAmount || 0) +
+      Number(calculation.igstAmount || 0)
     : 0;
   const extraCharges = Number(calculation?.additionalCharges || 0);
   const roundOff = Number(calculation?.roundOff || 0);
@@ -125,7 +121,7 @@ export function SummaryCard({
             className="h-[40px] w-full flex items-center justify-between text-left group rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <span className="inline-flex items-center gap-1.5 text-text-secondary group-hover:text-text-primary">
-              <span>{calculation?.taxRegime || 'GST'}</span>
+              <span>GST</span>
               <span
                 title="Goods and Services Tax calculated on your items"
                 className="h-5 w-5 p-0 inline-flex items-center justify-center shrink-0"
@@ -152,12 +148,7 @@ export function SummaryCard({
           >
             {calculation ? (
               <>
-                {calculation.taxRegime === 'VAT' ? (
-                  <div className="h-[32px] flex items-center justify-between">
-                    <span>VAT</span>
-                    <span className="font-mono tabular-nums">{fmt(Number(calculation.vatAmount || 0))}</span>
-                  </div>
-                ) : calculation.isInterstate ? (
+                {calculation.isInterstate ? (
                   <div className="h-[32px] flex items-center justify-between">
                     <span>IGST</span>
                     <span className="font-mono tabular-nums">{fmt(Number(calculation.igstAmount || 0))}</span>

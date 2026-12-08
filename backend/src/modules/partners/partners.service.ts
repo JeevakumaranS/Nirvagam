@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateCustomerDto } from './dto/create-customer.dto';
 import { CreateSupplierDto } from './dto/create-supplier.dto';
@@ -240,8 +240,8 @@ export class PartnersService {
         pan: s.pan,
         addressStreet: s.addressStreet,
         city: s.city,
-        state: s.state,
-        stateCode: s.stateCode,
+        state: s.state || undefined,
+        stateCode: s.stateCode || s.gstin?.slice(0, 2) || '',
         pincode: s.pincode,
         openingBalance: s.openingBalance,
         outstandingBalance,
@@ -259,6 +259,10 @@ export class PartnersService {
   }
 
   async createSupplier(businessId: string, dto: CreateSupplierDto) {
+    const gstinStateCode = dto.gstin?.trim().slice(0, 2);
+    if (gstinStateCode && gstinStateCode !== dto.stateCode) {
+      throw new BadRequestException('Supplier state code must match the first two digits of the GSTIN');
+    }
     const existing = await this.prisma.supplier.findFirst({
       where: { businessId, isActive: true, phone: { contains: dto.phone } },
       select: { id: true },
@@ -278,8 +282,8 @@ export class PartnersService {
         pan: dto.pan,
         addressStreet: dto.addressStreet || '',
         city: dto.city || '',
-        state: dto.state || '',
-        stateCode: dto.stateCode || '',
+        state: dto.state,
+        stateCode: dto.stateCode,
         pincode: dto.pincode || '',
         openingBalance: dto.openingBalance || 0,
       },
@@ -287,6 +291,10 @@ export class PartnersService {
   }
 
   async updateSupplier(businessId: string, id: string, dto: UpdateSupplierDto) {
+    const gstinStateCode = dto.gstin?.trim().slice(0, 2);
+    if (gstinStateCode && dto.stateCode && gstinStateCode !== dto.stateCode) {
+      throw new BadRequestException('Supplier state code must match the first two digits of the GSTIN');
+    }
     const supplier = await this.prisma.supplier.findFirst({
       where: { id, businessId, isActive: true },
       select: { id: true },

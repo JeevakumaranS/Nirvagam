@@ -538,6 +538,15 @@ export function PaymentsScreen({
     () => accounts.filter((a) => a.group === "EXPENSE" && a.isActive !== false),
     [accounts],
   );
+  const equityPaymentAccounts = useMemo(
+    () =>
+      accounts.filter(
+        (a) =>
+          a.isActive !== false &&
+          a.group === "EQUITY",
+      ),
+    [accounts],
+  );
 
   const loadData = async () => {
     setLoading(true);
@@ -604,6 +613,17 @@ export function PaymentsScreen({
     const allocations = Object.entries(form.selectedBills)
       .map(([billId, val]) => ({ billId, amount: Number(val || 0) }))
       .filter((a) => a.amount > 0);
+    if (form.paymentType === "SUPPLIER_PAYMENT") {
+      const totalAllocated = allocations.reduce((sum, allocation) => sum + allocation.amount, 0);
+      if (allocations.length === 0) {
+        toast({ type: "warning", title: "Select an open bill", message: "Choose the bill(s) this supplier payment settles before saving." });
+        return;
+      }
+      if (Math.abs(totalAllocated - amt) > 0.01) {
+        toast({ type: "warning", title: "Allocate the full amount", message: `Payment amount is ${formatINR(amt)} but bills total ${formatINR(totalAllocated)}.` });
+        return;
+      }
+    }
     setSaving(true);
     try {
       await apiFetch("/books/payments", {
@@ -856,41 +876,52 @@ export function PaymentsScreen({
               required
               options={[
                 { value: "", label: "Select account..." },
-                ...accounts.map((a) => ({ value: a.id, label: `${a.code} · ${a.name}` })),
+                ...equityPaymentAccounts.map((a) => ({ value: a.id, label: `${a.code} · ${a.name}` })),
               ]}
             />
           )}
 
-          {form.paymentType === "SUPPLIER_PAYMENT" && openBills.length > 0 && (
+          {form.paymentType === "SUPPLIER_PAYMENT" && (
             <div className="rounded-lg border border-border p-3 space-y-2">
-              <div className="text-xs font-medium text-text-primary">Allocate to Open Bills (Optional)</div>
-              <div className="max-h-36 overflow-y-auto space-y-1.5">
-                {openBills.map((b) => {
-                  const bal = Number(b.balanceAmount || 0);
-                  return (
-                    <div key={b.id} className="flex items-center justify-between gap-2 text-xs">
-                      <span>
-                        {b.docNo || b.invoiceNumber} · Bal {formatINR(bal)}
-                      </span>
-                      <input
-                        type="number"
-                        min="0"
-                        max={bal}
-                        step="0.01"
-                        placeholder="0.00"
-                        value={form.selectedBills[b.id] || ""}
-                        onChange={(e) =>
-                          setForm({
-                            ...form,
-                            selectedBills: { ...form.selectedBills, [b.id]: e.target.value },
-                          })
-                        }
-                        className="w-28 rounded border border-border px-2 py-1 text-right font-mono text-xs"
-                      />
-                    </div>
-                  );
-                })}
-              </div>
+              <div className="text-xs font-medium text-text-primary">Allocate to Open Bills <span className="text-danger">*</span></div>
+              <p className="text-[11px] text-text-secondary">Allocate the complete payment amount. Select multiple bills when needed.</p>
+              {openBills.length === 0 ? (
+                <p className="rounded border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-800">Select a supplier with an outstanding bill before saving this payment.</p>
+              ) : (
+                <div className="max-h-36 overflow-y-auto space-y-1.5">
+                  {openBills.map((b) => {
+                    const bal = Number(b.balanceAmount || 0);
+                    return (
+                      <div key={b.id} className="flex items-center justify-between gap-2 text-xs">
+                        <span>
+                          {b.docNo || b.invoiceNumber} · Bal {formatINR(bal)}
+                        </span>
+                        <input
+                          type="number"
+                          min="0"
+                          max={bal}
+                          step="0.01"
+                          placeholder="0.00"
+                          value={form.selectedBills[b.id] || ""}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              selectedBills: { ...form.selectedBills, [b.id]: e.target.value },
+                            })
+                          }
+                          className="w-28 rounded border border-border px-2 py-1 text-right font-mono text-xs"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {form.paymentType === "SUPPLIER_PAYMENT" && form.amount && (
+                <div className="flex justify-between border-t border-border pt-2 text-xs font-medium">
+                  <span>Allocated / Payment</span>
+                  <span>{formatINR(Object.values(form.selectedBills).reduce((sum, value) => sum + Number(value || 0), 0))} / {formatINR(Number(form.amount || 0))}</span>
+                </div>
+              )}
             </div>
           )}
 

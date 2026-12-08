@@ -70,6 +70,17 @@ function getPartnerValidationError(phone: string, gstin: string) {
   return null;
 }
 
+function getStateByCode(code: string) {
+  return INDIAN_STATES.find((state) => state.code === code.trim().padStart(2, "0"));
+}
+
+function getStateByInput(value: string) {
+  const query = value.trim().toLowerCase();
+  return INDIAN_STATES.find(
+    (state) => state.code === query.padStart(2, "0") || state.name.toLowerCase() === query,
+  );
+}
+
 function getCustomerBillingStateCodes(customer: {
   billingAddresses?: Array<{ stateCode?: string | null; billingStateCode?: string | null }>;
   billingStateCode?: string | null;
@@ -189,6 +200,11 @@ export default function PartnersPage() {
 
   const openSupplierEditForm = (supplier: any) => {
     setEditingSupplierId(supplier.id);
+    const gstinStateCode = /^\d{2}/.test(String(supplier.gstin || ""))
+      ? String(supplier.gstin).slice(0, 2)
+      : "";
+    const stateCode = gstinStateCode || supplier.stateCode || "";
+    const stateFromCode = getStateByCode(stateCode);
     setSuppForm({
       name: supplier.name || "",
       companyName: supplier.companyName || "",
@@ -199,8 +215,8 @@ export default function PartnersPage() {
       gstin: supplier.gstin || "",
       addressStreet: supplier.addressStreet || "",
       city: supplier.city || "",
-      state: supplier.state || "",
-      stateCode: supplier.stateCode || "",
+      state: stateFromCode?.name || supplier.state || "",
+      stateCode,
       pincode: supplier.pincode || "",
       openingBalance: String(supplier.openingBalance ?? 0),
     });
@@ -304,12 +320,14 @@ export default function PartnersPage() {
     if (
       !suppForm.name.trim() ||
       !suppForm.companyName.trim() ||
-      !suppForm.phone
+      !suppForm.phone ||
+      !suppForm.state.trim() ||
+      !/^\d{2}$/.test(suppForm.stateCode.trim())
     ) {
       toast({
         type: "warning",
         title: "Missing details",
-        message: "Supplier name, company name, and phone are required.",
+        message: "Supplier name, company name, state, and state code are required.",
       });
       return;
     }
@@ -325,6 +343,14 @@ export default function PartnersPage() {
       });
       return;
     }
+    if (suppForm.gstin && suppForm.gstin.slice(0, 2) !== suppForm.stateCode.trim()) {
+      toast({
+        type: "warning",
+        title: "GSTIN state mismatch",
+        message: `GSTIN state code (${suppForm.gstin.slice(0, 2)}) must match the supplier state code (${suppForm.stateCode}).`,
+      });
+      return;
+    }
 
     try {
       setSubmitting(true);
@@ -336,6 +362,9 @@ export default function PartnersPage() {
             ...suppForm,
             name: suppForm.name.trim(),
             companyName: suppForm.companyName.trim(),
+            city: suppForm.city.trim(),
+            state: suppForm.state.trim(),
+            stateCode: suppForm.stateCode.trim(),
             gstin: suppForm.gstin || (editingSupplierId ? null : undefined),
             openingBalance: Number(suppForm.openingBalance || 0),
           }),
@@ -991,15 +1020,19 @@ export default function PartnersPage() {
               maxLength={15}
               pattern="[A-Za-z0-9]{15}"
               value={suppForm.gstin}
-              onChange={(e) =>
-                setSuppForm({
-                  ...suppForm,
-                  gstin: e.target.value
-                    .toUpperCase()
-                    .replace(/[^A-Z0-9]/g, "")
-                    .slice(0, 15),
-                })
-              }
+              onChange={(e) => {
+                const gstin = e.target.value
+                  .toUpperCase()
+                  .replace(/[^A-Z0-9]/g, "")
+                  .slice(0, 15);
+                const gstinState = getStateByCode(gstin.slice(0, 2));
+                setSuppForm((prev) => ({
+                  ...prev,
+                  gstin,
+                  stateCode: gstinState?.code || prev.stateCode,
+                  state: gstinState?.name || prev.state,
+                }));
+              }}
               placeholder="33AABCS5432G1Z1"
             />
           </div>
@@ -1030,6 +1063,7 @@ export default function PartnersPage() {
                 onChange={(e) =>
                   setSuppForm({ ...suppForm, city: e.target.value })
                 }
+                placeholder="e.g. Tirupur"
               />
               {suppForm.city.length === 30 && (
                 <p className="mt-1 text-[11px] text-red-600">
@@ -1037,6 +1071,44 @@ export default function PartnersPage() {
                 </p>
               )}
             </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <Input
+                label="State *"
+                value={suppForm.state}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  const match = getStateByInput(value);
+                  setSuppForm((prev) => ({
+                    ...prev,
+                    state: value,
+                    stateCode: match?.code || "",
+                  }));
+                }}
+                placeholder="Tamil Nadu"
+                required
+              />
+              <Input
+                label="State Code *"
+                value={suppForm.stateCode}
+                inputMode="numeric"
+                maxLength={2}
+                pattern="[0-9]{2}"
+                onChange={(e) => {
+                  const value = e.target.value.replace(/\D/g, "").slice(0, 2);
+                  const match = getStateByCode(value);
+                  setSuppForm((prev) => ({
+                    ...prev,
+                    stateCode: value,
+                    state: match?.name || prev.state,
+                  }));
+                }}
+                placeholder="33"
+                required
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
             <Input
               label="Payable Balance (₹)"
               type="number"

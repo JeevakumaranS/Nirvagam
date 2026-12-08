@@ -372,7 +372,6 @@ export interface PurchaseCalculationOptions {
   invoiceDiscountType?: PurchaseDiscountType;
   invoiceDiscountValue?: string;
   roundOff?: string;
-  taxRegime?: "GST" | "VAT";
   charges?: PurchaseCalculationCharge[];
 }
 
@@ -385,7 +384,6 @@ export interface PurchaseCalculationLineResult {
   cgstAmount: string;
   sgstAmount: string;
   igstAmount: string;
-  vatAmount: string;
   taxAmount: string;
   allocatedCharges: string;
   landedCost: string;
@@ -395,13 +393,11 @@ export interface PurchaseCalculationLineResult {
 
 export interface PurchaseCalculationResult {
   isInterState: boolean;
-  taxRegime: "GST" | "VAT";
   taxableAmount: string;
   discountAmount: string;
   cgstAmount: string;
   sgstAmount: string;
   igstAmount: string;
-  vatAmount: string;
   totalTax: string;
   additionalCharges: string;
   roundOff: string;
@@ -470,9 +466,7 @@ export function calculatePurchaseDocument(
   lines: PurchaseCalculationLine[],
   options: PurchaseCalculationOptions,
 ): PurchaseCalculationResult {
-  const taxRegime: "GST" | "VAT" = options.taxRegime === "VAT" ? "VAT" : "GST";
   const isInterState =
-    taxRegime === "GST" &&
     options.businessStateCode.trim().toUpperCase() !==
       options.supplierStateCode.trim().toUpperCase();
   const calculatedLines: PurchaseCalculationLineResult[] = [];
@@ -481,7 +475,6 @@ export function calculatePurchaseDocument(
   let totalCgst = 0n;
   let totalSgst = 0n;
   let totalIgst = 0n;
-  let totalVat = 0n;
 
   const preDiscountTaxables: bigint[] = [];
   const grossAmounts: bigint[] = [];
@@ -646,12 +639,7 @@ export function calculatePurchaseDocument(
     let cgst = 0n;
     let sgst = 0n;
     let igst = 0n;
-    let vat = 0n;
-
-    if (taxRegime === "VAT") {
-      vat = taxAmount;
-      totalVat += vat;
-    } else if (isInterState) {
+    if (isInterState) {
       igst = taxAmount;
       totalIgst += igst;
     } else {
@@ -683,13 +671,11 @@ export function calculatePurchaseDocument(
       cgstAmount: money(cgst),
       sgstAmount: money(sgst),
       igstAmount: money(igst),
-      vatAmount: money(vat),
       taxAmount: money(taxAmount),
       allocatedCharges: money(lineAllocatedCharges[index]),
       landedCost: money(landedUnitCost),
       totalAmount: money(taxableValue + taxAmount),
       rule: {
-        taxRegime,
         pricesIncludeTax: String(options.pricesIncludeTax === true),
         taxRate: unitsToDecimal(taxRate, DECIMAL_SCALE),
         lineDiscountType: line.lineDiscountType || "AMOUNT",
@@ -698,9 +684,7 @@ export function calculatePurchaseDocument(
   });
 
   if (chargeTax > 0n) {
-    if (taxRegime === "VAT") {
-      totalVat += chargeTax;
-    } else if (isInterState) {
+    if (isInterState) {
       totalIgst += chargeTax;
     } else {
       const cgst = roundDivision(chargeTax, 2n);
@@ -714,21 +698,18 @@ export function calculatePurchaseDocument(
     totalCgst +
     totalSgst +
     totalIgst +
-    totalVat +
     additionalCharges;
   const roundOff = decimalToUnits(options.roundOff || "0", DECIMAL_SCALE);
   const grandTotal = rawGrand + roundOff;
 
   return {
     isInterState,
-    taxRegime,
     taxableAmount: money(totalTaxable),
     discountAmount: money(totalLineDiscounts + invoiceDiscount),
     cgstAmount: money(totalCgst),
     sgstAmount: money(totalSgst),
     igstAmount: money(totalIgst),
-    vatAmount: money(totalVat),
-    totalTax: money(totalCgst + totalSgst + totalIgst + totalVat),
+    totalTax: money(totalCgst + totalSgst + totalIgst),
     additionalCharges: money(additionalCharges),
     roundOff: money(roundOff),
     grandTotal: money(grandTotal),
@@ -739,7 +720,6 @@ export function calculatePurchaseDocument(
     })),
     items: calculatedLines,
     rule: {
-      taxRegime,
       pricesIncludeTax: options.pricesIncludeTax === true,
       invoiceDiscountType: options.invoiceDiscountType || "AMOUNT",
       invoiceDiscountValue: options.invoiceDiscountValue || "0",

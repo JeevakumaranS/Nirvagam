@@ -48,14 +48,28 @@ describe('partner create DTOs', () => {
     expect(validateSync(dto).length).toBeGreaterThan(0);
   });
 
-  it('accepts a supplier without address or GSTIN when the phone has 10 digits', () => {
+  it('accepts a supplier without address, GSTIN, or location when state is provided', () => {
+    const dto = Object.assign(new CreateSupplierDto(), {
+      name: 'Supplier',
+      companyName: 'Supplier Company',
+      phone: '9876543210',
+      state: 'Tamil Nadu',
+      stateCode: '33',
+    });
+
+    expect(validateSync(dto)).toHaveLength(0);
+  });
+
+  it('requires supplier state and state code', () => {
     const dto = Object.assign(new CreateSupplierDto(), {
       name: 'Supplier',
       companyName: 'Supplier Company',
       phone: '9876543210',
     });
 
-    expect(validateSync(dto)).toHaveLength(0);
+    expect(validateSync(dto).map(({ property }) => property)).toEqual(
+      expect.arrayContaining(['state', 'stateCode']),
+    );
   });
 
   it('rejects invalid supplier phone and GSTIN lengths', () => {

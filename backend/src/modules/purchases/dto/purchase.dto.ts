@@ -550,11 +550,6 @@ export class CancelReasonDto {
 }
 
 export class UpdatePurchaseSettingsDto {
-  @ApiPropertyOptional({ enum: ['GST', 'VAT'] })
-  @IsIn(['GST', 'VAT'])
-  @IsOptional()
-  taxRegime?: 'GST' | 'VAT';
-
   @ApiPropertyOptional({ enum: ['WAC', 'FIFO'] })
   @IsIn(['WAC', 'FIFO'])
   @IsOptional()
@@ -636,11 +631,6 @@ export class UpdatePurchaseSettingsDto {
   @IsUUID()
   @IsOptional()
   inputIgstAccountId?: string;
-
-  @ApiPropertyOptional()
-  @IsUUID()
-  @IsOptional()
-  inputVatAccountId?: string;
 
   @ApiPropertyOptional()
   @IsUUID()

@@ -131,7 +131,7 @@ export function FinancialStatementsView({
   };
 
   return (
-    <div className="financial-statement-printable space-y-4">
+    <div className="accounting-print-root financial-statement-printable space-y-4">
       <div className="accounting-action-bar financial-statement-print-toolbar justify-between">
         <div>
           <h2 className="text-lg font-bold text-text-primary">{titleMap[mode]}</h2>
