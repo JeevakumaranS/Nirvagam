@@ -132,7 +132,7 @@ export function PurchasePrintModal({ isOpen, onClose, documentType, documentId }
                 <tbody>
                   {doc.allocations.map((a: any) => (
                     <tr key={a.id} className="border-b border-slate-100">
-                      <td className="py-1.5 px-2 font-mono">{a.purchaseInvoice?.invoiceNumber}</td>
+                      <td className="py-1.5 px-2 font-mono">{a.purchaseInvoice?.docNo || a.purchaseInvoice?.invoiceNumber}</td>
                       <td className="py-1.5 px-2 font-mono">{a.purchaseInvoice?.supplierBillNumber}</td>
                       <td className="py-1.5 px-2 text-right font-mono font-semibold">₹ {Number(a.amount).toFixed(2)}</td>
                     </tr>

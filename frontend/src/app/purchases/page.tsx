@@ -342,25 +342,25 @@ function PurchasesPageInner() {
                             Bill: {row.supplierBillNumber}
                           </div>
                         )}
-                        {tab === "orders" && row.purchaseRequest?.requestNumber && (
+                        {tab === "orders" && (row.purchaseRequest?.docNo || row.purchaseRequest?.requestNumber) && (
                           <div className="text-xs text-text-tertiary">
-                            From {row.purchaseRequest.requestNumber}
+                            From {row.purchaseRequest.docNo || row.purchaseRequest.requestNumber}
                           </div>
                         )}
-                        {tab === "grns" && row.purchaseOrder?.orderNumber && (
+                        {tab === "grns" && (row.purchaseOrder?.docNo || row.purchaseOrder?.orderNumber) && (
                           <div className="text-xs text-text-tertiary">
-                            From {row.purchaseOrder.orderNumber}
+                            From {row.purchaseOrder.docNo || row.purchaseOrder.orderNumber}
                           </div>
                         )}
-                        {tab === "invoices" && (row.grnLinks?.length || row.purchaseOrder?.orderNumber) && (
+                        {tab === "invoices" && (row.grnLinks?.length || row.purchaseOrder?.docNo || row.purchaseOrder?.orderNumber) && (
                           <div className="text-xs text-text-tertiary">
                             From{" "}
                             {row.grnLinks?.length
                               ? row.grnLinks
-                                  .map((l: any) => l.grn?.grnNumber)
+                                  .map((l: any) => l.grn?.docNo || l.grn?.grnNumber)
                                   .filter(Boolean)
                                   .join(", ")
-                              : row.purchaseOrder?.orderNumber}
+                              : row.purchaseOrder?.docNo || row.purchaseOrder?.orderNumber}
                           </div>
                         )}
                         {row.mode && (
@@ -692,7 +692,7 @@ function PurchasesPageInner() {
       <Modal
         isOpen={Boolean(viewingRequest)}
         onClose={() => setViewingRequest(null)}
-        title={viewingRequest ? `Purchase Request ${viewingRequest.requestNumber}` : "Purchase Request Details"}
+        title={viewingRequest ? `Purchase Request ${viewingRequest.docNo || viewingRequest.requestNumber}` : "Purchase Request Details"}
         description="Purchase request details"
         maxWidth="lg"
       >

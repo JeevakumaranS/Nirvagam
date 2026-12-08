@@ -870,7 +870,7 @@ export function PaymentsScreen({
                   return (
                     <div key={b.id} className="flex items-center justify-between gap-2 text-xs">
                       <span>
-                        {b.invoiceNumber} · Bal {formatINR(bal)}
+                        {b.docNo || b.invoiceNumber} · Bal {formatINR(bal)}
                       </span>
                       <input
                         type="number"

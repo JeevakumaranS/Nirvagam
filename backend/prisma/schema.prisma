@@ -740,6 +740,8 @@ model JournalEntry {
   branchId    String?  @map("branch_id") @db.Uuid
   sourceType  String?  @map("source_type")
   sourceId    String?  @map("source_id") @db.Uuid
+  purchaseInvoiceId String? @map("purchase_invoice_id") @db.Uuid
+  grnId       String?  @map("grn_id") @db.Uuid
   idempotencyKey String? @map("idempotency_key")
   status      JournalEntryStatus @default(POSTED)
   reversalOfId String? @map("reversal_of_id") @db.Uuid
@@ -757,6 +759,9 @@ model JournalEntry {
   reversals        JournalEntry[]    @relation("JournalReversals")
   salesInvoices    SalesInvoice[]
   purchaseInvoices PurchaseInvoice[]
+  purchaseInvoice  PurchaseInvoice?  @relation("PurchaseInvoiceAccountingEntries", fields: [purchaseInvoiceId], references: [id], onDelete: Restrict)
+  grn              Grn?              @relation("GrnAccountingEntries", fields: [grnId], references: [id], onDelete: Restrict)
+  purchasePayments PurchasePayment[]
   openingBalanceBatch OpeningBalanceBatch?
 
   @@unique([businessId, entryNumber])
@@ -764,24 +769,32 @@ model JournalEntry {
   @@index([businessId, date, status])
   @@index([businessId, branchId, date])
   @@index([businessId, sourceType, sourceId])
+  @@index([purchaseInvoiceId])
+  @@index([grnId])
   @@map("journal_entries")
 }
 
 model JournalLine {
-  id             String  @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  journalEntryId String  @map("journal_entry_id") @db.Uuid
-  accountId      String  @map("account_id") @db.Uuid
-  debit          Decimal @default(0) @db.Decimal(15, 2)
-  credit         Decimal @default(0) @db.Decimal(15, 2)
-  notes          String?
-  partyType      String? @map("party_type")
-  partyId        String? @map("party_id") @db.Uuid
+  id                String  @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  journalEntryId    String  @map("journal_entry_id") @db.Uuid
+  accountId         String  @map("account_id") @db.Uuid
+  debit             Decimal @default(0) @db.Decimal(15, 2)
+  credit            Decimal @default(0) @db.Decimal(15, 2)
+  notes             String?
+  partyType         String? @map("party_type")
+  partyId           String? @map("party_id") @db.Uuid
+  purchaseInvoiceId String? @map("purchase_invoice_id") @db.Uuid
+  grnId             String? @map("grn_id") @db.Uuid
 
-  journalEntry JournalEntry   @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
-  account      ChartOfAccount @relation(fields: [accountId], references: [id])
+  journalEntry    JournalEntry     @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  account         ChartOfAccount   @relation(fields: [accountId], references: [id])
+  purchaseInvoice PurchaseInvoice? @relation("PurchaseInvoiceJournalLines", fields: [purchaseInvoiceId], references: [id], onDelete: Restrict)
+  grn             Grn?             @relation("GrnJournalLines", fields: [grnId], references: [id], onDelete: Restrict)
 
   @@index([accountId])
   @@index([partyType, partyId])
+  @@index([purchaseInvoiceId])
+  @@index([grnId])
   @@map("journal_lines")
 }
 
@@ -1302,8 +1315,10 @@ model Grn {
   branch        Branch               @relation(fields: [branchId], references: [id], onDelete: Cascade)
   supplier      Supplier             @relation(fields: [supplierId], references: [id])
   purchaseOrder PurchaseOrder?       @relation(fields: [purchaseOrderId], references: [id])
-  items         GrnItem[]
-  invoiceLinks  PurchaseInvoiceGrn[]
+  items             GrnItem[]
+  invoiceLinks      PurchaseInvoiceGrn[]
+  accountingEntries JournalEntry[]       @relation("GrnAccountingEntries")
+  journalLines      JournalLine[]        @relation("GrnJournalLines")
 
   @@unique([branchId, grnNumber])
   @@index([chainId])
@@ -1393,8 +1408,10 @@ model PurchaseInvoice {
   items        PurchaseInvoiceItem[]
   charges      PurchaseInvoiceCharge[]
   grnLinks     PurchaseInvoiceGrn[]
-  allocations  PaymentAllocation[]
+  allocations        PaymentAllocation[]
   paymentAllocations PurchasePaymentAllocation[]
+  accountingEntries  JournalEntry[]              @relation("PurchaseInvoiceAccountingEntries")
+  journalLines       JournalLine[]               @relation("PurchaseInvoiceJournalLines")
 
   @@unique([branchId, invoiceNumber])
   @@index([chainId])
@@ -1551,11 +1568,13 @@ model PurchasePayment {
   createdAt         DateTime              @default(now()) @map("created_at")
   updatedAt         DateTime              @updatedAt @map("updated_at")
 
-  branch      Branch                      @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  supplier    Supplier                    @relation(fields: [supplierId], references: [id])
-  allocations PurchasePaymentAllocation[]
+  branch       Branch                      @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  supplier     Supplier                    @relation(fields: [supplierId], references: [id])
+  journalEntry JournalEntry?               @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+  allocations  PurchasePaymentAllocation[]
 
   @@unique([branchId, paymentNumber])
+  @@index([journalEntryId])
   @@map("purchase_payments")
 }
 

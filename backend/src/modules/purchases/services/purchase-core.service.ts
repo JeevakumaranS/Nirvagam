@@ -10,6 +10,8 @@ export interface JournalLineInput {
   notes?: string;
   partyType?: string;
   partyId?: string;
+  purchaseInvoiceId?: string;
+  grnId?: string;
 }
 
 @Injectable()
@@ -270,6 +272,8 @@ export class PurchaseCoreService {
       branchId?: string;
       sourceType?: string;
       sourceId?: string;
+      purchaseInvoiceId?: string;
+      grnId?: string;
       idempotencyKey?: string;
       lines: JournalLineInput[];
     },
@@ -296,6 +300,11 @@ export class PurchaseCoreService {
         date: params.date,
         narration: params.narration,
         reference: params.reference,
+        sourceType: params.sourceType,
+        sourceId: params.sourceId,
+        purchaseInvoiceId: params.purchaseInvoiceId,
+        grnId: params.grnId,
+        idempotencyKey: params.idempotencyKey,
         isPosted: true,
       },
     });
@@ -310,6 +319,8 @@ export class PurchaseCoreService {
           notes: line.notes,
           partyType: line.partyType,
           partyId: line.partyId,
+          purchaseInvoiceId: line.purchaseInvoiceId || params.purchaseInvoiceId,
+          grnId: line.grnId || params.grnId,
         },
       });
     }
@@ -335,11 +346,17 @@ export class PurchaseCoreService {
       reference: reversalNumber,
       sourceType: 'REVERSAL',
       sourceId: originalJournalId,
+      purchaseInvoiceId: original.purchaseInvoiceId || undefined,
+      grnId: original.grnId || undefined,
       lines: original.lines.map((l: any) => ({
         accountId: l.accountId,
         debit: Number(l.credit),
         credit: Number(l.debit),
         notes: `Reversal: ${l.notes || ''}`,
+        partyType: l.partyType,
+        partyId: l.partyId,
+        purchaseInvoiceId: l.purchaseInvoiceId || original.purchaseInvoiceId || undefined,
+        grnId: l.grnId || original.grnId || undefined,
       })),
     });
   }

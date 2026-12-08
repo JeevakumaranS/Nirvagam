@@ -576,39 +576,97 @@ export class BooksService {
           throw new BadRequestException('Accounts Payable account is not configured');
         }
 
+        const allocations = (dto.allocations || []).filter((a) => Number(a.amount) > 0);
+        const totalAllocated = Number(
+          allocations.reduce((s, a) => s + Number(a.amount), 0).toFixed(2),
+        );
+        if (totalAllocated > amount + 0.01) {
+          throw new BadRequestException('Allocated bill amounts exceed payment amount');
+        }
+
+        const validatedBills: Array<{ bill: any; allocAmount: number }> = [];
+        const apLines: Array<{
+          accountId: string;
+          debit: number;
+          credit: number;
+          partyType: string;
+          partyId: string;
+          purchaseInvoiceId?: string;
+          notes: string;
+        }> = [];
+
+        for (const alloc of allocations) {
+          const bill = await tx.purchaseInvoice.findFirst({
+            where: {
+              id: alloc.billId,
+              businessId,
+              supplierId: supplier.id,
+              branchId: branch.id,
+              isDeleted: false,
+              status: { in: ['APPROVED', 'PARTIALLY_PAID'] },
+            },
+          });
+          if (!bill) throw new NotFoundException('Allocated open bill not found');
+          const allocAmount = Number(Number(alloc.amount).toFixed(2));
+          const outstanding = Number(bill.balanceAmount);
+          if (allocAmount > outstanding + 0.01) {
+            throw new BadRequestException(
+              `Allocation exceeds balance for ${bill.invoiceNumber}`,
+            );
+          }
+          validatedBills.push({ bill, allocAmount });
+          apLines.push({
+            accountId: apAccount.id,
+            debit: allocAmount,
+            credit: 0,
+            partyType: 'SUPPLIER',
+            partyId: supplier.id,
+            purchaseInvoiceId: bill.id,
+            notes: `Payment to ${supplier.name} (${bill.docNo || bill.invoiceNumber})`,
+          });
+        }
+
+        const unallocatedAmount = Number(Math.max(0, amount - totalAllocated).toFixed(2));
+        if (unallocatedAmount >= 0.01) {
+          apLines.push({
+            accountId: apAccount.id,
+            debit: unallocatedAmount,
+            credit: 0,
+            partyType: 'SUPPLIER',
+            partyId: supplier.id,
+            notes: `Advance / unallocated payment to ${supplier.name}`,
+          });
+        }
+
+        const primaryInvoiceId =
+          validatedBills.length === 1 ? validatedBills[0].bill.id : undefined;
+
         const journal = await this.accounting.createBalancedJournal(tx, {
           businessId,
           entryNumber: voucherNo,
           date: paymentDate,
           branchId: branch.id,
           narration: dto.notes?.trim() || `Payment ${voucherNo} to ${supplier.name}`,
-          reference: voucherNo,
+          reference:
+            validatedBills.length === 1
+              ? validatedBills[0].bill.docNo || validatedBills[0].bill.invoiceNumber
+              : voucherNo,
           sourceType: 'BOOKS_PAYMENT_SUPPLIER',
+          sourceId: primaryInvoiceId,
+          purchaseInvoiceId: primaryInvoiceId,
           idempotencyKey: dto.idempotencyKey,
           createdById: userId,
           lines: [
-            {
-              accountId: apAccount.id,
-              debit: amount,
-              credit: 0,
-              partyType: 'SUPPLIER',
-              partyId: supplier.id,
-              notes: `Payment to ${supplier.name}`,
-            },
+            ...apLines,
             {
               accountId: fromAccount.id,
               debit: 0,
-              credit: amount,
+              credit: Number(amount.toFixed(2)),
+              purchaseInvoiceId: primaryInvoiceId,
               notes: `Paid from ${fromAccount.name}`,
             },
           ],
         });
-
-        const allocations = (dto.allocations || []).filter((a) => Number(a.amount) > 0);
-        const totalAllocated = allocations.reduce((s, a) => s + Number(a.amount), 0);
-        if (totalAllocated > amount + 0.01) {
-          throw new BadRequestException('Allocated bill amounts exceed payment amount');
-        }
 
         const purchasePayment = await tx.purchasePayment.create({
           data: {
@@ -619,9 +677,9 @@ export class BooksService {
             paymentDate,
             paymentType: 'BILL_PAYMENT',
             mode: paymentMode,
-            amount,
-            allocatedAmount: totalAllocated,
-            unallocatedAmount: Math.max(0, amount - totalAllocated),
+            amount: amount.toFixed(2),
+            allocatedAmount: totalAllocated.toFixed(2),
+            unallocatedAmount: unallocatedAmount.toFixed(2),
             status: 'POSTED',
             bankAccountId: fromAccount.id,
             journalEntryId: journal.id,
@@ -632,40 +690,35 @@ export class BooksService {
           },
         });
 
-        for (const alloc of allocations) {
-          const bill = await tx.purchaseInvoice.findFirst({
-            where: {
-              id: alloc.billId,
-              businessId,
-              supplierId: supplier.id,
-              branchId: branch.id,
-              isDeleted: false,
-            },
-          });
-          if (!bill) throw new NotFoundException('Allocated bill not found');
-          const outstanding = Number(bill.balanceAmount);
-          if (Number(alloc.amount) > outstanding + 0.01) {
-            throw new BadRequestException(
-              `Allocation exceeds balance for ${bill.invoiceNumber}`,
-            );
-          }
+        for (const { bill, allocAmount } of validatedBills) {
           await tx.purchasePaymentAllocation.create({
             data: {
               purchasePaymentId: purchasePayment.id,
               purchaseInvoiceId: bill.id,
-              amount: Number(alloc.amount),
+              amount: allocAmount.toFixed(2),
             },
           });
-          const nextPaid = Number(bill.paidAmount) + Number(alloc.amount);
-          const nextBalance = Math.max(0, Number(bill.grandTotal) - nextPaid);
-          await tx.purchaseInvoice.update({
-            where: { id: bill.id },
+          const nextPaid = Number((Number(bill.paidAmount) + allocAmount).toFixed(2));
+          const nextBalance = Math.max(0, Number((Number(bill.grandTotal) - nextPaid).toFixed(2)));
+          const updated = await tx.purchaseInvoice.updateMany({
+            where: {
+              id: bill.id,
+              version: bill.version,
+              balanceAmount: bill.balanceAmount,
+            },
             data: {
-              paidAmount: nextPaid,
-              balanceAmount: nextBalance,
+              paidAmount: nextPaid.toFixed(2),
+              balanceAmount: nextBalance.toFixed(2),
               status: nextBalance <= 0.01 ? 'PAID' : 'PARTIALLY_PAID',
+              updatedById: userId,
+              version: { increment: 1 },
             },
           });
+          if (updated.count !== 1) {
+            throw new BadRequestException(
+              `Invoice ${bill.invoiceNumber} balance changed concurrently; please retry`,
+            );
+          }
         }
 
         await tx.auditLog.create({
@@ -784,16 +837,7 @@ export class BooksService {
         }
         if (payment) await tx.paymentAllocation.deleteMany({ where: { paymentId: payment.id } });
       }
-      if (entry.sourceType === 'BOOKS_PAYMENT_SUPPLIER') {
-        const payment = await tx.purchasePayment.findFirst({ where: { branchId: entry.branchId || branchId, journalEntryId: entry.id }, include: { allocations: true } });
-        for (const allocation of payment?.allocations || []) {
-          const bill = await tx.purchaseInvoice.findUnique({ where: { id: allocation.purchaseInvoiceId } });
-          if (!bill) continue;
-          const paidAmount = Math.max(0, Number(bill.paidAmount) - Number(allocation.amount));
-          await tx.purchaseInvoice.update({ where: { id: bill.id }, data: { paidAmount, balanceAmount: Math.max(0, Number(bill.grandTotal) - paidAmount), status: paidAmount >= Number(bill.grandTotal) - 0.01 ? 'PAID' : paidAmount > 0 ? 'PARTIALLY_PAID' : 'APPROVED' } });
-        }
-        if (payment) await tx.purchasePaymentAllocation.deleteMany({ where: { purchasePaymentId: payment.id } });
-      }
+      // BOOKS_PAYMENT_SUPPLIER & SUPPLIER_PAYMENT invoice/allocation rollbacks are handled atomically inside accounting.reverseJournal()
       return reversal;
     });
   }
@@ -831,6 +875,7 @@ export class BooksService {
       },
       select: {
         id: true,
+        docNo: true,
         invoiceNumber: true,
         invoiceDate: true,
         dueDate: true,

@@ -279,6 +279,12 @@ export class AccountingController {
     return this.accountingService.getPayables(user.businessId, this.branchScopedQuery(user, query));
   }
 
+  @Get('purchase-reconciliation')
+  @RequirePermissions('accounting:view')
+  async getPurchaseReconciliation(@CurrentUser() user: AuthUser, @Query() query: any) {
+    return this.accountingService.getPurchaseReconciliation(user.businessId, this.branchScopedQuery(user, query));
+  }
+
   @Get('party-ledger')
   @RequirePermissions('accounting:view')
   async getPartyLedger(@CurrentUser() user: AuthUser, @Query() query: any) {

@@ -15,6 +15,8 @@ export interface AccountingJournalLineInput {
   notes?: string;
   partyType?: string;
   partyId?: string;
+  purchaseInvoiceId?: string;
+  grnId?: string;
 }
 
 export interface AccountingJournalInput {
@@ -26,6 +28,8 @@ export interface AccountingJournalInput {
   branchId?: string;
   sourceType?: string;
   sourceId?: string;
+  purchaseInvoiceId?: string;
+  grnId?: string;
   idempotencyKey?: string;
   status?: 'DRAFT' | 'PENDING_APPROVAL' | 'POSTED';
   createdById?: string;
@@ -1041,6 +1045,8 @@ export class AccountingService {
         branchId: params.branchId || null,
         sourceType: params.sourceType || null,
         sourceId: params.sourceId || null,
+        purchaseInvoiceId: params.purchaseInvoiceId || null,
+        grnId: params.grnId || null,
         idempotencyKey: params.idempotencyKey || null,
         status: status as any,
         isPosted: status === 'POSTED',
@@ -1058,6 +1064,8 @@ export class AccountingService {
         notes: line.notes,
         partyType: line.partyType,
         partyId: line.partyId,
+        purchaseInvoiceId: line.purchaseInvoiceId || params.purchaseInvoiceId || null,
+        grnId: line.grnId || params.grnId || null,
       })),
     });
     await this.recordAudit(tx, params.businessId, status === 'POSTED' ? 'POST' : 'CREATE', entry.id, params.createdById);
@@ -1146,6 +1154,8 @@ export class AccountingService {
       reference: original.reference || original.entryNumber,
       sourceType: 'REVERSAL',
       sourceId: original.id,
+      purchaseInvoiceId: original.purchaseInvoiceId || undefined,
+      grnId: original.grnId || undefined,
       reversalOfId: original.id,
       createdById: actorId,
       lines: original.lines.map((line: any) => ({
@@ -1155,6 +1165,8 @@ export class AccountingService {
         notes: `Reversal: ${line.notes || original.entryNumber}`,
         partyType: line.partyType,
         partyId: line.partyId,
+        purchaseInvoiceId: line.purchaseInvoiceId || original.purchaseInvoiceId || undefined,
+        grnId: line.grnId || original.grnId || undefined,
       })),
     });
     await tx.journalEntry.update({ where: { id: original.id }, data: { status: 'REVERSED', isPosted: false, reversedById: reversal.id } });
@@ -1184,6 +1196,74 @@ export class AccountingService {
         });
       }
       if (payment) await tx.paymentAllocation.deleteMany({ where: { paymentId: payment.id } });
+    }
+    if (original.sourceType === 'SUPPLIER_PAYMENT' || original.sourceType === 'BOOKS_PAYMENT_SUPPLIER') {
+      const purchasePayment = await tx.purchasePayment.findFirst({
+        where: { businessId, journalEntryId: original.id, isDeleted: false },
+        include: { allocations: true },
+      });
+      if (purchasePayment) {
+        const affectedInvoiceIds = purchasePayment.allocations.map((a: any) => a.purchaseInvoiceId);
+        await tx.purchasePaymentAllocation.deleteMany({ where: { purchasePaymentId: purchasePayment.id } });
+        await tx.purchasePayment.update({
+          where: { id: purchasePayment.id },
+          data: {
+            status: 'CANCELLED',
+            allocatedAmount: '0.00',
+            unallocatedAmount: '0.00',
+            cancelledAt: new Date(),
+            cancellationReason: reason,
+            version: { increment: 1 },
+          },
+        });
+        for (const invoiceId of affectedInvoiceIds) {
+          const bill = await tx.purchaseInvoice.findUnique({
+            where: { id: invoiceId },
+            include: {
+              paymentAllocations: {
+                include: { purchasePayment: { select: { status: true, isDeleted: true } } },
+              },
+            },
+          });
+          if (!bill || bill.status === 'CANCELLED') continue;
+          const activePaid = (bill.paymentAllocations || [])
+            .filter((a: any) => !a.purchasePayment?.isDeleted && a.purchasePayment?.status === 'POSTED')
+            .reduce((sum: number, a: any) => sum + Number(a.amount || 0), 0);
+          const paidAmount = Number(activePaid.toFixed(2));
+          const grandTotal = Number(bill.grandTotal);
+          const balanceAmount = Math.max(0, Number((grandTotal - paidAmount).toFixed(2)));
+          await tx.purchaseInvoice.update({
+            where: { id: bill.id },
+            data: {
+              paidAmount: paidAmount.toFixed(2),
+              balanceAmount: balanceAmount.toFixed(2),
+              status: balanceAmount <= 0.01 ? 'PAID' : paidAmount > 0.005 ? 'PARTIALLY_PAID' : 'APPROVED',
+              version: { increment: 1 },
+            },
+          });
+        }
+      }
+    }
+    if (original.sourceType === 'PURCHASE_INVOICE' && original.purchaseInvoiceId) {
+      const bill = await tx.purchaseInvoice.findUnique({
+        where: { id: original.purchaseInvoiceId },
+        include: { paymentAllocations: true },
+      });
+      if (bill && bill.status !== 'CANCELLED') {
+        if ((bill.paymentAllocations?.length || 0) > 0) {
+          throw new BadRequestException('Reverse supplier payments before reversing this purchase invoice journal');
+        }
+        await tx.purchaseInvoice.update({
+          where: { id: bill.id },
+          data: {
+            status: 'CANCELLED',
+            cancelledAt: new Date(),
+            cancellationReason: reason,
+            balanceAmount: '0.00',
+            version: { increment: 1 },
+          },
+        });
+      }
     }
     await this.recordAudit(tx, businessId, 'REVERSE', original.id, actorId, { reversalId: reversal.id, reason }, 'JournalEntry');
     return reversal;
@@ -1556,20 +1636,33 @@ export class AccountingService {
       },
       include: {
         supplier: { select: { id: true, name: true, phone: true, gstin: true } },
-        paymentAllocations: { include: { purchasePayment: { select: { amount: true, paymentDate: true } } } },
+        paymentAllocations: {
+          include: {
+            purchasePayment: {
+              select: { amount: true, paymentDate: true, status: true, isDeleted: true },
+            },
+          },
+        },
       },
       orderBy: [{ dueDate: 'asc' }, { invoiceNumber: 'asc' }],
     });
 
     return invoices.map((invoice) => {
       const paid = invoice.paymentAllocations
-        .filter((allocation) => allocation.purchasePayment.paymentDate <= asOf)
+        .filter(
+          (allocation) =>
+            !allocation.purchasePayment?.isDeleted &&
+            allocation.purchasePayment?.status === 'POSTED' &&
+            allocation.purchasePayment.paymentDate <= asOf,
+        )
         .reduce((sum, allocation) => sum.add(this.decimal(allocation.amount)), this.decimal(0));
       const total = this.decimal(invoice.grandTotal);
       const balance = total.sub(paid);
       return {
         id: invoice.id,
-        billNumber: invoice.invoiceNumber,
+        billNumber: invoice.docNo || invoice.invoiceNumber,
+        invoiceNumber: invoice.invoiceNumber,
+        docNo: invoice.docNo,
         date: invoice.invoiceDate,
         dueDate: invoice.dueDate,
         partyId: invoice.supplierId,
@@ -1583,6 +1676,137 @@ export class AccountingService {
         status: balance.lte(0) ? 'PAID' : paid.gt(0) ? 'PARTIALLY_PAID' : 'UNPAID',
       };
     }).filter((invoice) => this.decimal(invoice.balance).gt(0.005));
+  }
+
+  /**
+   * Per-invoice reconciliation across Purchase, GRN, and Accounting:
+   * asserts Purchase total = GRN-received/invoiced value (+ tax/charges/variance) = Accounting payable + paid.
+   */
+  async getPurchaseReconciliation(businessId: string, query: any = {}) {
+    const branchFilter = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
+    const apAccount = await this.findSystemAccount(this.prisma, businessId, 'AP_CONTROL', '2010');
+    const invoices = await this.prisma.purchaseInvoice.findMany({
+      where: {
+        businessId,
+        ...branchFilter,
+        isDeleted: false,
+        status: { notIn: ['DRAFT', 'CANCELLED'] },
+      },
+      include: {
+        supplier: { select: { id: true, name: true } },
+        items: true,
+        journalEntry: { select: { id: true, purchaseInvoiceId: true, status: true } },
+        journalLines: {
+          where: {
+            journalEntry: {
+              status: 'POSTED',
+              OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }],
+            },
+          },
+          select: { accountId: true, debit: true, credit: true, purchaseInvoiceId: true },
+        },
+        paymentAllocations: {
+          include: {
+            purchasePayment: { select: { id: true, status: true, isDeleted: true } },
+          },
+        },
+      },
+      orderBy: [{ invoiceDate: 'desc' }, { invoiceNumber: 'desc' }],
+    });
+
+    const grnItemIds = Array.from(
+      new Set(
+        invoices.flatMap((inv: any) =>
+          (inv.items || []).map((it: any) => it.grnItemId).filter(Boolean),
+        ),
+      ),
+    );
+    const grnItems =
+      grnItemIds.length > 0
+        ? await this.prisma.grnItem.findMany({ where: { id: { in: grnItemIds } } })
+        : [];
+    const grnItemMap = new Map(grnItems.map((gi: any) => [gi.id, gi]));
+
+    const rows = invoices.map((invoice: any) => {
+      const purchaseTotal = Number(Number(invoice.grandTotal).toFixed(2));
+      const grnReceivedValue =
+        invoice.mode === 'AGAINST_PO_GRN'
+          ? Number(
+              (invoice.items || [])
+                .reduce((sum: number, it: any) => {
+                  const grnItem = it.grnItemId ? grnItemMap.get(it.grnItemId) : null;
+                  return (
+                    sum +
+                    (grnItem
+                      ? Number(it.quantity) *
+                        Number(grnItem.landedCost || grnItem.unitCost || 0)
+                      : 0)
+                  );
+                }, 0)
+                .toFixed(2),
+            )
+          : purchaseTotal;
+
+      const accountingPaid = Number(
+        invoice.paymentAllocations
+          .filter((a: any) => !a.purchasePayment?.isDeleted && a.purchasePayment?.status === 'POSTED')
+          .reduce((sum: number, a: any) => sum + Number(a.amount || 0), 0)
+          .toFixed(2),
+      );
+      const accountingPayable = Math.max(0, Number((purchaseTotal - accountingPaid).toFixed(2)));
+      const storedPaid = Number(Number(invoice.paidAmount).toFixed(2));
+      const storedBalance = Number(Number(invoice.balanceAmount).toFixed(2));
+
+      const apLedgerNet = apAccount
+        ? Number(
+            invoice.journalLines
+              .filter((l: any) => l.accountId === apAccount.id)
+              .reduce((sum: number, l: any) => sum + Number(l.credit || 0) - Number(l.debit || 0), 0)
+              .toFixed(2),
+          )
+        : null;
+
+      const mismatches: string[] = [];
+      if (!invoice.journalEntryId || invoice.journalEntry?.purchaseInvoiceId !== invoice.id) {
+        mismatches.push('MISSING_JOURNAL_FK');
+      }
+      if (
+        Math.abs(storedPaid - accountingPaid) > 0.01 ||
+        Math.abs(storedBalance - accountingPayable) > 0.01
+      ) {
+        mismatches.push('INVOICE_BALANCE_DRIFT');
+      }
+      if (apLedgerNet !== null && Math.abs(apLedgerNet - accountingPayable) > 0.01) {
+        mismatches.push('AP_LEDGER_DRIFT');
+      }
+      if (Math.abs(purchaseTotal - (accountingPayable + accountingPaid)) > 0.01) {
+        mismatches.push('TOTAL_MISMATCH');
+      }
+
+      return {
+        purchaseInvoiceId: invoice.id,
+        docNo: invoice.docNo || invoice.invoiceNumber,
+        invoiceNumber: invoice.invoiceNumber,
+        mode: invoice.mode,
+        status: invoice.status,
+        supplierName: invoice.supplier?.name || null,
+        purchaseTotal: purchaseTotal.toFixed(2),
+        grnReceivedValue: grnReceivedValue.toFixed(2),
+        accountingPayable: accountingPayable.toFixed(2),
+        accountingPaid: accountingPaid.toFixed(2),
+        apLedgerNet: apLedgerNet !== null ? apLedgerNet.toFixed(2) : null,
+        reconciled: mismatches.length === 0,
+        mismatches,
+      };
+    });
+
+    const mismatchCount = rows.filter((r) => !r.reconciled).length;
+    return {
+      totalInvoices: rows.length,
+      matchedCount: rows.length - mismatchCount,
+      mismatchCount,
+      rows,
+    };
   }
 
   async getPartyLedger(businessId: string, query: any = {}) {

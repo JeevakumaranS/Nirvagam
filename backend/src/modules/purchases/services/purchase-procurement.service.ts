@@ -322,8 +322,8 @@ export class PurchaseProcurementService {
           branch: true,
           charges: true,
           items: { include: { variant: { include: { product: true } } } },
-          grns: { select: { id: true, grnNumber: true, status: true } },
-          invoices: { select: { id: true, invoiceNumber: true, status: true } },
+          grns: { select: { id: true, grnNumber: true, docNo: true, status: true } },
+          invoices: { select: { id: true, invoiceNumber: true, docNo: true, status: true } },
         },
         orderBy: { createdAt: 'desc' },
       }),
@@ -334,7 +334,7 @@ export class PurchaseProcurementService {
     const prs = prIds.length
       ? await this.prisma.purchaseRequest.findMany({
           where: { id: { in: prIds } },
-          select: { id: true, requestNumber: true, status: true },
+          select: { id: true, requestNumber: true, docNo: true, status: true },
         })
       : [];
     const prMap = new Map(prs.map((p) => [p.id, p]));
@@ -718,7 +718,7 @@ export class PurchaseProcurementService {
           supplier: true,
           branch: true,
           purchaseOrder: {
-            select: { id: true, orderNumber: true, status: true, purchaseRequestId: true },
+            select: { id: true, orderNumber: true, docNo: true, status: true, purchaseRequestId: true },
           },
           invoiceLinks: {
             include: {
@@ -1105,6 +1105,8 @@ export class PurchaseProcurementService {
       });
     }
 
+    const docNo = grn.docNo || (await this.core.nextDocNo(tx, user.businessId, grn.branchId, 'GRN', grn.grnDate));
+
     // Optional (enabled by default) GRN Accrual Accounting: Dr Inventory / Cr GRN Clearing
     let journalId: string | null = null;
     if (settings.enableGrnAccrual && totalAccrualValue > 0) {
@@ -1114,23 +1116,22 @@ export class PurchaseProcurementService {
       }
       const journal = await this.core.createBalancedJournal(tx, {
         businessId: user.businessId,
-        entryNumber: `JRN-${grn.grnNumber}`,
+        entryNumber: `JRN-${docNo}`,
         date: grn.grnDate,
         branchId: grn.branchId,
-        narration: `GRN Accrual ${grn.grnNumber} from ${grn.supplier?.name || 'Supplier'}`,
-        reference: grn.grnNumber,
+        narration: `GRN Accrual ${docNo} from ${grn.supplier?.name || 'Supplier'}`,
+        reference: docNo,
         sourceType: 'GRN',
         sourceId: grn.id,
+        grnId: grn.id,
         idempotencyKey: `grn:${grn.id}`,
         lines: [
-          { accountId: accounts.inventory.id, debit: totalAccrualValue, credit: 0, notes: `Inventory received (${grn.grnNumber})` },
-          { accountId: accounts.grnClearing.id, debit: 0, credit: totalAccrualValue, notes: `GRN Clearing accrual (${grn.grnNumber})` },
+          { accountId: accounts.inventory.id, debit: totalAccrualValue, credit: 0, notes: `Inventory received (${docNo})` },
+          { accountId: accounts.grnClearing.id, debit: 0, credit: totalAccrualValue, notes: `GRN Clearing accrual (${docNo})` },
         ],
       });
       journalId = journal.id;
     }
-
-    const docNo = grn.docNo || (await this.core.nextDocNo(tx, user.businessId, grn.branchId, 'GRN', grn.grnDate));
 
     return tx.grn.update({
       where: { id: grn.id },

@@ -127,7 +127,7 @@ export class PurchaseBillingService {
           ...purchaseInvoiceScalars,
           supplier: true,
           branch: true,
-          purchaseOrder: { select: { id: true, orderNumber: true, status: true, purchaseRequestId: true } },
+          purchaseOrder: { select: { id: true, orderNumber: true, docNo: true, status: true, purchaseRequestId: true } },
           charges: true,
           grnLinks: {
             include: {
@@ -135,6 +135,7 @@ export class PurchaseBillingService {
                 select: {
                   id: true,
                   grnNumber: true,
+                  docNo: true,
                   grnDate: true,
                   status: true,
                   totalAmount: true,
@@ -590,9 +591,10 @@ export class PurchaseBillingService {
         reference: paymentNumber,
         sourceType: 'SUPPLIER_PAYMENT',
         sourceId: invoice.id,
+        purchaseInvoiceId: invoice.id,
         idempotencyKey: `supplier-payment:${paymentNumber}`,
         lines: [
-          { accountId: accounts.ap.id, debit: amount, credit: 0, partyType: 'SUPPLIER', partyId: invoice.supplierId, notes: `Payment for ${invoice.invoiceNumber}` },
+          { accountId: accounts.ap.id, debit: amount, credit: 0, partyType: 'SUPPLIER', partyId: invoice.supplierId, notes: `Payment for ${invoice.docNo || invoice.invoiceNumber}` },
           { accountId: cashAccount.id, debit: 0, credit: amount, notes: 'Payment outflow' },
         ],
       });
@@ -781,20 +783,21 @@ export class PurchaseBillingService {
       notes: `Payable to ${invoice.supplier?.name || 'Supplier'}`,
     });
 
+    const docNo = invoice.docNo || (await this.core.nextDocNo(tx, user.businessId, invoice.branchId, 'PI', invoice.invoiceDate));
+
     const journal = await this.core.createBalancedJournal(tx, {
       businessId: invoice.businessId,
-      entryNumber: `JRN-${invoice.invoiceNumber}`,
+      entryNumber: `JRN-${docNo}`,
       date: invoice.invoiceDate,
       branchId: invoice.branchId,
-      narration: `Purchase invoice ${invoice.invoiceNumber} (${invoice.supplierBillNumber}) from ${invoice.supplier?.name || 'Supplier'}`,
-      reference: invoice.invoiceNumber,
+      narration: `Purchase invoice ${docNo} (${invoice.supplierBillNumber}) from ${invoice.supplier?.name || 'Supplier'}`,
+      reference: docNo,
       sourceType: 'PURCHASE_INVOICE',
       sourceId: invoice.id,
+      purchaseInvoiceId: invoice.id,
       idempotencyKey: `purchase-invoice:${invoice.id}`,
       lines: journalLines,
     });
-
-    const docNo = invoice.docNo || (await this.core.nextDocNo(tx, user.businessId, invoice.branchId, 'PI', invoice.invoiceDate));
 
     return tx.purchaseInvoice.update({
       where: { id: invoice.id },
