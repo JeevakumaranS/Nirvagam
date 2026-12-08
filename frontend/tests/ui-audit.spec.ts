@@ -10,6 +10,9 @@ const TEXT_SIZES = [
 ] as const;
 
 const PAGES = [
+  { key: 'purchase-grn', path: '/purchases/grn', hasStickySummary: true, hasTable: true },
+  { key: 'purchase-order', path: '/purchases/order', hasStickySummary: true, hasTable: true },
+  { key: 'purchase-request', path: '/purchases/request', hasStickySummary: false, hasTable: true },
   { key: 'purchase-invoice', path: '/purchases/invoice', hasStickySummary: true, hasTable: true },
 ] as const;
 
@@ -509,6 +512,31 @@ test.describe('Orders & Purchase Invoice UI Layout Audit', () => {
                 'sticky top within 0-32px of scroll container top after scroll',
                 `top offset = ${stickyResult.top}`,
               );
+            }
+          }
+
+          // 9. Summary card consecutive row vertical center spacing === 40px
+          if (pg.hasStickySummary && width >= 1024 && textSize.id === 'medium') {
+            const centerDiffs = await page.evaluate(() => {
+              const rows = Array.from(document.querySelectorAll('[data-summary-row]'));
+              const centers = rows.map((el) => {
+                const r = el.getBoundingClientRect();
+                return r.top + r.height / 2;
+              });
+              const diffs: number[] = [];
+              for (let i = 1; i < centers.length; i++) {
+                diffs.push(Number((centers[i] - centers[i - 1]).toFixed(2)));
+              }
+              return diffs;
+            });
+            for (const diff of centerDiffs) {
+              if (Math.abs(diff - 40) > 1) {
+                recordFailure(
+                  '[data-summary-row]',
+                  'consecutive row center distance = 40px',
+                  `${diff}px`,
+                );
+              }
             }
           }
 

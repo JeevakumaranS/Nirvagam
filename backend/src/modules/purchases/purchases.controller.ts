@@ -363,6 +363,12 @@ export class PurchasesController {
     return this.financials.searchSuppliersWithMetrics(user, query);
   }
 
+  @Get("chain/:chainId")
+  @RequirePermissions("purchase_order:view")
+  getChain(@CurrentUser() user: AuthUser, @Param("chainId") chainId: string) {
+    return this.financials.getChain(user, chainId);
+  }
+
   @Get("print/:documentType/:id")
   @RequirePermissions("purchase_invoice:print")
   getPrintData(

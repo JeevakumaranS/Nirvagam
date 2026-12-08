@@ -51,6 +51,11 @@ export class PurchaseLineDto {
   @ApiPropertyOptional()
   @IsUUID()
   @IsOptional()
+  sourcePrItemId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
   variantId?: string;
 
   @ApiPropertyOptional({ example: 'Cotton Yarn 40s' })
@@ -139,6 +144,16 @@ export class CreatePurchaseRequestDto {
   @ApiPropertyOptional()
   @IsUUID()
   @IsOptional()
+  id?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  chainId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
   supplierId?: string;
 
   @ApiPropertyOptional()
@@ -182,6 +197,16 @@ export class UpdatePurchaseRequestDto extends CreatePurchaseRequestDto {
 }
 
 export class CreatePurchaseOrderDto {
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  id?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  chainId?: string;
+
   @ApiProperty()
   @IsUUID()
   supplierId!: string;
@@ -313,6 +338,16 @@ export class CreateGrnDto {
   @ApiPropertyOptional()
   @IsUUID()
   @IsOptional()
+  id?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  chainId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
   purchaseOrderId?: string;
 
   @ApiPropertyOptional()
@@ -362,6 +397,16 @@ export class UpdateGrnDto extends CreateGrnDto {
 }
 
 export class CreatePurchaseInvoiceDto {
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  id?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  chainId?: string;
+
   @ApiProperty()
   @IsUUID()
   supplierId!: string;
