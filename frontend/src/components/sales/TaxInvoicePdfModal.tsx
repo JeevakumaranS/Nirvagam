@@ -5,6 +5,8 @@ import { Modal } from '@/components/ui/modal';
 import { Button } from '@/components/ui/button';
 import { amountInWordsINR, INDIAN_STATES } from '@/lib/indian-states';
 import { Printer, Download, QrCode } from 'lucide-react';
+import { InvoiceTemplatePrintRoot } from '@/components/invoice-templates/invoice-template-renderer';
+import { useInvoiceTemplate } from '@/components/invoice-templates/use-invoice-template';
 
 interface TaxInvoicePdfModalProps {
   isOpen: boolean;
@@ -36,12 +38,37 @@ const DOCUMENT_TITLES: Record<string, string> = {
   POS_RECEIPT: 'POS RECEIPT',
 };
 
+const DOCUMENT_NUMBER_LABELS: Record<string, string> = {
+  TAX_INVOICE: 'Invoice #',
+  BILL_OF_SUPPLY: 'Invoice #',
+  NON_GST: 'Invoice #',
+  PROFORMA: 'Proforma #',
+  QUOTATION: 'Quotation #',
+  ESTIMATE: 'Estimate #',
+  SALES_ORDER: 'Order #',
+  DELIVERY_CHALLAN: 'Challan #',
+  CREDIT_NOTE: 'Credit Note #',
+  DEBIT_NOTE: 'Debit Note #',
+  SALES_RETURN: 'Sales Return #',
+  RECURRING_INVOICE: 'Invoice #',
+  POS_RECEIPT: 'Invoice #',
+};
+
 export function TaxInvoicePdfModal({
   isOpen,
   onClose,
   invoice,
   seller,
 }: TaxInvoicePdfModalProps) {
+  const isPosReceipt = invoice?.invoiceType === 'POS_RECEIPT';
+  const {
+    templateId,
+    customTemplate,
+    loading: templateLoading,
+    error: templateError,
+  } = useInvoiceTemplate(
+    Boolean(isOpen && invoice && !isPosReceipt),
+  );
   if (!invoice) return null;
 
   const isBillOfSupply = invoice.invoiceType === 'BILL_OF_SUPPLY' || invoice.invoiceType === 'NON_GST';
@@ -94,7 +121,26 @@ export function TaxInvoicePdfModal({
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={`${docTitle} — ${invoice.invoiceNumber}`} maxWidth="3xl">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={`${docTitle} — ${invoice.invoiceNumber}`}
+      maxWidth={isPosReceipt ? '3xl' : '5xl'}
+      bodyClassName={isPosReceipt ? undefined : 'bg-slate-100/75 p-4 sm:p-6 print:bg-white print:p-0'}
+    >
+      {!isPosReceipt && templateLoading ? (
+        <div className="py-16 text-center text-xs text-text-secondary bg-white rounded-lg border border-slate-200">
+          Loading saved invoice template...
+        </div>
+      ) : !isPosReceipt && templateError ? (
+        <div role="alert" className="py-8 px-4 text-center text-sm text-danger bg-white rounded-lg border border-danger/30">
+          Could not load the saved invoice template: {templateError}
+        </div>
+      ) : (
+      <InvoiceTemplatePrintRoot
+        templateId={isPosReceipt ? null : templateId}
+        customCss={customTemplate?.css}
+      >
       <div className="space-y-4">
         <div className="flex items-center justify-end gap-2 print:hidden">
           <Button size="sm" variant="secondary" onClick={handlePrint} icon={<Printer className="h-3.5 w-3.5" />}>
@@ -105,11 +151,11 @@ export function TaxInvoicePdfModal({
           </Button>
         </div>
 
-        <div className="rounded-xl border border-border bg-white p-6 text-slate-900 text-xs space-y-4 print:border-0 print:p-0">
+        <div className={`rounded-xl border border-border bg-white p-6 text-slate-900 text-xs space-y-4 print:border-0 print:p-0 ${isPosReceipt ? '' : 'invoice-template-document-page'}`}>
           {/* Header */}
           <div className="flex items-start justify-between border-b border-slate-300 pb-3">
             <div>
-              <div className="text-lg font-extrabold tracking-tight text-slate-900">{docTitle}</div>
+              <div className="invoice-template-title text-lg font-extrabold tracking-tight text-slate-900">{docTitle}</div>
               <div className="mt-1 font-bold text-sm">{seller?.name || invoice.branch?.name || 'Nirvagam Business'}</div>
               <div className="text-slate-600">{seller?.address || invoice.branch?.address || 'Registered Business Address'}</div>
               <div className="mt-0.5 font-mono">
@@ -124,7 +170,7 @@ export function TaxInvoicePdfModal({
                 </div>
               )}
               <div className="font-mono text-[11px]">
-                <div>Invoice #: <strong>{invoice.invoiceNumber}</strong></div>
+                <div>{DOCUMENT_NUMBER_LABELS[invoice.invoiceType] || 'Document #'}: <strong>{invoice.invoiceNumber}</strong></div>
                 <div>Date: {String(invoice.invoiceDate).slice(0, 10)}</div>
                 <div>Due: {String(invoice.dueDate).slice(0, 10)}</div>
               </div>
@@ -169,7 +215,7 @@ export function TaxInvoicePdfModal({
 
           {/* Line Items */}
           {isDeliveryChallan ? (
-            <table className="w-full border-collapse text-left text-[11px]">
+            <table className="invoice-template-table w-full border-collapse text-left text-[11px]">
               <thead>
                 <tr className="border-b border-slate-300 bg-slate-100 font-semibold">
                   <th className="p-2">#</th>
@@ -194,7 +240,7 @@ export function TaxInvoicePdfModal({
               </tbody>
             </table>
           ) : (
-            <table className="w-full border-collapse text-left text-[11px]">
+            <table className="invoice-template-table w-full border-collapse text-left text-[11px]">
               <thead>
                 <tr className="border-b border-slate-300 bg-slate-100 font-semibold">
                   <th className="p-2">#</th>
@@ -235,7 +281,7 @@ export function TaxInvoicePdfModal({
           {!isBillOfSupply && !isDeliveryChallan && hsnSummary.length > 0 && (
             <div>
               <div className="mb-1 text-[10px] font-bold uppercase text-slate-500">HSN / Tax Summary</div>
-              <table className="w-full border border-slate-200 text-[11px]">
+              <table className="invoice-template-table w-full border border-slate-200 text-[11px]">
                 <thead className="bg-slate-100">
                   <tr>
                     <th className="p-1.5 text-left">HSN</th>
@@ -326,7 +372,7 @@ export function TaxInvoicePdfModal({
               {Number(invoice.roundOff) !== 0 && (
                 <div className="flex justify-between"><span>Round-Off:</span><span>₹{Number(invoice.roundOff).toFixed(2)}</span></div>
               )}
-              <div className="flex justify-between border-t border-slate-300 pt-1 text-sm font-bold">
+              <div className="invoice-template-total flex justify-between border-t border-slate-300 pt-1 text-sm font-bold">
                 <span>{isProforma ? 'Estimated Total:' : 'Grand Total:'}</span>
                 <span>₹{Number(invoice.grandTotal).toFixed(2)}</span>
               </div>
@@ -384,6 +430,8 @@ export function TaxInvoicePdfModal({
           </div>
         </div>
       </div>
+      </InvoiceTemplatePrintRoot>
+      )}
     </Modal>
   );
 }

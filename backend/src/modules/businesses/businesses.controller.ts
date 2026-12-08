@@ -1,10 +1,16 @@
-import { Controller, Get, Post, Put, Body, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Put, Patch, Delete, Body, Param, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { BusinessesService } from './businesses.service';
 import { CreateBusinessDto } from './dto/create-business.dto';
 import { UpdateBusinessDto } from './dto/update-business.dto';
 import { CreateBranchDto } from './dto/create-branch.dto';
 import { UpdateBranchDto } from './dto/update-branch.dto';
+import { UpdateInvoiceTemplateDto } from './dto/update-invoice-template.dto';
+import {
+  ImportInvoiceTemplateDto,
+  PreviewInvoiceTemplateDto,
+  UpdateCustomInvoiceTemplateMetadataDto,
+} from './dto/import-invoice-template.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -53,6 +59,72 @@ export class BusinessesController {
     @Body() dto: UpdateBusinessDto
   ) {
     return this.businessesService.update(user.tenantId, id, dto);
+  }
+
+  @Get(':id/invoice-template')
+  @RequirePermissions('business:view')
+  async getInvoiceTemplate(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.businessesService.getInvoiceTemplate(user.tenantId, id);
+  }
+
+  @Post(':id/invoice-template/preview')
+  @RequirePermissions('business:edit')
+  async previewInvoiceTemplate(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: PreviewInvoiceTemplateDto,
+  ) {
+    return this.businessesService.previewInvoiceTemplate(user.tenantId, id, dto);
+  }
+
+  @Post(':id/invoice-template/custom')
+  @RequirePermissions('business:edit')
+  async importCustomInvoiceTemplate(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: ImportInvoiceTemplateDto,
+  ) {
+    return this.businessesService.importCustomInvoiceTemplate(user.tenantId, id, dto);
+  }
+
+  @Patch(':id/invoice-template/custom/:templateId')
+  @RequirePermissions('business:edit')
+  async updateCustomInvoiceTemplateMetadata(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Param('templateId') templateId: string,
+    @Body() dto: UpdateCustomInvoiceTemplateMetadataDto,
+  ) {
+    return this.businessesService.updateCustomInvoiceTemplateMetadata(
+      user.tenantId,
+      id,
+      templateId,
+      dto,
+    );
+  }
+
+  @Delete(':id/invoice-template/custom/:templateId')
+  @RequirePermissions('business:edit')
+  async deleteCustomInvoiceTemplate(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Param('templateId') templateId: string,
+  ) {
+    return this.businessesService.deleteCustomInvoiceTemplate(
+      user.tenantId,
+      id,
+      templateId,
+    );
+  }
+
+  @Put(':id/invoice-template')
+  @RequirePermissions('business:edit')
+  async updateInvoiceTemplate(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateInvoiceTemplateDto,
+  ) {
+    return this.businessesService.updateInvoiceTemplate(user.tenantId, id, dto.templateId);
   }
 
   @Get(':id/branches')

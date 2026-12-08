@@ -25,6 +25,36 @@ const RECEIPT_PAYMENT_MODES = [
   PaymentMode.CHEQUE,
 ];
 
+const ADDITIONAL_CHARGE_TYPES = [
+  "Freight",
+  "Packing",
+  "Delivery Charges",
+  "Delivery",
+  "Other",
+];
+
+export class CreateInvoiceAdditionalChargeDto {
+  @ApiProperty({ enum: ADDITIONAL_CHARGE_TYPES })
+  @IsIn(ADDITIONAL_CHARGE_TYPES)
+  type!: (typeof ADDITIONAL_CHARGE_TYPES)[number];
+
+  @ApiProperty({ required: false })
+  @IsString()
+  @IsOptional()
+  @MaxLength(100)
+  name?: string;
+
+  @ApiProperty({ example: 100 })
+  @IsNumber()
+  @Min(0)
+  amount!: number;
+
+  @ApiProperty({ example: 18 })
+  @IsNumber()
+  @Min(0)
+  gstRate!: number;
+}
+
 export class CreateInvoicePaymentDto {
   @ApiProperty({ example: 1000 })
   @IsNumber()
@@ -163,6 +193,13 @@ export class CreateInvoiceDto {
   @Min(0)
   @IsOptional()
   additionalCharges?: number;
+
+  @ApiProperty({ type: [CreateInvoiceAdditionalChargeDto], required: false })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateInvoiceAdditionalChargeDto)
+  @IsOptional()
+  additionalChargeLines?: CreateInvoiceAdditionalChargeDto[];
 
   @ApiProperty({ type: [CreateInvoicePaymentDto], required: false })
   @IsArray()

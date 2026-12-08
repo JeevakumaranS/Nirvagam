@@ -28,12 +28,13 @@ export function getTenantSchemaMigrations(): TenantSchemaMigration[] {
   }
 
   return names.map((name, index) => {
-    const sql = fs.readFileSync(path.join(migrationsDir, name, 'migration.sql'), 'utf8')
+    const sourceSql = fs.readFileSync(path.join(migrationsDir, name, 'migration.sql'), 'utf8')
       .replace(/\r\n/g, '\n');
+    const sql = sourceSql.replace(/^\s*(BEGIN|COMMIT)\s*;\s*$/gim, '');
     return {
       version: index + 1,
       name,
-      checksum: crypto.createHash('sha256').update(sql).digest('hex'),
+      checksum: crypto.createHash('sha256').update(sourceSql).digest('hex'),
       sql,
     };
   });
