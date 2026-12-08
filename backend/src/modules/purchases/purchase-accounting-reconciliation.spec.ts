@@ -76,7 +76,6 @@ function createIntegratedInMemoryPrisma() {
         allowOverReceipt: true,
         overReceiptTolerancePercent: 5,
         costingMethod: 'WAC',
-        taxRegime: 'GST',
       } as unknown as PurchaseSettings),
     },
     chartOfAccount: {

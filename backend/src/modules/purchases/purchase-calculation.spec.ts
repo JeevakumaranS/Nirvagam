@@ -1,6 +1,18 @@
 import { calculatePurchaseDocument } from '@nirvagam/shared';
+import { resolvePurchaseTaxStateCodes } from './services/purchase-tax-state';
 
 describe('purchase calculation engine', () => {
+  it('resolves buyer state from the business profile and supplier state from GSTIN', () => {
+    expect(
+      resolvePurchaseTaxStateCodes({
+        businessStateCode: '33',
+        branchStateCode: '29',
+        supplierStateCode: '33',
+        supplierGstin: '29ABCDE1234F1Z5',
+      }),
+    ).toEqual({ businessStateCode: '33', supplierStateCode: '29' });
+  });
+
   it('calculates invoice discount and intra-state CGST/SGST in order', () => {
     const result = calculatePurchaseDocument(
       [
@@ -96,31 +108,4 @@ describe('purchase calculation engine', () => {
     expect(byQty.items[1].allocatedCharges).toBe('80');
   });
 
-  it('supports VAT regime, round-off, and multi-rate tax summary', () => {
-    const result = calculatePurchaseDocument(
-      [
-        { id: 'a', quantity: '1', rate: '1000', taxRate: '5' },
-        { id: 'b', quantity: '1', rate: '1000', taxRate: '15' },
-      ],
-      {
-        businessStateCode: '33',
-        supplierStateCode: '29',
-        taxRegime: 'VAT',
-        roundOff: '0.25',
-        charges: [{ name: 'Packing', amount: '100', isTaxable: true, taxRate: '5' }],
-      }
-    );
-
-    expect(result.taxRegime).toBe('VAT');
-    expect(result.vatAmount).toBe('205'); // 50 + 150 + 5
-    expect(result.cgstAmount).toBe('0');
-    expect(result.igstAmount).toBe('0');
-    expect(result.grandTotal).toBe('2305.25');
-    expect(result.taxSummary).toEqual(
-      expect.arrayContaining([
-        { rate: '5', taxable: '1100', tax: '55' },
-        { rate: '15', taxable: '1000', tax: '150' },
-      ])
-    );
-  });
 });

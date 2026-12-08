@@ -280,7 +280,7 @@
       visibility: visible !important;
     }
     .pos-receipt-printable {
-      position: fixed !important;
+      position: absolute !important;
       left: 0 !important;
       top: 0 !important;
       width: 100% !important;
@@ -474,6 +474,91 @@
       color: #000000 !important;
     }
 
+    /* Accounting reports print from an explicit target only. This keeps the
+       workspace shell, navigation, filters, modals and other screen chrome
+       out of both paper and PDF output. */
+    body:has(.accounting-print-root),
+    html:has(.accounting-print-root) {
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #ffffff !important;
+    }
+
+    body:has(.accounting-print-root) > * {
+      visibility: hidden !important;
+    }
+
+    /* Modal dialogs use transforms and viewport clipping on screen. Remove
+       those constraints before promoting the selected print target to the
+       page so statement prints are not clipped to the modal window. */
+    body:has(.accounting-print-root) [role='dialog'] {
+      position: static !important;
+      transform: none !important;
+      max-height: none !important;
+      max-width: none !important;
+      overflow: visible !important;
+    }
+
+    .accounting-print-root,
+    .accounting-print-root * {
+      visibility: visible !important;
+    }
+
+    .accounting-print-root {
+      position: absolute !important;
+      left: 0 !important;
+      top: 0 !important;
+      width: 100% !important;
+      min-height: 100vh !important;
+      max-width: none !important;
+      min-width: 0 !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      overflow: visible !important;
+      background: #ffffff !important;
+      color: #000000 !important;
+      border: none !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+    }
+
+    .accounting-print-root .accounting-print-controls,
+    .accounting-print-root button,
+    .accounting-print-root input,
+    .accounting-print-root select,
+    .accounting-print-root [role='button'] {
+      display: none !important;
+    }
+
+    .accounting-print-root .overflow-auto,
+    .accounting-print-root .overflow-x-auto,
+    .accounting-print-root .overflow-y-auto,
+    .accounting-print-root [class*='max-h-'] {
+      max-height: none !important;
+      height: auto !important;
+      overflow: visible !important;
+    }
+
+    .accounting-print-root table {
+      width: 100% !important;
+      min-width: 0 !important;
+      table-layout: auto !important;
+      border-collapse: collapse !important;
+      color: #000000 !important;
+    }
+
+    .accounting-print-root th,
+    .accounting-print-root td {
+      color: #000000 !important;
+      border-color: #cbd5e1 !important;
+      overflow-wrap: anywhere !important;
+    }
+
+    .accounting-print-root th {
+      background: #f1f5f9 !important;
+    }
+
+    .accounting-print-root tr {
     /* Purchase Order 2-page A4 print layout */
     @page po-a4 {
       size: A4 portrait;
@@ -592,6 +677,11 @@
       page-break-inside: avoid !important;
     }
 
+    .accounting-print-root .rounded-xl,
+    .accounting-print-root .rounded-lg,
+    .accounting-print-root .rounded {
+      border-radius: 0 !important;
+      box-shadow: none !important;
     .purchase-print-printable,
     .purchase-print-printable * {
       visibility: visible !important;

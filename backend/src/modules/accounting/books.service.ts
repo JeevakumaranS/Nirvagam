@@ -73,6 +73,86 @@ export class BooksService {
     return branch;
   }
 
+  /**
+   * Older supplier payments could be posted as advances without a bill
+   * allocation. Treat those credits as FIFO bill settlement in read/validation
+   * paths so legacy data remains accurate while new payments require explicit
+   * allocations.
+   */
+  private async legacyUnallocatedAppliedByBill(
+    db: any,
+    businessId: string,
+    supplierId: string,
+    branchId?: string,
+  ): Promise<Map<string, number>> {
+    const [bills, payments, orphanJournals] = await Promise.all([
+      db.purchaseInvoice.findMany({
+        where: {
+          businessId,
+          supplierId,
+          ...(branchId ? { branchId } : {}),
+          isDeleted: false,
+          status: { notIn: ['DRAFT', 'CANCELLED', 'PAID'] },
+          balanceAmount: { gt: 0 },
+        },
+        select: { id: true, balanceAmount: true, invoiceDate: true, invoiceNumber: true },
+        orderBy: [{ invoiceDate: 'asc' }, { invoiceNumber: 'asc' }],
+      }),
+      db.purchasePayment.findMany({
+        where: {
+          businessId,
+          supplierId,
+          ...(branchId ? { branchId } : {}),
+          status: 'POSTED',
+          isDeleted: false,
+        },
+        select: {
+          journalEntryId: true,
+          amount: true,
+          paymentDate: true,
+          allocations: { select: { amount: true } },
+        },
+        orderBy: [{ paymentDate: 'asc' }],
+      }),
+      db.journalEntry.findMany({
+        where: {
+          businessId,
+          OR: [
+            { sourceType: { in: ['BOOKS_PAYMENT_SUPPLIER', 'SUPPLIER_PAYMENT'] } },
+            { entryNumber: { startsWith: 'PAY-' } },
+          ],
+          status: 'POSTED',
+          ...(branchId ? { branchId } : {}),
+          lines: { some: { partyType: 'SUPPLIER', partyId: supplierId, debit: { gt: 0 } } },
+        },
+        select: {
+          id: true,
+          lines: { where: { partyType: 'SUPPLIER', partyId: supplierId, debit: { gt: 0 } }, select: { debit: true } },
+          purchasePayments: { select: { id: true } },
+        },
+      }),
+    ]);
+    const paymentJournalIds = new Set((payments as any[]).map((payment) => payment.journalEntryId).filter(Boolean));
+    let credit = (payments as any[]).reduce((sum: number, payment: any) => {
+      const allocated = (payment.allocations || []).reduce((total: number, allocation: any) => total + Number(allocation.amount || 0), 0);
+      return sum + Math.max(0, Number(payment.amount || 0) - allocated);
+    }, 0);
+    for (const journal of orphanJournals as any[]) {
+      if (journal.purchasePayments?.length || paymentJournalIds.has(journal.id)) continue;
+      credit += (journal.lines || []).reduce((sum: number, line: any) => sum + Number(line.debit || 0), 0);
+    }
+    const applied = new Map<string, number>();
+    for (const bill of bills) {
+      if (credit <= 0.005) break;
+      const amount = Math.min(credit, Number(bill.balanceAmount || 0));
+      if (amount > 0) {
+        applied.set(bill.id, Number(amount.toFixed(2)));
+        credit = Number((credit - amount).toFixed(2));
+      }
+    }
+    return applied;
+  }
+
   async listReceipts(businessId: string, branchId: string | undefined, query: any = {}) {
     const from = query.from ? new Date(query.from) : undefined;
     const to = query.to ? new Date(query.to) : undefined;
@@ -577,12 +657,27 @@ export class BooksService {
         }
 
         const allocations = (dto.allocations || []).filter((a) => Number(a.amount) > 0);
+        if (new Set(allocations.map((allocation) => allocation.billId)).size !== allocations.length) {
+          throw new BadRequestException('Each open bill can be selected only once');
+        }
         const totalAllocated = Number(
           allocations.reduce((s, a) => s + Number(a.amount), 0).toFixed(2),
         );
-        if (totalAllocated > amount + 0.01) {
-          throw new BadRequestException('Allocated bill amounts exceed payment amount');
+        if (allocations.length === 0) {
+          throw new BadRequestException('Select at least one open bill and allocate the payment amount before saving');
         }
+        if (Math.abs(totalAllocated - amount) > 0.01) {
+          throw new BadRequestException(
+            `Allocate the full payment amount across open bills (${amount.toFixed(2)} required, ${totalAllocated.toFixed(2)} selected)`,
+          );
+        }
+
+        const legacyAppliedByBill = await this.legacyUnallocatedAppliedByBill(
+          tx,
+          businessId,
+          supplier.id,
+          branch.id,
+        );
 
         const validatedBills: Array<{ bill: any; allocAmount: number }> = [];
         const apLines: Array<{
@@ -608,7 +703,10 @@ export class BooksService {
           });
           if (!bill) throw new NotFoundException('Allocated open bill not found');
           const allocAmount = Number(Number(alloc.amount).toFixed(2));
-          const outstanding = Number(bill.balanceAmount);
+          const outstanding = Math.max(
+            0,
+            Number(bill.balanceAmount) - (legacyAppliedByBill.get(bill.id) || 0),
+          );
           if (allocAmount > outstanding + 0.01) {
             throw new BadRequestException(
               `Allocation exceeds balance for ${bill.invoiceNumber}`,
@@ -626,17 +724,7 @@ export class BooksService {
           });
         }
 
-        const unallocatedAmount = Number(Math.max(0, amount - totalAllocated).toFixed(2));
-        if (unallocatedAmount >= 0.01) {
-          apLines.push({
-            accountId: apAccount.id,
-            debit: unallocatedAmount,
-            credit: 0,
-            partyType: 'SUPPLIER',
-            partyId: supplier.id,
-            notes: `Advance / unallocated payment to ${supplier.name}`,
-          });
-        }
+        const unallocatedAmount = 0;
 
         const primaryInvoiceId =
           validatedBills.length === 1 ? validatedBills[0].bill.id : undefined;
@@ -865,7 +953,7 @@ export class BooksService {
   }
 
   async getOpenBills(businessId: string, supplierId?: string) {
-    return this.prisma.purchaseInvoice.findMany({
+    const bills = await this.prisma.purchaseInvoice.findMany({
       where: {
         businessId,
         ...(supplierId ? { supplierId } : {}),
@@ -887,6 +975,15 @@ export class BooksService {
       },
       orderBy: { dueDate: 'asc' },
     });
+    const appliedByBill = supplierId
+      ? await this.legacyUnallocatedAppliedByBill(this.prisma, businessId, supplierId)
+      : new Map<string, number>();
+    return bills
+      .map((bill: any) => ({
+        ...bill,
+        balanceAmount: Math.max(0, Number(bill.balanceAmount || 0) - (appliedByBill.get(bill.id) || 0)).toFixed(2),
+      }))
+      .filter((bill: any) => Number(bill.balanceAmount) > 0.005);
   }
 
   async getVoucherById(businessId: string, id: string) {

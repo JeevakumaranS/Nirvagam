@@ -454,7 +454,10 @@ export function BankReconciliationScreen({ canEdit }: { canEdit: boolean }) {
         throw new Error("No dated transaction amounts could be extracted from this statement file.");
       }
 
-      setExtractedStatement({ fileName: file.name, rows });
+      setExtractedStatement({
+        fileName: file.name,
+        rows: [...rows].sort((a, b) => String(b.date).localeCompare(String(a.date))),
+      });
     } catch (err: any) {
       toast({ type: "error", title: "Statement import failed", message: err.message || "Unable to extract statement transactions." });
     } finally {
@@ -658,7 +661,7 @@ function PartyBalanceScreen({
     setLoading(true);
     try {
       const res = await apiFetch(isCustomer ? "/accounting/receivables" : "/accounting/payables", {
-        params: { asOf },
+        params: { asOf, ...(isCustomer ? {} : { includeSettled: true }) },
       });
       setRows(Array.isArray(res) ? res : res?.data || []);
     } catch (err: any) {
@@ -860,8 +863,9 @@ function PartyBalanceScreen({
         title={`${isCustomer ? "Customer" : "Supplier"} Statement · ${statementParty?.partyName || ""}`}
         maxWidth="2xl"
       >
-        <div className="space-y-3">
-          <div className="flex justify-end gap-2">
+        <div className="accounting-print-root space-y-3">
+          <h2 className="hidden text-base font-semibold text-black print:block">{isCustomer ? "Customer" : "Supplier"} Statement · {statementParty?.partyName || ""}</h2>
+          <div className="accounting-print-controls flex justify-end gap-2">
             <Button size="sm" variant="secondary" onClick={() => window.print()} icon={<Printer className="h-3.5 w-3.5" />}>
               Print / PDF
             </Button>

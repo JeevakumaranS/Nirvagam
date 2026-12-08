@@ -85,7 +85,6 @@ interface PurchaseInvoiceFormProps {
   suppliers: any[];
   products: any[];
   branchStateCode: string;
-  taxRegime?: 'GST' | 'VAT';
   onClose: () => void;
   onSaved: () => void;
 }
@@ -96,7 +95,6 @@ export function PurchaseInvoiceForm({
   suppliers: initialSuppliers,
   products,
   branchStateCode,
-  taxRegime = 'GST',
   onClose,
   onSaved,
 }: PurchaseInvoiceFormProps) {
@@ -312,7 +310,6 @@ export function PurchaseInvoiceForm({
       const baseOptions = {
         businessStateCode: branchStateCode || '33',
         supplierStateCode: selectedSupplier?.stateCode || branchStateCode || '33',
-        taxRegime,
         pricesIncludeTax: false,
         invoiceDiscountType,
         invoiceDiscountValue: invoiceDiscountValue || '0',
@@ -325,7 +322,7 @@ export function PurchaseInvoiceForm({
     } catch {
       return null;
     }
-  }, [lines, charges, invoiceDiscountType, invoiceDiscountValue, selectedSupplier, branchStateCode, taxRegime]);
+  }, [lines, charges, invoiceDiscountType, invoiceDiscountValue, selectedSupplier, branchStateCode]);
 
   const subtotalAmount = useMemo(
     () =>

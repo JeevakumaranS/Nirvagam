@@ -5,7 +5,7 @@ import { LedgerEntryRow } from '@/services/accounting/accounting.service';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Download, Search } from 'lucide-react';
+import { Download, Printer, Search } from 'lucide-react';
 import { exportToExcel, formatINR } from './format';
 
 interface LedgerTableProps {
@@ -61,7 +61,8 @@ export function LedgerTable({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="accounting-print-root space-y-4">
+      <h2 className="hidden text-base font-semibold text-black print:block">{title}</h2>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-xl border border-border bg-surface-secondary/50 p-3.5">
           <div className="text-xs text-text-secondary">Opening Balance</div>
@@ -89,7 +90,7 @@ export function LedgerTable({
         </div>
       </div>
 
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="accounting-print-controls flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative w-full sm:w-72">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-text-tertiary" />
           <Input
@@ -102,9 +103,14 @@ export function LedgerTable({
             className="pl-9"
           />
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={handleExcel}>
-          <Download className="mr-1.5 h-4 w-4" /> Export Excel
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={handleExcel}>
+            <Download className="mr-1.5 h-4 w-4" /> Export Excel
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => window.print()}>
+            <Printer className="mr-1.5 h-4 w-4" /> Print
+          </Button>
+        </div>
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-border bg-surface">

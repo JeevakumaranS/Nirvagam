@@ -10,7 +10,6 @@ function createInMemoryPrisma() {
     settings: {
       id: generateUuidV7(),
       businessId: '01950000-0000-7000-8000-000000000001',
-      taxRegime: 'GST',
       costingMethod: 'WAC',
       enableGrnAccrual: false,
       blockReturnOnInsufficientStock: true,

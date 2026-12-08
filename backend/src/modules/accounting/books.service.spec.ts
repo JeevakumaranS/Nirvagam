@@ -111,6 +111,20 @@ describe('BooksService', () => {
     ).rejects.toThrow(BadRequestException);
   });
 
+  it('requires supplier payments to allocate the full amount to open bills', async () => {
+    const { service } = createHarness();
+
+    await expect(
+      service.createPayment('biz-1', 'br-1', 'user-1', {
+        paymentType: 'SUPPLIER_PAYMENT',
+        date: '2026-12-04',
+        amount: 1000,
+        fromAccountId: 'acc-cash',
+        supplierId: 'sup-1',
+      }),
+    ).rejects.toThrow('Select at least one open bill');
+  });
+
   it('preserves a non-cash receipt method and posts it to the selected bank account', async () => {
     const { service, mockPrisma, mockTx } = createHarness();
     mockPrisma.chartOfAccount.findFirst.mockResolvedValueOnce({

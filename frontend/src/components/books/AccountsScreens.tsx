@@ -449,7 +449,7 @@ export function GeneralLedgerScreen({ initialAccountId }: { initialAccountId?: s
   };
 
   return (
-    <div className="financial-statement-printable space-y-4">
+    <div className="accounting-print-root financial-statement-printable space-y-4">
       <div className="financial-statement-print-toolbar flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
         <div>
           <h2 className="text-base font-semibold text-text-primary">General Ledger</h2>
@@ -652,11 +652,14 @@ export function CashBankBookScreen() {
   }, [ledger]);
 
   return (
-    <div className="space-y-4">
+    <div className="accounting-print-root space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
         <div>
           <h2 className="text-base font-semibold text-text-primary">Cash &amp; Bank Book</h2>
         </div>
+        <Button size="sm" variant="secondary" onClick={() => window.print()} icon={<Printer className="h-3.5 w-3.5" />}>
+          Print
+        </Button>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">

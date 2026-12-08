@@ -35,7 +35,6 @@ function PurchaseDocPageInner() {
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
   const [branchStateCode, setBranchStateCode] = useState("33");
-  const [taxRegime, setTaxRegime] = useState<"GST" | "VAT">("GST");
   const [prefill, setPrefill] = useState<any>(null);
 
   useEffect(() => {
@@ -66,7 +65,6 @@ function PurchaseDocPageInner() {
         setSuppliers(Array.isArray(supRes) ? supRes : supRes?.data || []);
         setProducts(prodRes?.data || []);
         if (taxRes?.stateCode) setBranchStateCode(taxRes.stateCode);
-        if (taxRes?.taxRegime) setTaxRegime(taxRes.taxRegime);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -101,7 +99,6 @@ function PurchaseDocPageInner() {
       suppliers={suppliers}
       products={products}
       branchStateCode={branchStateCode}
-      taxRegime={taxRegime}
     />
   );
 }

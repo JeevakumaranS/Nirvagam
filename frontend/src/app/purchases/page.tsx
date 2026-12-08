@@ -70,7 +70,6 @@ function PurchasesPageInner() {
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
   const [branchStateCode, setBranchStateCode] = useState("33");
-  const [taxRegime, setTaxRegime] = useState<"GST" | "VAT">("GST");
   const [cancelRequest, setCancelRequest] = useState<{ url: string } | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelSubmitting, setCancelSubmitting] = useState(false);
@@ -89,16 +88,14 @@ function PurchasesPageInner() {
 
   const loadMasterData = useCallback(async () => {
     try {
-      const [suppRes, prodRes, branchesRes, settingsRes] = await Promise.all([
+      const [suppRes, prodRes, branchesRes] = await Promise.all([
         apiFetch("/suppliers"),
         apiFetch("/products"),
         apiFetch("/products/inventory/branches"),
-        apiFetch("/purchases/settings").catch(() => null),
       ]);
       setSuppliers(suppRes?.data || (Array.isArray(suppRes) ? suppRes : []));
       setProducts(prodRes?.data || (Array.isArray(prodRes) ? prodRes : []));
       const branches = branchesRes?.data || (Array.isArray(branchesRes) ? branchesRes : []);
-      if (settingsRes?.taxRegime) setTaxRegime(settingsRes.taxRegime);
       if (branches?.[0]?.stateCode) setBranchStateCode(branches[0].stateCode);
     } catch {}
   }, []);

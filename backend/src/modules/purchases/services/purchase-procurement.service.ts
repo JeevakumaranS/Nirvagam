@@ -3,6 +3,7 @@ import { calculatePurchaseDocument, PaginationParams, PurchaseCalculationLine } 
 import { PrismaService } from '../../../prisma/prisma.service';
 import { assertPurchaseTransition } from '../purchase-status';
 import { PurchaseCoreService } from './purchase-core.service';
+import { resolvePurchaseTaxStateCodes } from './purchase-tax-state';
 import { generateUuidV7 } from '../../../common/uuidv7';
 import {
   CreateGrnDto,
@@ -36,7 +37,6 @@ const purchaseOrderScalars = {
   cgstAmount: true,
   sgstAmount: true,
   igstAmount: true,
-  vatAmount: true,
   totalTax: true,
   additionalCharges: true,
   grandTotal: true,
@@ -371,7 +371,10 @@ export class PurchaseProcurementService {
   private async createOrderInternal(tx: any, user: any, branchId: string, dto: CreatePurchaseOrderDto) {
     const [supplier, branch, settings] = await Promise.all([
       tx.supplier.findUnique({ where: { id: dto.supplierId } }),
-      tx.branch.findUnique({ where: { id: branchId } }),
+      tx.branch.findUnique({
+        where: { id: branchId },
+        include: { business: { select: { stateCode: true } } },
+      }),
       this.core.getSettings(user.businessId, tx),
     ]);
     if (!supplier) throw new NotFoundException('Supplier not found');
@@ -386,9 +389,12 @@ export class PurchaseProcurementService {
     }));
 
     const calc = calculatePurchaseDocument(lines, {
-      businessStateCode: branch.stateCode,
-      supplierStateCode: supplier.stateCode || branch.stateCode,
-      taxRegime: settings.taxRegime,
+      ...resolvePurchaseTaxStateCodes({
+        businessStateCode: branch.business?.stateCode,
+        branchStateCode: branch.stateCode,
+        supplierStateCode: supplier.stateCode,
+        supplierGstin: supplier.gstin,
+      }),
       pricesIncludeTax: dto.pricesIncludeTax === true,
       invoiceDiscountType: dto.invoiceDiscountType || 'AMOUNT',
       invoiceDiscountValue: String(dto.invoiceDiscountValue || 0),
@@ -439,7 +445,6 @@ export class PurchaseProcurementService {
             cgstAmount: calc.cgstAmount,
             sgstAmount: calc.sgstAmount,
             igstAmount: calc.igstAmount,
-            vatAmount: calc.vatAmount,
             totalTax: calc.totalTax,
             additionalCharges: calc.additionalCharges,
             grandTotal: calc.grandTotal,
@@ -468,7 +473,6 @@ export class PurchaseProcurementService {
                   cgstAmount: c.cgstAmount,
                   sgstAmount: c.sgstAmount,
                   igstAmount: c.igstAmount,
-                  vatAmount: c.vatAmount,
                   totalAmount: c.totalAmount,
                 };
               }),
@@ -536,7 +540,10 @@ export class PurchaseProcurementService {
 
       const [supplier, branch, settings] = await Promise.all([
         tx.supplier.findUnique({ where: { id: dto.supplierId } }),
-        tx.branch.findUnique({ where: { id: existing.branchId } }),
+        tx.branch.findUnique({
+          where: { id: existing.branchId },
+          include: { business: { select: { stateCode: true } } },
+        }),
         this.core.getSettings(user.businessId, tx),
       ]);
       if (!supplier || !branch) throw new NotFoundException('Supplier or branch not found');
@@ -550,9 +557,12 @@ export class PurchaseProcurementService {
       }));
 
       const calc = calculatePurchaseDocument(lines, {
-        businessStateCode: branch.stateCode,
-        supplierStateCode: supplier.stateCode || branch.stateCode,
-        taxRegime: settings.taxRegime,
+        ...resolvePurchaseTaxStateCodes({
+          businessStateCode: branch.business?.stateCode,
+          branchStateCode: branch.stateCode,
+          supplierStateCode: supplier.stateCode,
+          supplierGstin: supplier.gstin,
+        }),
         pricesIncludeTax: dto.pricesIncludeTax === true,
         invoiceDiscountType: dto.invoiceDiscountType || 'AMOUNT',
         invoiceDiscountValue: String(dto.invoiceDiscountValue || 0),
@@ -584,7 +594,6 @@ export class PurchaseProcurementService {
           cgstAmount: calc.cgstAmount,
           sgstAmount: calc.sgstAmount,
           igstAmount: calc.igstAmount,
-          vatAmount: calc.vatAmount,
           totalTax: calc.totalTax,
           additionalCharges: calc.additionalCharges,
           grandTotal: calc.grandTotal,
@@ -609,7 +618,6 @@ export class PurchaseProcurementService {
                 cgstAmount: c.cgstAmount,
                 sgstAmount: c.sgstAmount,
                 igstAmount: c.igstAmount,
-                vatAmount: c.vatAmount,
                 totalAmount: c.totalAmount,
               };
             }),
@@ -807,9 +815,12 @@ export class PurchaseProcurementService {
         taxRate: String(item.taxRate),
       })),
       {
-        businessStateCode: branch.stateCode,
-        supplierStateCode: supplier.stateCode || branch.stateCode,
-        taxRegime: settings.taxRegime,
+        ...resolvePurchaseTaxStateCodes({
+          businessStateCode: branch.business?.stateCode,
+          branchStateCode: branch.stateCode,
+          supplierStateCode: supplier.stateCode,
+          supplierGstin: supplier.gstin,
+        }),
         pricesIncludeTax: false,
         invoiceDiscountType: 'AMOUNT',
         invoiceDiscountValue: '0',
@@ -836,7 +847,10 @@ export class PurchaseProcurementService {
       const supplierId = purchaseOrder?.supplierId || dto.supplierId;
       if (!supplierId) throw new BadRequestException('Purchase Order or Supplier is required');
       const [branch, supplier, settings] = await Promise.all([
-        tx.branch.findUnique({ where: { id: branchId } }),
+        tx.branch.findUnique({
+          where: { id: branchId },
+          include: { business: { select: { stateCode: true } } },
+        }),
         tx.supplier.findUnique({ where: { id: supplierId } }),
         this.core.getSettings(user.businessId, tx),
       ]);
@@ -913,7 +927,6 @@ export class PurchaseProcurementService {
                     cgstAmount: calculatedItem.cgstAmount,
                     sgstAmount: calculatedItem.sgstAmount,
                     igstAmount: calculatedItem.igstAmount,
-                    vatAmount: calculatedItem.vatAmount,
                     totalTax: calculatedItem.taxAmount,
                   };
                 }),
@@ -951,7 +964,10 @@ export class PurchaseProcurementService {
         : null;
       const supplierId = purchaseOrder?.supplierId || dto.supplierId || existing.supplierId;
       const [branch, supplier, settings] = await Promise.all([
-        tx.branch.findUnique({ where: { id: existing.branchId } }),
+        tx.branch.findUnique({
+          where: { id: existing.branchId },
+          include: { business: { select: { stateCode: true } } },
+        }),
         tx.supplier.findUnique({ where: { id: supplierId } }),
         this.core.getSettings(user.businessId, tx),
       ]);

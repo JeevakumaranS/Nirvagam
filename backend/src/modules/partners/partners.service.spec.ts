@@ -36,6 +36,9 @@ describe('PartnersService', () => {
       name: 'Supplier',
       companyName: 'Supplier Company',
       phone: '9876543210',
+      city: 'Tirupur',
+      state: 'Tamil Nadu',
+      stateCode: '33',
     })).rejects.toThrow(ConflictException);
     expect(prisma.supplier.findFirst).toHaveBeenCalledWith({
       where: { businessId: 'business-a', isActive: true, phone: { contains: '9876543210' } },

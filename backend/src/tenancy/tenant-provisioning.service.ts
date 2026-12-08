@@ -210,7 +210,6 @@ export class TenantProvisioningService {
             ('1051', 'Input CGST', 'ASSET', 'Input GST', 'INPUT_CGST', FALSE, FALSE),
             ('1052', 'Input SGST', 'ASSET', 'Input GST', 'INPUT_SGST', FALSE, FALSE),
             ('1053', 'Input IGST', 'ASSET', 'Input GST', 'INPUT_IGST', FALSE, FALSE),
-            ('1054', 'Input VAT', 'ASSET', 'Input GST', 'INPUT_VAT', FALSE, FALSE),
             ('2010', 'Accounts Payable', 'LIABILITY', 'AP', 'AP_CONTROL', FALSE, FALSE),
             ('2015', 'GRN Clearing / Accrual', 'LIABILITY', 'GRN Clearing', 'GRN_CLEARING', FALSE, FALSE),
             ('2020', 'Supplier Advances', 'ASSET', 'Advances', 'SUPPLIER_ADVANCE', FALSE, FALSE),
