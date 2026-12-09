@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   Activity,
   AlertCircle,
+  AlertTriangle,
   Boxes,
   ChevronDown,
   ChevronLeft,
@@ -65,12 +66,32 @@ const formatMoney = (n: any) =>
     maximumFractionDigits: 2,
   })}`;
 
+const formatRangeBound = (n: number) => {
+  const num = Number(n || 0);
+  const isWhole = Math.abs(num - Math.round(num)) < 0.005;
+  return `₹${num.toLocaleString("en-IN", {
+    minimumFractionDigits: isWhole ? 0 : 2,
+    maximumFractionDigits: isWhole ? 0 : 2,
+  })}`;
+};
+
 const formatPriceRange = (values: number[]): string => {
   if (!values.length) return "—";
   const min = Math.min(...values);
   const max = Math.max(...values);
   if (Math.abs(max - min) < 0.005) return formatMoney(min);
-  return `${formatMoney(min)} – ${formatMoney(max)}`;
+  return `${formatRangeBound(min)} – ${formatRangeBound(max)}`;
+};
+
+const formatVariantAttributes = (variant: any): string => {
+  if (Array.isArray(variant?.attributes) && variant.attributes.length > 0) {
+    return variant.attributes
+      .map((a: any) => `${a.name || a.attributeName}: ${a.value}`)
+      .filter(Boolean)
+      .join(" · ");
+  }
+  const raw = String(variant?.attributeSearch || variant?.name || "Variant").trim();
+  return raw.replace(/\s*[,|/]\s*/g, " · ");
 };
 
 const getActiveVariants = (product: any): any[] => {
@@ -727,41 +748,41 @@ export function ProductsCatalogView({
           <div className="hidden md:block overflow-hidden rounded-xl border border-border/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:bg-surface">
             <div className="max-h-[640px] overflow-x-auto overflow-y-auto [scrollbar-gutter:stable]">
               {viewMode === "grouped" ? (
-                <table className="w-full min-w-[1120px] table-fixed border-collapse text-left text-xs">
+                <table className="w-full min-w-[1478px] table-fixed border-collapse text-left text-xs">
                   <colgroup>
-                    <col className="w-10" />
-                    <col className="w-[15%]" />
-                    <col className="w-[21%]" />
-                    <col className="w-[10%]" />
-                    <col className="w-[10%]" />
-                    <col className="w-[9%]" />
-                    <col className="w-[10%]" />
-                    <col className="w-[8%]" />
-                    <col className="w-[8%]" />
-                    <col className="w-[9%]" />
+                    <col className="w-[48px]" />
+                    <col className="w-[200px]" />
+                    <col className="w-[260px]" />
+                    <col className="w-[130px]" />
+                    <col className="w-[150px]" />
+                    <col className="w-[150px]" />
+                    <col className="w-[170px]" />
+                    <col className="w-[110px]" />
+                    <col className="w-[120px]" />
+                    <col className="w-[140px]" />
                   </colgroup>
                   <thead className="sticky top-0 z-10 border-b border-border bg-[#F8F8F6] text-[11px] font-semibold uppercase tracking-wider text-text-secondary dark:bg-surface-secondary">
                     <tr>
                       <th className="px-3 py-2.5 text-center" aria-label="Expand" />
-                      <th className="px-3 py-2.5 whitespace-nowrap">SKU</th>
-                      <th className="px-3 py-2.5">Product</th>
-                      <th className="px-3 py-2.5 whitespace-nowrap">GST</th>
-                      <th className="px-3 py-2.5 whitespace-nowrap text-right">
+                      <th className="px-4 py-2.5 whitespace-nowrap">SKU</th>
+                      <th className="px-4 py-2.5">Product</th>
+                      <th className="px-4 py-2.5 whitespace-nowrap">GST</th>
+                      <th className="px-4 py-2.5 whitespace-nowrap text-right">
                         Purchase Price
                       </th>
-                      <th className="px-3 py-2.5 whitespace-nowrap text-right">
+                      <th className="px-4 py-2.5 whitespace-nowrap text-right">
                         MRP
                       </th>
-                      <th className="px-3 py-2.5 whitespace-nowrap text-right">
+                      <th className="px-4 py-2.5 whitespace-nowrap text-right">
                         Retail Price
                       </th>
-                      <th className="px-3 py-2.5 whitespace-nowrap text-right">
+                      <th className="px-4 py-2.5 whitespace-nowrap text-right">
                         Total Stock
                       </th>
-                      <th className="px-3 py-2.5 whitespace-nowrap text-center">
+                      <th className="px-4 py-2.5 whitespace-nowrap text-center">
                         Status
                       </th>
-                      <th className="px-3 py-2.5 whitespace-nowrap text-right">
+                      <th className="px-4 py-2.5 whitespace-nowrap text-right">
                         Actions
                       </th>
                     </tr>
@@ -781,6 +802,14 @@ export function ProductsCatalogView({
                       const retailPrices = variants
                         .map((v) => Number(v.retailPrice || 0))
                         .filter((n) => Number.isFinite(n));
+                      const hasRetailExceedsMrp = variants.some(
+                        (v) =>
+                          Number(v.mrp || 0) > 0 &&
+                          Number(v.retailPrice || 0) > Number(v.mrp || 0),
+                      );
+                      const purchaseRangeText = formatPriceRange(purchasePrices);
+                      const mrpRangeText = formatPriceRange(mrps);
+                      const retailRangeText = formatPriceRange(retailPrices);
                       const parentStatus = getParentStockStatus(product);
 
                       return (
@@ -805,7 +834,7 @@ export function ProductsCatalogView({
                                 <span className="inline-block h-1.5 w-1.5 rounded-full bg-border" />
                               )}
                             </td>
-                            <td className="px-3 py-2.5 font-mono text-xs font-medium text-accent">
+                            <td className="px-4 py-2.5 font-mono text-xs font-medium text-accent">
                               <button
                                 type="button"
                                 onClick={() => onViewProduct(product)}
@@ -815,7 +844,7 @@ export function ProductsCatalogView({
                                 {product.sku}
                               </button>
                             </td>
-                            <td className="px-3 py-2.5">
+                            <td className="px-4 py-2.5">
                               <div className="flex items-center gap-2.5 min-w-0">
                                 {product.imageUrl ? (
                                   <img
@@ -861,35 +890,55 @@ export function ProductsCatalogView({
                                 </div>
                               </div>
                             </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap">
-                              <div className="font-medium text-text-primary">
+                            <td className="px-4 py-2.5 whitespace-nowrap">
+                              <div className="truncate font-medium text-text-primary">
                                 {gstInfo.label}
                               </div>
                               {gstInfo.sub && (
-                                <div className="text-[10px] text-text-tertiary">
+                                <div className="truncate text-[10px] text-text-tertiary">
                                   {gstInfo.sub}
                                 </div>
                               )}
                             </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono tabular-nums text-text-secondary">
-                              {formatPriceRange(purchasePrices)}
-                            </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono tabular-nums text-text-secondary">
-                              {formatPriceRange(mrps)}
-                            </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono tabular-nums font-medium text-text-primary">
-                              {formatPriceRange(retailPrices)}
-                            </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono tabular-nums font-semibold text-text-primary">
-                              {Number(product.totalStock || 0)}{" "}
-                              <span className="text-[10px] font-normal text-text-tertiary">
-                                {product.unit?.symbol || ""}
+                            <td className="px-4 py-2.5 whitespace-nowrap text-right font-mono tabular-nums text-text-secondary">
+                              <span className="block truncate" title={purchaseRangeText}>
+                                {purchaseRangeText}
                               </span>
                             </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap text-center">
+                            <td className="px-4 py-2.5 whitespace-nowrap text-right font-mono tabular-nums text-text-secondary">
+                              <span className="block truncate" title={mrpRangeText}>
+                                {mrpRangeText}
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 whitespace-nowrap text-right font-mono tabular-nums font-medium text-text-primary">
+                              <div className="inline-flex max-w-full items-center justify-end gap-1.5">
+                                {hasRetailExceedsMrp && (
+                                  <span
+                                    title="Retail price exceeds MRP"
+                                    className="inline-flex shrink-0 text-amber-500"
+                                  >
+                                    <AlertTriangle className="h-3.5 w-3.5" />
+                                  </span>
+                                )}
+                                <span className="truncate" title={retailRangeText}>
+                                  {retailRangeText}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="pl-6 pr-4 py-2.5 whitespace-nowrap text-right font-mono tabular-nums text-text-primary">
+                              <div className="inline-flex min-w-[90px] items-baseline justify-end gap-1">
+                                <span className="font-medium">
+                                  {Number(product.totalStock || 0)}
+                                </span>
+                                <span className="text-[11px] font-normal text-text-tertiary">
+                                  {product.unit?.symbol || "pcs"}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-4 py-2.5 whitespace-nowrap text-center">
                               <StockStatusBadge status={parentStatus} />
                             </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap text-right">
+                            <td className="px-4 py-2.5 whitespace-nowrap text-right">
                               {renderParentActionsMenu(product)}
                             </td>
                           </tr>
@@ -901,32 +950,40 @@ export function ProductsCatalogView({
                                 variant,
                                 product,
                               );
+                              const vGstLabel =
+                                variant.taxRate?.name ||
+                                (variant.taxRate?.rate != null
+                                  ? `${variant.taxRate.rate}%`
+                                  : "—");
+                              const sameGstAsParent =
+                                gstInfo.label !== "Multiple Rates" &&
+                                vGstLabel === gstInfo.label;
+                              const vRetailExceedsMrp =
+                                Number(variant.mrp || 0) > 0 &&
+                                Number(variant.retailPrice || 0) > Number(variant.mrp || 0);
+                              const vMenuKey = `v-${variant.id || `${product.id}-${vIdx}`}`;
+                              const vMenuOpen = openMenuId === vMenuKey;
+                              const attrText = formatVariantAttributes(variant);
                               return (
                                 <tr
                                   key={variant.id || `${product.id}-${vIdx}`}
                                   className="bg-[#F6F6F3] transition-colors hover:bg-[#EFEFEA] dark:bg-surface-secondary/50 dark:hover:bg-surface-secondary/70"
                                 >
                                   <td className="px-3 py-2 text-center">
-                                    <div className="mx-auto h-4 w-px bg-border" />
+                                    <div className="mx-auto h-5 w-px bg-border" />
                                   </td>
-                                  <td className="border-l-2 border-l-accent/40 px-3 py-2 font-mono text-[11px] text-accent">
+                                  <td className="border-l-2 border-l-accent/40 px-4 py-2 font-mono text-xs text-accent">
                                     <span className="block truncate" title={variant.sku}>
                                       {variant.sku}
                                     </span>
                                   </td>
-                                  <td className="px-3 py-2">
+                                  <td className="px-4 py-2">
                                     <div className="min-w-0 pl-2">
                                       <div
                                         className="truncate text-xs font-medium text-text-primary"
-                                        title={
-                                          variant.attributeSearch ||
-                                          variant.name ||
-                                          "Variant"
-                                        }
+                                        title={attrText}
                                       >
-                                        {variant.attributeSearch ||
-                                          variant.name ||
-                                          "Variant"}
+                                        {attrText}
                                       </div>
                                       <div className="truncate font-mono text-[10px] text-text-tertiary">
                                         {variant.barcode
@@ -935,30 +992,56 @@ export function ProductsCatalogView({
                                       </div>
                                     </div>
                                   </td>
-                                  <td className="px-3 py-2 whitespace-nowrap text-[11px] text-text-secondary">
-                                    <div className="truncate">{variant.taxRate?.name || "—"}</div>
-                                    <div className="text-[10px] text-text-tertiary">
-                                      {variant.isTaxInclusive
-                                        ? "Inclusive"
-                                        : "Exclusive"}
-                                    </div>
+                                  <td className="px-4 py-2 whitespace-nowrap text-[11px] text-text-secondary">
+                                    {sameGstAsParent ? (
+                                      <span className="text-text-tertiary">—</span>
+                                    ) : (
+                                      <>
+                                        <div className="truncate">{vGstLabel}</div>
+                                        <div className="text-[10px] text-text-tertiary">
+                                          {variant.isTaxInclusive
+                                            ? "Inclusive"
+                                            : "Exclusive"}
+                                        </div>
+                                      </>
+                                    )}
                                   </td>
-                                  <td className="px-3 py-2 whitespace-nowrap text-right font-mono tabular-nums text-[11px] text-text-secondary">
-                                    {formatMoney(variant.purchasePrice)}
-                                  </td>
-                                  <td className="px-3 py-2 whitespace-nowrap text-right font-mono tabular-nums text-[11px] text-text-secondary">
-                                    {formatMoney(variant.mrp)}
-                                  </td>
-                                  <td className="px-3 py-2 whitespace-nowrap text-right font-mono tabular-nums text-[11px] font-medium text-text-primary">
-                                    {formatMoney(variant.retailPrice)}
-                                  </td>
-                                  <td className="px-3 py-2 whitespace-nowrap text-right font-mono tabular-nums text-[11px] font-semibold text-text-primary">
-                                    {Number(variant.totalStock || 0)}{" "}
-                                    <span className="text-[10px] font-normal text-text-tertiary">
-                                      {product.unit?.symbol || ""}
+                                  <td className="px-4 py-2 whitespace-nowrap text-right font-mono tabular-nums text-[11px] text-text-secondary">
+                                    <span className="block truncate" title={formatMoney(variant.purchasePrice)}>
+                                      {formatMoney(variant.purchasePrice)}
                                     </span>
                                   </td>
-                                  <td className="px-3 py-2 whitespace-nowrap text-center">
+                                  <td className="px-4 py-2 whitespace-nowrap text-right font-mono tabular-nums text-[11px] text-text-secondary">
+                                    <span className="block truncate" title={formatMoney(variant.mrp)}>
+                                      {formatMoney(variant.mrp)}
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-2 whitespace-nowrap text-right font-mono tabular-nums text-[11px] font-medium text-text-primary">
+                                    <div className="inline-flex max-w-full items-center justify-end gap-1.5">
+                                      {vRetailExceedsMrp && (
+                                        <span
+                                          title="Retail price exceeds MRP"
+                                          className="inline-flex shrink-0 text-amber-500"
+                                        >
+                                          <AlertTriangle className="h-3.5 w-3.5" />
+                                        </span>
+                                      )}
+                                      <span className="truncate" title={formatMoney(variant.retailPrice)}>
+                                        {formatMoney(variant.retailPrice)}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td className="pl-6 pr-4 py-2 whitespace-nowrap text-right font-mono tabular-nums text-xs text-text-primary">
+                                    <div className="inline-flex min-w-[90px] items-baseline justify-end gap-1">
+                                      <span className="font-medium">
+                                        {Number(variant.totalStock || 0)}
+                                      </span>
+                                      <span className="text-[11px] font-normal text-text-tertiary">
+                                        {product.unit?.symbol || "pcs"}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td className="px-4 py-2 whitespace-nowrap text-center">
                                     {!variant.isActive ? (
                                       <Badge size="sm" variant="neutral">
                                         Inactive
@@ -967,36 +1050,89 @@ export function ProductsCatalogView({
                                       <StockStatusBadge status={vStatus} />
                                     )}
                                   </td>
-                                  <td className="px-3 py-2 whitespace-nowrap text-right">
-                                    <div className="inline-flex items-center gap-1">
+                                  <td className="px-4 py-2 whitespace-nowrap text-right">
+                                    <div className="inline-flex items-center justify-end gap-1.5">
                                       <Button
                                         size="sm"
-                                        variant="ghost"
+                                        variant="secondary"
                                         onClick={() => onEditProduct(product)}
                                         className="h-6 px-2 text-[11px]"
                                       >
-                                        Edit Variant
+                                        <Pencil className="mr-1 h-3 w-3" />
+                                        Edit
                                       </Button>
                                       <button
                                         type="button"
-                                        title="View Stock Levels"
-                                        onClick={() =>
-                                          onViewStockLevels(variant.sku)
-                                        }
-                                        className="inline-flex h-6 w-6 items-center justify-center rounded text-text-secondary hover:bg-white hover:text-accent dark:hover:bg-surface"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (vMenuOpen) {
+                                            setOpenMenuId(null);
+                                            return;
+                                          }
+                                          const rect = e.currentTarget.getBoundingClientRect();
+                                          const menuWidth = 176;
+                                          const menuHeight = 140;
+                                          const openUp =
+                                            window.innerHeight - rect.bottom < menuHeight &&
+                                            rect.top > menuHeight;
+                                          setMenuPos({
+                                            top: openUp ? rect.top - 6 : rect.bottom + 6,
+                                            left: Math.max(
+                                              8,
+                                              Math.min(
+                                                window.innerWidth - menuWidth - 8,
+                                                rect.right - menuWidth,
+                                              ),
+                                            ),
+                                            openUp,
+                                          });
+                                          setOpenMenuId(vMenuKey);
+                                        }}
+                                        aria-label={`More actions for ${variant.sku}`}
+                                        className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border/80 bg-white text-text-secondary hover:bg-surface-secondary hover:text-text-primary dark:bg-surface"
                                       >
-                                        <Boxes className="h-3 w-3" />
+                                        <MoreHorizontal className="h-3.5 w-3.5" />
                                       </button>
-                                      <button
-                                        type="button"
-                                        title="View Stock Movements"
-                                        onClick={() =>
-                                          onViewStockMovements(variant.sku)
-                                        }
-                                        className="inline-flex h-6 w-6 items-center justify-center rounded text-text-secondary hover:bg-white hover:text-accent dark:hover:bg-surface"
-                                      >
-                                        <Activity className="h-3 w-3" />
-                                      </button>
+                                      {vMenuOpen &&
+                                        menuPos &&
+                                        typeof document !== "undefined" &&
+                                        createPortal(
+                                          <div
+                                            onClick={(e) => e.stopPropagation()}
+                                            style={{
+                                              top: menuPos.top,
+                                              left: menuPos.left,
+                                              transform: menuPos.openUp
+                                                ? "translateY(-100%)"
+                                                : undefined,
+                                            }}
+                                            className="fixed z-[9999] w-44 rounded-lg border border-border bg-white p-1 shadow-xl dark:bg-surface"
+                                          >
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setOpenMenuId(null);
+                                                onViewStockLevels(variant.sku);
+                                              }}
+                                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
+                                            >
+                                              <Boxes className="h-3.5 w-3.5 text-text-secondary" />
+                                              View Stock Levels
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setOpenMenuId(null);
+                                                onViewStockMovements(variant.sku);
+                                              }}
+                                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
+                                            >
+                                              <Activity className="h-3.5 w-3.5 text-text-secondary" />
+                                              View Stock Movements
+                                            </button>
+                                          </div>,
+                                          document.body,
+                                        )}
                                     </div>
                                   </td>
                                 </tr>

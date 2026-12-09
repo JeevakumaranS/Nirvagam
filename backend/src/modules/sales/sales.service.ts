@@ -1859,6 +1859,29 @@ export class SalesService {
       ? additionalChargeLines.reduce((total, charge) => total + charge.amount, 0)
       : dto.additionalCharges || 0;
 
+    const variantIds = Array.from(
+      new Set(dto.items.map((item) => item.variantId)),
+    );
+    const validVariants = await this.prisma.productVariant.findMany({
+      where: { id: { in: variantIds }, product: { businessId } },
+      select: {
+        id: true,
+        isTaxInclusive: true,
+        product: { select: { isTaxInclusive: true } },
+      },
+    });
+    if (validVariants.length !== variantIds.length) {
+      throw new BadRequestException(
+        "One or more selected products do not belong to this business",
+      );
+    }
+    const variantTaxInclusiveMap = new Map(
+      validVariants.map((variant) => [
+        variant.id,
+        Boolean(variant.isTaxInclusive ?? variant.product.isTaxInclusive),
+      ]),
+    );
+
     const gstCalculation = calculateGstInvoice(
       existing.branch.stateCode,
       dto.placeOfSupplyCode ||
@@ -1872,7 +1895,12 @@ export class SalesService {
         unitPrice: i.unitPrice,
         discountAmount: i.discountAmount || 0,
         gstRate: i.gstRate,
-        isTaxInclusive: Boolean(i.isTaxInclusive),
+        isTaxInclusive:
+          invoiceType === InvoiceType.BILL_OF_SUPPLY
+            ? false
+            : i.isTaxInclusive ??
+              variantTaxInclusiveMap.get(i.variantId) ??
+              Boolean(dto.pricesIncludeTax),
       })),
       dto.discountAmount || 0,
       {
