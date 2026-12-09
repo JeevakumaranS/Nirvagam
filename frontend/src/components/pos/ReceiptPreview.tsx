@@ -122,10 +122,71 @@ function ReceiptSheet({
             <span className="tabular-nums">-₹{bill.discountTotal.toFixed(2)}</span>
           </div>
         )}
-        <div className="flex justify-between">
-          <span>Tax (GST)</span>
-          <span className="tabular-nums">₹{bill.taxTotal.toFixed(2)}</span>
-        </div>
+        {(() => {
+          const activeSlabs = (bill.gstSlabs || []).filter(
+            (s) => s.rate > 0 && s.taxAmount > 0,
+          );
+          const fmtRate = (r: number) => Number(r.toFixed(2));
+
+          if (bill.isInterState) {
+            return (
+              <>
+                {activeSlabs.length > 0 && (
+                  <div className="pt-0.5 space-y-0.5">
+                    {activeSlabs.map((slab) => (
+                      <div key={slab.rate} className="flex justify-between">
+                        <span>GST {fmtRate(slab.rate)}% (IGST)</span>
+                        <span className="tabular-nums">₹{slab.igstAmount.toFixed(2)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="flex justify-between pt-0.5">
+                  <span>Total IGST</span>
+                  <span className="tabular-nums">
+                    ₹{(bill.igstTotal ?? bill.taxTotal).toFixed(2)}
+                  </span>
+                </div>
+                <div className="flex justify-between font-semibold">
+                  <span>Total GST</span>
+                  <span className="tabular-nums">₹{bill.taxTotal.toFixed(2)}</span>
+                </div>
+              </>
+            );
+          }
+
+          return (
+            <>
+              {activeSlabs.length > 0 && (
+                <div className="pt-0.5 space-y-0.5">
+                  {activeSlabs.map((slab) => {
+                    const half = fmtRate(slab.rate / 2);
+                    return (
+                      <div key={slab.rate} className="flex justify-between">
+                        <span>
+                          GST {fmtRate(slab.rate)}% ({half}% + {half}%)
+                        </span>
+                        <span className="tabular-nums">₹{slab.taxAmount.toFixed(2)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="flex justify-between pt-0.5">
+                <span>Total CGST</span>
+                <span className="tabular-nums">₹{(bill.cgstTotal ?? 0).toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Total SGST</span>
+                <span className="tabular-nums">₹{(bill.sgstTotal ?? 0).toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between font-semibold">
+                <span>Total GST</span>
+                <span className="tabular-nums">₹{bill.taxTotal.toFixed(2)}</span>
+              </div>
+            </>
+          );
+        })()}
         <div className="flex justify-between">
           <span>Round Off</span>
           <span className="tabular-nums">

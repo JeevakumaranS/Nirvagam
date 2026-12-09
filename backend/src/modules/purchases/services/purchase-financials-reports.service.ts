@@ -182,7 +182,6 @@ export class PurchaseFinancialsReportsService {
           cgstAmount: true,
           sgstAmount: true,
           igstAmount: true,
-          vatAmount: true,
           totalTax: true,
           additionalCharges: true,
           grandTotal: true,
