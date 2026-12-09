@@ -3,6 +3,7 @@ import { DEFAULT_POS_SETTINGS } from './default-settings';
 import { computeLineDiscount, round2 } from './calculations';
 import {
   PosBill,
+  PosBillGstSlab,
   PosBillItem,
   PosCartItem,
   PosCustomer,
@@ -70,8 +71,59 @@ function mapSalesInvoiceToPosBill(invoice: any): PosBill {
   const absGrandTotal = Math.abs(grandTotal);
   const absTaxable = Math.abs(Number(invoice.taxableAmount || 0));
   const absDiscount = Math.abs(Number(invoice.discountAmount || 0));
+  const absCgst = Math.abs(Number(invoice.cgstAmount || 0));
+  const absSgst = Math.abs(Number(invoice.sgstAmount || 0));
+  const absIgst = Math.abs(Number(invoice.igstAmount || 0));
   const absTax = Math.abs(Number(invoice.totalTax || 0));
   const absRoundOff = Number(invoice.roundOff || 0);
+  const isInterState = absIgst > 0 && absCgst === 0 && absSgst === 0;
+  const slabMap = new Map<number, PosBillGstSlab>();
+  const mappedItems: PosBillItem[] = (invoice.items || []).map((item: any) => {
+    const productName = item.variant?.product?.name || item.variant?.name || 'Item';
+    const variantName = item.variant?.name;
+    const displayName =
+      variantName && variantName !== 'Standard' && item.variant?.product?.name
+        ? `${item.variant.product.name} — ${variantName}`
+        : productName;
+    const rate = Math.max(0, Number(item.gstRate || 0));
+    const itemTaxable = Math.abs(Number(item.taxableValue || 0));
+    const itemCgst = Math.abs(Number(item.cgstAmount || 0));
+    const itemSgst = Math.abs(Number(item.sgstAmount || 0));
+    const itemIgst = Math.abs(Number(item.igstAmount || 0));
+    if (rate > 0) {
+      const cur = slabMap.get(rate) || {
+        rate,
+        taxableValue: 0,
+        taxAmount: 0,
+        cgstAmount: 0,
+        sgstAmount: 0,
+        igstAmount: 0,
+      };
+      cur.taxableValue = round2(cur.taxableValue + itemTaxable);
+      cur.cgstAmount = round2(cur.cgstAmount + itemCgst);
+      cur.sgstAmount = round2(cur.sgstAmount + itemSgst);
+      cur.igstAmount = round2(cur.igstAmount + itemIgst);
+      cur.taxAmount = round2(cur.taxAmount + itemCgst + itemSgst + itemIgst);
+      slabMap.set(rate, cur);
+    }
+    return {
+      productId: item.variantId,
+      name: displayName,
+      sku: item.variant?.sku || item.variant?.product?.sku || '',
+      qty: Number(item.quantity || 0),
+      unit: item.unitName || item.variant?.product?.unit?.symbol || 'PCS',
+      rate: Number(item.unitPrice || 0),
+      taxRate: rate,
+      taxableValue: itemTaxable,
+      cgstAmount: itemCgst,
+      sgstAmount: itemSgst,
+      igstAmount: itemIgst,
+      discountAmount: Number(item.discountAmount || 0),
+      lineTotal: Math.abs(Number(item.totalAmount || 0)),
+      returnedQty: 0,
+    };
+  });
+  const gstSlabs = Array.from(slabMap.values()).sort((a, b) => a.rate - b.rate);
   const mappedPayments: PosPaymentLine[] = Array.isArray(invoice.allocations) && invoice.allocations.length > 0
     ? invoice.allocations
         .filter((alloc: any) => Number(alloc?.amount || 0) > 0)
@@ -103,29 +155,15 @@ function mapSalesInvoiceToPosBill(invoice: any): PosBill {
     storePhone: branchOrBizPhone,
     gstin: resolvedGstin,
     storeAddress: resolvedAddress,
-    items: (invoice.items || []).map((item: any) => {
-      const productName = item.variant?.product?.name || item.variant?.name || 'Item';
-      const variantName = item.variant?.name;
-      const displayName =
-        variantName && variantName !== 'Standard' && item.variant?.product?.name
-          ? `${item.variant.product.name} — ${variantName}`
-          : productName;
-      return {
-        productId: item.variantId,
-        name: displayName,
-        sku: item.variant?.sku || item.variant?.product?.sku || '',
-        qty: Number(item.quantity || 0),
-        unit: item.unitName || item.variant?.product?.unit?.symbol || 'PCS',
-        rate: Number(item.unitPrice || 0),
-        taxRate: Number(item.gstRate || 0),
-        discountAmount: Number(item.discountAmount || 0),
-        lineTotal: Math.abs(Number(item.totalAmount || 0)),
-        returnedQty: 0,
-      };
-    }),
+    items: mappedItems,
     subtotal: absTaxable + absDiscount,
     discountTotal: absDiscount,
     taxTotal: absTax,
+    isInterState,
+    cgstTotal: absCgst,
+    sgstTotal: absSgst,
+    igstTotal: absIgst,
+    gstSlabs,
     roundOff: isRefund ? Math.abs(absRoundOff) : absRoundOff,
     grandTotal: absGrandTotal,
     payments: mappedPayments,
@@ -171,6 +209,7 @@ export const PosService = {
   async getTaxContext(): Promise<{
     branchId: string;
     branchName?: string;
+    stateCode?: string;
     registered: boolean;
     tradeName?: string;
     businessName?: string;
@@ -218,6 +257,7 @@ export const PosService = {
           stock: round2(Number(p.totalStock ?? 0)),
           lowStockThreshold: Number(p.minStockLevel ?? 5),
           unit: unitSymbol,
+          isTaxInclusive: Boolean(p.isTaxInclusive),
         });
       } else {
         for (const v of variants) {
@@ -235,6 +275,7 @@ export const PosService = {
             stock: round2(stock),
             lowStockThreshold: Number(v.minStockLevel ?? p.minStockLevel ?? 5),
             unit: unitSymbol,
+            isTaxInclusive: Boolean(v.isTaxInclusive ?? p.isTaxInclusive),
           });
         }
       }
@@ -278,6 +319,7 @@ export const PosService = {
               stock: round2(Number(p.totalStock ?? 0)),
               lowStockThreshold: Number(p.minStockLevel ?? 5),
               unit: unitSymbol,
+              isTaxInclusive: Boolean(p.isTaxInclusive),
             };
           }
         } else {
@@ -301,6 +343,7 @@ export const PosService = {
                 stock: round2(stock),
                 lowStockThreshold: Number(v.minStockLevel ?? p.minStockLevel ?? 5),
                 unit: unitSymbol,
+                isTaxInclusive: Boolean(v.isTaxInclusive ?? p.isTaxInclusive),
               };
             }
           }
@@ -323,6 +366,7 @@ export const PosService = {
           name: c.name,
           phone: c.phone || '',
           balanceDue: Number(c.outstandingBalance ?? c.balanceDue ?? 0),
+          stateCode: c.shippingStateCode || c.billingStateCode || c.stateCode || undefined,
         }));
       return [WALK_IN_CUSTOMER, ...mapped];
     } catch {
@@ -469,7 +513,7 @@ export const PosService = {
           unitPrice: item.price,
           discountAmount: computeLineDiscount(item),
           gstRate: item.taxRate,
-          isTaxInclusive: false,
+          isTaxInclusive: Boolean(item.isTaxInclusive),
           unitName: item.unit,
         })),
         discountAmount: payload.billDiscountAmount,

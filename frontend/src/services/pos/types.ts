@@ -13,6 +13,7 @@ export interface PosProduct {
   stock: number;
   lowStockThreshold: number;
   unit: string;
+  isTaxInclusive?: boolean;
 }
 
 export interface PosCustomer {
@@ -21,6 +22,7 @@ export interface PosCustomer {
   phone: string;
   isWalkIn?: boolean;
   balanceDue: number;
+  stateCode?: string;
 }
 
 export interface PosCartItem {
@@ -34,6 +36,7 @@ export interface PosCartItem {
   qty: number;
   discountType: PosDiscountType;
   discountValue: number;
+  isTaxInclusive?: boolean;
 }
 
 export interface PosHeldBill {
@@ -54,6 +57,15 @@ export interface PosPaymentLine {
   referenceId?: string;
 }
 
+export interface PosBillGstSlab {
+  rate: number;
+  taxableValue: number;
+  taxAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
+}
+
 export interface PosBillItem {
   productId: string;
   name: string;
@@ -62,6 +74,10 @@ export interface PosBillItem {
   unit: string;
   rate: number;
   taxRate: number;
+  taxableValue?: number;
+  cgstAmount?: number;
+  sgstAmount?: number;
+  igstAmount?: number;
   discountAmount: number;
   lineTotal: number;
   returnedQty?: number;
@@ -79,6 +95,11 @@ export interface PosBill {
   subtotal: number;
   discountTotal: number;
   taxTotal: number;
+  isInterState?: boolean;
+  cgstTotal?: number;
+  sgstTotal?: number;
+  igstTotal?: number;
+  gstSlabs?: PosBillGstSlab[];
   roundOff: number;
   grandTotal: number;
   payments: PosPaymentLine[];

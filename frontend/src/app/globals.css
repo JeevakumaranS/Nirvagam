@@ -559,8 +559,8 @@
     }
 
     .accounting-print-root tr {
-      break-inside: avoid;
-      page-break-inside: avoid;
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
     }
 
     /* Purchase Order 2-page A4 print layout */

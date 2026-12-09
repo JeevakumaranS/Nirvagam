@@ -383,7 +383,11 @@ export function SalesDocumentForm({
           unitPrice: Number(item.unitPrice),
           unitPriceInput: formatNumericInput(Number(item.unitPrice)),
           gstRate: Number(item.gstRate),
-          isTaxInclusive: Boolean(item.variant?.isTaxInclusive ?? draftDoc.pricesIncludeTax),
+          isTaxInclusive: Boolean(
+            item.variant?.isTaxInclusive ??
+              item.variant?.product?.isTaxInclusive ??
+              draftDoc.pricesIncludeTax,
+          ),
           discountPercent: 0,
           discountPercentInput: "0",
           discountAmount: Number(item.discountAmount || 0),
@@ -513,7 +517,29 @@ export function SalesDocumentForm({
         }
         setCustomers(custList);
         setCustomerOptions(custList);
-        setProducts(prodRes?.data || []);
+        const loadedProducts = prodRes?.data || [];
+        setProducts(loadedProducts);
+        if (loadedProducts.length > 0) {
+          const variantTaxMap = new Map<string, boolean>();
+          for (const prod of loadedProducts) {
+            for (const v of prod.variants || []) {
+              variantTaxMap.set(
+                v.id,
+                Boolean(v.isTaxInclusive ?? prod.isTaxInclusive),
+              );
+            }
+          }
+          setItems((prev) =>
+            prev.map((item) =>
+              variantTaxMap.has(item.variantId)
+                ? {
+                    ...item,
+                    isTaxInclusive: variantTaxMap.get(item.variantId)!,
+                  }
+                : item,
+            ),
+          );
+        }
         const ctx = taxRes?.data || taxRes || { stateCode: "33", registered: true };
         setTaxContext(ctx);
         setPlaceOfSupplyCode((prev) => prev || ctx.stateCode || "33");
@@ -634,7 +660,25 @@ export function SalesDocumentForm({
       if (d.isWalkIn !== undefined) setIsWalkIn(Boolean(d.isWalkIn));
       if (d.placeOfSupplyCode) setPlaceOfSupplyCode(d.placeOfSupplyCode);
       if (d.selectedBillingAddress !== undefined) setSelectedBillingAddress(d.selectedBillingAddress);
-      if (Array.isArray(d.items)) setItems(d.items);
+      if (Array.isArray(d.items)) {
+        const variantTaxMap = new Map<string, boolean>();
+        for (const prod of products) {
+          for (const v of prod.variants || []) {
+            variantTaxMap.set(
+              v.id,
+              Boolean(v.isTaxInclusive ?? prod.isTaxInclusive),
+            );
+          }
+        }
+        setItems(
+          d.items.map((item: any) => ({
+            ...item,
+            isTaxInclusive: variantTaxMap.has(item.variantId)
+              ? variantTaxMap.get(item.variantId)!
+              : Boolean(item.isTaxInclusive),
+          })),
+        );
+      }
       if (Array.isArray(d.charges)) {
         setCharges(
           d.charges.map((charge: any) => normalizeSalesExtraCharge(charge)),
@@ -1224,7 +1268,25 @@ export function SalesDocumentForm({
     isInterState,
   } = gstCalculation;
 
-  const subtotal = items.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
+  const allItemsTaxInclusive =
+    invoiceType !== InvoiceType.BILL_OF_SUPPLY &&
+    invoiceType !== InvoiceType.DELIVERY_CHALLAN &&
+    items.length > 0 &&
+    items.every((item) => item.isTaxInclusive);
+
+  const subtotal = items.reduce((sum, i) => {
+    const line = i.quantity * i.unitPrice;
+    const rate = getEffectiveGstRate(i);
+    if (
+      !allItemsTaxInclusive &&
+      i.isTaxInclusive &&
+      previewSellerRegistered &&
+      rate > 0
+    ) {
+      return sum + line / (1 + rate / 100);
+    }
+    return sum + line;
+  }, 0);
   const totalDiscount =
     items.reduce((sum, i) => sum + i.discountAmount, 0) + appliedInvoiceDiscount;
 
@@ -1592,7 +1654,7 @@ export function SalesDocumentForm({
           invoiceType === InvoiceType.PROFORMA || invoiceType === InvoiceType.SALES_ORDER
             ? resolvedRequestedAdvance
             : undefined,
-        pricesIncludeTax: false,
+        pricesIncludeTax: allItemsTaxInclusive,
         placeOfSupplyCode: effectiveCustomerStateCode,
         billingAddress:
           selectedBillingAddress ||
@@ -2423,42 +2485,68 @@ export function SalesDocumentForm({
                           {masterLoading ? "Loading products..." : "No matching products."}
                         </div>
                       ) : (
-                        filteredProducts.map((prod) => {
-                          const v = prod.variants?.[0];
-                          const stock = Number(prod.totalStock ?? v?.totalStock ?? 0);
-                          const price = getProductUnitPrice(prod, v);
-                          const cat = prod.category?.name || "General";
-                          return (
-                            <button
-                              key={prod.id}
-                              type="button"
-                              onClick={() => addItem(prod, v)}
-                              className="w-full px-4 py-2.5 text-left hover:bg-surface-secondary transition-colors flex items-center justify-between gap-3"
-                            >
-                              <div className="min-w-0">
-                                <div className="truncate text-[15px] font-semibold text-text-primary">
-                                  {prod.name}
+                        filteredProducts.flatMap((prod) => {
+                          const variants =
+                            Array.isArray(prod.variants) && prod.variants.length > 0
+                              ? prod.variants.filter((v: any) => v.isActive !== false)
+                              : [undefined];
+                          const showVariantLabel = variants.length > 1;
+                          return variants.map((v: any, vIdx: number) => {
+                            const stock = Number(
+                              showVariantLabel
+                                ? v?.totalStock ?? 0
+                                : prod.totalStock ?? v?.totalStock ?? 0,
+                            );
+                            const price = getProductUnitPrice(prod, v);
+                            const cat = prod.category?.name || "General";
+                            const gstRate = Number(
+                              v?.taxRate?.rate ?? prod.taxRate?.rate ?? 18,
+                            );
+                            const isInclusive = Boolean(
+                              v?.isTaxInclusive ?? prod.isTaxInclusive,
+                            );
+                            const variantLabel =
+                              showVariantLabel && v?.name && v.name !== "Standard"
+                                ? ` — ${v.name}`
+                                : "";
+                            return (
+                              <button
+                                key={`${prod.id}-${v?.id || vIdx}`}
+                                type="button"
+                                onClick={() => addItem(prod, v)}
+                                className="w-full px-4 py-2.5 text-left hover:bg-surface-secondary transition-colors flex items-center justify-between gap-3"
+                              >
+                                <div className="min-w-0">
+                                  <div className="truncate text-[15px] font-semibold text-text-primary">
+                                    {prod.name}
+                                    {variantLabel}
+                                  </div>
+                                  <div className="text-[13px] text-text-secondary">
+                                    {[
+                                      cat,
+                                      v?.sku || prod.sku,
+                                      prod.hsnCode ? `HSN ${prod.hsnCode}` : "",
+                                      `GST ${gstRate}% (${isInclusive ? "Incl." : "Excl."})`,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")}
+                                  </div>
                                 </div>
-                                <div className="text-[13px] text-text-secondary">
-                                  {[cat, v?.sku || prod.sku, prod.hsnCode ? `HSN ${prod.hsnCode}` : ""]
-                                    .filter(Boolean)
-                                    .join(" · ")}
+                                <div className="text-right shrink-0">
+                                  <div className="text-[14px] font-semibold tabular-nums text-text-primary">
+                                    {formatInr(price)}
+                                  </div>
+                                  <div
+                                    className={`text-[13px] tabular-nums ${
+                                      stock <= 0 ? "text-rose-600" : "text-text-secondary"
+                                    }`}
+                                  >
+                                    In stock: {stock}
+                                  </div>
                                 </div>
-                              </div>
-                              <div className="text-right shrink-0">
-                                <div className="text-[14px] font-semibold tabular-nums text-text-primary">
-                                  {formatInr(price)}
-                                </div>
-                                <div
-                                  className={`text-[13px] tabular-nums ${
-                                    stock <= 0 ? "text-rose-600" : "text-text-secondary"
-                                  }`}
-                                >
-                                  In stock: {stock}
-                                </div>
-                              </div>
-                            </button>
-                          );
+                              </button>
+                            );
+                          });
                         })
                       )}
                     </div>
@@ -2563,7 +2651,15 @@ export function SalesDocumentForm({
                                 {item.name}
                               </div>
                               <div className="mt-0.5 truncate text-[13px] text-text-secondary">
-                                {[item.sku, item.hsnCode ? `HSN ${item.hsnCode}` : ""]
+                                {[
+                                  item.sku,
+                                  item.hsnCode ? `HSN ${item.hsnCode}` : "",
+                                  getEffectiveGstRate(item) > 0
+                                    ? item.isTaxInclusive
+                                      ? "Incl. GST"
+                                      : "Excl. GST"
+                                    : "",
+                                ]
                                   .filter(Boolean)
                                   .join(" · ") || "—"}
                               </div>
@@ -2685,7 +2781,15 @@ export function SalesDocumentForm({
                                   {item.name}
                                 </div>
                                 <div className="text-[13px] text-text-secondary">
-                                  {[item.sku, item.hsnCode ? `HSN ${item.hsnCode}` : ""]
+                                  {[
+                                    item.sku,
+                                    item.hsnCode ? `HSN ${item.hsnCode}` : "",
+                                    getEffectiveGstRate(item) > 0
+                                      ? item.isTaxInclusive
+                                        ? "Incl. GST"
+                                        : "Excl. GST"
+                                      : "",
+                                  ]
                                     .filter(Boolean)
                                     .join(" · ") || "—"}
                                 </div>
@@ -3195,11 +3299,7 @@ export function SalesDocumentForm({
             igstAmount={totalIgst}
             taxRateLabels={taxRateLabels}
             isInterState={isInterState}
-            pricesIncludeTax={
-              invoiceType !== InvoiceType.BILL_OF_SUPPLY &&
-              items.length > 0 &&
-              items.every((item) => item.isTaxInclusive)
-            }
+            pricesIncludeTax={allItemsTaxInclusive}
             additionalCharges={additionalChargesTotal}
             charges={activeChargeRows.map((charge) => ({
               name: charge.name,

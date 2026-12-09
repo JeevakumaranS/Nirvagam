@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Minus, PauseCircle, Percent, Plus, ShoppingCart, Tag, Trash2 } from 'lucide-react';
-import { CartTotals, computeLineDiscount, computeLineNet } from '@/services/pos/calculations';
+import { ChevronDown, Minus, PauseCircle, Percent, Plus, ShoppingCart, Tag, Trash2 } from 'lucide-react';
+import { CartTotals, computeLineBreakdown } from '@/services/pos/calculations';
 import { PosCartItem, PosDiscountType } from '@/services/pos/types';
 
 interface CartProps {
@@ -43,6 +43,7 @@ export function Cart({
   onOpenPayment,
 }: CartProps) {
   const [editingDiscountIdx, setEditingDiscountIdx] = useState<number | null>(null);
+  const [gstExpanded, setGstExpanded] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const listContainerRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -96,8 +97,13 @@ export function Cart({
           items.map((item, idx) => {
             const isSelected = idx === selectedIndex;
             const isRecentlyAdded = item.productId === lastAddedProductId;
-            const lineDisc = computeLineDiscount(item);
-            const lineNet = computeLineNet(item);
+            const {
+              unitTaxable,
+              unitGst,
+              unitFinal,
+              lineDiscount: lineDisc,
+              lineFinal: lineNet,
+            } = computeLineBreakdown(item);
             const showDiscEditor = editingDiscountIdx === idx || item.discountValue > 0;
 
             return (
@@ -117,16 +123,19 @@ export function Cart({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2.5 min-w-0 flex-nowrap">
-                  {/* Left: Name + unit price & tax */}
+                  {/* Left: Name + original taxable price & GST */}
                   <div className="min-w-0 flex-1">
                     <div
-                      className="text-[14.5px] font-semibold text-text-primary leading-tight truncate"
+                      className="text-[14px] font-semibold text-text-primary leading-tight truncate"
                       title={item.name}
                     >
                       {item.name}
                     </div>
-                    <div className="text-xs font-mono text-text-tertiary leading-tight truncate mt-0.5">
-                      ₹{item.price} / {item.unit} • GST {item.taxRate}%
+                    <div
+                      className="text-[11.5px] font-mono text-text-tertiary leading-tight truncate mt-0.5 tabular-nums"
+                      title={`₹${unitTaxable.toFixed(2)} + GST ${item.taxRate}% (₹${unitGst.toFixed(2)}) = ₹${unitFinal.toFixed(2)} / ${item.unit}`}
+                    >
+                      ₹{unitTaxable.toFixed(2)} + GST {item.taxRate}% (₹{unitGst.toFixed(2)})
                     </div>
                   </div>
 
@@ -318,9 +327,75 @@ export function Cart({
             </div>
           </div>
 
-          <div className="flex justify-between text-text-secondary">
-            <span>Tax (GST)</span>
-            <span className="font-mono text-text-primary">₹{totals.taxTotal.toFixed(2)}</span>
+          <div>
+            <button
+              type="button"
+              aria-expanded={gstExpanded}
+              onClick={() => setGstExpanded((v) => !v)}
+              className="w-full flex items-center justify-between text-text-secondary hover:text-text-primary py-0.5 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-accent transition-colors"
+            >
+              <span className="inline-flex items-center gap-1">
+                <span>GST</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-text-tertiary transition-transform duration-200 ${
+                    gstExpanded ? 'rotate-180' : ''
+                  }`}
+                />
+              </span>
+              <span className="font-mono text-text-primary tabular-nums">
+                ₹{totals.taxTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            </button>
+
+            {gstExpanded && (
+              <div className="mt-1 ml-1 pl-2.5 border-l-2 border-border/60 space-y-1 text-[11px] text-text-secondary">
+                {totals.isInterState ? (
+                  <div className="flex justify-between items-center">
+                    <span>IGST</span>
+                    <span className="font-mono text-text-primary tabular-nums">
+                      ₹{totals.igstTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex justify-between items-center">
+                      <span>CGST</span>
+                      <span className="font-mono text-text-primary tabular-nums">
+                        ₹{totals.cgstTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span>SGST</span>
+                      <span className="font-mono text-text-primary tabular-nums">
+                        ₹{totals.sgstTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  </>
+                )}
+
+                {totals.gstSlabs.length > 0 && (
+                  <div className="border-t border-border/50 pt-1 mt-1 space-y-0.5">
+                    {totals.gstSlabs.map((slab) => (
+                      <div key={slab.rate} className="flex justify-between items-center text-text-tertiary">
+                        <span>
+                          {slab.rate}% on ₹
+                          {slab.taxableValue.toLocaleString('en-IN', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </span>
+                        <span className="font-mono text-text-secondary tabular-nums">
+                          ₹{slab.taxAmount.toLocaleString('en-IN', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
           <div className="flex justify-between text-text-secondary">
             <span>Round Off</span>

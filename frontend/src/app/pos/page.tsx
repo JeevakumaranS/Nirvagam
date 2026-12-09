@@ -81,6 +81,7 @@ export default function PosBillingPage() {
   const [selectedCustomerId, setSelectedCustomerId] = useState('cust-walkin');
   const [billDiscountType, setBillDiscountType] = useState<PosDiscountType>('PERCENT');
   const [billDiscountValue, setBillDiscountValue] = useState(0);
+  const [branchStateCode, setBranchStateCode] = useState('');
 
   // Undo remove banner
   const [undoState, setUndoState] = useState<{ item: PosCartItem; index: number } | null>(null);
@@ -160,6 +161,7 @@ export default function PosBillingPage() {
       setCustomers(custs);
       setBills(pastBills);
       setShift(activeShift);
+      setBranchStateCode(taxContext?.stateCode?.trim() || '');
       const baseSettings = PosService.getSettings();
       setSettings(
         taxContext
@@ -321,8 +323,12 @@ export default function PosBillingPage() {
   );
 
   const totals = useMemo(
-    () => calculateCartTotals(cart, billDiscountType, billDiscountValue),
-    [cart, billDiscountType, billDiscountValue],
+    () =>
+      calculateCartTotals(cart, billDiscountType, billDiscountValue, {
+        businessStateCode: branchStateCode,
+        customerStateCode: selectedCustomer.stateCode || branchStateCode,
+      }),
+    [cart, billDiscountType, billDiscountValue, branchStateCode, selectedCustomer.stateCode],
   );
 
   const commitAddToCart = useCallback(
@@ -346,6 +352,7 @@ export default function PosBillingPage() {
           qty: 1,
           discountType: 'PERCENT',
           discountValue: 0,
+          isTaxInclusive: Boolean(product.isTaxInclusive),
         };
         setSelectedCartIdx(prev.length);
         return [...prev, next];

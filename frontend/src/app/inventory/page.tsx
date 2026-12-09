@@ -652,9 +652,6 @@ export default function InventoryPage() {
         </div>
         <div className="flex shrink-0 gap-2 self-start sm:self-auto">
           {tab === "products" && <ImportExportActions operation="catalog" canImport onComplete={load} />}
-          {tab === "levels" && <ImportExportActions operation="catalog" />}
-          {tab === "movements" && <ImportExportActions operation="movements" canImport onComplete={load} />}
-          {tab === "transfers" && <ImportExportActions operation="transfers" canImport onComplete={load} />}
           <Button
             size="sm"
             variant="secondary"
