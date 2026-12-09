@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { createHash } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DocumentStatus, PaymentStatus, InvoiceType } from '@nirvagam/shared';
 import {
@@ -1457,6 +1458,1301 @@ export class ReportsService {
         sgst: Math.max(0, outwardSgst - inwardSgst),
         igst: Math.max(0, outwardIgst - inwardIgst),
       },
+    };
+  }
+
+  async getGstr1Data(
+    businessId: string,
+    options: { month?: string; branchId?: string } = {},
+  ) {
+    const rawMonth =
+      options.month && /^\d{4}-\d{2}$/.test(options.month)
+        ? options.month
+        : new Date().toISOString().slice(0, 7);
+    const [yearStr, monthStr] = rawMonth.split('-');
+    const year = Number(yearStr);
+    const monthIndex = Number(monthStr) - 1;
+    const periodStart = new Date(Date.UTC(year, monthIndex, 1, 0, 0, 0, 0));
+    const periodEnd = new Date(Date.UTC(year, monthIndex + 1, 1, 0, 0, 0, 0));
+    const fp = `${monthStr}${yearStr}`;
+
+    const [business, branches, invoices] = await Promise.all([
+      this.prisma.business.findUnique({
+        where: { id: businessId },
+        select: { id: true, legalName: true, tradeName: true, stateCode: true },
+      }),
+      this.prisma.branch.findMany({
+        where: { businessId, isActive: true },
+        select: { id: true, name: true, code: true, gstin: true, stateCode: true },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.salesInvoice.findMany({
+        where: {
+          branch: { businessId, ...(options.branchId ? { id: options.branchId } : {}) },
+          invoiceDate: { gte: periodStart, lt: periodEnd },
+          invoiceType: { in: GST_REPORT_DOCUMENT_TYPES },
+        },
+        include: {
+          customer: {
+            select: {
+              id: true,
+              name: true,
+              companyName: true,
+              gstin: true,
+              billingStateCode: true,
+              shippingStateCode: true,
+            },
+          },
+          branch: {
+            select: { id: true, name: true, code: true, gstin: true, stateCode: true },
+          },
+          items: {
+            include: {
+              variant: {
+                include: {
+                  product: {
+                    select: {
+                      id: true,
+                      name: true,
+                      hsnCode: true,
+                      unit: { select: { symbol: true, uqcCode: true } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        orderBy: [{ invoiceDate: 'asc' }, { invoiceNumber: 'asc' }],
+      }),
+    ]);
+
+    const selectedBranch = options.branchId
+      ? branches.find((b) => b.id === options.branchId)
+      : undefined;
+    const supplierGstin =
+      selectedBranch?.gstin || branches.find((b) => b.gstin)?.gstin || '';
+    const supplierStateCode =
+      selectedBranch?.stateCode || business?.stateCode || '33';
+    const gstinRegex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+
+    const b2b: any[] = [];
+    const b2cl: any[] = [];
+    const b2csMap = new Map<string, any>();
+    const cdnr: any[] = [];
+    const cdnur: any[] = [];
+    const hsnMap = new Map<string, any>();
+    const docIssueMap = new Map<
+      string,
+      {
+        docType: string;
+        fromNumber: string;
+        toNumber: string;
+        totalIssued: number;
+        cancelled: number;
+        netIssued: number;
+      }
+    >();
+    const validationIssues: Array<{
+      severity: 'ERROR' | 'WARNING';
+      code: string;
+      message: string;
+      docId?: string;
+      docNumber?: string;
+      href?: string;
+    }> = [];
+
+    for (const inv of invoices) {
+      if (inv.documentStatus === DocumentStatus.DRAFT) {
+        validationIssues.push({
+          severity: 'WARNING',
+          code: 'UNPOSTED_DRAFT',
+          message: `Draft ${inv.invoiceNumber} in ${rawMonth} is excluded until posted.`,
+          docId: inv.id,
+          docNumber: inv.invoiceNumber,
+          href: `/sales/${inv.id}/edit`,
+        });
+        continue;
+      }
+
+      const docEntry = docIssueMap.get(inv.invoiceType) || {
+        docType: inv.invoiceType,
+        fromNumber: inv.invoiceNumber,
+        toNumber: inv.invoiceNumber,
+        totalIssued: 0,
+        cancelled: 0,
+        netIssued: 0,
+      };
+      docEntry.totalIssued += 1;
+      docEntry.toNumber = inv.invoiceNumber;
+      if (inv.documentStatus === DocumentStatus.CANCELLED) {
+        docEntry.cancelled += 1;
+      } else {
+        docEntry.netIssued += 1;
+      }
+      docIssueMap.set(inv.invoiceType, docEntry);
+
+      if (inv.documentStatus !== DocumentStatus.POSTED) continue;
+
+      const customerGstin = (inv.customer?.gstin || '').trim().toUpperCase();
+      if (customerGstin && !gstinRegex.test(customerGstin)) {
+        validationIssues.push({
+          severity: 'ERROR',
+          code: 'INVALID_BUYER_GSTIN',
+          message: `Invalid customer GSTIN "${customerGstin}" on ${inv.invoiceNumber}.`,
+          docId: inv.id,
+          docNumber: inv.invoiceNumber,
+          href: `/sales/${inv.id}`,
+        });
+      }
+
+      const posCode =
+        inv.customer?.shippingStateCode ||
+        inv.customer?.billingStateCode ||
+        inv.branch?.stateCode ||
+        supplierStateCode;
+      const isInterState =
+        Number(inv.igstAmount || 0) > 0 || posCode !== supplierStateCode;
+      const isAdjustment = SALES_CREDIT_DOCUMENT_TYPES.has(inv.invoiceType) || inv.invoiceType === InvoiceType.DEBIT_NOTE;
+      const isCredit = SALES_CREDIT_DOCUMENT_TYPES.has(inv.invoiceType);
+      const sign = isCredit ? -1 : 1;
+
+      const taxable = roundMoney(Number(inv.taxableAmount || 0));
+      const cgst = roundMoney(Number(inv.cgstAmount || 0));
+      const sgst = roundMoney(Number(inv.sgstAmount || 0));
+      const igst = roundMoney(Number(inv.igstAmount || 0));
+      const total = roundMoney(Number(inv.grandTotal || 0));
+      const dateStr = new Date(inv.invoiceDate).toISOString().slice(0, 10);
+
+      const itemBreakdowns = (inv.items || []).map((item) => {
+        const hsn = (item.variant?.product?.hsnCode || '').trim();
+        if (!hsn && inv.invoiceType !== InvoiceType.BILL_OF_SUPPLY) {
+          validationIssues.push({
+            severity: 'ERROR',
+            code: 'MISSING_HSN',
+            message: `Missing HSN/SAC on item "${item.variant?.product?.name || item.description || 'Item'}" in ${inv.invoiceNumber}.`,
+            docId: inv.id,
+            docNumber: inv.invoiceNumber,
+            href: `/inventory`,
+          });
+        }
+        const qty = Number(item.quantity || 0);
+        const rate = Number(item.gstRate || 0);
+        const uqc =
+          item.variant?.product?.unit?.uqcCode ||
+          item.variant?.product?.unit?.symbol ||
+          item.unitName ||
+          'OTH';
+        const hsnKey = `${hsn || 'UNSPECIFIED'}::${uqc}::${rate}`;
+        const existingHsn = hsnMap.get(hsnKey) || {
+          hsnCode: hsn || 'UNSPECIFIED',
+          description: item.variant?.product?.name || item.description || '',
+          uqc,
+          gstRate: rate,
+          totalQty: 0,
+          taxableValue: 0,
+          cgst: 0,
+          sgst: 0,
+          igst: 0,
+          totalValue: 0,
+        };
+        existingHsn.totalQty = Number((existingHsn.totalQty + sign * qty).toFixed(3));
+        existingHsn.taxableValue = roundMoney(existingHsn.taxableValue + sign * Number(item.taxableValue || 0));
+        existingHsn.cgst = roundMoney(existingHsn.cgst + sign * Number(item.cgstAmount || 0));
+        existingHsn.sgst = roundMoney(existingHsn.sgst + sign * Number(item.sgstAmount || 0));
+        existingHsn.igst = roundMoney(existingHsn.igst + sign * Number(item.igstAmount || 0));
+        existingHsn.totalValue = roundMoney(existingHsn.totalValue + sign * Number(item.totalAmount || 0));
+        hsnMap.set(hsnKey, existingHsn);
+
+        return {
+          rate,
+          taxableValue: roundMoney(Number(item.taxableValue || 0)),
+          cgst: roundMoney(Number(item.cgstAmount || 0)),
+          sgst: roundMoney(Number(item.sgstAmount || 0)),
+          igst: roundMoney(Number(item.igstAmount || 0)),
+        };
+      });
+
+      const baseRow = {
+        id: inv.id,
+        invoiceNumber: inv.invoiceNumber,
+        invoiceDate: dateStr,
+        invoiceType: inv.invoiceType,
+        customerName: inv.customer?.companyName || inv.customer?.name || 'Customer',
+        customerGstin: customerGstin || null,
+        posCode,
+        supplyType: isInterState ? 'INTER' : 'INTRA',
+        taxableValue: taxable,
+        cgst,
+        sgst,
+        igst,
+        totalTax: roundMoney(cgst + sgst + igst),
+        invoiceValue: total,
+        items: itemBreakdowns,
+      };
+
+      if (isAdjustment) {
+        const noteRow = {
+          ...baseRow,
+          noteType: isCredit ? 'C' : 'D',
+        };
+        if (customerGstin) {
+          cdnr.push(noteRow);
+        } else {
+          cdnur.push(noteRow);
+        }
+      } else if (customerGstin) {
+        b2b.push(baseRow);
+      } else if (isInterState && total > 250000) {
+        b2cl.push(baseRow);
+      } else {
+        for (const it of itemBreakdowns) {
+          const b2csKey = `${isInterState ? 'INTER' : 'INTRA'}::${posCode}::${it.rate}`;
+          const prev = b2csMap.get(b2csKey) || {
+            supplyType: isInterState ? 'INTER' : 'INTRA',
+            posCode,
+            gstRate: it.rate,
+            invoiceCount: 0,
+            taxableValue: 0,
+            cgst: 0,
+            sgst: 0,
+            igst: 0,
+            totalValue: 0,
+          };
+          prev.taxableValue = roundMoney(prev.taxableValue + it.taxableValue);
+          prev.cgst = roundMoney(prev.cgst + it.cgst);
+          prev.sgst = roundMoney(prev.sgst + it.sgst);
+          prev.igst = roundMoney(prev.igst + it.igst);
+          prev.totalValue = roundMoney(prev.totalValue + it.taxableValue + it.cgst + it.sgst + it.igst);
+          b2csMap.set(b2csKey, prev);
+        }
+        if (itemBreakdowns.length > 0) {
+          const firstKey = `${isInterState ? 'INTER' : 'INTRA'}::${posCode}::${itemBreakdowns[0].rate}`;
+          const firstEntry = b2csMap.get(firstKey);
+          if (firstEntry) firstEntry.invoiceCount += 1;
+        }
+      }
+    }
+
+    const b2cs = Array.from(b2csMap.values()).sort(
+      (a, b) => a.posCode.localeCompare(b.posCode) || a.gstRate - b.gstRate,
+    );
+    const hsnSummary = Array.from(hsnMap.values()).sort((a, b) =>
+      a.hsnCode.localeCompare(b.hsnCode),
+    );
+    const docsIssued = Array.from(docIssueMap.values());
+
+    const sumRows = (rows: any[], signMultiplier = 1) =>
+      rows.reduce(
+        (acc, r) => ({
+          taxableValue: roundMoney(acc.taxableValue + signMultiplier * Number(r.taxableValue || 0)),
+          cgst: roundMoney(acc.cgst + signMultiplier * Number(r.cgst || 0)),
+          sgst: roundMoney(acc.sgst + signMultiplier * Number(r.sgst || 0)),
+          igst: roundMoney(acc.igst + signMultiplier * Number(r.igst || 0)),
+          totalValue: roundMoney(acc.totalValue + signMultiplier * Number(r.invoiceValue ?? r.totalValue ?? 0)),
+        }),
+        { taxableValue: 0, cgst: 0, sgst: 0, igst: 0, totalValue: 0 },
+      );
+
+    const b2bTotals = sumRows(b2b);
+    const b2clTotals = sumRows(b2cl);
+    const b2csTotals = sumRows(b2cs);
+    const cdnrTotals = cdnr.reduce(
+      (acc, r) => {
+        const s = r.noteType === 'C' ? -1 : 1;
+        return {
+          taxableValue: roundMoney(acc.taxableValue + s * r.taxableValue),
+          cgst: roundMoney(acc.cgst + s * r.cgst),
+          sgst: roundMoney(acc.sgst + s * r.sgst),
+          igst: roundMoney(acc.igst + s * r.igst),
+          totalValue: roundMoney(acc.totalValue + s * r.invoiceValue),
+        };
+      },
+      { taxableValue: 0, cgst: 0, sgst: 0, igst: 0, totalValue: 0 },
+    );
+    const cdnurTotals = cdnur.reduce(
+      (acc, r) => {
+        const s = r.noteType === 'C' ? -1 : 1;
+        return {
+          taxableValue: roundMoney(acc.taxableValue + s * r.taxableValue),
+          cgst: roundMoney(acc.cgst + s * r.cgst),
+          sgst: roundMoney(acc.sgst + s * r.sgst),
+          igst: roundMoney(acc.igst + s * r.igst),
+          totalValue: roundMoney(acc.totalValue + s * r.invoiceValue),
+        };
+      },
+      { taxableValue: 0, cgst: 0, sgst: 0, igst: 0, totalValue: 0 },
+    );
+
+    const netTaxable = roundMoney(
+      b2bTotals.taxableValue +
+        b2clTotals.taxableValue +
+        b2csTotals.taxableValue +
+        cdnrTotals.taxableValue +
+        cdnurTotals.taxableValue,
+    );
+    const netCgst = roundMoney(
+      b2bTotals.cgst + b2clTotals.cgst + b2csTotals.cgst + cdnrTotals.cgst + cdnurTotals.cgst,
+    );
+    const netSgst = roundMoney(
+      b2bTotals.sgst + b2clTotals.sgst + b2csTotals.sgst + cdnrTotals.sgst + cdnurTotals.sgst,
+    );
+    const netIgst = roundMoney(
+      b2bTotals.igst + b2clTotals.igst + b2csTotals.igst + cdnrTotals.igst + cdnurTotals.igst,
+    );
+
+    const errorCount = validationIssues.filter((i) => i.severity === 'ERROR').length;
+    const warningCount = validationIssues.filter((i) => i.severity === 'WARNING').length;
+
+    return {
+      period: rawMonth,
+      fp,
+      gstin: supplierGstin,
+      legalName: business?.legalName || business?.tradeName || 'Business',
+      branches,
+      summary: {
+        b2bCount: b2b.length,
+        b2clCount: b2cl.length,
+        b2csRowCount: b2cs.length,
+        cdnrCount: cdnr.length,
+        cdnurCount: cdnur.length,
+        hsnCount: hsnSummary.length,
+        netTaxable,
+        netCgst,
+        netSgst,
+        netIgst,
+        netTax: roundMoney(netCgst + netSgst + netIgst),
+        errorCount,
+        warningCount,
+        readyToFile: errorCount === 0,
+      },
+      sections: {
+        b2b,
+        b2cl,
+        b2cs,
+        cdnr,
+        cdnur,
+        hsn: hsnSummary,
+        docsIssued,
+      },
+      validationIssues,
+    };
+  }
+
+  async getGstr3bData(
+    businessId: string,
+    options: { month?: string; branchId?: string } = {},
+  ) {
+    const rawMonth =
+      options.month && /^\d{4}-\d{2}$/.test(options.month)
+        ? options.month
+        : new Date().toISOString().slice(0, 7);
+    const [yearStr, monthStr] = rawMonth.split('-');
+    const year = Number(yearStr);
+    const monthIndex = Number(monthStr) - 1;
+    const periodStart = new Date(Date.UTC(year, monthIndex, 1, 0, 0, 0, 0));
+    const periodEnd = new Date(Date.UTC(year, monthIndex + 1, 1, 0, 0, 0, 0));
+    const fp = `${monthStr}${yearStr}`;
+    const branchWhere = options.branchId
+      ? { branchId: options.branchId }
+      : { branch: { businessId } };
+
+    const [business, branches, salesInvoices, purchaseInvoices, purchaseReturns, expenses] =
+      await Promise.all([
+        this.prisma.business.findUnique({
+          where: { id: businessId },
+          select: { id: true, legalName: true, tradeName: true, stateCode: true },
+        }),
+        this.prisma.branch.findMany({
+          where: { businessId, isActive: true },
+          select: { id: true, name: true, code: true, gstin: true, stateCode: true },
+          orderBy: { name: 'asc' },
+        }),
+        this.prisma.salesInvoice.findMany({
+          where: {
+            ...branchWhere,
+            documentStatus: DocumentStatus.POSTED,
+            invoiceDate: { gte: periodStart, lt: periodEnd },
+            invoiceType: { in: GST_REPORT_DOCUMENT_TYPES },
+          },
+          include: {
+            customer: {
+              select: {
+                id: true,
+                name: true,
+                gstin: true,
+                billingStateCode: true,
+                shippingStateCode: true,
+              },
+            },
+            branch: { select: { stateCode: true } },
+          },
+        }),
+        this.prisma.purchaseInvoice.findMany({
+          where: {
+            ...branchWhere,
+            isDeleted: false,
+            status: { notIn: POSTED_PURCHASE_EXCLUDED_STATUSES },
+            invoiceDate: { gte: periodStart, lt: periodEnd },
+          },
+          include: {
+            supplier: { select: { id: true, name: true, gstin: true } },
+          },
+        }),
+        this.prisma.purchaseReturn.findMany({
+          where: {
+            ...branchWhere,
+            isDeleted: false,
+            status: 'POSTED',
+            returnDate: { gte: periodStart, lt: periodEnd },
+          },
+          include: {
+            supplier: { select: { id: true, name: true, gstin: true } },
+          },
+        }),
+        this.prisma.expense.findMany({
+          where: {
+            ...branchWhere,
+            expenseDate: { gte: periodStart, lt: periodEnd },
+            taxAmount: { gt: 0 },
+          },
+        }),
+      ]);
+
+    const selectedBranch = options.branchId
+      ? branches.find((b) => b.id === options.branchId)
+      : undefined;
+    const supplierGstin =
+      selectedBranch?.gstin || branches.find((b) => b.gstin)?.gstin || '';
+    const supplierStateCode =
+      selectedBranch?.stateCode || business?.stateCode || '33';
+
+    // Table 3.1: Outward supplies
+    const t31Taxable = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
+    const t31NilExempt = { taxable: 0 };
+    const t31NonGst = { taxable: 0 };
+    const t32Map = new Map<string, { posCode: string; taxable: number; igst: number }>();
+
+    for (const inv of salesInvoices) {
+      const sign = SALES_CREDIT_DOCUMENT_TYPES.has(inv.invoiceType) ? -1 : 1;
+      const taxable = roundMoney(sign * Number(inv.taxableAmount || 0));
+      const cgst = roundMoney(sign * Number(inv.cgstAmount || 0));
+      const sgst = roundMoney(sign * Number(inv.sgstAmount || 0));
+      const igst = roundMoney(sign * Number(inv.igstAmount || 0));
+
+      if (inv.invoiceType === InvoiceType.BILL_OF_SUPPLY) {
+        t31NilExempt.taxable = roundMoney(t31NilExempt.taxable + taxable);
+      } else if (inv.invoiceType === InvoiceType.NON_GST) {
+        t31NonGst.taxable = roundMoney(t31NonGst.taxable + taxable);
+      } else {
+        t31Taxable.taxable = roundMoney(t31Taxable.taxable + taxable);
+        t31Taxable.cgst = roundMoney(t31Taxable.cgst + cgst);
+        t31Taxable.sgst = roundMoney(t31Taxable.sgst + sgst);
+        t31Taxable.igst = roundMoney(t31Taxable.igst + igst);
+      }
+
+      const customerGstin = (inv.customer?.gstin || '').trim();
+      const posCode =
+        inv.customer?.shippingStateCode ||
+        inv.customer?.billingStateCode ||
+        inv.branch?.stateCode ||
+        supplierStateCode;
+      if (!customerGstin && Number(inv.igstAmount || 0) > 0) {
+        const entry = t32Map.get(posCode) || { posCode, taxable: 0, igst: 0 };
+        entry.taxable = roundMoney(entry.taxable + taxable);
+        entry.igst = roundMoney(entry.igst + igst);
+        t32Map.set(posCode, entry);
+      }
+    }
+
+    const table32 = Array.from(t32Map.values()).sort((a, b) =>
+      a.posCode.localeCompare(b.posCode),
+    );
+
+    // Table 4: Eligible ITC, Reversals & Ineligible
+    const itcPurchases = { igst: 0, cgst: 0, sgst: 0, taxable: 0, count: 0 };
+    const itcExpenses = { igst: 0, cgst: 0, sgst: 0, taxable: 0, count: 0 };
+    const itcReversed = { igst: 0, cgst: 0, sgst: 0, taxable: 0, count: 0 };
+    const ineligibleItc = { igst: 0, cgst: 0, sgst: 0, taxable: 0, count: 0 };
+    const warnings: Array<{
+      severity: 'WARNING';
+      code: string;
+      message: string;
+      href?: string;
+    }> = [];
+
+    for (const pur of purchaseInvoices) {
+      const hasGstin = Boolean((pur.supplier?.gstin || '').trim());
+      const taxable = roundMoney(Number(pur.taxableAmount || 0));
+      const cgst = roundMoney(Number(pur.cgstAmount || 0));
+      const sgst = roundMoney(Number(pur.sgstAmount || 0));
+      const igst = roundMoney(Number(pur.igstAmount || 0));
+      if (hasGstin) {
+        itcPurchases.count += 1;
+        itcPurchases.taxable = roundMoney(itcPurchases.taxable + taxable);
+        itcPurchases.cgst = roundMoney(itcPurchases.cgst + cgst);
+        itcPurchases.sgst = roundMoney(itcPurchases.sgst + sgst);
+        itcPurchases.igst = roundMoney(itcPurchases.igst + igst);
+      } else if (cgst + sgst + igst > 0) {
+        ineligibleItc.count += 1;
+        ineligibleItc.taxable = roundMoney(ineligibleItc.taxable + taxable);
+        ineligibleItc.cgst = roundMoney(ineligibleItc.cgst + cgst);
+        ineligibleItc.sgst = roundMoney(ineligibleItc.sgst + sgst);
+        ineligibleItc.igst = roundMoney(ineligibleItc.igst + igst);
+        warnings.push({
+          severity: 'WARNING',
+          code: 'UNREGISTERED_PURCHASE_ITC',
+          message: `Purchase bill ${pur.invoiceNumber} (${pur.supplier?.name || 'Supplier'}) has GST ₹${roundMoney(cgst + sgst + igst)} but no supplier GSTIN; excluded from eligible ITC.`,
+          href: '/purchases',
+        });
+      }
+    }
+
+    for (const ret of purchaseReturns) {
+      if (!(ret.supplier?.gstin || '').trim()) continue;
+      itcReversed.count += 1;
+      itcReversed.taxable = roundMoney(itcReversed.taxable + Number(ret.taxableAmount || 0));
+      itcReversed.cgst = roundMoney(itcReversed.cgst + Number(ret.cgstAmount || 0));
+      itcReversed.sgst = roundMoney(itcReversed.sgst + Number(ret.sgstAmount || 0));
+      itcReversed.igst = roundMoney(itcReversed.igst + Number(ret.igstAmount || 0));
+    }
+
+    for (const exp of expenses) {
+      const gst = roundMoney(Number(exp.taxAmount || 0));
+      const expGstin = (exp.gstin || '').trim().toUpperCase();
+      const base = roundMoney(Math.max(0, Number(exp.amount || 0) - gst));
+      if (expGstin) {
+        const isInter = expGstin.slice(0, 2) !== supplierStateCode;
+        const igst = isInter ? gst : 0;
+        const cgst = isInter ? 0 : roundMoney(gst / 2);
+        const sgst = isInter ? 0 : roundMoney(gst - cgst);
+        itcExpenses.count += 1;
+        itcExpenses.taxable = roundMoney(itcExpenses.taxable + base);
+        itcExpenses.igst = roundMoney(itcExpenses.igst + igst);
+        itcExpenses.cgst = roundMoney(itcExpenses.cgst + cgst);
+        itcExpenses.sgst = roundMoney(itcExpenses.sgst + sgst);
+      } else {
+        ineligibleItc.count += 1;
+        ineligibleItc.taxable = roundMoney(ineligibleItc.taxable + base);
+        const cgst = roundMoney(gst / 2);
+        const sgst = roundMoney(gst - cgst);
+        ineligibleItc.cgst = roundMoney(ineligibleItc.cgst + cgst);
+        ineligibleItc.sgst = roundMoney(ineligibleItc.sgst + sgst);
+      }
+    }
+
+    const netItc = {
+      igst: roundMoney(Math.max(0, itcPurchases.igst + itcExpenses.igst - itcReversed.igst)),
+      cgst: roundMoney(Math.max(0, itcPurchases.cgst + itcExpenses.cgst - itcReversed.cgst)),
+      sgst: roundMoney(Math.max(0, itcPurchases.sgst + itcExpenses.sgst - itcReversed.sgst)),
+    };
+
+    // Table 6.1: Official GSTN Rule 88A ITC Set-off Waterfall
+    let remIgstItc = netItc.igst;
+    let remCgstItc = netItc.cgst;
+    let remSgstItc = netItc.sgst;
+
+    const outIgst = Math.max(0, t31Taxable.igst);
+    const outCgst = Math.max(0, t31Taxable.cgst);
+    const outSgst = Math.max(0, t31Taxable.sgst);
+
+    // 1. Set off Output IGST using Input IGST -> CGST -> SGST
+    const igstPaidByIgst = roundMoney(Math.min(outIgst, remIgstItc));
+    remIgstItc = roundMoney(remIgstItc - igstPaidByIgst);
+    const igstPaidByCgst = roundMoney(Math.min(outIgst - igstPaidByIgst, remCgstItc));
+    remCgstItc = roundMoney(remCgstItc - igstPaidByCgst);
+    const igstPaidBySgst = roundMoney(
+      Math.min(outIgst - igstPaidByIgst - igstPaidByCgst, remSgstItc),
+    );
+    remSgstItc = roundMoney(remSgstItc - igstPaidBySgst);
+    const igstCash = roundMoney(
+      Math.max(0, outIgst - igstPaidByIgst - igstPaidByCgst - igstPaidBySgst),
+    );
+
+    // 2. Set off Output CGST using remaining Input IGST -> CGST
+    const cgstPaidByIgst = roundMoney(Math.min(outCgst, remIgstItc));
+    remIgstItc = roundMoney(remIgstItc - cgstPaidByIgst);
+    const cgstPaidByCgst = roundMoney(Math.min(outCgst - cgstPaidByIgst, remCgstItc));
+    remCgstItc = roundMoney(remCgstItc - cgstPaidByCgst);
+    const cgstCash = roundMoney(Math.max(0, outCgst - cgstPaidByIgst - cgstPaidByCgst));
+
+    // 3. Set off Output SGST using remaining Input IGST -> SGST
+    const sgstPaidByIgst = roundMoney(Math.min(outSgst, remIgstItc));
+    remIgstItc = roundMoney(remIgstItc - sgstPaidByIgst);
+    const sgstPaidBySgst = roundMoney(Math.min(outSgst - sgstPaidByIgst, remSgstItc));
+    remSgstItc = roundMoney(remSgstItc - sgstPaidBySgst);
+    const sgstCash = roundMoney(Math.max(0, outSgst - sgstPaidByIgst - sgstPaidBySgst));
+
+    const totalOutputTax = roundMoney(outIgst + outCgst + outSgst);
+    const totalEligibleItc = roundMoney(netItc.igst + netItc.cgst + netItc.sgst);
+    const totalCashPayable = roundMoney(igstCash + cgstCash + sgstCash);
+    const carryForwardItc = roundMoney(remIgstItc + remCgstItc + remSgstItc);
+
+    return {
+      period: rawMonth,
+      fp,
+      gstin: supplierGstin,
+      legalName: business?.legalName || business?.tradeName || 'Business',
+      branches,
+      summary: {
+        outwardTaxable: t31Taxable.taxable,
+        nilExemptTaxable: t31NilExempt.taxable,
+        nonGstTaxable: t31NonGst.taxable,
+        totalOutputTax,
+        totalEligibleItc,
+        totalReversedItc: roundMoney(
+          itcReversed.igst + itcReversed.cgst + itcReversed.sgst,
+        ),
+        totalIneligibleItc: roundMoney(
+          ineligibleItc.igst + ineligibleItc.cgst + ineligibleItc.sgst,
+        ),
+        totalCashPayable,
+        carryForwardItc,
+      },
+      table31: {
+        outwardTaxable: t31Taxable,
+        outwardZeroRated: { taxable: 0, igst: 0 },
+        outwardNilExempt: t31NilExempt,
+        inwardRcm: { taxable: 0, igst: 0, cgst: 0, sgst: 0 },
+        outwardNonGst: t31NonGst,
+      },
+      table32,
+      table4: {
+        eligible: {
+          purchases: itcPurchases,
+          expenses: itcExpenses,
+          allOtherItc: {
+            igst: roundMoney(itcPurchases.igst + itcExpenses.igst),
+            cgst: roundMoney(itcPurchases.cgst + itcExpenses.cgst),
+            sgst: roundMoney(itcPurchases.sgst + itcExpenses.sgst),
+          },
+        },
+        reversed: itcReversed,
+        netItc,
+        ineligible: ineligibleItc,
+      },
+      table61: [
+        {
+          head: 'IGST',
+          taxPayable: outIgst,
+          paidThroughIgst: igstPaidByIgst,
+          paidThroughCgst: igstPaidByCgst,
+          paidThroughSgst: igstPaidBySgst,
+          taxPaidInCash: igstCash,
+          closingItcBalance: remIgstItc,
+        },
+        {
+          head: 'CGST',
+          taxPayable: outCgst,
+          paidThroughIgst: cgstPaidByIgst,
+          paidThroughCgst: cgstPaidByCgst,
+          paidThroughSgst: 0,
+          taxPaidInCash: cgstCash,
+          closingItcBalance: remCgstItc,
+        },
+        {
+          head: 'SGST / UTGST',
+          taxPayable: outSgst,
+          paidThroughIgst: sgstPaidByIgst,
+          paidThroughCgst: 0,
+          paidThroughSgst: sgstPaidBySgst,
+          taxPaidInCash: sgstCash,
+          closingItcBalance: remSgstItc,
+        },
+      ],
+      warnings,
+    };
+  }
+
+  async getEComplianceList(
+    businessId: string,
+    options: { month?: string; branchId?: string } = {},
+  ) {
+    const rawMonth =
+      options.month && /^\d{4}-\d{2}$/.test(options.month)
+        ? options.month
+        : new Date().toISOString().slice(0, 7);
+    const [yearStr, monthStr] = rawMonth.split('-');
+    const year = Number(yearStr);
+    const monthIndex = Number(monthStr) - 1;
+    const periodStart = new Date(Date.UTC(year, monthIndex, 1, 0, 0, 0, 0));
+    const periodEnd = new Date(Date.UTC(year, monthIndex + 1, 1, 0, 0, 0, 0));
+
+    const [business, branches, invoices] = await Promise.all([
+      this.prisma.business.findUnique({
+        where: { id: businessId },
+        select: {
+          id: true,
+          legalName: true,
+          tradeName: true,
+          addressLine1: true,
+          city: true,
+          pincode: true,
+          stateCode: true,
+        },
+      }),
+      this.prisma.branch.findMany({
+        where: { businessId, isActive: true },
+        select: { id: true, name: true, code: true, gstin: true, stateCode: true, addressLine1: true },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.salesInvoice.findMany({
+        where: {
+          branch: { businessId, ...(options.branchId ? { id: options.branchId } : {}) },
+          documentStatus: DocumentStatus.POSTED,
+          invoiceDate: { gte: periodStart, lt: periodEnd },
+          invoiceType: {
+            in: [
+              InvoiceType.TAX_INVOICE,
+              InvoiceType.CREDIT_NOTE,
+              InvoiceType.DEBIT_NOTE,
+              InvoiceType.DELIVERY_CHALLAN,
+            ],
+          },
+        },
+        include: {
+          customer: {
+            select: {
+              id: true,
+              name: true,
+              companyName: true,
+              gstin: true,
+              billingStreet: true,
+              billingCity: true,
+              billingPincode: true,
+              billingStateCode: true,
+              shippingStateCode: true,
+            },
+          },
+          branch: {
+            select: { id: true, name: true, code: true, gstin: true, stateCode: true, addressLine1: true },
+          },
+          items: {
+            include: {
+              variant: {
+                include: {
+                  product: {
+                    select: {
+                      id: true,
+                      name: true,
+                      hsnCode: true,
+                      unit: { select: { symbol: true, uqcCode: true } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        orderBy: [{ invoiceDate: 'desc' }, { invoiceNumber: 'desc' }],
+      }),
+    ]);
+
+    const invoiceIds = invoices.map((i) => i.id);
+    const complianceMap = new Map<string, any>();
+    if (invoiceIds.length > 0) {
+      const rows = await this.prisma.$queryRawUnsafe<any[]>(
+        `SELECT id::text AS id, irn, ack_no AS "ackNo", ack_date AS "ackDate", signed_qr_code AS "signedQrCode", irn_status AS "irnStatus", eway_bill_no AS "ewayBillNo", eway_bill_date AS "ewayBillDate", eway_bill_valid_upto AS "ewayBillValidUpto", eway_bill_status AS "ewayBillStatus"
+         FROM sales_invoices
+         WHERE id = ANY($1::uuid[])`,
+        invoiceIds,
+      );
+      for (const r of rows) complianceMap.set(r.id, r);
+    }
+
+    const selectedBranch = options.branchId
+      ? branches.find((b) => b.id === options.branchId)
+      : undefined;
+    const supplierGstin =
+      selectedBranch?.gstin || branches.find((b) => b.gstin)?.gstin || '';
+
+    const mapped = invoices.map((inv) => {
+      const comp = complianceMap.get(inv.id) || {};
+      const customerGstin = (inv.customer?.gstin || '').trim().toUpperCase();
+      const total = roundMoney(Number(inv.grandTotal || 0));
+      const eInvoiceEligible =
+        Boolean(customerGstin) && inv.invoiceType !== InvoiceType.DELIVERY_CHALLAN;
+      const ewayBillEligible =
+        total >= 50000 || inv.invoiceType === InvoiceType.DELIVERY_CHALLAN;
+      const missingHsn = (inv.items || []).some(
+        (it) => !(it.variant?.product?.hsnCode || '').trim(),
+      );
+      const posCode =
+        inv.customer?.shippingStateCode ||
+        inv.customer?.billingStateCode ||
+        inv.branch?.stateCode ||
+        business?.stateCode ||
+        '33';
+      const sellerGstin = inv.branch?.gstin || supplierGstin;
+      const dateStr = new Date(inv.invoiceDate).toISOString().slice(0, 10);
+      const [y, m, d] = dateStr.split('-');
+      const docDt = `${d}/${m}/${y}`;
+
+      const nicPayload = {
+        Version: '1.1',
+        TranDtls: {
+          TaxSch: 'GST',
+          SupTyp: customerGstin ? 'B2B' : 'B2C',
+          RegRev: 'N',
+          IgstOnIntra: 'N',
+        },
+        DocDtls: {
+          Typ:
+            inv.invoiceType === InvoiceType.CREDIT_NOTE
+              ? 'CRN'
+              : inv.invoiceType === InvoiceType.DEBIT_NOTE
+                ? 'DBN'
+                : 'INV',
+          No: inv.invoiceNumber,
+          Dt: docDt,
+        },
+        SellerDtls: {
+          Gstin: sellerGstin,
+          LglNm: business?.legalName || business?.tradeName || 'Business',
+          Addr1: inv.branch?.addressLine1 || business?.addressLine1 || 'Address',
+          Loc: business?.city || 'City',
+          Pin: Number(business?.pincode || 600001) || 600001,
+          Stcd: inv.branch?.stateCode || business?.stateCode || '33',
+        },
+        BuyerDtls: {
+          Gstin: customerGstin || 'URP',
+          LglNm: inv.customer?.companyName || inv.customer?.name || 'Customer',
+          Pos: posCode,
+          Addr1: inv.customer?.billingStreet || 'Address',
+          Loc: inv.customer?.billingCity || 'City',
+          Pin: Number(inv.customer?.billingPincode || 600001) || 600001,
+          Stcd: posCode,
+        },
+        ItemList: (inv.items || []).map((it, idx) => ({
+          SlNo: String(idx + 1),
+          PrdDesc: it.variant?.product?.name || it.description || 'Item',
+          IsServc: 'N',
+          HsnCd: it.variant?.product?.hsnCode || '',
+          Qty: Number(it.quantity || 0),
+          Unit:
+            it.variant?.product?.unit?.uqcCode ||
+            it.variant?.product?.unit?.symbol ||
+            it.unitName ||
+            'OTH',
+          UnitPrice: Number(it.unitPrice || 0),
+          TotAmt: roundMoney(Number(it.quantity || 0) * Number(it.unitPrice || 0)),
+          Discount: roundMoney(Number(it.discountAmount || 0)),
+          AssAmt: roundMoney(Number(it.taxableValue || 0)),
+          GstRt: Number(it.gstRate || 0),
+          IgstAmt: roundMoney(Number(it.igstAmount || 0)),
+          CgstAmt: roundMoney(Number(it.cgstAmount || 0)),
+          SgstAmt: roundMoney(Number(it.sgstAmount || 0)),
+          TotItemVal: roundMoney(Number(it.totalAmount || 0)),
+        })),
+        ValDtls: {
+          AssVal: roundMoney(Number(inv.taxableAmount || 0)),
+          CgstVal: roundMoney(Number(inv.cgstAmount || 0)),
+          SgstVal: roundMoney(Number(inv.sgstAmount || 0)),
+          IgstVal: roundMoney(Number(inv.igstAmount || 0)),
+          Discount: roundMoney(Number(inv.discountAmount || 0)),
+          OthChrg: roundMoney(Number(inv.additionalCharges || 0)),
+          RndOffAmt: roundMoney(Number(inv.roundOff || 0)),
+          TotInvVal: total,
+        },
+      };
+
+      return {
+        id: inv.id,
+        invoiceNumber: inv.invoiceNumber,
+        invoiceDate: dateStr,
+        invoiceType: inv.invoiceType,
+        customerName: inv.customer?.companyName || inv.customer?.name || 'Customer',
+        customerGstin: customerGstin || null,
+        posCode,
+        taxableValue: roundMoney(Number(inv.taxableAmount || 0)),
+        totalTax: roundMoney(Number(inv.totalTax || 0)),
+        grandTotal: total,
+        sellerGstin,
+        eInvoiceEligible,
+        ewayBillEligible,
+        missingHsn,
+        deliveryMetadata: inv.deliveryMetadata || {},
+        irn: comp.irn || null,
+        ackNo: comp.ackNo || null,
+        ackDate: comp.ackDate || null,
+        signedQrCode: comp.signedQrCode || null,
+        irnStatus: comp.irnStatus || (eInvoiceEligible ? 'PENDING' : 'NOT_APPLICABLE'),
+        ewayBillNo: comp.ewayBillNo || null,
+        ewayBillDate: comp.ewayBillDate || null,
+        ewayBillValidUpto: comp.ewayBillValidUpto || null,
+        ewayBillStatus: comp.ewayBillStatus || (ewayBillEligible ? 'PENDING' : 'NOT_REQUIRED'),
+        nicPayload,
+      };
+    });
+
+    return {
+      period: rawMonth,
+      gstin: supplierGstin,
+      legalName: business?.legalName || business?.tradeName || 'Business',
+      branches,
+      summary: {
+        totalDocuments: mapped.length,
+        irnEligible: mapped.filter((i) => i.eInvoiceEligible).length,
+        irnGenerated: mapped.filter((i) => i.irnStatus === 'GENERATED').length,
+        irnPending: mapped.filter((i) => i.eInvoiceEligible && i.irnStatus === 'PENDING').length,
+        ewbEligible: mapped.filter((i) => i.ewayBillEligible).length,
+        ewbGenerated: mapped.filter((i) => i.ewayBillStatus === 'GENERATED').length,
+        ewbPending: mapped.filter((i) => i.ewayBillEligible && i.ewayBillStatus === 'PENDING').length,
+      },
+      invoices: mapped,
+    };
+  }
+
+  async generateEInvoiceIrn(
+    businessId: string,
+    invoiceId: string,
+    body: { irn?: string; ackNo?: string } = {},
+  ) {
+    const inv = await this.prisma.salesInvoice.findFirst({
+      where: { id: invoiceId, branch: { businessId } },
+      include: {
+        customer: { select: { gstin: true, name: true } },
+        branch: { select: { gstin: true } },
+        items: {
+          include: {
+            variant: { include: { product: { select: { hsnCode: true, name: true } } } },
+          },
+        },
+      },
+    });
+    if (!inv) throw new NotFoundException('Sales invoice not found');
+    if (inv.documentStatus !== DocumentStatus.POSTED) {
+      throw new BadRequestException('Only posted invoices can generate an E-Invoice IRN');
+    }
+    const buyerGstin = (inv.customer?.gstin || '').trim().toUpperCase();
+    if (!buyerGstin) {
+      throw new BadRequestException('Customer GSTIN is required for E-Invoice IRN generation');
+    }
+    const sellerGstin = (inv.branch?.gstin || '').trim().toUpperCase();
+    if (!sellerGstin) {
+      throw new BadRequestException('Branch GSTIN must be configured before generating an IRN');
+    }
+    const missingHsnItem = (inv.items || []).find(
+      (it) => !(it.variant?.product?.hsnCode || '').trim(),
+    );
+    if (missingHsnItem) {
+      throw new BadRequestException(
+        `Missing HSN/SAC code on "${missingHsnItem.variant?.product?.name || missingHsnItem.description || 'Item'}"`,
+      );
+    }
+
+    const fy = (() => {
+      const d = new Date(inv.invoiceDate);
+      const y = d.getUTCFullYear();
+      const m = d.getUTCMonth() + 1;
+      const sy = m >= 4 ? y : y - 1;
+      return `${sy}-${String((sy + 1) % 100).padStart(2, '0')}`;
+    })();
+    const irn =
+      body.irn?.trim() ||
+      createHash('sha256')
+        .update(`${sellerGstin}|${fy}|INV|${inv.invoiceNumber}|${inv.id}`)
+        .digest('hex');
+    const ackNo = body.ackNo?.trim() || `1${String(Date.now()).slice(-13)}`;
+    const ackDate = new Date();
+    const signedQrCode = JSON.stringify({
+      SellerGstin: sellerGstin,
+      BuyerGstin: buyerGstin,
+      DocNo: inv.invoiceNumber,
+      DocDt: new Date(inv.invoiceDate).toISOString().slice(0, 10),
+      TotInvVal: Number(inv.grandTotal || 0),
+      Irn: irn,
+      AckNo: ackNo,
+    });
+
+    await this.prisma.$executeRawUnsafe(
+      `UPDATE sales_invoices
+       SET irn = $1, ack_no = $2, ack_date = $3, signed_qr_code = $4, irn_status = 'GENERATED'
+       WHERE id = $5::uuid`,
+      irn,
+      ackNo,
+      ackDate,
+      signedQrCode,
+      inv.id,
+    );
+
+    return {
+      id: inv.id,
+      invoiceNumber: inv.invoiceNumber,
+      irn,
+      ackNo,
+      ackDate,
+      signedQrCode,
+      irnStatus: 'GENERATED',
+    };
+  }
+
+  async cancelEInvoiceIrn(businessId: string, invoiceId: string, reason?: string) {
+    const inv = await this.prisma.salesInvoice.findFirst({
+      where: { id: invoiceId, branch: { businessId } },
+      select: { id: true, invoiceNumber: true },
+    });
+    if (!inv) throw new NotFoundException('Sales invoice not found');
+    const rows = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT irn_status AS "irnStatus", ack_date AS "ackDate" FROM sales_invoices WHERE id = $1::uuid`,
+      inv.id,
+    );
+    const current = rows[0];
+    if (!current || current.irnStatus !== 'GENERATED') {
+      throw new BadRequestException('No active IRN found to cancel');
+    }
+    if (current.ackDate) {
+      const hoursElapsed = (Date.now() - new Date(current.ackDate).getTime()) / 3600000;
+      if (hoursElapsed > 24) {
+        throw new BadRequestException(
+          'NIC E-Invoice IRN can only be cancelled within 24 hours of generation. Issue a Credit Note instead.',
+        );
+      }
+    }
+    await this.prisma.$executeRawUnsafe(
+      `UPDATE sales_invoices SET irn_status = 'CANCELLED' WHERE id = $1::uuid`,
+      inv.id,
+    );
+    return { id: inv.id, irnStatus: 'CANCELLED', reason: reason || 'Cancelled by user' };
+  }
+
+  async generateEwayBill(
+    businessId: string,
+    invoiceId: string,
+    body: {
+      transportMode?: string;
+      distanceKm?: number;
+      vehicleNumber?: string;
+      transporterId?: string;
+      transporterName?: string;
+      ewayBillNo?: string;
+    },
+  ) {
+    const inv = await this.prisma.salesInvoice.findFirst({
+      where: { id: invoiceId, branch: { businessId } },
+      select: { id: true, invoiceNumber: true, documentStatus: true, deliveryMetadata: true },
+    });
+    if (!inv) throw new NotFoundException('Sales invoice not found');
+    if (inv.documentStatus !== DocumentStatus.POSTED) {
+      throw new BadRequestException('Only posted documents can generate an E-Way Bill');
+    }
+
+    const mode = (body.transportMode || 'ROAD').toUpperCase();
+    const distanceKm = Math.max(1, Number(body.distanceKm || 50));
+    const vehicleNumber = (body.vehicleNumber || '').trim().toUpperCase();
+    if (mode === 'ROAD' && !vehicleNumber && !(body.transporterId || '').trim()) {
+      throw new BadRequestException(
+        'Provide either Vehicle Number or Transporter ID for Road E-Way Bill',
+      );
+    }
+
+    const ewayBillNo =
+      body.ewayBillNo?.trim() || `3${String(Date.now()).slice(-11)}`;
+    const now = new Date();
+    const validityDays = Math.max(1, Math.ceil(distanceKm / 200));
+    const validUpto = new Date(now.getTime() + validityDays * 86400000);
+    const mergedMeta = {
+      ...((inv.deliveryMetadata as Record<string, any>) || {}),
+      transportMode: mode,
+      distanceKm,
+      vehicleNumber: vehicleNumber || undefined,
+      transporterId: body.transporterId?.trim() || undefined,
+      transporterName: body.transporterName?.trim() || undefined,
+      ewayBillNumber: ewayBillNo,
+    };
+
+    await this.prisma.salesInvoice.update({
+      where: { id: inv.id },
+      data: { deliveryMetadata: mergedMeta },
+    });
+    await this.prisma.$executeRawUnsafe(
+      `UPDATE sales_invoices
+       SET eway_bill_no = $1, eway_bill_date = $2, eway_bill_valid_upto = $3, eway_bill_status = 'GENERATED'
+       WHERE id = $4::uuid`,
+      ewayBillNo,
+      now,
+      validUpto,
+      inv.id,
+    );
+
+    return {
+      id: inv.id,
+      invoiceNumber: inv.invoiceNumber,
+      ewayBillNo,
+      ewayBillDate: now,
+      ewayBillValidUpto: validUpto,
+      ewayBillStatus: 'GENERATED',
+    };
+  }
+
+  async cancelEwayBill(businessId: string, invoiceId: string, reason?: string) {
+    const inv = await this.prisma.salesInvoice.findFirst({
+      where: { id: invoiceId, branch: { businessId } },
+      select: { id: true },
+    });
+    if (!inv) throw new NotFoundException('Sales invoice not found');
+    await this.prisma.$executeRawUnsafe(
+      `UPDATE sales_invoices SET eway_bill_status = 'CANCELLED' WHERE id = $1::uuid`,
+      inv.id,
+    );
+    return { id: inv.id, ewayBillStatus: 'CANCELLED', reason: reason || 'Cancelled by user' };
+  }
+
+  async getOperationalAlerts(businessId: string, branchId?: string) {
+    const branchWhere = branchId ? { branchId } : { branch: { businessId } };
+    const now = new Date();
+    const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const dueSoonCutoff = new Date(todayStart.getTime() + 7 * 86400000);
+
+    const [stockBalances, supplierBills, customerInvoices] = await Promise.all([
+      this.prisma.stockBalance.findMany({
+        where: branchWhere,
+        include: {
+          branch: { select: { name: true } },
+          variant: {
+            include: {
+              product: {
+                select: {
+                  id: true,
+                  name: true,
+                  isActive: true,
+                  minStockLevel: true,
+                  unit: { select: { symbol: true } },
+                },
+              },
+            },
+          },
+        },
+      }),
+      this.prisma.purchaseInvoice.findMany({
+        where: {
+          ...branchWhere,
+          isDeleted: false,
+          status: { notIn: POSTED_PURCHASE_EXCLUDED_STATUSES },
+          balanceAmount: { gt: 0 },
+          dueDate: { lte: dueSoonCutoff },
+        },
+        include: { supplier: { select: { name: true } } },
+        orderBy: { dueDate: 'asc' },
+        take: 25,
+      }),
+      this.prisma.salesInvoice.findMany({
+        where: {
+          ...branchWhere,
+          documentStatus: DocumentStatus.POSTED,
+          paymentStatus: { in: [PaymentStatus.UNPAID, PaymentStatus.PARTIALLY_PAID] },
+          invoiceType: {
+            in: [InvoiceType.TAX_INVOICE, InvoiceType.BILL_OF_SUPPLY, InvoiceType.POS_RECEIPT],
+          },
+          dueDate: { lte: dueSoonCutoff },
+        },
+        include: { customer: { select: { name: true, companyName: true } } },
+        orderBy: { dueDate: 'asc' },
+        take: 25,
+      }),
+    ]);
+
+    type AlertItem = {
+      id: string;
+      category: 'OUT_OF_STOCK' | 'LOW_STOCK' | 'SUPPLIER_PAYABLE' | 'CUSTOMER_DUE';
+      severity: 'CRITICAL' | 'WARNING';
+      title: string;
+      message: string;
+      href: string;
+      date?: string;
+    };
+
+    const alerts: AlertItem[] = [];
+    let outOfStockCount = 0;
+    let lowStockCount = 0;
+
+    for (const sb of stockBalances) {
+      if (!sb.variant || sb.variant.isActive === false || sb.variant.product?.isActive === false) {
+        continue;
+      }
+      const qty = Number(sb.quantity || 0);
+      const minLevel = Number(sb.variant.minStockLevel ?? sb.variant.product?.minStockLevel ?? 0);
+      const unitSymbol = sb.variant.product?.unit?.symbol || 'PCS';
+      const label =
+        sb.variant.name && sb.variant.name !== 'Standard'
+          ? `${sb.variant.product.name} (${sb.variant.name})`
+          : sb.variant.product.name;
+
+      if (qty <= 0) {
+        outOfStockCount += 1;
+        alerts.push({
+          id: `oos:${sb.id}`,
+          category: 'OUT_OF_STOCK',
+          severity: 'CRITICAL',
+          title: `Out of Stock: ${label}`,
+          message: `${sb.variant.sku} · 0 ${unitSymbol} in ${sb.branch?.name || 'Branch'}`,
+          href: '/inventory',
+        });
+      } else if (minLevel > 0 && qty <= minLevel) {
+        lowStockCount += 1;
+        alerts.push({
+          id: `low:${sb.id}`,
+          category: 'LOW_STOCK',
+          severity: 'WARNING',
+          title: `Low Stock: ${label}`,
+          message: `${sb.variant.sku} · ${qty} ${unitSymbol} left (min ${minLevel})`,
+          href: '/inventory',
+        });
+      }
+    }
+
+    let supplierPayableCount = 0;
+    for (const bill of supplierBills) {
+      const bal = roundMoney(Number(bill.balanceAmount || 0));
+      if (bal <= 0.01) continue;
+      supplierPayableCount += 1;
+      const due = bill.dueDate ? new Date(bill.dueDate) : null;
+      const isOverdue = Boolean(due && due < todayStart);
+      const dueStr = due ? due.toISOString().slice(0, 10) : 'Immediate';
+      alerts.push({
+        id: `pay:${bill.id}`,
+        category: 'SUPPLIER_PAYABLE',
+        severity: isOverdue ? 'CRITICAL' : 'WARNING',
+        title: `${isOverdue ? 'Supplier Payable Overdue' : 'Supplier Payable Due'}: ${bill.supplier?.name || 'Supplier'}`,
+        message: `${bill.invoiceNumber} · ₹${bal.toLocaleString('en-IN', { minimumFractionDigits: 2 })} · Due ${dueStr}`,
+        href: '/purchases',
+        date: dueStr,
+      });
+    }
+
+    let customerDueCount = 0;
+    for (const inv of customerInvoices) {
+      const bal = roundMoney(Number(inv.grandTotal || 0) - Number(inv.paidAmount || 0));
+      if (bal <= 0.01) continue;
+      customerDueCount += 1;
+      const due = new Date(inv.dueDate);
+      const isOverdue = due < todayStart;
+      const dueStr = due.toISOString().slice(0, 10);
+      alerts.push({
+        id: `due:${inv.id}`,
+        category: 'CUSTOMER_DUE',
+        severity: isOverdue ? 'CRITICAL' : 'WARNING',
+        title: `${isOverdue ? 'Customer Credit Overdue' : 'Customer Credit Due Soon'}: ${inv.customer?.companyName || inv.customer?.name || 'Customer'}`,
+        message: `${inv.invoiceNumber} · ₹${bal.toLocaleString('en-IN', { minimumFractionDigits: 2 })} · Due ${dueStr}`,
+        href: `/sales/${inv.id}`,
+        date: dueStr,
+      });
+    }
+
+    alerts.sort((a, b) => {
+      if (a.severity !== b.severity) return a.severity === 'CRITICAL' ? -1 : 1;
+      return 0;
+    });
+
+    return {
+      counts: {
+        total: outOfStockCount + lowStockCount + supplierPayableCount + customerDueCount,
+        outOfStock: outOfStockCount,
+        lowStock: lowStockCount,
+        supplierPayables: supplierPayableCount,
+        customerDues: customerDueCount,
+      },
+      alerts: alerts.slice(0, 50),
     };
   }
 }

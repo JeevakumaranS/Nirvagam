@@ -1,19 +1,27 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
-  Search,
-  Moon,
-  Sun,
-  LogOut,
+  AlertTriangle,
+  Bell,
+  CheckCheck,
   ChevronRight,
-  Menu,
+  Clock,
   Globe,
+  LogOut,
+  Menu,
+  Moon,
+  PackageX,
   PanelLeftClose,
   PanelLeftOpen,
+  RefreshCw,
+  Search,
+  Sun,
+  Wallet,
 } from 'lucide-react';
+import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { SUPPORTED_LOCALES, SupportedLocale, useI18n } from '@/lib/i18n';
 import { REPORT_GROUPS, REPORT_REGISTRY } from '@/services/reports/report-registry';
@@ -132,8 +140,120 @@ export function Topbar({
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
 }) {
+  const router = useRouter();
   const { user, theme, toggleTheme, textSize, setTextSize, logout } = useAuth();
   const { locale, setLocale, t } = useI18n();
+
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifLoading, setNotifLoading] = useState(false);
+  const [notifFilter, setNotifFilter] = useState<'ALL' | 'STOCK' | 'PAYABLE' | 'DUE'>('ALL');
+  const [alerts, setAlerts] = useState<
+    Array<{
+      id: string;
+      category: 'OUT_OF_STOCK' | 'LOW_STOCK' | 'SUPPLIER_PAYABLE' | 'CUSTOMER_DUE';
+      severity: 'CRITICAL' | 'WARNING';
+      title: string;
+      message: string;
+      href: string;
+      date?: string;
+    }>
+  >([]);
+  const [alertCounts, setAlertCounts] = useState({
+    total: 0,
+    outOfStock: 0,
+    lowStock: 0,
+    supplierPayables: 0,
+    customerDues: 0,
+  });
+  const [readIds, setReadIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem('nirvagam_read_alerts');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const notifBoxRef = useRef<HTMLDivElement>(null);
+
+  const loadAlerts = useCallback(async () => {
+    if (!user) return;
+    setNotifLoading(true);
+    try {
+      const res = await apiFetch('/reports/alerts');
+      const data = res?.data || res;
+      if (data && Array.isArray(data.alerts)) {
+        setAlerts(data.alerts);
+        setAlertCounts(
+          data.counts || {
+            total: data.alerts.length,
+            outOfStock: 0,
+            lowStock: 0,
+            supplierPayables: 0,
+            customerDues: 0,
+          },
+        );
+      }
+    } catch {
+      // keep silent in global topbar
+    } finally {
+      setNotifLoading(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void loadAlerts();
+    const interval = window.setInterval(() => {
+      void loadAlerts();
+    }, 120000);
+    return () => window.clearInterval(interval);
+  }, [loadAlerts]);
+
+  useEffect(() => {
+    const onPointerDown = (event: MouseEvent) => {
+      if (notifBoxRef.current && !notifBoxRef.current.contains(event.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNotifOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  const readSet = useMemo(() => new Set(readIds), [readIds]);
+  const unreadCount = useMemo(
+    () => alerts.filter((a) => !readSet.has(a.id)).length,
+    [alerts, readSet],
+  );
+
+  const markRead = (ids: string[]) => {
+    setReadIds((prev) => {
+      const next = Array.from(new Set([...prev, ...ids])).slice(-200);
+      try {
+        localStorage.setItem('nirvagam_read_alerts', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const filteredAlerts = useMemo(() => {
+    if (notifFilter === 'ALL') return alerts;
+    if (notifFilter === 'STOCK') {
+      return alerts.filter((a) => a.category === 'OUT_OF_STOCK' || a.category === 'LOW_STOCK');
+    }
+    if (notifFilter === 'PAYABLE') {
+      return alerts.filter((a) => a.category === 'SUPPLIER_PAYABLE');
+    }
+    return alerts.filter((a) => a.category === 'CUSTOMER_DUE');
+  }, [alerts, notifFilter]);
 
   return (
     <header className="min-h-12 px-3 sm:px-5 flex items-center gap-3 macos-vibrancy border-b border-border/80 shrink-0 select-none transition-colors duration-200">
@@ -237,6 +357,156 @@ export function Topbar({
             <Sun className="w-3.5 h-3.5 stroke-[1.5]" />
           )}
         </button>
+
+        {/* Notifications Bell (Top-Right) */}
+        <div className="relative" ref={notifBoxRef}>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !notifOpen;
+              setNotifOpen(next);
+              if (next) void loadAlerts();
+            }}
+            title="Operational Alerts & Notifications"
+            aria-label="Notifications"
+            aria-expanded={notifOpen}
+            className="relative w-8 h-8 rounded-lg flex items-center justify-center text-text-secondary hover:text-text-primary hover:bg-black/5 dark:hover:bg-white/5 active:scale-95 transition-all"
+          >
+            <Bell className="w-4 h-4 stroke-[1.75]" />
+            {unreadCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-[10px] font-bold leading-4 text-white text-center tabular-nums shadow-sm">
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
+            )}
+          </button>
+
+          {notifOpen && (
+            <div className="absolute right-0 mt-2 w-[340px] sm:w-[400px] rounded-xl border border-border bg-surface shadow-xl z-50 overflow-hidden">
+              <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-text-primary">
+                    Notifications
+                  </span>
+                  {unreadCount > 0 && (
+                    <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 tabular-nums">
+                      {unreadCount} new
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => markRead(alerts.map((a) => a.id))}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent/10"
+                    >
+                      <CheckCheck className="w-3.5 h-3.5" />
+                      Mark all read
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void loadAlerts()}
+                    title="Refresh alerts"
+                    className="rounded-md p-1 text-text-tertiary hover:bg-surface-secondary hover:text-text-primary"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${notifLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1 border-b border-border bg-surface-secondary/40 px-3 py-2 text-[11px]">
+                {[
+                  { id: 'ALL' as const, label: `All (${alertCounts.total})` },
+                  {
+                    id: 'STOCK' as const,
+                    label: `Stock (${alertCounts.outOfStock + alertCounts.lowStock})`,
+                  },
+                  {
+                    id: 'PAYABLE' as const,
+                    label: `Payables (${alertCounts.supplierPayables})`,
+                  },
+                  {
+                    id: 'DUE' as const,
+                    label: `Customer Dues (${alertCounts.customerDues})`,
+                  },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setNotifFilter(f.id)}
+                    className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                      notifFilter === f.id
+                        ? 'bg-primary text-white'
+                        : 'text-text-secondary hover:bg-surface hover:text-text-primary'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="max-h-[380px] overflow-y-auto divide-y divide-border/70">
+                {filteredAlerts.length === 0 ? (
+                  <div className="px-4 py-10 text-center text-xs text-text-secondary">
+                    No active alerts in this category.
+                  </div>
+                ) : (
+                  filteredAlerts.map((alert) => {
+                    const isUnread = !readSet.has(alert.id);
+                    const icon =
+                      alert.category === 'OUT_OF_STOCK' ? (
+                        <PackageX className="w-4 h-4 text-rose-600" />
+                      ) : alert.category === 'LOW_STOCK' ? (
+                        <AlertTriangle className="w-4 h-4 text-amber-600" />
+                      ) : alert.category === 'SUPPLIER_PAYABLE' ? (
+                        <Wallet
+                          className={`w-4 h-4 ${
+                            alert.severity === 'CRITICAL' ? 'text-rose-600' : 'text-amber-600'
+                          }`}
+                        />
+                      ) : (
+                        <Clock
+                          className={`w-4 h-4 ${
+                            alert.severity === 'CRITICAL' ? 'text-rose-600' : 'text-amber-600'
+                          }`}
+                        />
+                      );
+                    return (
+                      <button
+                        key={alert.id}
+                        type="button"
+                        onClick={() => {
+                          markRead([alert.id]);
+                          setNotifOpen(false);
+                          router.push(alert.href);
+                        }}
+                        className={`w-full px-4 py-3 text-left transition-colors hover:bg-surface-secondary/60 flex items-start gap-3 ${
+                          isUnread ? 'bg-accent/5' : ''
+                        }`}
+                      >
+                        <div className="mt-0.5 shrink-0">{icon}</div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[13px] font-semibold text-text-primary">
+                              {alert.title}
+                            </span>
+                            {isUnread && (
+                              <span className="h-2 w-2 shrink-0 rounded-full bg-rose-600" />
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-[12px] text-text-secondary">
+                            {alert.message}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2.5 sm:pl-3 sm:border-l border-border/70">
           <div className="w-6 h-6 rounded-full bg-accent/15 text-accent flex items-center justify-center font-semibold text-[11px] shadow-sm">

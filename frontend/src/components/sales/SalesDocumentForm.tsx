@@ -3336,10 +3336,9 @@ export function SalesDocumentForm({
               name: charge.name,
               amount: charge.amount,
               gstRate: charge.gstRate,
-              gstAmount:
-                previewSellerRegistered && invoiceType !== InvoiceType.BILL_OF_SUPPLY
-                  ? Number(((Number(charge.amount || 0) * Number(charge.gstRate || 0)) / 100).toFixed(2))
-                  : 0,
+              gstAmount: previewSellerRegistered
+                ? Number(((Number(charge.amount || 0) * Number(charge.gstRate || 0)) / 100).toFixed(2))
+                : 0,
             }))}
             roundOffAmount={roundOffAmount}
             grandTotal={grandTotal}
