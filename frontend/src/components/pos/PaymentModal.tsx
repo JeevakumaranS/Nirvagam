@@ -194,9 +194,10 @@ export function PaymentModal({
     totalCash > cashNeeded ? round2(totalCash - cashNeeded) : 0;
 
   const isPartial = totalPaid > 0 && totalPaid < grandTotal;
+  const maxPaymentAmount = Math.max(1000000, grandTotal);
   const maxAllowedCurrent =
     activeMode === "CASH"
-      ? 1000000
+      ? maxPaymentAmount
       : Math.max(
           0,
           round2(grandTotal - (isSplitActive ? splitSumOtherThanActive : 0)),
@@ -205,7 +206,7 @@ export function PaymentModal({
     amountInput.trim() !== "" &&
     (Number.isNaN(parsedCurrent) ||
       parsedCurrent < 0 ||
-      parsedCurrent > 1000000 ||
+      parsedCurrent > maxPaymentAmount ||
       (activeMode !== "CASH" && parsedCurrent > maxAllowedCurrent));
   const canConfirm =
     !submitting &&
@@ -769,7 +770,7 @@ export function PaymentModal({
                                 nextRaw === "" || nextRaw === "."
                                   ? 0
                                   : Number(nextRaw);
-                              if (Number.isNaN(val) || val > 1000000) return;
+                              if (Number.isNaN(val) || val > maxPaymentAmount) return;
                               updateSplitAmountWithAutoRemaining(
                                 line.id,
                                 nextRaw,
