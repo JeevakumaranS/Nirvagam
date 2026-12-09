@@ -25,6 +25,7 @@ import {
 import { apiFetch } from "@/lib/api";
 import {
   INDIAN_STATES,
+  ALLOWED_GST_RATES,
   validateCustomerGstin,
 } from "@/lib/indian-states";
 import { playPosBeep } from "@/services/pos/hardware";
@@ -99,6 +100,7 @@ type UiPaymentMode = PaymentMode | "CREDIT";
 interface SalesExtraCharge {
   name: string;
   amount: string;
+  gstRate: number;
 }
 
 const normalizeSalesExtraCharge = (
@@ -106,6 +108,7 @@ const normalizeSalesExtraCharge = (
     type?: unknown;
     name?: unknown;
     amount?: unknown;
+    gstRate?: unknown;
   },
 ): SalesExtraCharge => {
   const savedName = typeof charge.name === "string" ? charge.name.trim() : "";
@@ -120,6 +123,7 @@ const normalizeSalesExtraCharge = (
   return {
     name,
     amount: String(charge.amount ?? ""),
+    gstRate: Number(charge.gstRate ?? 0),
   };
 };
 
@@ -1258,6 +1262,10 @@ export function SalesDocumentForm({
       pricesIncludeTax: false,
       sellerRegisteredForGst: previewSellerRegistered,
       otherCharges: additionalChargesTotal,
+      taxableCharges: charges.map((charge) => ({
+        amount: Math.max(0, Number(charge.amount || 0)),
+        gstRate: Number(charge.gstRate || 0),
+      })),
       taxMode: invoiceType === InvoiceType.BILL_OF_SUPPLY ? "NONE" : "GST",
     },
   );
@@ -1684,7 +1692,7 @@ export function SalesDocumentForm({
                 type: "Other",
                 name: charge.name,
                 amount: Math.max(0, Number(charge.amount || 0)),
-                gstRate: 0,
+                gstRate: Number(charge.gstRate || 0),
               })),
         deliveryMetadata:
           invoiceType === InvoiceType.DELIVERY_CHALLAN
@@ -1938,7 +1946,7 @@ export function SalesDocumentForm({
         )}
 
         {/* Two-column layout: 70% cards left, 30% sticky summary right */}
-        <div className="sales-document-layout grid grid-cols-1 gap-6 items-start">
+        <div className="sales-document-layout grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]">
           {/* LEFT COLUMN */}
           <div className="space-y-6 min-w-0">
             {/* CARD 1: DOCUMENT DETAILS */}
@@ -3002,6 +3010,7 @@ export function SalesDocumentForm({
                   {
                     name: availableAdditionalCharges[0] || "",
                     amount: "",
+                    gstRate: 0,
                   },
                 ])
               }
@@ -3071,6 +3080,7 @@ export function SalesDocumentForm({
                             {
                               name: availableAdditionalCharges[0] || "",
                               amount: "",
+                              gstRate: 0,
                             },
                           ]);
                         }
@@ -3079,11 +3089,29 @@ export function SalesDocumentForm({
                     />
                   </div>
                 );
+                const gstControl = (
+                  <select
+                    id={`charge-gst-rate-${index}`}
+                    aria-label={`GST rate for charge ${index + 1}`}
+                    value={String(charge.gstRate || 0)}
+                    onChange={(event) =>
+                      updateCharge({ gstRate: Number(event.target.value) })
+                    }
+                    className="h-[44px] w-full rounded-lg border border-border bg-surface px-3 text-md text-text-primary focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/40"
+                  >
+                    {ALLOWED_GST_RATES.map((rate) => (
+                      <option key={rate} value={rate}>
+                        GST {rate}%
+                      </option>
+                    ))}
+                  </select>
+                );
                 return (
                   <BillChargeRow
                     key={index}
                     typeControl={typeControl}
                     amountControl={amountControl}
+                    gstControl={gstControl}
                     onRemove={() =>
                       setCharges((current) =>
                         current.filter((_, itemIndex) => itemIndex !== index),
@@ -3307,6 +3335,11 @@ export function SalesDocumentForm({
             charges={activeChargeRows.map((charge) => ({
               name: charge.name,
               amount: charge.amount,
+              gstRate: charge.gstRate,
+              gstAmount:
+                previewSellerRegistered && invoiceType !== InvoiceType.BILL_OF_SUPPLY
+                  ? Number(((Number(charge.amount || 0) * Number(charge.gstRate || 0)) / 100).toFixed(2))
+                  : 0,
             }))}
             roundOffAmount={roundOffAmount}
             grandTotal={grandTotal}
