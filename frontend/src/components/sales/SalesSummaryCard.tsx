@@ -23,7 +23,7 @@ export interface SalesSummaryCardProps {
   isInterState: boolean;
   pricesIncludeTax: boolean;
   additionalCharges: number;
-  charges: Array<{ name: string; amount: string }>;
+  charges: Array<{ name: string; amount: string; gstRate?: number; gstAmount?: number }>;
   roundOffAmount: number;
   grandTotal: number;
   amountReceived: number;
@@ -336,9 +336,17 @@ export function SalesSummaryCard({
                 >
                   <span className="min-w-0 truncate">
                     {charge.name || "Extra charge"}
+                    {Number(charge.gstRate || 0) > 0 && (
+                      <span className="ml-1 text-text-tertiary">(GST {charge.gstRate}%)</span>
+                    )}
                   </span>
-                  <span className="shrink-0 font-sans tabular-nums">
-                    {formatInr(Number(charge.amount || 0))}
+                  <span className="shrink-0 text-right font-sans tabular-nums">
+                    <span className="block">{formatInr(Number(charge.amount || 0))}</span>
+                    {Number(charge.gstAmount || 0) > 0 && (
+                      <span className="block text-[11px] text-text-tertiary">
+                        + {formatInr(Number(charge.gstAmount || 0))} GST
+                      </span>
+                    )}
                   </span>
                 </div>
               ))}

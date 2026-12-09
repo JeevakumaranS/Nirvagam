@@ -222,6 +222,7 @@ export class TenantProvisioningService {
             ('4020', 'Service Income', 'INCOME', 'Service Income', 'SERVICE_INCOME', FALSE, FALSE),
             ('5010', 'Cost of Goods Sold (COGS)', 'EXPENSE', 'COGS', 'COGS', FALSE, FALSE),
             ('5020', 'Purchase Expenses', 'EXPENSE', 'Purchases', 'PURCHASES', FALSE, FALSE),
+            ('5045', 'Freight Outward', 'EXPENSE', 'Transport', 'FREIGHT_OUTWARD', FALSE, FALSE),
             ('5025', 'Purchase Price Variance', 'EXPENSE', 'Purchases', 'PURCHASE_VARIANCE', FALSE, FALSE),
             ('5030', 'Purchase Discounts', 'INCOME', 'Other Income', 'DISCOUNT_RECEIVED', FALSE, FALSE),
             ('5040', 'Freight Inward', 'EXPENSE', 'Transport', 'FREIGHT_INWARD', FALSE, FALSE),

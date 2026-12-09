@@ -48,6 +48,8 @@ const ACCOUNTING_DOCUMENT_TYPES = new Set<string>([
   InvoiceType.DEBIT_NOTE,
 ]);
 
+const ALLOWED_SALES_GST_RATES = new Set([0, 0.1, 0.25, 3, 5, 12, 18, 28]);
+
 const STOCK_OUT_DOCUMENT_TYPES = new Set<string>([
   InvoiceType.TAX_INVOICE,
   InvoiceType.BILL_OF_SUPPLY,
@@ -525,6 +527,13 @@ export class SalesService {
           );
         }
       }
+      for (const charge of dto.additionalChargeLines || []) {
+        if (Number(charge.gstRate) !== 0) {
+          throw new BadRequestException(
+            "Non-zero GST rate is not allowed on Bill of Supply charges",
+          );
+        }
+      }
     }
 
     if (invoiceType === InvoiceType.TAX_INVOICE) {
@@ -537,11 +546,17 @@ export class SalesService {
           "Due Date cannot be earlier than Issue Date",
         );
       }
-      const allowedRates = new Set([0, 0.1, 0.25, 3, 5, 12, 18, 28]);
       for (const item of dto.items) {
-        if (!allowedRates.has(Number(item.gstRate))) {
+        if (!ALLOWED_SALES_GST_RATES.has(Number(item.gstRate))) {
           throw new BadRequestException(
             `Invalid GST rate ${item.gstRate}%. Allowed rates: 0, 0.1, 0.25, 3, 5, 12, 18, 28`,
+          );
+        }
+      }
+      for (const charge of dto.additionalChargeLines || []) {
+        if (!ALLOWED_SALES_GST_RATES.has(Number(charge.gstRate))) {
+          throw new BadRequestException(
+            `Invalid GST rate ${charge.gstRate}% on additional charge. Allowed rates: 0, 0.1, 0.25, 3, 5, 12, 18, 28`,
           );
         }
       }
@@ -672,6 +687,25 @@ export class SalesService {
     const additionalCharges = additionalChargeLines
       ? additionalChargeLines.reduce((total, charge) => total + charge.amount, 0)
       : dto.additionalCharges || 0;
+
+    if (invoiceType === InvoiceType.BILL_OF_SUPPLY) {
+      for (const charge of additionalChargeLines || []) {
+        if (Number(charge.gstRate) !== 0) {
+          throw new BadRequestException(
+            "Non-zero GST rate is not allowed on Bill of Supply charges",
+          );
+        }
+      }
+    }
+    if (invoiceType === InvoiceType.TAX_INVOICE) {
+      for (const charge of additionalChargeLines || []) {
+        if (!ALLOWED_SALES_GST_RATES.has(Number(charge.gstRate))) {
+          throw new BadRequestException(
+            `Invalid GST rate ${charge.gstRate}% on additional charge. Allowed rates: 0, 0.1, 0.25, 3, 5, 12, 18, 28`,
+          );
+        }
+      }
+    }
     const otherChargesRevenueBase = additionalCharges;
     const resolveItemTaxInclusive = (item: CreateInvoiceDto["items"][number]) =>
       invoiceType === InvoiceType.BILL_OF_SUPPLY
@@ -722,6 +756,10 @@ export class SalesService {
             : dto.pricesIncludeTax || false,
         sellerRegisteredForGst,
         otherCharges: additionalCharges,
+        taxableCharges: (additionalChargeLines || []).map((charge) => ({
+          amount: charge.amount,
+          gstRate: charge.gstRate,
+        })),
         taxMode: invoiceType === InvoiceType.BILL_OF_SUPPLY ? "NONE" : "GST",
       },
     );
@@ -1239,7 +1277,7 @@ export class SalesService {
                 type: charge.type,
                 name: charge.name || "",
                 amount: charge.amount,
-                gstRate: 0,
+                gstRate: charge.gstRate,
               })) as Prisma.InputJsonValue)
             : undefined,
           pricesIncludeTax: dto.pricesIncludeTax || false,
@@ -1859,6 +1897,25 @@ export class SalesService {
       ? additionalChargeLines.reduce((total, charge) => total + charge.amount, 0)
       : dto.additionalCharges || 0;
 
+    if (invoiceType === InvoiceType.BILL_OF_SUPPLY) {
+      for (const charge of additionalChargeLines || []) {
+        if (Number(charge.gstRate) !== 0) {
+          throw new BadRequestException(
+            "Non-zero GST rate is not allowed on Bill of Supply charges",
+          );
+        }
+      }
+    }
+    if (invoiceType === InvoiceType.TAX_INVOICE) {
+      for (const charge of additionalChargeLines || []) {
+        if (!ALLOWED_SALES_GST_RATES.has(Number(charge.gstRate))) {
+          throw new BadRequestException(
+            `Invalid GST rate ${charge.gstRate}% on additional charge. Allowed rates: 0, 0.1, 0.25, 3, 5, 12, 18, 28`,
+          );
+        }
+      }
+    }
+
     const variantIds = Array.from(
       new Set(dto.items.map((item) => item.variantId)),
     );
@@ -1909,6 +1966,10 @@ export class SalesService {
           invoiceType !== InvoiceType.BILL_OF_SUPPLY &&
           invoiceType !== InvoiceType.NON_GST,
         otherCharges: additionalCharges,
+        taxableCharges: (additionalChargeLines || []).map((charge) => ({
+          amount: charge.amount,
+          gstRate: charge.gstRate,
+        })),
         taxMode: invoiceType === InvoiceType.BILL_OF_SUPPLY ? "NONE" : "GST",
       },
     );
@@ -1935,7 +1996,7 @@ export class SalesService {
                 type: charge.type,
                 name: charge.name || "",
                 amount: charge.amount,
-                gstRate: 0,
+                gstRate: charge.gstRate,
               })) as Prisma.InputJsonValue)
             : undefined,
           pricesIncludeTax: Boolean(dto.pricesIncludeTax),

@@ -47,6 +47,7 @@ const ESSENTIAL_SYSTEM_ACCOUNTS = [
   { key: 'SERVICE_INCOME', code: '4020', name: 'Service Income', group: 'INCOME', subGroup: 'Service Income' },
   { key: 'COGS', code: '5010', name: 'Cost of Goods Sold (COGS)', group: 'EXPENSE', subGroup: 'COGS' },
   { key: 'PURCHASES', code: '5020', name: 'Purchase Expenses', group: 'EXPENSE', subGroup: 'Purchases' },
+  { key: 'FREIGHT_OUTWARD', code: '5045', name: 'Freight Outward', group: 'EXPENSE', subGroup: 'Transport' },
   { key: 'INPUT_CGST', code: '1051', name: 'Input CGST', group: 'ASSET', subGroup: 'Input GST' },
   { key: 'INPUT_SGST', code: '1052', name: 'Input SGST', group: 'ASSET', subGroup: 'Input GST' },
   { key: 'INPUT_IGST', code: '1053', name: 'Input IGST', group: 'ASSET', subGroup: 'Input GST' },
@@ -271,7 +272,7 @@ export class AccountingService {
     const expectedGroup: Record<string, string> = {
       AR_CONTROL: 'ASSET', INVENTORY: 'ASSET', INPUT_CGST: 'ASSET', INPUT_SGST: 'ASSET', INPUT_IGST: 'ASSET',
       AP_CONTROL: 'LIABILITY', OUTPUT_CGST: 'LIABILITY', OUTPUT_SGST: 'LIABILITY', OUTPUT_IGST: 'LIABILITY',
-      SALES_REVENUE: 'INCOME', SERVICE_INCOME: 'INCOME', COGS: 'EXPENSE', PURCHASES: 'EXPENSE', RETAINED_EARNINGS: 'EQUITY',
+      SALES_REVENUE: 'INCOME', SERVICE_INCOME: 'INCOME', COGS: 'EXPENSE', PURCHASES: 'EXPENSE', FREIGHT_OUTWARD: 'EXPENSE', RETAINED_EARNINGS: 'EQUITY',
     };
     if (systemKey === 'CASH_DEFAULT' && !account.isCash) throw new BadRequestException('CASH_DEFAULT must map to an account marked as cash');
     if (systemKey === 'BANK_DEFAULT' && !account.isBank) throw new BadRequestException('BANK_DEFAULT must map to an account marked as bank');

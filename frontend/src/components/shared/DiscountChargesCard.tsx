@@ -29,6 +29,7 @@ interface DiscountChargesCardProps {
 interface BillChargeRowProps {
   typeControl: ReactNode;
   amountControl: ReactNode;
+  gstControl?: ReactNode;
   onRemove: () => void;
   removeLabel: string;
 }
@@ -36,12 +37,13 @@ interface BillChargeRowProps {
 export function BillChargeRow({
   typeControl,
   amountControl,
+  gstControl,
   onRemove,
   removeLabel,
 }: BillChargeRowProps) {
   return (
     <div
-      className="grid grid-cols-1 items-center gap-3 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,1fr)_200px_40px] md:rounded-none md:border-0 md:p-0"
+      className={`grid grid-cols-1 items-center gap-3 rounded-lg border border-border p-3 md:rounded-none md:border-0 md:p-0 ${gstControl ? "md:grid-cols-[minmax(0,1fr)_minmax(120px,0.7fr)_180px_40px]" : "md:grid-cols-[minmax(0,1fr)_200px_40px]"}`}
     >
       <div className="min-w-0">
         <label className="mb-1 block text-[13px] font-semibold text-[#4B5563] md:hidden">
@@ -55,6 +57,14 @@ export function BillChargeRow({
         </label>
         {amountControl}
       </div>
+      {gstControl && (
+        <div className="min-w-0">
+          <label className="mb-1 block text-[13px] font-semibold text-[#4B5563] md:hidden">
+            GST rate
+          </label>
+          {gstControl}
+        </div>
+      )}
       <button
         type="button"
         onClick={onRemove}
