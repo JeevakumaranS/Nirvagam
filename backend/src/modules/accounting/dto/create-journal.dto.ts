@@ -50,6 +50,11 @@ export class CreateJournalDto {
   @IsOptional()
   branchId?: string;
 
+  @ApiProperty({ example: '00000000-0000-0000-0000-000000000000', required: false, description: 'Accounting Financial Year; resolved from date when omitted.' })
+  @IsUUID()
+  @IsOptional()
+  financialYearId?: string;
+
   @ApiProperty({ example: 'CHEQUE-998811', required: false })
   @IsString()
   @IsOptional()

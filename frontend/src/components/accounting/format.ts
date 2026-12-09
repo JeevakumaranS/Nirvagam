@@ -27,7 +27,7 @@ export function exportToExcel(filename: string, headers: string[], rows: Array<A
   XLSX.writeFile(workbook, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`, { compression: true });
 }
 
-// Kept for the separate Sales/Income module, which is outside the Double-Entry Ledger exports.
+// Kept for the separate Sales/Income module, outside the Accounting exports.
 export function exportToCsv(filename: string, headers: string[], rows: Array<Array<string | number>>) {
   const escape = (value: string | number) => {
     const text = String(value ?? '');

@@ -685,6 +685,26 @@ export class PurchaseBillingService {
     // Derive baseNet from grandTotal minus posted tax lines so debits always equal credit exactly
     const baseNet = round2(grandTotalAmt - cgstAmt - sgstAmt - igstAmt);
 
+    // All purchase import/additional charges are posted to Freight Inward. This
+    // keeps freight and related landed-import costs out of the retired 5045
+    // Purchase Additional Charges account.
+    const chargeDebits = new Map<string, { amount: number; names: string[] }>();
+    for (const charge of invoice.charges || []) {
+      const amount = round2(Number(charge.amount));
+      if (amount <= 0) continue;
+      const accountId = accounts.freight?.id;
+      if (!accountId) throw new BadRequestException(`Freight Inward account is not configured for ${charge.name}`);
+      const existing = chargeDebits.get(accountId) || { amount: 0, names: [] };
+      existing.amount = round2(existing.amount + amount);
+      existing.names.push(charge.name);
+      chargeDebits.set(accountId, existing);
+    }
+    const additionalChargeNet = round2([...chargeDebits.values()].reduce((sum, charge) => sum + charge.amount, 0));
+    const purchaseNet = round2(baseNet - additionalChargeNet);
+    for (const [accountId, charge] of chargeDebits) {
+      journalLines.push({ accountId, debit: charge.amount, credit: 0, notes: `Additional purchase charges: ${charge.names.join(', ')}` });
+    }
+
     if (invoice.mode === 'AGAINST_PO_GRN') {
       let grnAccrualCleared = 0;
 
@@ -722,7 +742,7 @@ export class PurchaseBillingService {
           credit: 0,
           notes: `Clear GRN Accrual (${invoice.invoiceNumber})`,
         });
-        const variance = round2(baseNet - grnAccrualCleared);
+        const variance = round2(purchaseNet - grnAccrualCleared);
         if (Math.abs(variance) >= 0.01) {
           const ppvAccount = accounts.priceVariance || accounts.purchase;
           journalLines.push({
@@ -735,7 +755,7 @@ export class PurchaseBillingService {
       } else {
         journalLines.push({
           accountId: accounts.inventory.id,
-          debit: baseNet,
+          debit: purchaseNet,
           credit: 0,
           notes: `Purchase inventory & charges (${invoice.invoiceNumber})`,
         });
@@ -744,7 +764,7 @@ export class PurchaseBillingService {
       // DIRECT mode: stock increases here and posts directly to Inventory/Purchase
       journalLines.push({
         accountId: accounts.inventory.id,
-        debit: baseNet,
+        debit: purchaseNet,
         credit: 0,
         notes: `Direct purchase inventory & charges (${invoice.invoiceNumber})`,
       });

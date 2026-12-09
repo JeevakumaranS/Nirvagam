@@ -12,14 +12,14 @@ type BackendBill = {
   id: string; billNumber: string; date: string; dueDate: string; partyId: string;
   branchId: string; total: string; paid: string; party: BackendParty;
 };
-type AccountingContext = { branches: Array<{ id: string; name: string }>; fiscalPeriods: Array<{ id: string; name: string; startDate: string; endDate: string; isLocked: boolean }> };
+type AccountingContext = { branches: Array<{ id: string; name: string }>; fiscalPeriods: Array<{ id: string; financialYearId?: string | null; name: string; startDate: string; endDate: string; isLocked: boolean }>; financialYears?: Array<{ id: string; name: string; startDate: string; endDate: string; isClosed: boolean; isActive: boolean }> };
 type Paged<T> = { data: T[]; meta?: unknown };
 
 export function mapBackendJournal(journal: any): Voucher {
   return {
     id: journal.id, voucherNumber: journal.entryNumber,
     voucherType: (['CUSTOMER_RECEIPT', 'BOOKS_RECEIPT_CUSTOMER', 'MANUAL_RECEIPT'].includes(journal.sourceType) ? 'RECEIPT' : ['SUPPLIER_PAYMENT', 'BOOKS_PAYMENT_SUPPLIER', 'MANUAL_PAYMENT'].includes(journal.sourceType) ? 'PAYMENT' : journal.sourceType === 'BOOKS_FUND_TRANSFER' || journal.sourceType === 'MANUAL_CONTRA' ? 'CONTRA' : journal.sourceType === 'OPENING_BALANCE' ? 'OPENING' : journal.sourceType === 'REVERSAL' ? 'REVERSAL' : journal.sourceType === 'MANUAL_ADJUSTMENT' ? 'ADJUSTMENT' : 'JOURNAL') as VoucherType,
-    date: new Date(journal.date).toISOString().slice(0, 10), financialYearId: '', branchId: journal.branchId || 'ALL',
+    date: new Date(journal.date).toISOString().slice(0, 10), financialYearId: journal.financialYearId || '', branchId: journal.branchId || 'ALL',
     narration: journal.narration, sourceDocType: journal.sourceType || undefined, sourceDocNumber: journal.reference || undefined,
     status: (journal.status === 'REVERSED' ? 'REVERSED' : journal.status === 'DRAFT' ? 'DRAFT' : journal.status === 'PENDING_APPROVAL' ? 'PENDING_APPROVAL' : 'POSTED') as VoucherStatus,
     lines: (journal.lines || []).map((line: any) => ({ id: line.id, accountId: line.accountId, debit: Number(line.debit || 0), credit: Number(line.credit || 0), partyType: line.partyType, partyId: line.partyId, narration: line.notes })),
@@ -71,7 +71,7 @@ export async function loadAccountingSnapshot(): Promise<AccountingState> {
   const suppliers = optional[1].status === 'fulfilled' ? optional[1].value.data || [] : [];
   const receivables = optional[2].status === 'fulfilled' ? optional[2].value : [];
   const payables = optional[3].status === 'fulfilled' ? optional[3].value : [];
-  const context = optional[4].status === 'fulfilled' ? optional[4].value : { branches: [], fiscalPeriods: [] };
+  const context = optional[4].status === 'fulfilled' ? optional[4].value : { branches: [], fiscalPeriods: [], financialYears: [] };
   const settings = initializedSettings;
   if (settings?.inventoryMethod === 'PERIODIC' || settings?.inventoryMethod === 'PERPETUAL') state.settings.inventoryMethod = settings.inventoryMethod;
   if (settings) {
@@ -86,11 +86,15 @@ export async function loadAccountingSnapshot(): Promise<AccountingState> {
   }
   state.branches = context.branches;
   const years = new Map<string, FinancialYear>();
+  (context.financialYears || []).forEach((year) => years.set(year.name, {
+    id: year.id, name: year.name, startDate: year.startDate, endDate: year.endDate,
+    isClosed: year.isClosed, isActive: year.isActive,
+  }));
   context.fiscalPeriods.forEach((period) => {
     const start = new Date(period.startDate);
     const end = new Date(period.endDate);
     const yearKey = period.name.includes(' · ') ? period.name.split(' · ')[0] : `${start.getUTCFullYear()}-${end.getUTCFullYear()}`;
-    const yearId = `fy-${yearKey}`;
+    const yearId = years.get(yearKey)?.id || `fy-${yearKey}`;
     const existing = years.get(yearKey);
     years.set(yearKey, existing ? {
       ...existing,
@@ -102,7 +106,7 @@ export async function loadAccountingSnapshot(): Promise<AccountingState> {
       id: yearId, name: yearKey, startDate: period.startDate, endDate: period.endDate,
       isClosed: period.isLocked, isActive: !period.isLocked,
     });
-    state.periods.push({ id: period.id, financialYearId: yearId, name: period.name, startDate: period.startDate, endDate: period.endDate, isLocked: period.isLocked });
+    state.periods.push({ id: period.id, financialYearId: period.financialYearId || yearId, name: period.name, startDate: period.startDate, endDate: period.endDate, isLocked: period.isLocked });
   });
   state.financialYears = [...years.values()];
   state.customers = customers.map((party) => ({ id: party.id, name: party.name, phone: party.phone || '', gstin: party.gstin || undefined }));
@@ -140,7 +144,7 @@ export async function loadAuditHistory(entityType: string, entityId: string) {
 
 export async function loadLedger(
   mode: 'GENERAL' | 'CASH_BOOK' | 'BANK_BOOK' | 'CUSTOMER' | 'SUPPLIER',
-  params: { accountId?: string; partyId?: string; from?: string; to?: string; branchId?: string },
+  params: { accountId?: string; partyId?: string; from?: string; to?: string; branchId?: string; financialYearId?: string },
 ) {
   const query = { ...params, ...(params.branchId === 'ALL' ? { branchId: undefined } : {}) };
   let payload: any;
@@ -177,7 +181,7 @@ export async function loadLedger(
   };
 }
 
-export async function loadFinancialStatement(mode: 'TRIAL_BALANCE' | 'PROFIT_LOSS' | 'BALANCE_SHEET' | 'CASH_FLOW', params: { from?: string; to?: string; branchId?: string }) {
+export async function loadFinancialStatement(mode: 'TRIAL_BALANCE' | 'PROFIT_LOSS' | 'BALANCE_SHEET' | 'CASH_FLOW', params: { from?: string; to?: string; branchId?: string; financialYearId?: string }) {
   const query = { ...params, ...(params.branchId === 'ALL' ? { branchId: undefined } : {}) };
   if (mode === 'TRIAL_BALANCE') {
     const payload = await apiFetch<any>('/accounting/trial-balance', { params: query });

@@ -27,17 +27,18 @@ export function FinancialStatementsView({
 }: FinancialStatementsViewProps) {
   const [fromDate, setFromDate] = useState(state.financialYears.find((year) => year.isActive)?.startDate?.slice(0, 10) || new Date(new Date().getFullYear(), 3, 1).toISOString().slice(0, 10));
   const [toDate, setToDate] = useState(new Date().toISOString().slice(0, 10));
+  const [financialYearId, setFinancialYearId] = useState(state.financialYears.find((year) => year.isActive)?.id || '');
   const [report, setReport] = useState<any>(null);
   const [accountSearch, setAccountSearch] = useState('');
   const [accountGroup, setAccountGroup] = useState('ALL');
 
   useEffect(() => {
     let cancelled = false;
-    void loadFinancialStatement(mode, { from: fromDate, to: toDate, branchId })
+    void loadFinancialStatement(mode, { from: fromDate, to: toDate, branchId, financialYearId: financialYearId || undefined })
       .then((next) => { if (!cancelled) setReport(next); })
       .catch(() => { if (!cancelled) setReport(null); });
     return () => { cancelled = true; };
-  }, [mode, fromDate, toDate, branchId, state]);
+  }, [mode, fromDate, toDate, branchId, financialYearId, state]);
 
   const tb: { rows: any[]; totalDebit: number; totalCredit: number; isBalanced: boolean } = report?.kind === 'TRIAL_BALANCE' ? report : { rows: [], totalDebit: 0, totalCredit: 0, isBalanced: true };
   const trialBalanceGroups = useMemo(
@@ -137,6 +138,10 @@ export function FinancialStatementsView({
           <h2 className="text-lg font-bold text-text-primary">{titleMap[mode]}</h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <select value={financialYearId} onChange={(event) => setFinancialYearId(event.target.value)} className="accounting-native-select h-9 rounded-lg border border-border bg-surface px-3 text-xs text-text-primary" aria-label="Financial year">
+            <option value="">Custom date range</option>
+            {state.financialYears.map((year) => <option key={year.id} value={year.id}>{year.name}{year.isClosed ? ' · Closed' : ''}</option>)}
+          </select>
           {(mode === 'PROFIT_LOSS' || mode === 'CASH_FLOW') ? (
             <CalendarPicker
               mode="range"

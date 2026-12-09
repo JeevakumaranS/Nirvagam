@@ -225,7 +225,6 @@ export class TenantProvisioningService {
             ('5025', 'Purchase Price Variance', 'EXPENSE', 'Purchases', 'PURCHASE_VARIANCE', FALSE, FALSE),
             ('5030', 'Purchase Discounts', 'INCOME', 'Other Income', 'DISCOUNT_RECEIVED', FALSE, FALSE),
             ('5040', 'Freight Inward', 'EXPENSE', 'Transport', 'FREIGHT_INWARD', FALSE, FALSE),
-            ('5045', 'Purchase Additional Charges', 'EXPENSE', 'Purchases', 'PURCHASE_CHARGES', FALSE, FALSE),
             ('5050', 'Electricity Charges', 'EXPENSE', 'Electricity', 'ELECTRICITY', FALSE, FALSE),
             ('5090', 'Round-off Account', 'EXPENSE', 'Other Expenses', 'ROUNDING', FALSE, FALSE)
         )

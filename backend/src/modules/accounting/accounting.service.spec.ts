@@ -23,6 +23,45 @@ describe('AccountingService settlement account resolution', () => {
   });
 });
 
+describe('AccountingService chart of accounts', () => {
+  it('includes custom accounts whose nullable system key is null', async () => {
+    const customEquityAccount = {
+      id: 'owner-drawing',
+      code: '3030',
+      name: "Owner's Drawing",
+      group: 'EQUITY',
+      systemKey: null,
+      journalLines: [],
+    };
+    const findMany = jest.fn().mockResolvedValue([customEquityAccount]);
+    const service = new AccountingService({
+      chartOfAccount: { findMany },
+    } as any);
+
+    const accounts = await service.getChartOfAccounts('business-1');
+
+    expect(accounts).toEqual([
+      expect.objectContaining({
+        id: 'owner-drawing',
+        code: '3030',
+        name: "Owner's Drawing",
+        group: 'EQUITY',
+        netBalance: '0.00',
+      }),
+    ]);
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          AND: [
+            { OR: [{ systemKey: null }, { systemKey: { not: 'INPUT_VAT' } }] },
+            { code: { not: '1054' } },
+          ],
+        }),
+      }),
+    );
+  });
+});
+
 describe('AccountingService expense category creation', () => {
   const makeTransaction = () => ({
     $executeRawUnsafe: jest.fn().mockResolvedValue(0),

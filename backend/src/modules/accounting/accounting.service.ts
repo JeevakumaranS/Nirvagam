@@ -34,6 +34,8 @@ export interface AccountingJournalInput {
   status?: 'DRAFT' | 'PENDING_APPROVAL' | 'POSTED';
   createdById?: string;
   reversalOfId?: string;
+  financialYearId?: string;
+  skipBackdatedCheck?: boolean;
   lines: AccountingJournalLineInput[];
 }
 
@@ -52,6 +54,9 @@ const ESSENTIAL_SYSTEM_ACCOUNTS = [
   { key: 'OUTPUT_SGST', code: '2022', name: 'Output SGST', group: 'LIABILITY', subGroup: 'GST Payable' },
   { key: 'OUTPUT_IGST', code: '2023', name: 'Output IGST', group: 'LIABILITY', subGroup: 'GST Payable' },
   { key: 'RETAINED_EARNINGS', code: '3020', name: 'Retained Earnings', group: 'EQUITY', subGroup: 'Retained Earnings' },
+  { key: 'OWNER_CAPITAL', code: '3010', name: "Owner's Capital", group: 'EQUITY', subGroup: "Owner's Capital" },
+  { key: 'OWNER_DRAWINGS', code: '3030', name: "Owner's Drawings", group: 'EQUITY', subGroup: "Owner's Drawings" },
+  { key: 'CURRENT_YEAR_PROFIT_LOSS', code: '3040', name: 'Current Year Profit/Loss', group: 'EQUITY', subGroup: 'Current Year Profit/Loss' },
 ] as const;
 
 @Injectable()
@@ -83,6 +88,19 @@ export class AccountingService {
       return new Date(`${raw}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}Z`);
     }
     return new Date(raw);
+  }
+
+  private async reportDates(businessId: string, query: any, defaultFrom?: Date, defaultTo = new Date()) {
+    if (query.financialYearId && this.prisma.financialYear?.findFirst) {
+      const year = await this.prisma.financialYear.findFirst({ where: { id: String(query.financialYearId), businessId, isActive: true } });
+      if (!year) throw new BadRequestException('Financial year not found');
+      return { from: year.startDate as Date, to: year.endDate as Date, financialYear: year };
+    }
+    return {
+      from: query.from ? this.queryDate(query.from) : (defaultFrom || new Date('1970-01-01T00:00:00.000Z')),
+      to: query.to ? this.queryDate(query.to, true) : defaultTo,
+      financialYear: null,
+    };
   }
 
   /**
@@ -154,16 +172,31 @@ export class AccountingService {
     return candidate;
   }
 
-  private async assertOpenFiscalPeriod(tx: any, businessId: string, date: Date) {
-    const period = await tx.fiscalPeriod.findFirst({
+  private async resolveAccountingContext(tx: any, businessId: string, date: Date, financialYearId?: string) {
+    const fiscalPeriod = await tx.fiscalPeriod.findFirst({
       where: { businessId, isActive: true, startDate: { lte: date }, endDate: { gte: date } },
+      ...(tx.fiscalPeriod.findFirst ? { select: { id: true, name: true, isLocked: true, financialYearId: true } } : {}),
     });
-    if (!period) {
-      throw new BadRequestException('No fiscal period is configured for this accounting date');
+    if (!fiscalPeriod) throw new BadRequestException('No fiscal period is configured for this accounting date');
+    if (fiscalPeriod.isLocked) throw new BadRequestException(`Accounting period "${fiscalPeriod.name}" is locked`);
+
+    let year: any = null;
+    if (tx.financialYear?.findFirst) {
+      year = await tx.financialYear.findFirst({
+        where: financialYearId
+          ? { id: financialYearId, businessId, isActive: true }
+          : { businessId, isActive: true, startDate: { lte: date }, endDate: { gte: date } },
+      });
+      if (!year) throw new BadRequestException('No financial year is configured for this accounting date');
+      if (year.startDate > date || year.endDate < date) throw new BadRequestException('Accounting date does not belong to the selected financial year');
+      if (year.isClosed) throw new BadRequestException(`Financial year "${year.name}" is closed`);
+      if (fiscalPeriod.financialYearId && fiscalPeriod.financialYearId !== year.id) throw new BadRequestException('Accounting period does not belong to the selected financial year');
     }
-    if (period?.isLocked) {
-      throw new BadRequestException(`Accounting period "${period.name}" is locked`);
-    }
+    return { fiscalPeriod, financialYear: year };
+  }
+
+  private async assertOpenFiscalPeriod(tx: any, businessId: string, date: Date, financialYearId?: string) {
+    return this.resolveAccountingContext(tx, businessId, date, financialYearId);
   }
 
   private async assertManualPostingDate(tx: any, businessId: string, date: Date) {
@@ -718,11 +751,12 @@ export class AccountingService {
   }
 
   async getAccountingContext(businessId: string) {
-    const [branches, fiscalPeriods] = await Promise.all([
+    const [branches, fiscalPeriods, financialYears] = await Promise.all([
       this.prisma.branch.findMany({ where: { businessId, isActive: true }, select: { id: true, name: true }, orderBy: { isHeadOffice: 'desc' } }),
       this.getFiscalPeriods(businessId),
+      this.prisma.financialYear?.findMany ? this.prisma.financialYear.findMany({ where: { businessId, isActive: true }, orderBy: { startDate: 'desc' } }) : Promise.resolve([]),
     ]);
-    return { branches, fiscalPeriods };
+    return { branches, fiscalPeriods, financialYears };
   }
 
   async getAccountingSettings(businessId: string) {
@@ -846,6 +880,16 @@ export class AccountingService {
         where: { businessId, startDate: { lte: endDate }, endDate: { gte: startDate } },
       });
       if (overlap) throw new BadRequestException(`Fiscal period overlaps ${overlap.name}`);
+      let financialYear: any = null;
+      if (tx.financialYear?.findFirst) {
+        financialYear = await tx.financialYear.findFirst({ where: { businessId, name } });
+        if (financialYear?.isClosed) throw new BadRequestException(`Financial year "${name}" is closed`);
+        if (!financialYear) {
+          financialYear = await tx.financialYear.create({ data: { businessId, name, startDate, endDate, isActive: true } });
+        } else if (financialYear.startDate.getTime() !== startDate.getTime() || financialYear.endDate.getTime() !== endDate.getTime()) {
+          financialYear = await tx.financialYear.update({ where: { id: financialYear.id }, data: { startDate, endDate, isActive: true } });
+        }
+      }
       const periods: Array<{ name: string; startDate: Date; endDate: Date }> = [];
       let cursor = new Date(Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth(), 1));
       while (cursor <= endDate) {
@@ -860,7 +904,7 @@ export class AccountingService {
       }
       const created = [];
       for (const periodInput of periods) {
-        const period = await tx.fiscalPeriod.create({ data: { businessId, ...periodInput, isActive: true } });
+        const period = await tx.fiscalPeriod.create({ data: { businessId, ...periodInput, isActive: true, ...(financialYear ? { financialYearId: financialYear.id } : {}) } });
         await this.recordAudit(tx, businessId, 'CREATE', period.id, actorId, periodInput, 'FiscalPeriod');
         created.push(period);
       }
@@ -875,9 +919,81 @@ export class AccountingService {
       const period = await tx.fiscalPeriod.findFirst({ where: { id, businessId } });
       if (!period) throw new BadRequestException('Fiscal period not found');
       if (period.isLocked === isLocked) throw new BadRequestException(`Fiscal period is already ${isLocked ? 'locked' : 'open'}`);
+      if (!isLocked && period.financialYearId && tx.financialYear?.findFirst) {
+        const year = await tx.financialYear.findFirst({ where: { id: period.financialYearId, businessId } });
+        if (year?.isClosed) throw new BadRequestException('Financial year is closed; use the authorized financial year reopen action');
+      }
       const updated = await tx.fiscalPeriod.update({ where: { id }, data: { isLocked } });
       await this.recordAudit(tx, businessId, isLocked ? 'LOCK' : 'REOPEN', id, actorId, { from: period.isLocked, to: isLocked, reason: normalizedReason }, 'FiscalPeriod');
       return updated;
+    });
+  }
+
+  async deleteFinancialYear(businessId: string, id: string, actorId?: string) {
+    if (!this.prisma.financialYear?.findFirst) {
+      throw new BadRequestException('Financial Year management is unavailable until the Accounting migration is applied');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const year = await tx.financialYear.findFirst({ where: { id, businessId, isActive: true } });
+      if (!year) throw new BadRequestException('Financial year not found');
+
+      // Include date-based matches so legacy journals/opening balances that pre-date
+      // the FY migration cannot be detached from their accounting year accidentally.
+      const [journalCount, openingBalanceCount] = await Promise.all([
+        tx.journalEntry.count({
+          where: {
+            businessId,
+            OR: [
+              { financialYearId: id },
+              { date: { gte: year.startDate, lte: year.endDate } },
+            ],
+          },
+        }),
+        tx.openingBalanceBatch.count({
+          where: {
+            businessId,
+            OR: [
+              { financialYearId: id },
+              { openingDate: { gte: year.startDate, lte: year.endDate } },
+            ],
+          },
+        }),
+      ]);
+
+      if (journalCount || openingBalanceCount) {
+        throw new BadRequestException(
+          `Financial year cannot be deleted because it contains ${journalCount} journal entr${journalCount === 1 ? 'y' : 'ies'} and ${openingBalanceCount} opening balance batch${openingBalanceCount === 1 ? '' : 'es'}`,
+        );
+      }
+
+      await tx.fiscalPeriod.deleteMany({
+        where: {
+          businessId,
+          OR: [
+            { financialYearId: id },
+            { name: year.name },
+            { name: { startsWith: `${year.name} ·` } },
+          ],
+        },
+      });
+      await tx.financialYear.delete({ where: { id } });
+      await this.recordAudit(tx, businessId, 'DELETE', id, actorId, { name: year.name, startDate: year.startDate, endDate: year.endDate }, 'FinancialYear');
+      return { deleted: true, id, name: year.name };
+    });
+  }
+
+  async reopenFiscalYear(businessId: string, id: string, actorId?: string, reason?: string) {
+    const normalizedReason = reason?.trim();
+    if (!normalizedReason) throw new BadRequestException('A reason is required when reopening a financial year');
+    if (!this.prisma.financialYear?.findFirst) throw new BadRequestException('Financial Year management is unavailable until the Accounting migration is applied');
+    return this.prisma.$transaction(async (tx) => {
+      const year = await tx.financialYear.findFirst({ where: { id, businessId, isActive: true } });
+      if (!year) throw new BadRequestException('Financial year not found');
+      if (!year.isClosed) throw new BadRequestException('Financial year is already open');
+      await tx.financialYear.update({ where: { id }, data: { isClosed: false, closedAt: null, closedById: null, closeReason: null } });
+      const periods = await tx.fiscalPeriod.updateMany({ where: { businessId, financialYearId: id }, data: { isLocked: false } });
+      await this.recordAudit(tx, businessId, 'REOPEN', id, actorId, { reason: normalizedReason, unlockedPeriods: periods.count }, 'FinancialYear');
+      return { id, name: year.name, reopened: true, unlockedPeriods: periods.count };
     });
   }
 
@@ -887,6 +1003,9 @@ export class AccountingService {
     const requested = await this.prisma.fiscalPeriod.findFirst({ where: { id, businessId, isActive: true } });
     if (!requested) throw new BadRequestException('Financial year period not found');
     const yearName = requested.name.split(' · ')[0];
+    const financialYear = this.prisma.financialYear?.findFirst
+      ? await this.prisma.financialYear.findFirst({ where: { businessId, id: requested.financialYearId || undefined, name: requested.financialYearId ? undefined : yearName, isActive: true } })
+      : null;
     const yearPeriods = await this.prisma.fiscalPeriod.findMany({
       where: { businessId, isActive: true, OR: [{ name: yearName }, { name: { startsWith: `${yearName} ·` } }] },
       orderBy: { startDate: 'asc' },
@@ -904,6 +1023,10 @@ export class AccountingService {
       const year = await tx.fiscalPeriod.findFirst({ where: { id, businessId, isActive: true } });
       if (!year) throw new BadRequestException('Financial year period not found');
       const existingClose = await tx.journalEntry.findFirst({ where: { businessId, sourceType: 'YEAR_END_CLOSE', sourceId: id, status: 'POSTED' } });
+      const yearRecord = tx.financialYear?.findFirst
+        ? await tx.financialYear.findFirst({ where: { businessId, ...((financialYear?.id || year.financialYearId) ? { id: financialYear?.id || year.financialYearId || undefined } : { name: yearName }) } })
+        : null;
+      if (yearRecord?.isClosed && existingClose) return { id, name: yearName, closed: true, lockedPeriods: 0, journalEntryId: existingClose.id };
       if (year.isLocked && existingClose) return { id, name: yearName, closed: true, lockedPeriods: 0, journalEntryId: existingClose.id };
       if (year.isLocked) throw new BadRequestException('Financial year is already locked and has no recorded closing entry');
 
@@ -919,35 +1042,75 @@ export class AccountingService {
         totals.set(line.accountId, current);
       }
       const closingLines: AccountingJournalLineInput[] = [];
-      let closingDifference = this.decimal(0);
+      let currentYearProfitLoss = this.decimal(0);
       for (const [accountId, total] of totals) {
         const balance = total.group === 'INCOME' ? total.credit.sub(total.debit) : total.debit.sub(total.credit);
         if (balance.isZero()) continue;
         if (total.group === 'INCOME') {
           closingLines.push({ accountId, debit: balance.gt(0) ? balance.toFixed(2) : 0, credit: balance.lt(0) ? balance.abs().toFixed(2) : 0, notes: `Year-end closing ${yearName}` });
-          closingDifference = closingDifference.add(balance);
+          currentYearProfitLoss = currentYearProfitLoss.add(balance);
         } else {
           closingLines.push({ accountId, debit: balance.lt(0) ? balance.abs().toFixed(2) : 0, credit: balance.gt(0) ? balance.toFixed(2) : 0, notes: `Year-end closing ${yearName}` });
-          closingDifference = closingDifference.sub(balance);
+          currentYearProfitLoss = currentYearProfitLoss.sub(balance);
         }
       }
+      const drawingsAccount = await this.resolveSystemAccount(tx, businessId, 'OWNER_DRAWINGS', '3030');
+      const capitalAccount = await this.resolveSystemAccount(tx, businessId, 'OWNER_CAPITAL', '3010');
+      const currentYearAccount = await this.resolveSystemAccount(tx, businessId, 'CURRENT_YEAR_PROFIT_LOSS', '3040');
+      const drawingsLines = await tx.journalLine.findMany({
+        where: { accountId: drawingsAccount.id, journalEntry: { businessId, status: 'POSTED', date: { gte: yearStart, lte: yearEnd }, sourceType: { not: 'YEAR_END_CLOSE' } } },
+        select: { debit: true, credit: true },
+      });
+      const drawingsBalance = drawingsLines.reduce((sum: Prisma.Decimal, line: any) => sum.add(this.decimal(line.debit)).sub(this.decimal(line.credit)), this.decimal(0));
+      if (!currentYearProfitLoss.isZero()) {
+        closingLines.push({ accountId: currentYearAccount.id, debit: currentYearProfitLoss.lt(0) ? currentYearProfitLoss.abs().toFixed(2) : 0, credit: currentYearProfitLoss.gt(0) ? currentYearProfitLoss.toFixed(2) : 0, notes: `Current year profit/loss ${yearName}` });
+        const retainedEarnings = await this.resolveSystemAccount(tx, businessId, 'RETAINED_EARNINGS', '3020');
+        closingLines.push({ accountId: currentYearAccount.id, debit: currentYearProfitLoss.gt(0) ? currentYearProfitLoss.toFixed(2) : 0, credit: currentYearProfitLoss.lt(0) ? currentYearProfitLoss.abs().toFixed(2) : 0, notes: `Transfer current year profit/loss ${yearName}` });
+        closingLines.push({ accountId: retainedEarnings.id, debit: currentYearProfitLoss.lt(0) ? currentYearProfitLoss.abs().toFixed(2) : 0, credit: currentYearProfitLoss.gt(0) ? currentYearProfitLoss.toFixed(2) : 0, notes: `Retained earnings carry-forward ${yearName}` });
+      }
+      if (!drawingsBalance.isZero()) {
+        closingLines.push({ accountId: drawingsAccount.id, debit: drawingsBalance.lt(0) ? drawingsBalance.abs().toFixed(2) : 0, credit: drawingsBalance.gt(0) ? drawingsBalance.toFixed(2) : 0, notes: `Drawings adjustment ${yearName}` });
+        closingLines.push({ accountId: capitalAccount.id, debit: drawingsBalance.gt(0) ? drawingsBalance.toFixed(2) : 0, credit: drawingsBalance.lt(0) ? drawingsBalance.abs().toFixed(2) : 0, notes: `Drawings adjustment against capital ${yearName}` });
+      }
       let journalEntryId: string | null = null;
+      let carryForwardJournalId: string | null = null;
       if (closingLines.length) {
-        if (!closingDifference.isZero()) {
-          const retainedEarnings = await this.resolveSystemAccount(tx, businessId, 'RETAINED_EARNINGS', '3020');
-          closingLines.push({ accountId: retainedEarnings.id, debit: closingDifference.lt(0) ? closingDifference.abs().toFixed(2) : 0, credit: closingDifference.gt(0) ? closingDifference.toFixed(2) : 0, notes: `Retained earnings carry-forward ${yearName}` });
-        }
         await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', `accounting-year-close:${businessId}:${id}`);
         const entryNumber = await this.nextJournalNumber(tx, businessId, undefined, yearEnd, 'JRN-CLOSE-');
-        const journal = await this.createBalancedJournal(tx, { businessId, entryNumber, date: yearEnd, narration: `Year-end closing ${yearName}`, reference: yearName, sourceType: 'YEAR_END_CLOSE', sourceId: id, idempotencyKey: `year-end-close:${id}`, createdById: actorId, lines: closingLines });
+        const journal = await this.createBalancedJournal(tx, { businessId, entryNumber, date: yearEnd, financialYearId: yearRecord?.id, skipBackdatedCheck: true, narration: `Year-end closing ${yearName}`, reference: yearName, sourceType: 'YEAR_END_CLOSE', sourceId: id, idempotencyKey: `year-end-close:${id}`, createdById: actorId, lines: closingLines });
         journalEntryId = journal.id;
+      }
+      if (yearRecord && tx.financialYear?.findFirst) {
+        const nextYear = await tx.financialYear.findFirst({ where: { businessId, isActive: true, startDate: { gt: yearEnd } }, orderBy: { startDate: 'asc' } });
+        if (nextYear) {
+          const existingCarryForward = await tx.journalEntry.findFirst({ where: { businessId, idempotencyKey: `opening-carry-forward:${yearRecord.id}:${nextYear.id}` }, select: { id: true } });
+          if (!existingCarryForward) {
+            const balanceLines = await tx.journalLine.findMany({
+              where: { journalEntry: { businessId, status: 'POSTED', date: { lte: yearEnd }, OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }] }, account: { group: { in: ['ASSET', 'LIABILITY', 'EQUITY'] } } },
+              select: { accountId: true, debit: true, credit: true },
+            });
+            const balances = new Map<string, Prisma.Decimal>();
+            for (const line of balanceLines) balances.set(line.accountId, (balances.get(line.accountId) || this.decimal(0)).add(this.decimal(line.debit)).sub(this.decimal(line.credit)));
+            const carryForwardLines = [...balances.entries()].filter(([, balance]) => !balance.isZero()).map(([accountId, balance]) => ({ accountId, debit: balance.gt(0) ? balance.toFixed(2) : 0, credit: balance.lt(0) ? balance.abs().toFixed(2) : 0, notes: `Opening balance carried forward from ${yearName}` }));
+            if (carryForwardLines.length) {
+              const entryNumber = await this.nextJournalNumber(tx, businessId, undefined, nextYear.startDate, 'JRN-CARRY-');
+              const carryForward = await this.createBalancedJournal(tx, { businessId, entryNumber, date: nextYear.startDate, financialYearId: nextYear.id, skipBackdatedCheck: true, narration: `Opening balances carried forward from ${yearName}`, reference: nextYear.name, sourceType: 'OPENING_BALANCE_CARRY_FORWARD', sourceId: nextYear.id, idempotencyKey: `opening-carry-forward:${yearRecord.id}:${nextYear.id}`, createdById: actorId, lines: carryForwardLines });
+              carryForwardJournalId = carryForward.id;
+            }
+          } else {
+            carryForwardJournalId = existingCarryForward.id;
+          }
+        }
       }
       const result = await tx.fiscalPeriod.updateMany({
         where: { businessId, isActive: true, OR: [{ name: yearName }, { name: { startsWith: `${yearName} ·` } }], isLocked: false },
         data: { isLocked: true },
       });
-      await this.recordAudit(tx, businessId, 'CLOSE', id, actorId, { lockedPeriods: result.count, journalEntryId, startDate: yearStart, endDate: yearEnd, reason: normalizedReason }, 'FiscalYear');
-      return { id, name: yearName, closed: true, lockedPeriods: result.count, journalEntryId };
+      if (yearRecord && tx.financialYear?.update) {
+        await tx.financialYear.update({ where: { id: yearRecord.id }, data: { isClosed: true, closedAt: new Date(), closedById: actorId || null, closeReason: normalizedReason } });
+      }
+      await this.recordAudit(tx, businessId, 'CLOSE', id, actorId, { lockedPeriods: result.count, journalEntryId, carryForwardJournalId, startDate: yearStart, endDate: yearEnd, reason: normalizedReason }, 'FiscalYear');
+      return { id, name: yearName, closed: true, lockedPeriods: result.count, journalEntryId, carryForwardJournalId };
     });
   }
 
@@ -963,17 +1126,18 @@ export class AccountingService {
     return this.prisma.$transaction(async (tx) => {
       const branch = await tx.branch.findFirst({ where: { id: dto.branchId, businessId, isActive: true } });
       if (!branch) throw new BadRequestException('Opening balance branch does not belong to this business');
+      const accountingContext = await this.assertOpenFiscalPeriod(tx, businessId, openingDate, dto.financialYearId);
       const existing = await tx.openingBalanceBatch.findFirst({ where: { businessId, branchId: dto.branchId, openingDate } });
       if (existing) throw new BadRequestException('An opening balance batch already exists for this branch and date');
       const accountIds = Array.from(new Set<string>(lines.map((line: any) => String(line.accountId))));
       const accounts = await tx.chartOfAccount.findMany({ where: { businessId, id: { in: accountIds }, isActive: true }, select: { id: true } });
       if (accounts.length !== new Set(lines.map((line: any) => line.accountId)).size) throw new BadRequestException('Every opening balance line must reference an active account in this business');
       await this.assertManualControlParties(tx, businessId, lines);
-      const batch = await tx.openingBalanceBatch.create({ data: { businessId, branchId: dto.branchId, openingDate, status: dto.finalize ? 'FINALIZED' : 'DRAFT', createdById: createdById || null, finalizedAt: dto.finalize ? new Date() : null, lines: { create: lines.map((line: any) => ({ accountId: line.accountId, debit: this.money(this.decimal(line.debit)), credit: this.money(this.decimal(line.credit)), partyType: line.partyType || null, partyId: line.partyId || null })) } } });
+      const batch = await tx.openingBalanceBatch.create({ data: { businessId, branchId: dto.branchId, openingDate, financialYearId: accountingContext.financialYear?.id || dto.financialYearId || null, status: dto.finalize ? 'FINALIZED' : 'DRAFT', createdById: createdById || null, finalizedAt: dto.finalize ? new Date() : null, lines: { create: lines.map((line: any) => ({ accountId: line.accountId, debit: this.money(this.decimal(line.debit)), credit: this.money(this.decimal(line.credit)), partyType: line.partyType || null, partyId: line.partyId || null })) } } });
       if (!dto.finalize) return tx.openingBalanceBatch.findUnique({ where: { id: batch.id }, include: { lines: true } });
       await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', `accounting-journal:${businessId}`);
       const entryNumber = await this.nextJournalNumber(tx, businessId, dto.branchId, openingDate, 'JRN-OPENING-');
-      const journal = await this.createBalancedJournal(tx, { businessId, entryNumber, date: openingDate, branchId: dto.branchId, narration: 'Opening balance entry', reference: batch.id, sourceType: 'OPENING_BALANCE', sourceId: batch.id, idempotencyKey: `opening-balance:${batch.id}`, createdById, lines: lines.map((line: any) => ({ accountId: line.accountId, debit: line.debit, credit: line.credit, partyType: line.partyType, partyId: line.partyId })) });
+      const journal = await this.createBalancedJournal(tx, { businessId, entryNumber, date: openingDate, financialYearId: accountingContext.financialYear?.id, branchId: dto.branchId, narration: 'Opening balance entry', reference: batch.id, sourceType: 'OPENING_BALANCE', sourceId: batch.id, idempotencyKey: `opening-balance:${batch.id}`, createdById, lines: lines.map((line: any) => ({ accountId: line.accountId, debit: line.debit, credit: line.credit, partyType: line.partyType, partyId: line.partyId })) });
       await tx.openingBalanceBatch.update({ where: { id: batch.id }, data: { journalEntryId: journal.id } });
       await this.recordAudit(tx, businessId, 'POST', journal.id, createdById, { openingBalanceBatchId: batch.id });
       return tx.openingBalanceBatch.findUnique({ where: { id: batch.id }, include: { lines: true, journalEntry: true } });
@@ -986,9 +1150,10 @@ export class AccountingService {
       if (!batch) throw new BadRequestException('Only an existing draft opening balance batch can be finalized');
       this.validateLines(batch.lines as any);
       await this.assertManualControlParties(tx, businessId, batch.lines as any);
+      const accountingContext = await this.assertOpenFiscalPeriod(tx, businessId, batch.openingDate, (batch as any).financialYearId || undefined);
       await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', `accounting-journal:${businessId}`);
       const entryNumber = await this.nextJournalNumber(tx, businessId, batch.branchId, batch.openingDate, 'JRN-OPENING-');
-      const journal = await this.createBalancedJournal(tx, { businessId, entryNumber, date: batch.openingDate, branchId: batch.branchId, narration: 'Opening balance entry', reference: batch.id, sourceType: 'OPENING_BALANCE', sourceId: batch.id, idempotencyKey: `opening-balance:${batch.id}`, createdById, lines: batch.lines.map((line) => ({ accountId: line.accountId, debit: line.debit.toString(), credit: line.credit.toString(), partyType: line.partyType || undefined, partyId: line.partyId || undefined })) });
+      const journal = await this.createBalancedJournal(tx, { businessId, entryNumber, date: batch.openingDate, financialYearId: accountingContext.financialYear?.id, branchId: batch.branchId, narration: 'Opening balance entry', reference: batch.id, sourceType: 'OPENING_BALANCE', sourceId: batch.id, idempotencyKey: `opening-balance:${batch.id}`, createdById, lines: batch.lines.map((line) => ({ accountId: line.accountId, debit: line.debit.toString(), credit: line.credit.toString(), partyType: line.partyType || undefined, partyId: line.partyId || undefined })) });
       const finalized = await tx.openingBalanceBatch.update({ where: { id: batch.id }, data: { status: 'FINALIZED', journalEntryId: journal.id, finalizedAt: new Date() }, include: { lines: true, journalEntry: true } });
       await this.recordAudit(tx, businessId, 'FINALIZE', batch.id, createdById, { journalEntryId: journal.id }, 'OpeningBalanceBatch');
       return finalized;
@@ -1022,8 +1187,8 @@ export class AccountingService {
     if (!(params.date instanceof Date) || Number.isNaN(params.date.getTime())) {
       throw new BadRequestException('A valid journal date is required');
     }
-    await this.assertManualPostingDate(tx, params.businessId, params.date);
-    await this.assertOpenFiscalPeriod(tx, params.businessId, params.date);
+    if (!params.skipBackdatedCheck) await this.assertManualPostingDate(tx, params.businessId, params.date);
+    const accountingContext = await this.assertOpenFiscalPeriod(tx, params.businessId, params.date, params.financialYearId);
     await this.assertAccounts(tx, params.businessId, lines);
     await this.assertVoucherSemantics(tx, params.businessId, params.sourceType, lines);
     if (params.branchId) {
@@ -1038,6 +1203,7 @@ export class AccountingService {
     const entry = await tx.journalEntry.create({
       data: {
         businessId: params.businessId,
+        financialYearId: accountingContext.financialYear?.id || params.financialYearId || null,
         entryNumber: params.entryNumber,
         date: params.date,
         narration: params.narration,
@@ -1275,7 +1441,10 @@ export class AccountingService {
     const accounts = await this.prisma.chartOfAccount.findMany({
       where: {
         businessId,
-        NOT: { OR: [{ systemKey: 'INPUT_VAT' }, { code: '1054' }] },
+        AND: [
+          { OR: [{ systemKey: null }, { systemKey: { not: 'INPUT_VAT' } }] },
+          { code: { not: '1054' } },
+        ],
         ...(query.includeInactive ? {} : { isActive: true }),
       },
       include: {
@@ -1284,7 +1453,7 @@ export class AccountingService {
             journalEntry: {
               businessId,
               status: 'POSTED',
-              OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }],
+              OR: [{ sourceType: null }, { sourceType: { notIn: ['REVERSAL', 'YEAR_END_CLOSE'] } }],
               ...(to || from ? { date: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
               ...(query.branchId ? { branchId: query.branchId } : {}),
             },
@@ -1337,6 +1506,7 @@ export class AccountingService {
     const where: any = {
       businessId,
       ...((params as any).branchId ? { branchId: (params as any).branchId } : {}),
+      ...((params as any).financialYearId ? { financialYearId: String((params as any).financialYearId) } : {}),
       ...((params as any).sourceType ? { sourceType: { in: String((params as any).sourceType).split(',').filter(Boolean) } } : {}),
       ...((params as any).status && (params as any).status !== 'ALL' ? { status: (params as any).status } : !(params as any).status ? { status: 'POSTED' } : {}),
       ...(params.search && {
@@ -1428,7 +1598,7 @@ export class AccountingService {
       const date = dto.date ? new Date(dto.date) : new Date();
       if (Number.isNaN(date.getTime())) throw new BadRequestException('A valid journal date is required');
       await this.assertManualPostingDate(tx, businessId, date);
-      await this.assertOpenFiscalPeriod(tx, businessId, date);
+      const accountingContext = await this.assertOpenFiscalPeriod(tx, businessId, date, (dto as any).financialYearId);
       await this.assertAccounts(tx, businessId, dto.lines);
       await this.assertManualControlParties(tx, businessId, dto.lines);
       await this.assertVoucherSemantics(tx, businessId, dto.sourceType, dto.lines);
@@ -1449,6 +1619,7 @@ export class AccountingService {
       const entry = await tx.journalEntry.create({
         data: {
           businessId,
+          financialYearId: accountingContext.financialYear?.id || (dto as any).financialYearId || null,
           entryNumber,
           date,
           narration: dto.narration.trim(),
@@ -1487,7 +1658,7 @@ export class AccountingService {
       const date = dto.date ? new Date(dto.date) : existing.date;
       if (Number.isNaN(date.getTime())) throw new BadRequestException('A valid journal date is required');
       await this.assertManualPostingDate(tx, businessId, date);
-      await this.assertOpenFiscalPeriod(tx, businessId, date);
+      const accountingContext = await this.assertOpenFiscalPeriod(tx, businessId, date, (dto as any).financialYearId || (existing as any).financialYearId);
       await this.assertAccounts(tx, businessId, dto.lines);
       await this.assertManualControlParties(tx, businessId, dto.lines);
       await this.assertVoucherSemantics(tx, businessId, dto.sourceType, dto.lines);
@@ -1500,6 +1671,7 @@ export class AccountingService {
         where: { id },
         data: {
           date,
+          financialYearId: accountingContext.financialYear?.id || (dto as any).financialYearId || (existing as any).financialYearId || null,
           narration: dto.narration.trim(),
           reference: dto.reference?.trim() || null,
           branchId: dto.branchId || null,
@@ -1527,14 +1699,14 @@ export class AccountingService {
       });
       if (!journal) throw new BadRequestException('Only a journal pending approval can be posted');
       await this.assertManualPostingDate(tx, businessId, journal.date);
-      await this.assertOpenFiscalPeriod(tx, businessId, journal.date);
+      const accountingContext = await this.assertOpenFiscalPeriod(tx, businessId, journal.date, journal.financialYearId || undefined);
       this.validateLines(journal.lines.map((line: any) => ({ accountId: line.accountId, debit: line.debit, credit: line.credit })));
       await this.assertAccounts(tx, businessId, journal.lines as any);
       await this.assertManualControlParties(tx, businessId, journal.lines as any);
       await this.assertVoucherSemantics(tx, businessId, journal.sourceType || undefined, journal.lines as any);
       const posted = await tx.journalEntry.update({
         where: { id: journal.id },
-        data: { status: 'POSTED', isPosted: true, approvedById, postedById: approvedById },
+        data: { status: 'POSTED', isPosted: true, financialYearId: accountingContext.financialYear?.id || journal.financialYearId || null, approvedById, postedById: approvedById },
       });
       await this.recordAudit(tx, businessId, 'APPROVE_AND_POST', journal.id, approvedById);
       return posted;
@@ -1554,8 +1726,7 @@ export class AccountingService {
   async getGeneralLedger(businessId: string, query: any) {
     const accountId = query.accountId as string | undefined;
     if (!accountId) throw new BadRequestException('accountId is required');
-    const from = query.from ? this.queryDate(query.from) : new Date('1970-01-01T00:00:00.000Z');
-    const to = query.to ? this.queryDate(query.to, true) : new Date();
+    const { from, to } = await this.reportDates(businessId, query);
     const account = await this.prisma.chartOfAccount.findFirst({ where: { id: accountId, businessId } });
     if (!account) throw new BadRequestException('Account not found');
     const where: any = {
@@ -1896,8 +2067,7 @@ export class AccountingService {
   async getPartyLedger(businessId: string, query: any = {}) {
     const partyType = query.partyType === 'SUPPLIER' ? 'SUPPLIER' : 'CUSTOMER';
     if (!query.partyId) throw new BadRequestException('partyId is required');
-    const from = query.from ? this.queryDate(query.from) : new Date('1970-01-01T00:00:00.000Z');
-    const to = query.to ? this.queryDate(query.to, true) : new Date();
+    const { from, to } = await this.reportDates(businessId, query);
     const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const branchId = query.branchId && query.branchId !== 'ALL' ? query.branchId : undefined;
     const baseWhere: any = {
@@ -2026,7 +2196,7 @@ export class AccountingService {
   }
 
   async getBalanceSheet(businessId: string, query: any) {
-    const asOf = query.to ? this.queryDate(query.to, true) : new Date();
+    const { from, to: asOf } = await this.reportDates(businessId, query);
     const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const accounts = await this.prisma.chartOfAccount.findMany({
       where: { businessId },
@@ -2048,7 +2218,7 @@ export class AccountingService {
     const equityTotal = statementRows
       .filter((row) => row.group === 'EQUITY')
       .reduce((sum, row) => sum.add(this.decimal(row.balance)), this.decimal(0));
-    const income = await this.getProfitLoss(businessId, { to: asOf, ...(query.branchId ? { branchId: query.branchId } : {}) });
+    const income = await this.getProfitLoss(businessId, { from, to: asOf, ...(query.financialYearId ? { financialYearId: query.financialYearId } : {}), ...(query.branchId ? { branchId: query.branchId } : {}) });
     const totalEquity = equityTotal.add(this.decimal(income.netProfit));
     return {
       asOf,
@@ -2064,8 +2234,7 @@ export class AccountingService {
   }
 
   async getCashFlow(businessId: string, query: any = {}) {
-    const from = query.from ? this.queryDate(query.from) : new Date('1970-01-01T00:00:00.000Z');
-    const to = query.to ? this.queryDate(query.to, true) : new Date();
+    const { from, to } = await this.reportDates(businessId, query);
     const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const [cashAccounts, settings] = await Promise.all([
       this.prisma.chartOfAccount.findMany({ where: { businessId, OR: [{ isCash: true }, { isBank: true }] }, select: { id: true, group: true } }),
@@ -2560,8 +2729,7 @@ export class AccountingService {
   }
 
   async getTrialBalance(businessId: string, query: any = {}) {
-    const from = query.from ? this.queryDate(query.from) : new Date('1970-01-01T00:00:00.000Z');
-    const to = query.to ? this.queryDate(query.to, true) : new Date();
+    const { from, to } = await this.reportDates(businessId, query);
     const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const accounts = await this.prisma.chartOfAccount.findMany({
       where: { businessId },
@@ -2596,7 +2764,8 @@ export class AccountingService {
   }
 
   async getProfitLoss(businessId: string, query: any = {}) {
-    const coa = await this.getChartOfAccounts(businessId, { ...query, includeInactive: true });
+    const { from, to } = await this.reportDates(businessId, query);
+    const coa = await this.getChartOfAccounts(businessId, { ...query, from, to, includeInactive: true });
 
     const incomeAccounts = coa.filter((a) => a.group === 'INCOME');
     const expenseAccounts = coa.filter((a) => a.group === 'EXPENSE');
