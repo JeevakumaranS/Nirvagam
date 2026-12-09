@@ -50,7 +50,7 @@ export function CommandPalette() {
     { name: 'Purchases & Goods Receipts (GRN)', icon: Package, href: '/purchases', section: 'Commercial' },
     { name: 'Inventory & Stock Catalog', icon: Layers, href: '/inventory', section: 'Operations' },
     { name: 'Customers & Vendors Directory', icon: Users2, href: '/partners', section: 'Operations' },
-    { name: 'Double-Entry Accounting & Ledger', icon: BookOpen, href: '/accounting', section: 'Operations' },
+    { name: 'Accounting', icon: BookOpen, href: '/books', section: 'Operations' },
     { name: 'Financial Statements & GST Reports', icon: PieChart, href: '/reports', section: 'Operations' },
     { name: 'Business Organization Profile', icon: Building2, href: '/settings/business', section: 'Organization' },
     { name: 'Team Members & Staff Access', icon: Users, href: '/team/users', section: 'Organization' },

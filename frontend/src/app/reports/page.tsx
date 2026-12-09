@@ -161,7 +161,6 @@ function ReportsHomeContent() {
           { label: 'POS', href: '/pos' },
           { label: 'Inventory & Stock', href: '/inventory' },
           { label: 'Accounting', href: '/books' },
-          { label: 'Double-Entry Ledger', href: '/accounting' },
           { label: 'GST Compliance', href: '/gst' },
         ].map((link) => (
           <Link

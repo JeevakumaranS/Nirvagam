@@ -147,7 +147,7 @@ export default function LoginPage() {
 
       <div className="flex items-center gap-2 text-[11px] text-text-tertiary mt-4">
         <ShieldCheck className="w-3.5 h-3.5" />
-        <span>Enterprise RBAC & Double-Entry Accounting Core</span>
+        <span>Enterprise RBAC &amp; Accounting Core</span>
       </div>
     </div>
   );

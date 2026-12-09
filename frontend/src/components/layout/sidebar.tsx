@@ -63,7 +63,6 @@ export function Sidebar({
         { label: t("nav_inventory"), href: "/inventory", icon: Layers },
         { label: t("nav_partners"), href: "/partners", icon: Users2 },
         { label: "Accounting", href: "/books", icon: BookOpen },
-        { label: "Double-Entry Ledger", href: "/accounting", icon: ScrollText },
         {
           label: "Income & Expense",
           href: "/expense-income",

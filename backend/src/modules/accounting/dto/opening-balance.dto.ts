@@ -39,6 +39,11 @@ export class CreateOpeningBalanceDto {
   @IsDateString()
   openingDate!: string;
 
+  @ApiPropertyOptional({ description: 'Accounting Financial Year; resolved from openingDate when omitted.' })
+  @IsUUID()
+  @IsOptional()
+  financialYearId?: string;
+
   @ApiProperty({ type: [OpeningBalanceLineDto] })
   @IsArray()
   @ValidateNested({ each: true })

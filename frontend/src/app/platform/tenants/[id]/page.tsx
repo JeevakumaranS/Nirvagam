@@ -70,7 +70,7 @@ const MODULE_LABELS: Array<{ key: keyof TenantDetail['config']['featureToggles']
   { key: 'sales', label: 'Sales & Billing' },
   { key: 'purchases', label: 'Purchases & GRN' },
   { key: 'inventory', label: 'Inventory & Stock' },
-  { key: 'accounting', label: 'Double-Entry Accounting' },
+  { key: 'accounting', label: 'Accounting' },
   { key: 'gst', label: 'GST Management' },
   { key: 'reports', label: 'Reports & Analytics' },
 ];

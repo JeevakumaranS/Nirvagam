@@ -128,10 +128,12 @@ export function ChartOfAccountsScreen({ canEdit, onOpenLedger }: { canEdit: bool
             isBank: form.isBank,
           }),
         });
+        setSearch("");
+        setGroupFilter(form.group);
         toast({ type: "success", title: "Account created" });
       }
       setModalOpen(false);
-      loadAccounts();
+      await loadAccounts();
     } catch (err: any) {
       toast({ type: "error", title: "Unable to save account", message: err.message });
     } finally {

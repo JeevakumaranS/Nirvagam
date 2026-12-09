@@ -16,7 +16,7 @@ import { AuthUser, PaginationParams, UserRoleName } from '@nirvagam/shared';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 
-@ApiTags('Double-Entry Accounting')
+@ApiTags('Accounting')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, TenantResolverGuard, PermissionsGuard)
 @Controller('accounting')
@@ -416,6 +416,18 @@ export class AccountingController {
   @RequirePermissions('accounting:edit')
   async reopenFiscalPeriod(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: { reason?: string }) {
     return this.accountingService.setFiscalPeriodLock(user.businessId, id, false, user.id, body?.reason);
+  }
+
+  @Post('financial-years/:id/reopen')
+  @RequirePermissions('accounting:approve')
+  async reopenFinancialYear(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: { reason?: string }) {
+    return this.accountingService.reopenFiscalYear(user.businessId, id, user.id, body?.reason);
+  }
+
+  @Delete('financial-years/:id')
+  @RequirePermissions('accounting:edit')
+  async deleteFinancialYear(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.accountingService.deleteFinancialYear(user.businessId, id, user.id);
   }
 
   @Get('opening-balances')

@@ -9,6 +9,7 @@ import {
   ChartOfAccountsScreen,
   GeneralLedgerScreen,
 } from "@/components/books/AccountsScreens";
+import { FinancialYearScreen } from "@/components/books/FinancialYearScreen";
 import {
   JournalEntriesScreen,
   PaymentsScreen,
@@ -21,7 +22,7 @@ import {
 } from "@/components/books/PartyAndBankScreens";
 import { AccountingWorkspaceLayout } from "@/components/books/AccountingWorkspaceLayout";
 
-type SectionId = "accounts" | "transactions" | "cash_bank" | "parties";
+type SectionId = "accounts" | "transactions" | "cash_bank" | "parties" | "setup";
 type ScreenId =
   | "coa"
   | "general_ledger"
@@ -31,7 +32,8 @@ type ScreenId =
   | "cash_bank_book"
   | "bank_reconciliation"
   | "receivables"
-  | "payables";
+  | "payables"
+  | "financial_periods";
 
 interface NavItem {
   id: ScreenId;
@@ -79,6 +81,11 @@ const SECTIONS: NavSection[] = [
       { id: "payables", label: "Payables" },
     ],
   },
+  {
+    id: "setup",
+    label: "Accounting Setup",
+    items: [{ id: "financial_periods", label: "FY & Period Locking" }],
+  },
 ];
 
 export default function AccountingWorkspacePage() {
@@ -88,6 +95,7 @@ export default function AccountingWorkspacePage() {
     "transactions",
     "cash_bank",
     "parties",
+    "setup",
   ]);
   const [activeSectionId, setActiveSectionId] = useState<SectionId>("accounts");
   const [activeScreenId, setActiveScreenId] = useState<ScreenId>("coa");
@@ -289,6 +297,7 @@ export default function AccountingWorkspacePage() {
             }}
           />
         )}
+        {activeScreenId === "financial_periods" && <FinancialYearScreen canEdit={canEdit} />}
       </div>
     </AccountingWorkspaceLayout>
   );
