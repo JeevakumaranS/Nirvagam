@@ -8,7 +8,11 @@ import { Prisma, StockMovementType } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CreateProductDto } from "./dto/create-product.dto";
 import { CreateUnitDto, UpdateUnitDto } from "./dto/create-unit.dto";
-import { PaginationParams } from "@nirvagam/shared";
+import {
+  PaginationParams,
+  roundQuantity,
+  validateUnitQuantity,
+} from "@nirvagam/shared";
 
 const standardUnits = [
   {
@@ -321,9 +325,9 @@ export class ProductsService {
       const variants = p.variants.map((v) => {
         let variantStock = 0;
         v.stockBalances.forEach((sb) => {
-          variantStock += Number(sb.quantity || 0);
+          variantStock = roundQuantity(variantStock + Number(sb.quantity || 0));
         });
-        totalStock += variantStock;
+        totalStock = roundQuantity(totalStock + variantStock);
         const minimum = Number(v.minStockLevel ?? p.minStockLevel ?? 0);
         return {
           ...v,
@@ -399,6 +403,39 @@ export class ProductsService {
       throw new BadRequestException(
         "Selected unit or GST rate does not belong to this business",
       );
+
+    if (dto.minStockLevel !== undefined) {
+      const err = validateUnitQuantity(
+        dto.minStockLevel,
+        unit,
+        "Minimum stock level",
+      );
+      if (err) throw new BadRequestException(err);
+    }
+    if (dto.openingStock !== undefined && Number(dto.openingStock) > 0) {
+      const err = validateUnitQuantity(dto.openingStock, unit, "Opening stock");
+      if (err) throw new BadRequestException(err);
+    }
+    for (const variant of dto.variants || []) {
+      if (variant.minStockLevel !== undefined) {
+        const err = validateUnitQuantity(
+          variant.minStockLevel,
+          unit,
+          "Minimum stock level",
+        );
+        if (err) throw new BadRequestException(err);
+      }
+    }
+    for (const allocation of dto.stockAllocations || []) {
+      if (Number(allocation.quantity) > 0) {
+        const err = validateUnitQuantity(
+          allocation.quantity,
+          unit,
+          "Opening stock",
+        );
+        if (err) throw new BadRequestException(err);
+      }
+    }
 
     const purchasePrice = Number(dto.purchasePrice || 0);
     const salesPrice = Number(dto.salesPrice ?? dto.retailPrice ?? 0);
@@ -838,14 +875,47 @@ export class ProductsService {
       if (duplicate) throw new ConflictException(`SKU "${sku}" already exists`);
     }
     const hasVariants = dto.hasVariants ?? product.hasVariants;
-    if (dto.unitId) {
-      const unit = await this.prisma.unit.findFirst({
-        where: { id: dto.unitId, businessId },
-      });
-      if (!unit)
-        throw new BadRequestException(
-          "Selected unit does not belong to this business",
+    const targetUnit = dto.unitId
+      ? await this.prisma.unit?.findFirst({
+          where: { id: dto.unitId, businessId },
+        })
+      : await this.prisma.unit?.findFirst({
+          where: { id: product.unitId, businessId },
+        });
+    if (dto.unitId && !targetUnit) {
+      throw new BadRequestException(
+        "Selected unit does not belong to this business",
+      );
+    }
+    if (targetUnit) {
+      if (dto.minStockLevel !== undefined) {
+        const err = validateUnitQuantity(
+          dto.minStockLevel,
+          targetUnit,
+          "Minimum stock level",
         );
+        if (err) throw new BadRequestException(err);
+      }
+      for (const variant of dto.variants || []) {
+        if (variant.minStockLevel !== undefined) {
+          const err = validateUnitQuantity(
+            variant.minStockLevel,
+            targetUnit,
+            "Minimum stock level",
+          );
+          if (err) throw new BadRequestException(err);
+        }
+      }
+      for (const allocation of dto.stockAllocations || []) {
+        if (Number(allocation.quantity) > 0) {
+          const err = validateUnitQuantity(
+            allocation.quantity,
+            targetUnit,
+            "Opening stock",
+          );
+          if (err) throw new BadRequestException(err);
+        }
+      }
     }
     if (dto.taxRateId) {
       const taxRate = await this.prisma.taxRate.findFirst({
@@ -1323,16 +1393,41 @@ export class ProductsService {
 
   async overview(businessId: string) {
     const products = await this.prisma.product.findMany({
-      where: { businessId },
+      where: { businessId, isActive: true },
       include: { unit: true, variants: { include: { stockBalances: true } } },
     });
+    const unitTotals = new Map<
+      string,
+      { symbol: string; quantity: number; decimalPlaces: number; quantityType: string }
+    >();
+    let totalVariants = 0;
+    let variantProductsCount = 0;
     const rows = products.map((p) => {
-      const stock = p.variants.reduce(
-        (n, v) =>
-          n + v.stockBalances.reduce((s, b) => s + Number(b.quantity), 0),
-        0,
+      const activeVariants = p.variants.filter((v) => v.isActive !== false);
+      totalVariants += activeVariants.length;
+      if (p.hasVariants) variantProductsCount += 1;
+      const stock = roundQuantity(
+        activeVariants.reduce(
+          (n, v) =>
+            n +
+            v.stockBalances.reduce(
+              (s, b) => s + Number(b.quantity || 0),
+              0,
+            ),
+          0,
+        ),
       );
-      const valuation = p.variants.reduce(
+      const unitSymbol = p.unit?.symbol || "PCS";
+      const prevUnit = unitTotals.get(unitSymbol) || {
+        symbol: unitSymbol,
+        quantity: 0,
+        decimalPlaces: p.unit?.decimalPlaces ?? 0,
+        quantityType: p.unit?.quantityType ?? "WHOLE",
+      };
+      prevUnit.quantity = roundQuantity(prevUnit.quantity + stock);
+      unitTotals.set(unitSymbol, prevUnit);
+
+      const valuation = activeVariants.reduce(
         (n, v) =>
           n +
           v.stockBalances.reduce(
@@ -1341,22 +1436,28 @@ export class ProductsService {
           ),
         0,
       );
+      const isOutOfStock = stock <= 0;
       const isLowStock = p.hasVariants
-        ? p.variants.some((variant) => {
-            const variantStock = variant.stockBalances.reduce(
-              (sum, balance) => sum + Number(balance.quantity),
-              0,
+        ? !isOutOfStock &&
+          activeVariants.some((variant) => {
+            const variantStock = roundQuantity(
+              variant.stockBalances.reduce(
+                (sum, balance) => sum + Number(balance.quantity),
+                0,
+              ),
             );
             const minimum = Number(variant.minStockLevel ?? p.minStockLevel);
-            return variant.isActive && minimum > 0 && variantStock <= minimum;
+            return variantStock > 0 && minimum > 0 && variantStock <= minimum;
           })
-        : stock > 0 && stock <= Number(p.minStockLevel);
+        : stock > 0 &&
+          Number(p.minStockLevel) > 0 &&
+          stock <= Number(p.minStockLevel);
       return {
         ...p,
         totalStock: stock,
         valuation,
         isLowStock,
-        isOutOfStock: stock <= 0,
+        isOutOfStock,
       };
     });
     const recentMovements = await this.prisma.stockMovement.findMany({
@@ -1365,11 +1466,28 @@ export class ProductsService {
       orderBy: { createdAt: "desc" },
       take: 8,
     });
+    const totalStockQuantity = roundQuantity(
+      rows.reduce((n, p) => n + p.totalStock, 0),
+    );
+    const lowStockProducts = rows.filter((p) => p.isLowStock).length;
+    const outOfStockProducts = rows.filter((p) => p.isOutOfStock).length;
+    const inStockProducts = Math.max(
+      0,
+      products.length - lowStockProducts - outOfStockProducts,
+    );
+    const stockUnitBreakdown = Array.from(unitTotals.values())
+      .filter((u) => u.quantity > 0)
+      .sort((a, b) => b.quantity - a.quantity);
     return {
       totalProducts: products.length,
+      totalVariants,
+      variantProductsCount,
+      totalStockQuantity,
+      stockUnitBreakdown,
       inventoryValuation: rows.reduce((n, p) => n + p.valuation, 0),
-      lowStockProducts: rows.filter((p) => p.isLowStock).length,
-      outOfStockProducts: rows.filter((p) => p.isOutOfStock).length,
+      inStockProducts,
+      lowStockProducts,
+      outOfStockProducts,
       recentMovements,
     };
   }
@@ -1516,7 +1634,7 @@ export class ProductsService {
           product: {
             select: {
               hasVariants: true,
-              unit: { select: { quantityType: true } },
+              unit: { select: { decimalPlaces: true, quantityType: true } },
             },
           },
         },
@@ -1536,25 +1654,27 @@ export class ProductsService {
         },
       });
       const isOut = dto.type === "OUT";
-      if (
-        variant.product.unit.quantityType === "WHOLE" &&
-        !Number.isInteger(quantity)
-      ) {
-        throw new BadRequestException(
-          "The selected unit only allows whole-number quantities",
-        );
+      const qtyValidationError = validateUnitQuantity(
+        quantity,
+        variant.product.unit,
+      );
+      if (qtyValidationError) {
+        throw new BadRequestException(qtyValidationError);
       }
-      const currentQty = Number(current?.quantity || 0);
-      if (isOut && currentQty < quantity)
+      const normalizedQuantity = roundQuantity(quantity);
+      const currentQty = roundQuantity(Number(current?.quantity || 0));
+      if (isOut && currentQty < normalizedQuantity)
         throw new BadRequestException(
           "Insufficient stock. Negative stock is not allowed",
         );
-      const nextQty = currentQty + (isOut ? -quantity : quantity);
+      const nextQty = roundQuantity(
+        currentQty + (isOut ? -normalizedQuantity : normalizedQuantity),
+      );
       const cost = Number(dto.unitCost ?? variant.purchasePrice);
       const averageCost =
         nextQty > 0 && !isOut
           ? (currentQty * Number(current?.averageCost || cost) +
-              quantity * cost) /
+              normalizedQuantity * cost) /
             nextQty
           : Number(current?.averageCost || cost);
       if (isOut) {
@@ -1562,9 +1682,9 @@ export class ProductsService {
           where: {
             branchId: branch.id,
             variantId: dto.variantId,
-            quantity: { gte: quantity },
+            quantity: { gte: normalizedQuantity },
           },
-          data: { quantity: { decrement: quantity } },
+          data: { quantity: { decrement: normalizedQuantity } },
         });
         if (!updated.count)
           throw new BadRequestException(
@@ -1584,7 +1704,7 @@ export class ProductsService {
             quantity: nextQty,
             averageCost,
           },
-          update: { quantity: { increment: quantity }, averageCost },
+          update: { quantity: { increment: normalizedQuantity }, averageCost },
         });
       }
       const movementType = isOut ? "MANUAL_OUT" : "MANUAL_IN";
@@ -1593,9 +1713,9 @@ export class ProductsService {
           branchId: branch.id,
           variantId: dto.variantId,
           type: movementType,
-          quantity,
+          quantity: normalizedQuantity,
           unitCost: cost,
-          totalCost: quantity * cost,
+          totalCost: normalizedQuantity * cost,
           notes: dto.reference || dto.notes,
           reason: dto.reason,
           performedById: userId,
@@ -1631,7 +1751,7 @@ export class ProductsService {
           product: {
             select: {
               hasVariants: true,
-              unit: { select: { quantityType: true } },
+              unit: { select: { decimalPlaces: true, quantityType: true } },
             },
           },
         },
@@ -1648,24 +1768,24 @@ export class ProductsService {
       const qty = Number(dto.quantity);
       if (!Number.isFinite(qty) || qty <= 0)
         throw new BadRequestException("Transfer quantity must be positive");
-      if (
-        variant.product.unit.quantityType === "WHOLE" &&
-        !Number.isInteger(qty)
-      ) {
-        throw new BadRequestException(
-          "The selected unit only allows whole-number quantities",
-        );
+      const transferValidationError = validateUnitQuantity(
+        qty,
+        variant.product.unit,
+      );
+      if (transferValidationError) {
+        throw new BadRequestException(transferValidationError);
       }
+      const normalizedQty = roundQuantity(qty);
       const balance = await tx.stockBalance.findUnique({
         where: {
           branchId_variantId: { branchId: from.id, variantId: dto.variantId },
         },
       });
-      if (!balance || Number(balance.quantity) < qty)
+      if (!balance || roundQuantity(Number(balance.quantity)) < normalizedQty)
         throw new BadRequestException("Insufficient stock for transfer");
       const balanceUpdated = await tx.stockBalance.updateMany({
-        where: { id: balance.id, quantity: { gte: qty } },
-        data: { quantity: { decrement: qty } },
+        where: { id: balance.id, quantity: { gte: normalizedQty } },
+        data: { quantity: { decrement: normalizedQty } },
       });
       if (!balanceUpdated.count)
         throw new BadRequestException("Insufficient stock for transfer");
@@ -1676,19 +1796,19 @@ export class ProductsService {
         create: {
           branchId: to.id,
           variantId: dto.variantId,
-          quantity: qty,
+          quantity: normalizedQty,
           averageCost: balance.averageCost,
         },
         update: {
-          quantity: { increment: qty },
+          quantity: { increment: normalizedQty },
           averageCost: balance.averageCost,
         },
       });
       const common = {
         variantId: dto.variantId,
-        quantity: qty,
+        quantity: normalizedQty,
         unitCost: balance.averageCost,
-        totalCost: qty * Number(balance.averageCost),
+        totalCost: normalizedQty * Number(balance.averageCost),
         notes: dto.reason || "Branch stock transfer",
         referenceId: undefined,
         performedById: userId,

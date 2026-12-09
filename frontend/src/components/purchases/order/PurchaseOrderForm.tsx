@@ -32,11 +32,11 @@ const DEFAULT_UNITS = [
   { symbol: 'PCS', name: 'Pieces', decimalPlaces: 0 },
   { symbol: 'BOX', name: 'Box', decimalPlaces: 0 },
   { symbol: 'KG', name: 'Kilograms', decimalPlaces: 3 },
-  { symbol: 'GRAM', name: 'Gram', decimalPlaces: 2 },
+  { symbol: 'GRAM', name: 'Gram', decimalPlaces: 3 },
   { symbol: 'LTR', name: 'Litres', decimalPlaces: 3 },
-  { symbol: 'ML', name: 'Millilitres', decimalPlaces: 2 },
-  { symbol: 'MTR', name: 'Metres', decimalPlaces: 2 },
-  { symbol: 'FEET', name: 'Feet', decimalPlaces: 2 },
+  { symbol: 'ML', name: 'Millilitres', decimalPlaces: 3 },
+  { symbol: 'MTR', name: 'Metres', decimalPlaces: 3 },
+  { symbol: 'FEET', name: 'Feet', decimalPlaces: 3 },
   { symbol: 'ROLL', name: 'Roll', decimalPlaces: 0 },
 ];
 

@@ -20,6 +20,8 @@ import {
   InvoiceType,
   PaymentMode,
   calculateGstInvoice,
+  roundQuantity,
+  validateUnitQuantity,
 } from "@nirvagam/shared";
 
 const DRAFT_DOCUMENT_TYPES = new Set<string>([
@@ -413,13 +415,28 @@ export class SalesService {
       select: {
         id: true,
         isTaxInclusive: true,
-        product: { select: { isTaxInclusive: true } },
+        product: {
+          select: {
+            isTaxInclusive: true,
+            unit: { select: { decimalPlaces: true, quantityType: true } },
+          },
+        },
       },
     });
     if (validVariants.length !== variantIds.length) {
       throw new BadRequestException(
         "One or more selected products do not belong to this business",
       );
+    }
+    const variantUnitMap = new Map(
+      validVariants.map((variant: any) => [variant.id, variant.product?.unit]),
+    );
+    for (const item of dto.items) {
+      const unit = variantUnitMap.get(item.variantId);
+      if (unit) {
+        const qtyErr = validateUnitQuantity(item.quantity, unit);
+        if (qtyErr) throw new BadRequestException(qtyErr);
+      }
     }
     const variantTaxInclusiveMap = new Map(
       validVariants.map((variant) => [
@@ -1389,22 +1406,24 @@ export class SalesService {
                 if (b.branchId === resolvedBranchId) return 1;
                 return Number(b.quantity || 0) - Number(a.quantity || 0);
               });
-              const totalAvailable = orderedBalances.reduce(
-                (sum, b) => sum + Math.max(0, Number(b.quantity || 0)),
-                0,
+              const totalAvailable = roundQuantity(
+                orderedBalances.reduce(
+                  (sum, b) => sum + Math.max(0, Number(b.quantity || 0)),
+                  0,
+                ),
               );
-              if (item.quantity > totalAvailable) {
+              if (roundQuantity(item.quantity) > totalAvailable) {
                 throw new BadRequestException(
                   `Insufficient stock for ${item.name} (available: ${totalAvailable}, requested: ${item.quantity})`,
                 );
               }
 
-              let remainingToDeduct = item.quantity;
+              let remainingToDeduct = roundQuantity(item.quantity);
               for (const bal of orderedBalances) {
                 if (remainingToDeduct <= 0) break;
-                const balQty = Math.max(0, Number(bal.quantity || 0));
+                const balQty = roundQuantity(Math.max(0, Number(bal.quantity || 0)));
                 if (balQty <= 0) continue;
-                const deductQty = Math.min(remainingToDeduct, balQty);
+                const deductQty = roundQuantity(Math.min(remainingToDeduct, balQty));
                 await tx.stockBalance.update({
                   where: { id: bal.id },
                   data: { quantity: { decrement: deductQty } },
@@ -1424,7 +1443,7 @@ export class SalesService {
                     notes: `Dispatched against ${invoiceNumber}`,
                   },
                 });
-                remainingToDeduct -= deductQty;
+                remainingToDeduct = roundQuantity(remainingToDeduct - deductQty);
               }
             }
           } else {
@@ -1867,13 +1886,28 @@ export class SalesService {
       select: {
         id: true,
         isTaxInclusive: true,
-        product: { select: { isTaxInclusive: true } },
+        product: {
+          select: {
+            isTaxInclusive: true,
+            unit: { select: { decimalPlaces: true, quantityType: true } },
+          },
+        },
       },
     });
     if (validVariants.length !== variantIds.length) {
       throw new BadRequestException(
         "One or more selected products do not belong to this business",
       );
+    }
+    const variantUnitMap = new Map(
+      validVariants.map((variant: any) => [variant.id, variant.product?.unit]),
+    );
+    for (const item of dto.items) {
+      const unit = variantUnitMap.get(item.variantId);
+      if (unit) {
+        const qtyErr = validateUnitQuantity(item.quantity, unit);
+        if (qtyErr) throw new BadRequestException(qtyErr);
+      }
     }
     const variantTaxInclusiveMap = new Map(
       validVariants.map((variant) => [

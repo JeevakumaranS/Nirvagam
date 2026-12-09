@@ -760,3 +760,81 @@ export function calculatePurchaseDocument(
   };
 }
 
+export interface UnitDecimalConfig {
+  decimalPlaces?: number | null;
+  quantityType?: string | null;
+}
+
+export function getUnitMaxDecimals(unit?: UnitDecimalConfig | null): number {
+  if (!unit) return 0;
+  const type = String(unit.quantityType || "").toUpperCase();
+  const dp = Number(unit.decimalPlaces ?? 0);
+  if (type === "WHOLE") return 0;
+  if (type === "DECIMAL") return dp > 0 ? Math.min(3, dp) : 3;
+  return dp > 0 ? Math.min(3, dp) : 0;
+}
+
+export function isUnitDecimalAllowed(unit?: UnitDecimalConfig | null): boolean {
+  return getUnitMaxDecimals(unit) > 0;
+}
+
+export function roundQuantity(qty: number, decimals = 3): number {
+  if (!Number.isFinite(qty)) return 0;
+  const factor = 10 ** Math.max(0, Math.min(3, decimals));
+  return Math.round((qty + Number.EPSILON) * factor) / factor;
+}
+
+export function countDecimalPlaces(value: number | string): number {
+  const str = String(value ?? "").trim();
+  if (!str) return 0;
+  const num = Number(str);
+  if (!Number.isFinite(num)) return 0;
+  const normalized = num.toString().toLowerCase();
+  if (normalized.includes("e-")) {
+    const [, exp] = normalized.split("e-");
+    const mantissa = normalized.split("e-")[0].split(".")[1] || "";
+    return Number(exp) + mantissa.length;
+  }
+  if (normalized.includes("e+")) return 0;
+  const parts = normalized.split(".");
+  return parts[1] ? parts[1].length : 0;
+}
+
+export function validateUnitQuantity(
+  quantity: number | string,
+  unit?: UnitDecimalConfig | null,
+  fieldLabel = "Quantity",
+): string | null {
+  const num = Number(quantity);
+  if (!Number.isFinite(num)) {
+    return `${fieldLabel} must be a valid number`;
+  }
+  const maxDecimals = getUnitMaxDecimals(unit);
+  if (maxDecimals === 0) {
+    if (!Number.isInteger(num)) {
+      return "The selected unit only allows whole-number quantities";
+    }
+    return null;
+  }
+  if (countDecimalPlaces(num) > maxDecimals) {
+    return `${fieldLabel} supports at most ${maxDecimals} decimal places for this unit`;
+  }
+  return null;
+}
+
+export function formatUnitQuantity(
+  quantity: number | string | null | undefined,
+  unit?: UnitDecimalConfig | null,
+): string {
+  const num = Number(quantity ?? 0);
+  if (!Number.isFinite(num)) return "0";
+  const maxDecimals = getUnitMaxDecimals(unit);
+  if (maxDecimals === 0) {
+    return String(Math.round(num));
+  }
+  return roundQuantity(num, maxDecimals)
+    .toFixed(maxDecimals)
+    .replace(/\.?0+$/, "");
+}
+
+

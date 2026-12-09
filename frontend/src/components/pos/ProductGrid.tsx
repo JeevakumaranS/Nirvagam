@@ -33,11 +33,17 @@ export function ProductGrid({
   onSelectProduct,
   onResetFilters,
 }: ProductGridProps) {
+  const productCount = new Set(
+    products.map((product) => product.parentProductId || product.id),
+  ).size;
+
   return (
     <div className="flex flex-col flex-1 min-h-0">
       <div className="flex items-center justify-between mb-2 shrink-0">
         <span className="text-xs font-medium text-text-secondary">
-          {loading ? 'Loading products...' : `${products.length} product${products.length === 1 ? '' : 's'}`}
+          {loading
+            ? 'Loading products...'
+            : `${products.length} item${products.length === 1 ? '' : 's'} from ${productCount} product${productCount === 1 ? '' : 's'}`}
         </span>
         <div className="inline-flex rounded-xl border border-border bg-surface p-0.5">
           <button

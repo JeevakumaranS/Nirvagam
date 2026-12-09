@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Minus, PauseCircle, Percent, Plus, ShoppingCart, Tag, Trash2 } from 'lucide-react';
 import { CartTotals, computeLineBreakdown } from '@/services/pos/calculations';
 import { PosCartItem, PosDiscountType } from '@/services/pos/types';
+import { isUnitDecimalAllowed, roundQuantity } from '@nirvagam/shared';
 
 interface CartProps {
   items: PosCartItem[];
@@ -172,9 +173,23 @@ export function Cart({
                       </button>
                       <input
                         type="number"
-                        min="1"
+                        min={
+                          isUnitDecimalAllowed({
+                            decimalPlaces: item.unitDecimalPlaces,
+                            quantityType: item.unitQuantityType,
+                          })
+                            ? '0.001'
+                            : '1'
+                        }
                         max="9999"
-                        step="1"
+                        step={
+                          isUnitDecimalAllowed({
+                            decimalPlaces: item.unitDecimalPlaces,
+                            quantityType: item.unitQuantityType,
+                          })
+                            ? '0.001'
+                            : '1'
+                        }
                         value={item.qty}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -183,9 +198,19 @@ export function Cart({
                         onChange={(e) => {
                           const raw = e.target.value;
                           if (raw === '') return;
-                          const val = Math.floor(Number(raw));
+                          const decimalAllowed = isUnitDecimalAllowed({
+                            decimalPlaces: item.unitDecimalPlaces,
+                            quantityType: item.unitQuantityType,
+                          });
+                          const parsed = Number(raw);
+                          const val = decimalAllowed
+                            ? roundQuantity(parsed)
+                            : Math.floor(parsed);
                           if (!Number.isNaN(val)) {
-                            onUpdateQty(idx, Math.min(9999, Math.max(1, val)));
+                            onUpdateQty(
+                              idx,
+                              Math.min(9999, Math.max(decimalAllowed ? 0.001 : 1, val)),
+                            );
                           }
                         }}
                         aria-label={`Quantity for ${item.name}`}

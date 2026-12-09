@@ -139,4 +139,87 @@ describe('ImportExportService templates and catalog parsing', () => {
     expect(result.skippedRows).toBe(2);
     expect(result.validRows).toBe(1);
   });
+
+  it('allows fractional KG stock (75.75, 300.25, 45.5, 30.25, 18) and isolates failing variant errors to their own row', async () => {
+    const kgUnit = { id: 'unit-kg', name: 'Kilogram', symbol: 'KG', isDefault: false, decimalPlaces: 3, quantityType: 'DECIMAL' };
+    const pcsUnit = { id: 'unit-pcs', name: 'Pieces', symbol: 'PCS', isDefault: true, decimalPlaces: 0, quantityType: 'WHOLE' };
+    const prisma: any = {
+      category: { findMany: jest.fn().mockResolvedValue([]) },
+      brand: { findMany: jest.fn().mockResolvedValue([]) },
+      unit: {
+        findMany: jest.fn().mockResolvedValue([pcsUnit, kgUnit]),
+        findFirst: jest.fn().mockImplementation(({ where }: any) =>
+          Promise.resolve(where.id === 'unit-kg' ? kgUnit : pcsUnit),
+        ),
+      },
+      taxRate: { findMany: jest.fn().mockResolvedValue([{ id: 'tax-5', rate: 5, isDefault: true }]) },
+      branch: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'branch-1', code: 'HQ' }]),
+        findFirst: jest.fn().mockResolvedValue({ id: 'branch-1', code: 'HQ' }),
+      },
+      product: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
+      productVariant: {
+        findFirst: jest.fn().mockImplementation(({ where }: any) =>
+          Promise.resolve({ id: `var-${where.sku}`, sku: where.sku }),
+        ),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      importExportJob: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'job-kg',
+          businessId: 'business-1',
+          operation: 'catalog',
+          mode: 'CREATE_OR_UPDATE',
+          validation: {
+            rows: [
+              { __row: 4, __sheet: 'Standard Products', __kind: 'standard_product', name: 'Veg', sku: 'STD-VEG-103', unit: 'KG', taxRate: 5, purchasePrice: 50, mrp: 80, retailPrice: 70, minStockLevel: 5, openingStock: 75.75, openingStockBranch: 'HQ' },
+              { __row: 15, __sheet: 'Standard Products', __kind: 'standard_product', name: 'Atta', sku: 'STD-ATA-114', unit: 'KG', taxRate: 5, purchasePrice: 40, mrp: 60, retailPrice: 55, minStockLevel: 10, openingStock: 300.25, openingStockBranch: 'HQ' },
+              { __row: 20, __sheet: 'Variant Products', __kind: 'variant_product', name: 'Pet Food', sku: 'VP-PET-224', unit: 'KG', taxRate: 5, hasVariants: 'TRUE' },
+              { __row: 85, __sheet: 'Variants', __kind: 'variant', sku: 'VP-PET-224', variantSku: 'VP-PET-224-SMALL-CHKN-3', purchasePrice: 100, mrp: 150, retailPrice: 140, minStockLevel: 2, openingStock: 45.5, openingStockBranch: 'HQ' },
+              { __row: 86, __sheet: 'Variants', __kind: 'variant', sku: 'VP-PET-224', variantSku: 'VP-PET-224-MED-LAMB-10', purchasePrice: 200, mrp: 300, retailPrice: 280, minStockLevel: 2, openingStock: 30.25, openingStockBranch: 'HQ' },
+              { __row: 87, __sheet: 'Variants', __kind: 'variant', sku: 'VP-PET-224', variantSku: 'VP-PET-224-LRG-BEEF-20', purchasePrice: 300, mrp: 450, retailPrice: 420, minStockLevel: 2, openingStock: 18, openingStockBranch: 'HQ' },
+              { __row: 90, __sheet: 'Standard Products', __kind: 'standard_product', name: 'Whole Item', sku: 'STD-PCS-001', unit: 'PCS', taxRate: 5, purchasePrice: 10, mrp: 20, retailPrice: 15, minStockLevel: 1, openingStock: 2.5, openingStockBranch: 'HQ' },
+              { __row: 91, __sheet: 'Variant Products', __kind: 'variant_product', name: 'Shirt', sku: 'VP-SHT-001', unit: 'PCS', taxRate: 5, hasVariants: 'TRUE' },
+              { __row: 92, __sheet: 'Variants', __kind: 'variant', sku: 'VP-SHT-001', variantSku: 'VP-SHT-001-BAD', purchasePrice: 10, mrp: 20, retailPrice: 15, minStockLevel: 1, openingStock: 2.5, openingStockBranch: 'HQ' },
+              { __row: 93, __sheet: 'Variants', __kind: 'variant', sku: 'VP-SHT-001', variantSku: 'VP-SHT-001-OK', purchasePrice: 10, mrp: 20, retailPrice: 15, minStockLevel: 1, openingStock: 5, openingStockBranch: 'HQ' },
+            ],
+          },
+        }),
+        update: jest.fn().mockImplementation(({ data }) => Promise.resolve({ id: 'job-kg', ...data })),
+      },
+    };
+    const productsMock: any = {
+      create: jest.fn().mockImplementation((_b: any, _br: any, dto: any) => Promise.resolve({ id: `prod-${dto.sku}`, ...dto })),
+      updateProduct: jest.fn(),
+      stockOperation: jest.fn().mockResolvedValue({ id: 'mov-1' }),
+    };
+    const instance = new ImportExportService(prisma, productsMock, new ImportExportRegistry());
+    const result: any = await (instance as any).process(user as any, 'job-kg');
+
+    expect(result.successRows).toBe(6);
+    expect(result.failedRows).toBe(2);
+    expect(result.result.errors).toHaveLength(2);
+    expect(result.result.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ row: 90, message: 'The selected unit only allows whole-number quantities' }),
+        expect.objectContaining({ row: 92, message: 'The selected unit only allows whole-number quantities' }),
+      ]),
+    );
+    expect(productsMock.stockOperation).toHaveBeenCalledWith(
+      'business-1',
+      'user-1',
+      expect.objectContaining({ quantity: 75.75 }),
+    );
+    expect(productsMock.stockOperation).toHaveBeenCalledWith(
+      'business-1',
+      'user-1',
+      expect.objectContaining({ quantity: 45.5 }),
+    );
+    expect(productsMock.stockOperation).toHaveBeenCalledWith(
+      'business-1',
+      'user-1',
+      expect.objectContaining({ quantity: 18 }),
+    );
+  });
 });

@@ -22,8 +22,9 @@ interface DiscountChargesCardProps {
   addChargeDisabled?: boolean;
   chargeNotice?: ReactNode;
   chargeRows: ReactNode;
-  notes: string;
-  onNotesChange: (value: string) => void;
+  showNotes?: boolean;
+  notes?: string;
+  onNotesChange?: (value: string) => void;
 }
 
 interface BillChargeRowProps {
@@ -83,7 +84,8 @@ export function DiscountChargesCard({
   addChargeDisabled = false,
   chargeNotice,
   chargeRows,
-  notes,
+  showNotes = true,
+  notes = "",
   onNotesChange,
 }: DiscountChargesCardProps) {
   const bodyId = `bill-discount-charges-${step}`;
@@ -220,22 +222,24 @@ export function DiscountChargesCard({
             {chargeRows}
           </div>
 
-          <div>
-            <label
-              htmlFor={`bill-notes-${step}`}
-              className="mb-1.5 block text-sm font-medium text-text-primary"
-            >
-              Notes (Optional)
-            </label>
-            <textarea
-              id={`bill-notes-${step}`}
-              rows={2}
-              value={notes}
-              onChange={(event) => onNotesChange(event.target.value)}
-              placeholder="Any delivery remarks or notes for your reference..."
-              className="w-full rounded-lg border border-border bg-surface p-3 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary"
-            />
-          </div>
+          {showNotes && (
+            <div>
+              <label
+                htmlFor={`bill-notes-${step}`}
+                className="mb-1.5 block text-sm font-medium text-text-primary"
+              >
+                Notes (Optional)
+              </label>
+              <textarea
+                id={`bill-notes-${step}`}
+                rows={2}
+                value={notes}
+                onChange={(event) => onNotesChange?.(event.target.value)}
+                placeholder="Any delivery remarks or notes for your reference..."
+                className="w-full rounded-lg border border-border bg-surface p-3 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary"
+              />
+            </div>
+          )}
         </div>
       )}
     </section>

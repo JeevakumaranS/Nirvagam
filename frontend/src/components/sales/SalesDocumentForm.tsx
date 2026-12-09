@@ -58,6 +58,8 @@ export interface SalesLineItem {
   sku?: string;
   hsnCode: string;
   unitName: string;
+  unitDecimalPlaces?: number;
+  unitQuantityType?: string;
   quantity: number;
   quantityInput: string;
   unitPrice: number;
@@ -1038,6 +1040,8 @@ export function SalesDocumentForm({
             sku: variant.sku || prod.sku || "",
             hsnCode: prod.hsnCode || "",
             unitName: prod.unit?.symbol || "PCS",
+            unitDecimalPlaces: prod.unit?.decimalPlaces,
+            unitQuantityType: prod.unit?.quantityType,
             quantity: 1,
             quantityInput: "1",
             unitPrice,
@@ -3089,8 +3093,7 @@ export function SalesDocumentForm({
                   />
                 );
               })}
-              notes={notes}
-              onNotesChange={setNotes}
+              showNotes={false}
             />
             {/* CARD 5: PAYMENT */}
             <section

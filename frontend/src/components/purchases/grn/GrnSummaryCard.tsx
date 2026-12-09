@@ -28,7 +28,7 @@ export function GrnSummaryCard({
   onCancel,
 }: GrnSummaryCardProps) {
   const fmtQty = (n: number) =>
-    Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, '');
+    Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/\.?0+$/, '');
 
   return (
     <aside className="rounded-xl border border-border bg-surface p-6 shadow-card">

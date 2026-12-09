@@ -59,7 +59,7 @@ function formatReadableDate(value?: string | Date | null): string {
 
 function formatQty(n: number): string {
   if (!Number.isFinite(n)) return '0';
-  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, '');
+  return Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/\.?0+$/, '');
 }
 
 function sanitizeDecimalInput(value: string): string {

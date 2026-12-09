@@ -1,6 +1,7 @@
 "use client";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { formatUnitQuantity, isUnitDecimalAllowed } from "@nirvagam/shared";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,7 +27,9 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Layers,
   Package,
+  PackageX,
   Plus,
   RefreshCw,
   Upload,
@@ -760,42 +763,239 @@ export default function InventoryPage() {
         </div>
       ) : (
         <div className="min-w-0">
-          {tab === "overview" && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                {stat(
-                  "Total products",
-                  overview.totalProducts || 0,
-                  <Package className="h-4 w-4" />,
-                )}
-                {stat(
-                  "Inventory valuation",
-                  money(overview.inventoryValuation),
-                  <Boxes className="h-4 w-4" />,
-                )}
-                {stat(
-                  "Low-stock products",
-                  overview.lowStockProducts || 0,
-                  <AlertTriangle className="h-4 w-4" />,
-                  "text-warning",
-                )}
-                {stat(
-                  "Out of stock",
-                  overview.outOfStockProducts || 0,
-                  <ClipboardList className="h-4 w-4" />,
-                  "text-danger",
-                )}
+          {tab === "overview" && (() => {
+            const totalProducts = Number(overview.totalProducts || 0);
+            const totalVariants = Number(overview.totalVariants || 0);
+            const totalStockQuantity = Number(overview.totalStockQuantity || 0);
+            const lowStockProducts = Number(overview.lowStockProducts || 0);
+            const outOfStockProducts = Number(overview.outOfStockProducts || 0);
+            const inStockProducts = Number(
+              overview.inStockProducts ??
+                Math.max(0, totalProducts - lowStockProducts - outOfStockProducts),
+            );
+            const unitBreakdown: any[] = Array.isArray(overview.stockUnitBreakdown)
+              ? overview.stockUnitBreakdown
+              : [];
+            const topUnitsSummary =
+              unitBreakdown.length > 0
+                ? unitBreakdown
+                    .slice(0, 2)
+                    .map(
+                      (u) =>
+                        `${formatUnitQuantity(u.quantity, u)} ${u.symbol}`,
+                    )
+                    .join(" · ")
+                : "Across all warehouses";
+            const inPct =
+              totalProducts > 0 ? (inStockProducts / totalProducts) * 100 : 0;
+            const lowPct =
+              totalProducts > 0 ? (lowStockProducts / totalProducts) * 100 : 0;
+            const outPct =
+              totalProducts > 0 ? (outOfStockProducts / totalProducts) * 100 : 0;
+            const formattedTotalQty = Number.isInteger(totalStockQuantity)
+              ? totalStockQuantity.toLocaleString("en-IN")
+              : totalStockQuantity
+                  .toFixed(3)
+                  .replace(/\.?0+$/, "");
+
+            return (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
+                  <div className="group rounded-xl border border-border bg-surface p-4 shadow-sm transition-all hover:border-blue-300/80 hover:shadow-md">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-[13px] font-medium text-text-secondary">
+                        Total Products
+                      </span>
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400">
+                        <Package className="h-4 w-4" />
+                      </span>
+                    </div>
+                    <div className="mt-2 font-heading text-2xl font-bold tabular-nums tracking-tight text-text-primary">
+                      {totalProducts.toLocaleString("en-IN")}
+                    </div>
+                    <div className="mt-1 text-[12px] text-text-tertiary">
+                      Active catalog items
+                    </div>
+                  </div>
+
+                  <div className="group rounded-xl border border-border bg-surface p-4 shadow-sm transition-all hover:border-violet-300/80 hover:shadow-md">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-[13px] font-medium text-text-secondary">
+                        Total Variants
+                      </span>
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-600 dark:bg-violet-950/50 dark:text-violet-400">
+                        <Layers className="h-4 w-4" />
+                      </span>
+                    </div>
+                    <div className="mt-2 font-heading text-2xl font-bold tabular-nums tracking-tight text-text-primary">
+                      {totalVariants.toLocaleString("en-IN")}
+                    </div>
+                    <div className="mt-1 text-[12px] text-text-tertiary">
+                      {overview.variantProductsCount
+                        ? `${overview.variantProductsCount} multi-variant products`
+                        : "Active SKUs tracked"}
+                    </div>
+                  </div>
+
+                  <div className="group rounded-xl border border-border bg-surface p-4 shadow-sm transition-all hover:border-emerald-300/80 hover:shadow-md">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-[13px] font-medium text-text-secondary">
+                        Total Stock Quantity
+                      </span>
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400">
+                        <Boxes className="h-4 w-4" />
+                      </span>
+                    </div>
+                    <div className="mt-2 font-heading text-2xl font-bold tabular-nums tracking-tight text-text-primary">
+                      {formattedTotalQty}
+                    </div>
+                    <div
+                      className="mt-1 truncate text-[12px] text-text-tertiary"
+                      title={unitBreakdown
+                        .map(
+                          (u) =>
+                            `${formatUnitQuantity(u.quantity, u)} ${u.symbol}`,
+                        )
+                        .join(" · ")}
+                    >
+                      {topUnitsSummary}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setTab("products")}
+                    className={`group rounded-xl border p-4 text-left shadow-sm transition-all hover:shadow-md ${
+                      lowStockProducts > 0
+                        ? "border-amber-200/90 bg-amber-50/40 hover:border-amber-300 dark:border-amber-900/60 dark:bg-amber-950/20"
+                        : "border-border bg-surface hover:border-amber-300/80"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-[13px] font-medium text-text-secondary">
+                        Low Stock
+                      </span>
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-100/80 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400">
+                        <AlertTriangle className="h-4 w-4" />
+                      </span>
+                    </div>
+                    <div
+                      className={`mt-2 font-heading text-2xl font-bold tabular-nums tracking-tight ${
+                        lowStockProducts > 0
+                          ? "text-amber-700 dark:text-amber-400"
+                          : "text-text-primary"
+                      }`}
+                    >
+                      {lowStockProducts.toLocaleString("en-IN")}
+                    </div>
+                    <div className="mt-1 text-[12px] text-text-tertiary">
+                      At or below min level
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setTab("products")}
+                    className={`group rounded-xl border p-4 text-left shadow-sm transition-all hover:shadow-md ${
+                      outOfStockProducts > 0
+                        ? "border-rose-200/90 bg-rose-50/40 hover:border-rose-300 dark:border-rose-900/60 dark:bg-rose-950/20"
+                        : "border-border bg-surface hover:border-rose-300/80"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-[13px] font-medium text-text-secondary">
+                        Out of Stock
+                      </span>
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-100/80 text-rose-700 dark:bg-rose-950/60 dark:text-rose-400">
+                        <PackageX className="h-4 w-4" />
+                      </span>
+                    </div>
+                    <div
+                      className={`mt-2 font-heading text-2xl font-bold tabular-nums tracking-tight ${
+                        outOfStockProducts > 0
+                          ? "text-rose-700 dark:text-rose-400"
+                          : "text-text-primary"
+                      }`}
+                    >
+                      {outOfStockProducts.toLocaleString("en-IN")}
+                    </div>
+                    <div className="mt-1 text-[12px] text-text-tertiary">
+                      Needs immediate restock
+                    </div>
+                  </button>
+                </div>
+
+                <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-4 text-[13px]">
+                      <span className="font-semibold text-text-primary">
+                        Stock Health
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-text-secondary">
+                        <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                        In Stock:{" "}
+                        <strong className="tabular-nums text-text-primary">
+                          {inStockProducts}
+                        </strong>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-text-secondary">
+                        <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
+                        Low Stock:{" "}
+                        <strong className="tabular-nums text-text-primary">
+                          {lowStockProducts}
+                        </strong>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-text-secondary">
+                        <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
+                        Out of Stock:{" "}
+                        <strong className="tabular-nums text-text-primary">
+                          {outOfStockProducts}
+                        </strong>
+                      </span>
+                    </div>
+                    <div className="text-[13px] text-text-secondary">
+                      Inventory Valuation:{" "}
+                      <span className="font-heading text-[15px] font-bold tabular-nums text-text-primary">
+                        {money(overview.inventoryValuation)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mt-3 flex h-2.5 w-full overflow-hidden rounded-full bg-surface-secondary">
+                    {inPct > 0 && (
+                      <div
+                        className="bg-emerald-500 transition-all"
+                        style={{ width: `${inPct}%` }}
+                        title={`In Stock: ${inStockProducts}`}
+                      />
+                    )}
+                    {lowPct > 0 && (
+                      <div
+                        className="bg-amber-500 transition-all"
+                        style={{ width: `${lowPct}%` }}
+                        title={`Low Stock: ${lowStockProducts}`}
+                      />
+                    )}
+                    {outPct > 0 && (
+                      <div
+                        className="bg-rose-500 transition-all"
+                        style={{ width: `${outPct}%` }}
+                        title={`Out of Stock: ${outOfStockProducts}`}
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <Card className="overflow-hidden">
+                  <CardHeader>
+                    <CardTitle>Recent stock movements</CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    <MovementTable rows={overview.recentMovements || []} />
+                  </CardContent>
+                </Card>
               </div>
-              <Card className="overflow-hidden">
-                <CardHeader>
-                  <CardTitle>Recent stock movements</CardTitle>
-                </CardHeader>
-                <CardContent className="p-0">
-                  <MovementTable rows={overview.recentMovements || []} />
-                </CardContent>
-              </Card>
-            </div>
-          )}
+            );
+          })()}
 
           {tab === "products" && (
             <ProductsCatalogView
@@ -1098,11 +1298,13 @@ function Pagination({
   );
 }
 
-function Field({ form, setForm, k, label, type = "text" }: any) {
+function Field({ form, setForm, k, label, type = "text", step, min }: any) {
   return (
     <Input
       label={label}
       type={type}
+      step={step}
+      min={min}
       value={form[k] ?? ""}
       onChange={(e: any) =>
         setForm({
@@ -1157,6 +1359,8 @@ function ProductModal({
   editing,
 }: any) {
   const { toast } = useToast();
+  const selectedFormUnit = units.find((u: any) => u.id === form.unitId);
+  const formUnitStep = isUnitDecimalAllowed(selectedFormUnit) ? "0.001" : "1";
   const [gstRules, setGstRules] = useState<any[]>([]);
   useEffect(() => {
     if (!open) return;
@@ -1337,6 +1541,7 @@ function ProductModal({
                   product={product}
                   branches={branches}
                   taxes={taxes}
+                  formUnitStep={formUnitStep}
                   hsnTaxRateId={hsnTaxRate?.tax.id}
                 />
               )}
@@ -1366,6 +1571,8 @@ function ProductModal({
                     k="minStockLevel"
                     label="Minimum stock"
                     type="number"
+                    min="0"
+                    step={formUnitStep}
                   />
                 )}
                 {form.hasVariants && (
@@ -1577,6 +1784,7 @@ function VariantBuilder({
   branches,
   taxes,
   hsnTaxRateId,
+  formUnitStep = "1",
 }: any) {
   const { toast } = useToast();
   const definitions = form.attributeDefinitions || [];
@@ -1848,6 +2056,7 @@ function VariantBuilder({
                   label="Minimum stock"
                   type="number"
                   min="0"
+                  step={formUnitStep}
                   value={variant.minStockLevel ?? ""}
                   onChange={(event) =>
                     updateVariant(
@@ -1935,7 +2144,7 @@ function VariantBuilder({
                 label="Quantity"
                 type="number"
                 min="0"
-                step="0.01"
+                step={formUnitStep}
                 value={allocation.quantity}
                 onChange={(event) =>
                   setForm((current: any) => ({
@@ -2074,11 +2283,11 @@ function ProductDetailsModal({ product, close, edit }: any) {
               )}
             {detail(
               "Minimum stock",
-              `${Number(product.minStockLevel || 0)} ${product.unit?.symbol || ""}`,
+              `${formatUnitQuantity(product.minStockLevel || 0, product.unit)} ${product.unit?.symbol || ""}`,
             )}
             {detail(
               "Current stock",
-              `${Number(product.totalStock || 0)} ${product.unit?.symbol || ""}`,
+              `${formatUnitQuantity(product.totalStock || 0, product.unit)} ${product.unit?.symbol || ""}`,
             )}
             {detail("Status", product.isActive ? "Active" : "Inactive")}
             {product.description && (
@@ -2212,9 +2421,9 @@ function OperationModal({
           <Input
             label="Quantity *"
             type="number"
-            min="0.01"
+            min={isUnitDecimalAllowed(selectedVariant?.unit) ? "0.001" : "1"}
             step={
-              selectedVariant?.unit?.quantityType === "WHOLE" ? "1" : "0.01"
+              isUnitDecimalAllowed(selectedVariant?.unit) ? "0.001" : "1"
             }
             required
             value={data.quantity}
@@ -2323,9 +2532,9 @@ function TransferModal({
           <Input
             label="Quantity *"
             type="number"
-            min="0.01"
+            min={isUnitDecimalAllowed(selectedVariant?.unit) ? "0.001" : "1"}
             step={
-              selectedVariant?.unit?.quantityType === "WHOLE" ? "1" : "0.01"
+              isUnitDecimalAllowed(selectedVariant?.unit) ? "0.001" : "1"
             }
             required
             value={data.quantity}

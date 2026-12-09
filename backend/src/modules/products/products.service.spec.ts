@@ -578,4 +578,54 @@ describe('ProductsService branch inventory', () => {
     });
   });
 
+  it('rejects quantities with more than 3 decimal places on decimal units and handles 0.5 KG movements accurately', async () => {
+    const tx = {
+      branch: { findFirst: jest.fn().mockResolvedValue({ id: 'branch-id' }) },
+      productVariant: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'variant-kg',
+          combinationKey: null,
+          purchasePrice: 100,
+          product: {
+            hasVariants: false,
+            unit: { decimalPlaces: 3, quantityType: 'DECIMAL' },
+          },
+        }),
+      },
+      stockBalance: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'bal-1', quantity: 1.0, averageCost: 100 }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        upsert: jest.fn(),
+      },
+      stockMovement: { create: jest.fn().mockResolvedValue({ id: 'mov-1' }) },
+    };
+    const prisma = {
+      $transaction: jest.fn((callback: (transaction: typeof tx) => unknown) => callback(tx)),
+    };
+    const service = new ProductsService(prisma as unknown as PrismaService);
+
+    await expect(
+      service.stockOperation('business-id', 'user-id', {
+        branchId: 'branch-id',
+        variantId: 'variant-kg',
+        type: 'IN',
+        quantity: 1.2345,
+      }),
+    ).rejects.toThrow('Quantity supports at most 3 decimal places for this unit');
+
+    await service.stockOperation('business-id', 'user-id', {
+      branchId: 'branch-id',
+      variantId: 'variant-kg',
+      type: 'OUT',
+      quantity: 0.5,
+    });
+    expect(tx.stockBalance.updateMany).toHaveBeenCalledWith({
+      where: { branchId: 'branch-id', variantId: 'variant-kg', quantity: { gte: 0.5 } },
+      data: { quantity: { decrement: 0.5 } },
+    });
+    expect(tx.stockMovement.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ quantity: 0.5, type: 'MANUAL_OUT' }),
+    });
+  });
+
 });

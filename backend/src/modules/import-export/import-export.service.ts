@@ -3,7 +3,7 @@ import { createHash } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ProductsService } from '../products/products.service';
-import { AuthUser } from '@nirvagam/shared';
+import { AuthUser, roundQuantity, validateUnitQuantity } from '@nirvagam/shared';
 import * as XLSX from 'xlsx';
 import ExcelJS from 'exceljs';
 import { INVENTORY_CATALOG_FIELDS, INVENTORY_MOVEMENT_FIELDS, INVENTORY_STANDARD_TEMPLATE_FIELDS, INVENTORY_TRANSFER_FIELDS, INVENTORY_VARIANT_PRODUCT_FIELDS, INVENTORY_VARIANT_TEMPLATE_FIELDS, ImportExportRegistry, ImportFieldDefinition } from './import-export.registry';
@@ -654,10 +654,51 @@ export class ImportExportService {
         if (current && current.hasVariants && !hasNewVariantRows && mode === 'CREATE_ONLY') { skipped += groupCount; continue; }
         if (!current && mode === 'UPDATE_ONLY') { group.forEach((row) => errors.push({ row: row.__row, field: 'sku', message: 'Product does not exist for UPDATE_ONLY', status: 'skipped' })); skipped += groupCount; continue; }
         try {
+          const countableRows = group.filter((row) => row.__kind !== 'variant_product');
           const dto = await this.toProductDto(user.businessId, group, current || undefined);
+          const unitForValidation = await this.prisma.unit.findFirst({
+            where: { id: dto.unitId, businessId: user.businessId },
+            select: { id: true, symbol: true, decimalPlaces: true, quantityType: true },
+          });
+
+          const invalidRowKeys = new Set<string>();
+          for (const row of countableRows) {
+            const rowKey = `${row.__sheet || ''}:${row.__row}`;
+            if (row.minStockLevel !== undefined && String(row.minStockLevel).trim() !== '') {
+              const minErr = validateUnitQuantity(Number(row.minStockLevel), unitForValidation, 'Minimum stock level');
+              if (minErr) {
+                errors.push({ row: row.__row, sheet: row.__sheet, record: row.variantSku || row.sku || row.name || `Row ${row.__row}`, field: 'minStockLevel', message: minErr, status: 'failed' });
+                invalidRowKeys.add(rowKey);
+                failed++;
+                continue;
+              }
+            }
+            if (row.openingStock !== undefined && String(row.openingStock).trim() !== '' && Number(row.openingStock) > 0) {
+              const stockErr = validateUnitQuantity(Number(row.openingStock), unitForValidation, 'Opening stock');
+              if (stockErr) {
+                errors.push({ row: row.__row, sheet: row.__sheet, record: row.variantSku || row.sku || row.name || `Row ${row.__row}`, field: 'openingStock', message: stockErr, status: 'failed' });
+                invalidRowKeys.add(rowKey);
+                failed++;
+              }
+            }
+          }
+
+          const validGroup = group.filter((row) => !invalidRowKeys.has(`${row.__sheet || ''}:${row.__row}`));
+          const validCountableRows = countableRows.filter((row) => !invalidRowKeys.has(`${row.__sheet || ''}:${row.__row}`));
+          if (validCountableRows.length === 0) {
+            await this.prisma.importExportJob.update({ where: { id }, data: { processedRows: success + failed + skipped + invalid.size, successRows: success, failedRows: failed + invalid.size, skippedRows: skipped } });
+            continue;
+          }
+
+          const validVariantSkus = new Set(validGroup.filter((r) => r.variantSku).map((r) => r.variantSku));
+          const filteredDto = {
+            ...dto,
+            variants: dto.variants ? dto.variants.filter((v) => validVariantSkus.has(v.sku)) : undefined,
+          };
+
           let product: any;
           if (!current) {
-            product = await this.products.create(user.businessId, user.branchId, dto as any);
+            product = await this.products.create(user.businessId, user.branchId, filteredDto as any);
           } else if (current.hasVariants && hasNewVariantRows) {
             const existingVariantsDto = current.variants
               .filter((v) => v.combinationKey)
@@ -679,21 +720,27 @@ export class ImportExportService {
               }));
             product = await this.products.updateProduct(user.businessId, current.id, {
               hasVariants: true,
-              variants: [...existingVariantsDto, ...(dto.variants || [])],
+              variants: [...existingVariantsDto, ...(filteredDto.variants || [])],
             } as any);
           } else {
-            product = await this.products.updateProduct(user.businessId, current.id, dto as any);
+            product = await this.products.updateProduct(user.businessId, current.id, filteredDto as any);
           }
-          for (const row of group) {
-            if (Number(row.openingStock || 0) > 0) {
-              const variantSku = row.variantSku || row.sku;
-              const variant = await this.prisma.productVariant.findFirst({ where: { productId: product.id, sku: variantSku } });
-              const branch = await this.prisma.branch.findFirst({ where: { businessId: user.businessId, code: row.openingStockBranch || undefined, id: row.openingStockBranch ? undefined : user.branchId } });
-              if (!variant || !branch) throw new BadRequestException('Opening stock variant or branch was not found');
-              await this.products.stockOperation(user.businessId, user.id, { variantId: variant.id, branchId: branch.id, type: 'IN', quantity: Number(row.openingStock), unitCost: Number(row.purchasePrice || 0), reason: 'Opening stock import', reference: `import:${id}:${row.__row}` });
+
+          for (const row of validCountableRows) {
+            try {
+              if (Number(row.openingStock || 0) > 0) {
+                const variantSku = row.variantSku || row.sku;
+                const variant = await this.prisma.productVariant.findFirst({ where: { productId: product.id, sku: variantSku } });
+                const branch = await this.prisma.branch.findFirst({ where: { businessId: user.businessId, code: row.openingStockBranch || undefined, id: row.openingStockBranch ? undefined : user.branchId } });
+                if (!variant || !branch) throw new BadRequestException('Opening stock variant or branch was not found');
+                await this.products.stockOperation(user.businessId, user.id, { variantId: variant.id, branchId: branch.id, type: 'IN', quantity: roundQuantity(Number(row.openingStock)), unitCost: Number(row.purchasePrice || 0), reason: 'Opening stock import', reference: `import:${id}:${row.__row}` });
+              }
+              success++;
+            } catch (rowError: any) {
+              errors.push({ row: row.__row, sheet: row.__sheet, record: row.variantSku || row.sku || row.name || `Row ${row.__row}`, field: 'openingStock', message: rowError.message, status: 'failed' });
+              failed++;
             }
           }
-          success += groupCount;
         } catch (error: any) { group.filter((row) => row.__kind !== 'variant_product').forEach((row) => errors.push({ row: row.__row, sheet: row.__sheet, record: row.variantSku || row.sku || row.name || `Row ${row.__row}`, field: 'record', message: error.message, status: 'failed' })); failed += groupCount; }
         await this.prisma.importExportJob.update({ where: { id }, data: { processedRows: success + failed + skipped + invalid.size, successRows: success, failedRows: failed + invalid.size, skippedRows: skipped } });
       }
@@ -716,7 +763,7 @@ export class ImportExportService {
     `);
     const hasActive = (tableName: string) => activeColumns.some((column) => column.tableName === tableName && column.columnName === 'is_active');
     const [units, categories, brands, taxes] = await Promise.all([
-      this.prisma.unit.findMany({ where: { businessId, ...(hasActive('units') ? { isActive: true } : {}) }, select: { id: true, name: true, symbol: true, isDefault: true } }),
+      this.prisma.unit.findMany({ where: { businessId, ...(hasActive('units') ? { isActive: true } : {}) }, select: { id: true, name: true, symbol: true, isDefault: true, decimalPlaces: true, quantityType: true } }),
       this.prisma.category.findMany({ where: { businessId, ...(hasActive('categories') ? { isActive: true } : {}) }, select: { id: true, name: true } }),
       this.prisma.brand.findMany({ where: { businessId, ...(hasActive('brands') ? { isActive: true } : {}) }, select: { id: true, name: true } }),
       this.prisma.taxRate.findMany({ where: { businessId, ...(hasActive('tax_rates') ? { isActive: true } : {}) }, select: { id: true, rate: true, isDefault: true } }),
@@ -746,7 +793,7 @@ export class ImportExportService {
         purchasePrice: Number(row.purchasePrice || 0),
         mrp: Number(row.mrp || 0),
         retailPrice: Number(row.retailPrice || 0),
-        minStockLevel: Number(row.minStockLevel || 0),
+        minStockLevel: roundQuantity(Number(row.minStockLevel || 0)),
         taxRateId: variantTax!.id,
         isTaxInclusive: variantIsTaxInclusive,
         batchNumber: row.batchNumber || undefined,
@@ -756,7 +803,7 @@ export class ImportExportService {
       };
     });
     const hasVariants = /^(true|1|yes)$/i.test(parent.hasVariants || '') || variants.length > 0;
-    return { name: parent.name, sku: parent.sku, barcode: hasVariants ? undefined : parent.barcode || undefined, hsnCode: parent.hsnCode || undefined, batchNumber: parent.batchNumber || undefined, serialNumber: parent.serialNumber || undefined, manufacturingDate: parent.manufacturingDate || undefined, expiryDate: parent.expiryDate || undefined, description: parent.description || undefined, unitId: unit.id, categoryId: category?.id, brandId: brand?.id, taxRateId: parentTax.id, isTaxInclusive: parentIsTaxInclusive, hasVariants, purchasePrice: Number(parent.purchasePrice || 0), mrp: Number(parent.mrp || 0), retailPrice: Number(parent.retailPrice || 0), minStockLevel: Number(parent.minStockLevel || 0), variants: variants.length ? variants : undefined };
+    return { name: parent.name, sku: parent.sku, barcode: hasVariants ? undefined : parent.barcode || undefined, hsnCode: parent.hsnCode || undefined, batchNumber: parent.batchNumber || undefined, serialNumber: parent.serialNumber || undefined, manufacturingDate: parent.manufacturingDate || undefined, expiryDate: parent.expiryDate || undefined, description: parent.description || undefined, unitId: unit.id, categoryId: category?.id, brandId: brand?.id, taxRateId: parentTax.id, isTaxInclusive: parentIsTaxInclusive, hasVariants, purchasePrice: Number(parent.purchasePrice || 0), mrp: Number(parent.mrp || 0), retailPrice: Number(parent.retailPrice || 0), minStockLevel: roundQuantity(Number(parent.minStockLevel || 0)), variants: variants.length ? variants : undefined };
   }
 
 }

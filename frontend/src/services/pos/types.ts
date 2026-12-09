@@ -4,6 +4,7 @@ export type PosDiscountType = 'FLAT' | 'PERCENT';
 
 export interface PosProduct {
   id: string;
+  parentProductId?: string;
   name: string;
   sku: string;
   barcode: string;
@@ -13,6 +14,8 @@ export interface PosProduct {
   stock: number;
   lowStockThreshold: number;
   unit: string;
+  unitDecimalPlaces?: number;
+  unitQuantityType?: string;
   isTaxInclusive?: boolean;
 }
 
@@ -33,6 +36,8 @@ export interface PosCartItem {
   price: number;
   taxRate: number;
   unit: string;
+  unitDecimalPlaces?: number;
+  unitQuantityType?: string;
   qty: number;
   discountType: PosDiscountType;
   discountValue: number;

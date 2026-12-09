@@ -544,7 +544,7 @@ model Product {
   mrp               Decimal   @default(0) @db.Decimal(15, 2)
   wholesalePrice    Decimal   @default(0) @map("wholesale_price") @db.Decimal(15, 2)
   retailPrice       Decimal   @default(0) @map("retail_price") @db.Decimal(15, 2)
-  minStockLevel     Decimal   @default(0) @map("min_stock_level") @db.Decimal(15, 2)
+  minStockLevel     Decimal   @default(0) @map("min_stock_level") @db.Decimal(14, 3)
   imageUrl          String?   @map("image_url")
   isTaxInclusive    Boolean   @default(false) @map("is_tax_inclusive")
   isActive          Boolean   @default(true) @map("is_active")
@@ -579,7 +579,7 @@ model ProductVariant {
   purchasePrice     Decimal   @map("purchase_price") @db.Decimal(15, 2)
   mrp               Decimal   @db.Decimal(15, 2)
   retailPrice       Decimal?  @map("retail_price") @db.Decimal(15, 2)
-  minStockLevel     Decimal?  @map("min_stock_level") @db.Decimal(15, 2)
+  minStockLevel     Decimal?  @map("min_stock_level") @db.Decimal(14, 3)
   imageUrl          String?   @map("image_url")
   isTaxInclusive    Boolean   @default(false) @map("is_tax_inclusive")
   isActive          Boolean   @default(true) @map("is_active")
@@ -676,7 +676,7 @@ model StockBalance {
   id          String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   branchId    String   @map("branch_id") @db.Uuid
   variantId   String   @map("variant_id") @db.Uuid
-  quantity    Decimal  @default(0) @db.Decimal(15, 2)
+  quantity    Decimal  @default(0) @db.Decimal(14, 3)
   averageCost Decimal  @default(0) @map("average_cost") @db.Decimal(15, 2)
   updatedAt   DateTime @updatedAt @map("updated_at")
 
@@ -705,7 +705,7 @@ model StockMovement {
   branchId              String            @map("branch_id") @db.Uuid
   variantId             String            @map("variant_id") @db.Uuid
   type                  StockMovementType
-  quantity              Decimal           @db.Decimal(15, 2)
+  quantity              Decimal           @db.Decimal(14, 3)
   remainingQuantity     Decimal           @default(0) @map("remaining_quantity") @db.Decimal(15, 3)
   unitCost              Decimal           @map("unit_cost") @db.Decimal(15, 2)
   totalCost             Decimal           @map("total_cost") @db.Decimal(15, 2)
@@ -1047,7 +1047,7 @@ model SalesInvoiceItem {
   variantId      String  @map("variant_id") @db.Uuid
   description    String?
   unitName       String? @map("unit_name")
-  quantity       Decimal @db.Decimal(15, 2)
+  quantity       Decimal @db.Decimal(14, 3)
   unitPrice      Decimal @map("unit_price") @db.Decimal(15, 2)
   discountAmount Decimal @default(0) @map("discount_amount") @db.Decimal(15, 2)
   taxableValue   Decimal @map("taxable_value") @db.Decimal(15, 2)
@@ -1485,7 +1485,7 @@ model PurchaseInvoiceItem {
   purchaseOrderItemId String? @map("purchase_order_item_id") @db.Uuid
   description         String?
   unitRate            Decimal @default(0) @map("unit_rate") @db.Decimal(15, 4)
-  quantity            Decimal @db.Decimal(15, 2)
+  quantity            Decimal @db.Decimal(14, 3)
   taxableValue        Decimal @map("taxable_value") @db.Decimal(15, 2)
   taxRate             Decimal @default(0) @map("tax_rate") @db.Decimal(5, 2)
   cgstAmount          Decimal @default(0) @map("cgst_amount") @db.Decimal(15, 2)

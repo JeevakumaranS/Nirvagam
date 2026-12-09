@@ -248,6 +248,7 @@ export const PosService = {
       if (variants.length === 0) {
         mapped.push({
           id: p.id,
+          parentProductId: p.id,
           name: p.name,
           sku: (p.sku || '').trim(),
           barcode: (p.barcode || p.sku || '').trim(),
@@ -257,6 +258,8 @@ export const PosService = {
           stock: round2(Number(p.totalStock ?? 0)),
           lowStockThreshold: Number(p.minStockLevel ?? 5),
           unit: unitSymbol,
+          unitDecimalPlaces: p.unit?.decimalPlaces,
+          unitQuantityType: p.unit?.quantityType,
           isTaxInclusive: Boolean(p.isTaxInclusive),
         });
       } else {
@@ -266,6 +269,7 @@ export const PosService = {
             v.name && v.name !== 'Standard' ? `${p.name} — ${v.name}` : p.name;
           mapped.push({
             id: v.id,
+            parentProductId: p.id,
             name: displayName,
             sku: (v.sku || p.sku || '').trim(),
             barcode: (v.barcode || p.barcode || v.sku || p.sku || '').trim(),
@@ -275,6 +279,8 @@ export const PosService = {
             stock: round2(stock),
             lowStockThreshold: Number(v.minStockLevel ?? p.minStockLevel ?? 5),
             unit: unitSymbol,
+            unitDecimalPlaces: p.unit?.decimalPlaces,
+            unitQuantityType: p.unit?.quantityType,
             isTaxInclusive: Boolean(v.isTaxInclusive ?? p.isTaxInclusive),
           });
         }
@@ -319,6 +325,8 @@ export const PosService = {
               stock: round2(Number(p.totalStock ?? 0)),
               lowStockThreshold: Number(p.minStockLevel ?? 5),
               unit: unitSymbol,
+              unitDecimalPlaces: p.unit?.decimalPlaces,
+              unitQuantityType: p.unit?.quantityType,
               isTaxInclusive: Boolean(p.isTaxInclusive),
             };
           }
@@ -343,6 +351,8 @@ export const PosService = {
                 stock: round2(stock),
                 lowStockThreshold: Number(v.minStockLevel ?? p.minStockLevel ?? 5),
                 unit: unitSymbol,
+                unitDecimalPlaces: p.unit?.decimalPlaces,
+                unitQuantityType: p.unit?.quantityType,
                 isTaxInclusive: Boolean(v.isTaxInclusive ?? p.isTaxInclusive),
               };
             }
