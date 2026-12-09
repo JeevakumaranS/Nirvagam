@@ -559,6 +559,10 @@
     }
 
     .accounting-print-root tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
     /* Purchase Order 2-page A4 print layout */
     @page po-a4 {
       size: A4 portrait;
@@ -682,6 +686,8 @@
     .accounting-print-root .rounded {
       border-radius: 0 !important;
       box-shadow: none !important;
+    }
+
     .purchase-print-printable,
     .purchase-print-printable * {
       visibility: visible !important;
