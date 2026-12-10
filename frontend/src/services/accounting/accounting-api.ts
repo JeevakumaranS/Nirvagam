@@ -20,7 +20,7 @@ export function mapBackendJournal(journal: any): Voucher {
     id: journal.id, voucherNumber: journal.entryNumber,
     voucherType: (['CUSTOMER_RECEIPT', 'BOOKS_RECEIPT_CUSTOMER', 'MANUAL_RECEIPT'].includes(journal.sourceType) ? 'RECEIPT' : ['SUPPLIER_PAYMENT', 'BOOKS_PAYMENT_SUPPLIER', 'MANUAL_PAYMENT'].includes(journal.sourceType) ? 'PAYMENT' : journal.sourceType === 'BOOKS_FUND_TRANSFER' || journal.sourceType === 'MANUAL_CONTRA' ? 'CONTRA' : journal.sourceType === 'OPENING_BALANCE' ? 'OPENING' : journal.sourceType === 'REVERSAL' ? 'REVERSAL' : journal.sourceType === 'MANUAL_ADJUSTMENT' ? 'ADJUSTMENT' : 'JOURNAL') as VoucherType,
     date: new Date(journal.date).toISOString().slice(0, 10), financialYearId: journal.financialYearId || '', branchId: journal.branchId || 'ALL',
-    narration: journal.narration, sourceDocType: journal.sourceType || undefined, sourceDocNumber: journal.reference || undefined,
+    narration: journal.narration, sourceDocType: journal.sourceType || undefined, sourceId: journal.sourceId || undefined, sourceDocNumber: journal.reference || undefined,
     status: (journal.status === 'REVERSED' ? 'REVERSED' : journal.status === 'DRAFT' ? 'DRAFT' : journal.status === 'PENDING_APPROVAL' ? 'PENDING_APPROVAL' : 'POSTED') as VoucherStatus,
     lines: (journal.lines || []).map((line: any) => ({ id: line.id, accountId: line.accountId, debit: Number(line.debit || 0), credit: Number(line.credit || 0), partyType: line.partyType, partyId: line.partyId, narration: line.notes })),
     auditLog: [], createdBy: journal.createdById || '', createdAt: journal.createdAt,
