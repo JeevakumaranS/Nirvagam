@@ -21,6 +21,41 @@ describe('AccountingService settlement account resolution', () => {
     };
     await expect(service.resolveSettlementAccount(tx, 'business-1', PaymentMode.UPI)).rejects.toThrow('bank asset account');
   });
+
+  it('routes customer freight to an income ledger instead of the legacy expense account', async () => {
+    const create = jest.fn().mockResolvedValue({
+      id: 'freight-income',
+      code: '4030',
+      group: 'INCOME',
+      systemKey: 'FREIGHT_OUTWARD_INCOME',
+      isActive: true,
+    });
+    const tx = {
+      accountingSettings: {
+        findUnique: jest.fn().mockResolvedValue({
+          accountMappings: { FREIGHT_OUTWARD: 'legacy-freight-expense' },
+        }),
+      },
+      chartOfAccount: {
+        findFirst: jest.fn()
+          .mockResolvedValueOnce({ id: 'legacy-freight-expense', group: 'EXPENSE', isActive: true })
+          .mockResolvedValueOnce(null),
+        findMany: jest.fn().mockResolvedValue([]),
+        create,
+      },
+    };
+
+    await expect(
+      service.findSystemAccount(tx, 'business-1', 'FREIGHT_OUTWARD', '5045'),
+    ).resolves.toEqual(expect.objectContaining({ id: 'freight-income', group: 'INCOME' }));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        name: 'Freight Charges',
+        group: 'INCOME',
+        systemKey: 'FREIGHT_OUTWARD_INCOME',
+      }),
+    }));
+  });
 });
 
 describe('AccountingService chart of accounts', () => {

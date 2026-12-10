@@ -47,7 +47,7 @@ const ESSENTIAL_SYSTEM_ACCOUNTS = [
   { key: 'SERVICE_INCOME', code: '4020', name: 'Service Income', group: 'INCOME', subGroup: 'Service Income' },
   { key: 'COGS', code: '5010', name: 'Cost of Goods Sold (COGS)', group: 'EXPENSE', subGroup: 'COGS' },
   { key: 'PURCHASES', code: '5020', name: 'Purchase Expenses', group: 'EXPENSE', subGroup: 'Purchases' },
-  { key: 'FREIGHT_OUTWARD', code: '5045', name: 'Freight Outward', group: 'EXPENSE', subGroup: 'Transport' },
+  { key: 'FREIGHT_OUTWARD', code: '4030', name: 'Freight Charges', group: 'INCOME', subGroup: 'Other Income' },
   { key: 'INPUT_CGST', code: '1051', name: 'Input CGST', group: 'ASSET', subGroup: 'Input GST' },
   { key: 'INPUT_SGST', code: '1052', name: 'Input SGST', group: 'ASSET', subGroup: 'Input GST' },
   { key: 'INPUT_IGST', code: '1053', name: 'Input IGST', group: 'ASSET', subGroup: 'Input GST' },
@@ -272,7 +272,7 @@ export class AccountingService {
     const expectedGroup: Record<string, string> = {
       AR_CONTROL: 'ASSET', INVENTORY: 'ASSET', INPUT_CGST: 'ASSET', INPUT_SGST: 'ASSET', INPUT_IGST: 'ASSET',
       AP_CONTROL: 'LIABILITY', OUTPUT_CGST: 'LIABILITY', OUTPUT_SGST: 'LIABILITY', OUTPUT_IGST: 'LIABILITY',
-      SALES_REVENUE: 'INCOME', SERVICE_INCOME: 'INCOME', COGS: 'EXPENSE', PURCHASES: 'EXPENSE', FREIGHT_OUTWARD: 'EXPENSE', RETAINED_EARNINGS: 'EQUITY',
+      SALES_REVENUE: 'INCOME', SERVICE_INCOME: 'INCOME', COGS: 'EXPENSE', PURCHASES: 'EXPENSE', FREIGHT_OUTWARD: 'INCOME', RETAINED_EARNINGS: 'EQUITY',
     };
     if (systemKey === 'CASH_DEFAULT' && !account.isCash) throw new BadRequestException('CASH_DEFAULT must map to an account marked as cash');
     if (systemKey === 'BANK_DEFAULT' && !account.isBank) throw new BadRequestException('BANK_DEFAULT must map to an account marked as bank');
@@ -1240,6 +1240,12 @@ export class AccountingService {
   }
 
   async resolveSystemAccount(tx: any, businessId: string, systemKey: string, fallbackCode?: string) {
+    // Customer-collected freight is revenue/recovery, not Freight Inward or a
+    // business expense. Keep the legacy key for compatibility, but resolve it
+    // to the dedicated income ledger.
+    if (systemKey === 'FREIGHT_OUTWARD') {
+      return this.findSystemAccount(tx, businessId, systemKey, fallbackCode);
+    }
     const configured = tx.accountingSettings?.findUnique
       ? await tx.accountingSettings.findUnique({ where: { businessId }, select: { accountMappings: true } })
       : null;
@@ -1301,12 +1307,55 @@ export class AccountingService {
     const mappedId = (configured?.accountMappings as Record<string, unknown> | null)?.[systemKey];
     if (typeof mappedId === 'string' && mappedId) {
       const mapped = await tx.chartOfAccount.findFirst({ where: { businessId, id: mappedId, isActive: true } });
-      if (mapped) this.validateSystemAccountMapping(systemKey, mapped);
-      return mapped;
+      if (mapped && (systemKey !== 'FREIGHT_OUTWARD' || mapped.group === 'INCOME')) {
+        this.validateSystemAccountMapping(systemKey, mapped);
+        return mapped;
+      }
     }
-    return tx.chartOfAccount.findFirst({
+
+    if (systemKey === 'FREIGHT_OUTWARD') {
+      const incomeFreight = await tx.chartOfAccount.findFirst({
+        where: {
+          businessId,
+          isActive: true,
+          group: 'INCOME',
+          OR: [
+            { systemKey: 'FREIGHT_OUTWARD_INCOME' },
+            { code: '4030' },
+          ],
+        },
+      });
+      if (incomeFreight) return incomeFreight;
+
+      if (typeof tx.chartOfAccount?.create === 'function') {
+        const existingCodes = await tx.chartOfAccount.findMany({
+          where: { businessId },
+          select: { code: true },
+        });
+        const usedCodes = new Set(existingCodes.map((account: { code: string }) => account.code));
+        let codeNumber = 4030;
+        while (usedCodes.has(String(codeNumber))) codeNumber += 10;
+        return tx.chartOfAccount.create({
+          data: {
+            businessId,
+            code: String(codeNumber),
+            name: 'Freight Charges',
+            group: 'INCOME',
+            subGroup: 'Other Income',
+            systemKey: 'FREIGHT_OUTWARD_INCOME',
+            isSystem: true,
+            isActive: true,
+            description: 'Customer-collected freight and additional charges',
+          },
+        });
+      }
+    }
+
+    const account = await tx.chartOfAccount.findFirst({
       where: { businessId, isActive: true, OR: [{ systemKey }, ...(fallbackCode ? [{ code: fallbackCode }] : [])] },
     });
+    if (account && systemKey === 'FREIGHT_OUTWARD' && account.group !== 'INCOME') return null;
+    return account;
   }
 
   async reverseJournal(tx: any, businessId: string, journalId: string, entryNumber: string, reason: string, branchId?: string, actorId?: string) {

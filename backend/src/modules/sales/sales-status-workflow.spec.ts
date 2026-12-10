@@ -46,6 +46,7 @@ describe("Sales & Billing Document Status Workflow", () => {
       },
       journalEntry: {
         create: jest.fn().mockResolvedValue({ id: "jrn-1" }),
+        update: jest.fn().mockResolvedValue({ id: "jrn-1" }),
         findFirst: jest.fn().mockResolvedValue(null),
       },
       journalLine: {
@@ -407,7 +408,7 @@ describe("Sales & Billing Document Status Workflow", () => {
     ).rejects.toThrow(BadRequestException);
   });
 
-  it("12. posts freight charges and freight output GST into a separate SALES_FREIGHT accounting journal", async () => {
+  it("12. posts product and freight charges with combined GST in one sales journal", async () => {
     const { service, mockTx, mockAccounting } = createHarness();
     const accounts: Record<string, string> = {
       AR_CONTROL: "ar",
@@ -420,9 +421,7 @@ describe("Sales & Billing Document Status Workflow", () => {
     };
     mockAccounting.findSystemAccount.mockImplementation(async (_tx: any, _businessId: string, key: string) => ({ id: accounts[key] || key }));
     mockAccounting.resolveSystemAccount.mockImplementation(async (_tx: any, _businessId: string, key: string) => ({ id: accounts[key] || key }));
-    mockTx.journalEntry.create
-      .mockResolvedValueOnce({ id: "jrn-main" })
-      .mockResolvedValueOnce({ id: "jrn-freight" });
+    mockTx.journalEntry.create.mockResolvedValueOnce({ id: "jrn-main" });
 
     await service.create("biz-1", "br-1", {
       ...baseDto,
@@ -430,7 +429,7 @@ describe("Sales & Billing Document Status Workflow", () => {
       additionalChargeLines: [{ type: "Freight", name: "Freight", amount: 100, gstRate: 18 }],
     });
 
-    expect(mockTx.journalEntry.create).toHaveBeenCalledTimes(2);
+    expect(mockTx.journalEntry.create).toHaveBeenCalledTimes(1);
     expect(mockTx.journalEntry.create).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
@@ -440,32 +439,26 @@ describe("Sales & Billing Document Status Workflow", () => {
         }),
       }),
     );
-    expect(mockTx.journalEntry.create).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        data: expect.objectContaining({
-          entryNumber: "JRN-TI-1001-FREIGHT",
-          sourceType: "SALES_FREIGHT",
-          sourceId: "inv-1",
-        }),
-      }),
-    );
+    const journalData = mockTx.journalEntry.create.mock.calls[0][0].data;
+    expect(journalData).toEqual(expect.objectContaining({
+      entryNumber: "JRN-TI-1001",
+      sourceType: "SALES_INVOICE",
+      isPosted: false,
+      status: "DRAFT",
+    }));
 
-    const mainLines = mockTx.journalLine.createMany.mock.calls[0][0].data;
-    expect(mainLines).toEqual([
-      expect.objectContaining({ accountId: "ar", debit: 1180, credit: 0 }),
+    const journalLines = mockTx.journalLine.createMany.mock.calls[0][0].data;
+    expect(journalLines).toEqual([
+      expect.objectContaining({ accountId: "ar", debit: 1298, credit: 0 }),
       expect.objectContaining({ accountId: "sales", debit: 0, credit: 1000 }),
-      expect.objectContaining({ accountId: "cgst", debit: 0, credit: 90 }),
-      expect.objectContaining({ accountId: "sgst", debit: 0, credit: 90 }),
-    ]);
-
-    const freightLines = mockTx.journalLine.createMany.mock.calls[1][0].data;
-    expect(freightLines).toEqual([
-      expect.objectContaining({ accountId: "ar", debit: 118, credit: 0 }),
       expect.objectContaining({ accountId: "freight", debit: 0, credit: 100 }),
-      expect.objectContaining({ accountId: "cgst", debit: 0, credit: 9 }),
-      expect.objectContaining({ accountId: "sgst", debit: 0, credit: 9 }),
+      expect.objectContaining({ accountId: "cgst", debit: 0, credit: 99 }),
+      expect.objectContaining({ accountId: "sgst", debit: 0, credit: 99 }),
     ]);
+    expect(mockTx.journalEntry.update).toHaveBeenCalledWith({
+      where: { id: "jrn-main" },
+      data: { status: "POSTED", isPosted: true },
+    });
   });
 
   it("13. cancels a posted invoice and reverses both SALES_INVOICE and SALES_FREIGHT journals", async () => {
@@ -505,5 +498,173 @@ describe("Sales & Billing Document Status Workflow", () => {
       "Freight cancellation reversal for TI-1001: Order cancelled",
       "br-1",
     );
+  });
+
+  it("14. consolidates multiple additional charges with mixed GST rates (0% and taxable) and inter-state IGST into one balanced journal", async () => {
+    const { service, mockPrisma, mockTx, mockAccounting } = createHarness();
+    const accounts: Record<string, string> = {
+      AR_CONTROL: "ar",
+      SALES_REVENUE: "sales",
+      FREIGHT_OUTWARD: "freight",
+      OUTPUT_CGST: "cgst",
+      OUTPUT_SGST: "sgst",
+      OUTPUT_IGST: "igst",
+      ROUNDING: "round",
+    };
+    mockAccounting.findSystemAccount.mockImplementation(async (_tx: any, _businessId: string, key: string) => ({ id: accounts[key] || key }));
+    mockAccounting.resolveSystemAccount.mockImplementation(async (_tx: any, _businessId: string, key: string) => ({ id: accounts[key] || key }));
+    mockPrisma.customer.findUnique.mockResolvedValueOnce({
+      id: "cust-inter",
+      businessId: "biz-1",
+      name: "Interstate Buyer",
+      billingStateCode: "29",
+      shippingStateCode: "29",
+      creditPeriodDays: 30,
+    });
+    mockTx.journalEntry.create.mockResolvedValueOnce({ id: "jrn-inter" });
+
+    await service.create("biz-1", "br-1", {
+      ...baseDto,
+      customerId: "cust-inter",
+      items: [{ variantId: "var-1", quantity: 1, unitPrice: 1000, gstRate: 5 }],
+      additionalChargeLines: [
+        { type: "Freight", name: "Freight", amount: 100, gstRate: 18 },
+        { type: "Packing", name: "Packing", amount: 50, gstRate: 0 },
+      ],
+    });
+
+    expect(mockTx.journalEntry.create).toHaveBeenCalledTimes(1);
+    const lines = mockTx.journalLine.createMany.mock.calls[0][0].data;
+    expect(lines).toEqual([
+      expect.objectContaining({ accountId: "ar", debit: 1218, credit: 0 }),
+      expect.objectContaining({ accountId: "sales", debit: 0, credit: 1000 }),
+      expect.objectContaining({ accountId: "freight", debit: 0, credit: 150, notes: "Freight Charges billed to customer" }),
+      expect.objectContaining({ accountId: "igst", debit: 0, credit: 68 }),
+    ]);
+  });
+
+  it("15. posts consolidated freight + partial payment cleanly and handles returns with freight in one journal", async () => {
+    const { service, mockPrisma, mockTx, mockAccounting } = createHarness();
+    const accounts: Record<string, string> = {
+      AR_CONTROL: "ar",
+      SALES_REVENUE: "sales",
+      FREIGHT_OUTWARD: "freight",
+      CASH_DEFAULT: "cash",
+      OUTPUT_CGST: "cgst",
+      OUTPUT_SGST: "sgst",
+      OUTPUT_IGST: "igst",
+      ROUNDING: "round",
+    };
+    mockAccounting.findSystemAccount.mockImplementation(async (_tx: any, _businessId: string, key: string) => ({ id: accounts[key] || key }));
+    mockAccounting.resolveSystemAccount.mockImplementation(async (_tx: any, _businessId: string, key: string) => ({ id: accounts[key] || key }));
+    mockTx.journalEntry.create.mockResolvedValueOnce({ id: "jrn-partial" });
+
+    await service.create("biz-1", "br-1", {
+      ...baseDto,
+      additionalCharges: 100,
+      additionalChargeLines: [{ type: "Freight", name: "Freight", amount: 100, gstRate: 0 }],
+      payments: [{ amount: 500, mode: PaymentMode.CASH }],
+    });
+
+    expect(mockTx.journalEntry.create).toHaveBeenCalledTimes(1);
+    const partialLines = mockTx.journalLine.createMany.mock.calls[0][0].data;
+    expect(partialLines).toEqual([
+      expect.objectContaining({ accountId: "ar", debit: 1280, credit: 0 }),
+      expect.objectContaining({ accountId: "sales", debit: 0, credit: 1000 }),
+      expect.objectContaining({ accountId: "freight", debit: 0, credit: 100 }),
+      expect.objectContaining({ accountId: "cgst", debit: 0, credit: 90 }),
+      expect.objectContaining({ accountId: "sgst", debit: 0, credit: 90 }),
+    ]);
+    expect(mockAccounting.createBalancedJournal).toHaveBeenCalledWith(
+      mockTx,
+      expect.objectContaining({
+        sourceType: "CUSTOMER_RECEIPT",
+        lines: expect.arrayContaining([
+          expect.objectContaining({ accountId: "cash", debit: 500, credit: 0 }),
+          expect.objectContaining({ accountId: "ar", debit: 0, credit: 500 }),
+        ]),
+      }),
+    );
+
+    const returnHarness = createHarness();
+    returnHarness.mockAccounting.findSystemAccount.mockImplementation(async (_tx: any, _businessId: string, key: string) => ({ id: accounts[key] || key }));
+    returnHarness.mockAccounting.resolveSystemAccount.mockImplementation(async (_tx: any, _businessId: string, key: string) => ({ id: accounts[key] || key }));
+    returnHarness.mockPrisma.salesInvoice.findFirst.mockResolvedValueOnce({
+      id: "orig-1",
+      grandTotal: 1298,
+      invoiceType: InvoiceType.TAX_INVOICE,
+    });
+    returnHarness.mockTx.salesInvoice.findUnique.mockResolvedValueOnce({
+      id: "orig-1",
+      documentStatus: DocumentStatus.POSTED,
+      grandTotal: 1298,
+    });
+    returnHarness.mockPrisma.salesInvoiceItem.findMany.mockResolvedValueOnce([
+      { variantId: "var-1", quantity: 1, unitPrice: 1000, discountAmount: 0, gstRate: 18, taxableValue: 1000, totalAmount: 1180 },
+    ]);
+    returnHarness.mockTx.salesInvoiceItem.findMany.mockResolvedValueOnce([
+      { variantId: "var-1", quantity: 1, unitPrice: 1000, discountAmount: 0, gstRate: 18, taxableValue: 1000, totalAmount: 1180 },
+    ]);
+
+    await returnHarness.service.create("biz-1", "br-1", {
+      ...baseDto,
+      invoiceType: InvoiceType.SALES_RETURN,
+      relatedInvoiceId: "orig-1",
+      additionalCharges: 100,
+      additionalChargeLines: [{ type: "Freight", name: "Freight", amount: 100, gstRate: 18 }],
+    });
+
+    expect(returnHarness.mockTx.journalEntry.create).toHaveBeenCalledTimes(1);
+    const returnLines = returnHarness.mockTx.journalLine.createMany.mock.calls[0][0].data;
+    expect(returnLines).toEqual([
+      expect.objectContaining({ accountId: "ar", debit: 0, credit: 1298 }),
+      expect.objectContaining({ accountId: "sales", debit: 1000, credit: 0 }),
+      expect.objectContaining({ accountId: "freight", debit: 100, credit: 0, notes: "Freight Charges reversal" }),
+      expect.objectContaining({ accountId: "cgst", debit: 99, credit: 0 }),
+      expect.objectContaining({ accountId: "sgst", debit: 99, credit: 0 }),
+    ]);
+  });
+
+  it("16. audits separate legacy freight journals in dry-run mode without mutating historical records", async () => {
+    const { service, mockPrisma, mockAccounting } = createHarness();
+    mockPrisma.journalEntry = {
+      findMany: jest.fn().mockResolvedValue([
+        {
+          id: "jrn-frt-1",
+          entryNumber: "JRN-TI-1001-FREIGHT",
+          reference: "TI-1001",
+          sourceType: "SALES_FREIGHT",
+          sourceId: "inv-1",
+          lines: [{ debit: 118, credit: 0 }],
+        },
+      ]),
+    };
+    mockPrisma.salesInvoice.findMany.mockResolvedValueOnce([
+      {
+        id: "inv-1",
+        invoiceNumber: "TI-1001",
+        documentStatus: DocumentStatus.POSTED,
+        journalEntryId: "jrn-main-1",
+        journalEntry: { id: "jrn-main-1", entryNumber: "JRN-TI-1001", lines: [] },
+      },
+    ]);
+
+    const result = await service.consolidateSeparateSalesFreightJournals("biz-1");
+
+    expect(result).toEqual({
+      dryRun: true,
+      consolidatedCount: 0,
+      candidates: [
+        expect.objectContaining({
+          invoiceId: "inv-1",
+          invoiceNumber: "TI-1001",
+          mainJournalId: "jrn-main-1",
+          freightJournalId: "jrn-frt-1",
+          freightEntryNumber: "JRN-TI-1001-FREIGHT",
+          freightJournalDebitTotal: 118,
+        }),
+      ],
+    });
+    expect(mockAccounting.reverseJournal).not.toHaveBeenCalled();
   });
 });

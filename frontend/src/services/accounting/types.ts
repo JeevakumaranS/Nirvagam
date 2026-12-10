@@ -83,6 +83,7 @@ export interface Voucher {
   branchId: string;
   narration: string;
   sourceDocType?: string;
+  sourceId?: string;
   sourceDocNumber?: string;
   status: VoucherStatus;
   lines: JournalLine[];
