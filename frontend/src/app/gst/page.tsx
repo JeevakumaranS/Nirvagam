@@ -827,7 +827,7 @@ export default function GstManagementPage() {
               onClick={() => setReturnMode("GSTR1")}
               className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
                 returnMode === "GSTR1"
-                  ? "bg-primary text-white shadow-sm"
+                  ? "bg-accent text-white shadow-sm"
                   : "text-text-secondary hover:text-text-primary"
               }`}
             >
@@ -838,7 +838,7 @@ export default function GstManagementPage() {
               onClick={() => setReturnMode("GSTR3B")}
               className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
                 returnMode === "GSTR3B"
-                  ? "bg-primary text-white shadow-sm"
+                  ? "bg-accent text-white shadow-sm"
                   : "text-text-secondary hover:text-text-primary"
               }`}
             >
@@ -849,7 +849,7 @@ export default function GstManagementPage() {
               onClick={() => setReturnMode("ECOMPLIANCE")}
               className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
                 returnMode === "ECOMPLIANCE"
-                  ? "bg-primary text-white shadow-sm"
+                  ? "bg-accent text-white shadow-sm"
                   : "text-text-secondary hover:text-text-primary"
               }`}
             >
@@ -1544,7 +1544,7 @@ export default function GstManagementPage() {
                   onClick={() => setTab(item.key)}
                   className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
                     active
-                      ? "bg-primary text-white shadow-sm"
+                      ? "bg-accent text-white shadow-sm"
                       : "text-text-secondary hover:bg-surface-secondary hover:text-text-primary"
                   }`}
                 >

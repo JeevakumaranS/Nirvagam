@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -175,6 +176,21 @@ export function Topbar({
     }
   });
   const notifBoxRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [popoverPos, setPopoverPos] = useState<{ top: number; right: number }>({
+    top: 52,
+    right: 16,
+  });
+
+  const updatePopoverPosition = useCallback(() => {
+    const el = notifBoxRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    setPopoverPos({
+      top: rect.bottom + 8,
+      right: Math.max(12, window.innerWidth - rect.right),
+    });
+  }, []);
 
   const loadAlerts = useCallback(async () => {
     if (!user) return;
@@ -210,8 +226,24 @@ export function Topbar({
   }, [loadAlerts]);
 
   useEffect(() => {
+    if (!notifOpen) return;
+    updatePopoverPosition();
+    window.addEventListener('resize', updatePopoverPosition);
+    window.addEventListener('scroll', updatePopoverPosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePopoverPosition);
+      window.removeEventListener('scroll', updatePopoverPosition, true);
+    };
+  }, [notifOpen, updatePopoverPosition]);
+
+  useEffect(() => {
     const onPointerDown = (event: MouseEvent) => {
-      if (notifBoxRef.current && !notifBoxRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (
+        notifBoxRef.current &&
+        !notifBoxRef.current.contains(target) &&
+        (!popoverRef.current || !popoverRef.current.contains(target))
+      ) {
         setNotifOpen(false);
       }
     };
@@ -256,7 +288,7 @@ export function Topbar({
   }, [alerts, notifFilter]);
 
   return (
-    <header className="min-h-12 px-3 sm:px-5 flex items-center gap-3 macos-vibrancy border-b border-border/80 shrink-0 select-none transition-colors duration-200">
+    <header className="relative z-40 min-h-12 px-3 sm:px-5 flex items-center gap-3 macos-vibrancy border-b border-border/80 shrink-0 select-none transition-colors duration-200">
       <button
         type="button"
         onClick={onOpenMobileNav}
@@ -364,8 +396,11 @@ export function Topbar({
             type="button"
             onClick={() => {
               const next = !notifOpen;
+              if (next) {
+                updatePopoverPosition();
+                void loadAlerts();
+              }
               setNotifOpen(next);
-              if (next) void loadAlerts();
             }}
             title="Operational Alerts & Notifications"
             aria-label="Notifications"
@@ -380,8 +415,14 @@ export function Topbar({
             )}
           </button>
 
-          {notifOpen && (
-            <div className="absolute right-0 mt-2 w-[340px] sm:w-[400px] rounded-xl border border-border bg-surface shadow-xl z-50 overflow-hidden">
+          {notifOpen &&
+            typeof document !== 'undefined' &&
+            createPortal(
+              <div
+                ref={popoverRef}
+                style={{ top: popoverPos.top, right: popoverPos.right }}
+                className="fixed w-[calc(100vw-24px)] max-w-[400px] rounded-xl border border-border bg-surface shadow-2xl z-[9999] overflow-hidden"
+              >
               <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-semibold text-text-primary">
@@ -437,7 +478,7 @@ export function Topbar({
                     onClick={() => setNotifFilter(f.id)}
                     className={`rounded-md px-2 py-1 font-medium transition-colors ${
                       notifFilter === f.id
-                        ? 'bg-primary text-white'
+                        ? 'bg-accent text-white shadow-sm'
                         : 'text-text-secondary hover:bg-surface hover:text-text-primary'
                     }`}
                   >
@@ -504,7 +545,8 @@ export function Topbar({
                   })
                 )}
               </div>
-            </div>
+            </div>,
+            document.body,
           )}
         </div>
 
