@@ -1023,6 +1023,15 @@ model SalesInvoice {
   deliveryMetadata      Json?                @map("delivery_metadata")
   notes                 String?
   terms                 String?
+  irn                   String?              @map("irn")
+  ackNo                 String?              @map("ack_no")
+  ackDate               DateTime?            @map("ack_date")
+  signedQrCode          String?              @map("signed_qr_code")
+  irnStatus             String?              @map("irn_status")
+  ewayBillNo            String?              @map("eway_bill_no")
+  ewayBillDate          DateTime?            @map("eway_bill_date")
+  ewayBillValidUpto     DateTime?            @map("eway_bill_valid_upto")
+  ewayBillStatus        String?              @map("eway_bill_status")
   createdAt             DateTime             @default(now()) @map("created_at")
   updatedAt             DateTime             @updatedAt @map("updated_at")
 
