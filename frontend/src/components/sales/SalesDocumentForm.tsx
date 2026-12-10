@@ -3331,15 +3331,27 @@ export function SalesDocumentForm({
             taxRateLabels={taxRateLabels}
             isInterState={isInterState}
             pricesIncludeTax={allItemsTaxInclusive}
+            items={gstCalculation.items.map((item) => ({
+              id: item.id,
+              name: item.name,
+              taxableValue: item.taxableValue,
+              gstRate: item.gstRate,
+              cgstRate: item.cgstRate,
+              cgstAmount: item.cgstAmount,
+              sgstRate: item.sgstRate,
+              sgstAmount: item.sgstAmount,
+              igstRate: item.igstRate,
+              igstAmount: item.igstAmount,
+              totalAmount: item.totalAmount,
+            }))}
             additionalCharges={additionalChargesTotal}
             charges={activeChargeRows.map((charge) => ({
               name: charge.name,
               amount: charge.amount,
               gstRate: charge.gstRate,
-              gstAmount:
-                previewSellerRegistered && invoiceType !== InvoiceType.BILL_OF_SUPPLY
-                  ? Number(((Number(charge.amount || 0) * Number(charge.gstRate || 0)) / 100).toFixed(2))
-                  : 0,
+              gstAmount: previewSellerRegistered
+                ? Number(((Number(charge.amount || 0) * Number(charge.gstRate || 0)) / 100).toFixed(2))
+                : 0,
             }))}
             roundOffAmount={roundOffAmount}
             grandTotal={grandTotal}

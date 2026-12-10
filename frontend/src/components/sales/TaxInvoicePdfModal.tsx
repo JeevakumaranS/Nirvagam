@@ -7,6 +7,7 @@ import { amountInWordsINR, INDIAN_STATES } from '@/lib/indian-states';
 import { Printer, Download, QrCode } from 'lucide-react';
 import { InvoiceTemplatePrintRoot } from '@/components/invoice-templates/invoice-template-renderer';
 import { useInvoiceTemplate } from '@/components/invoice-templates/use-invoice-template';
+import { buildFreightChargeRows } from './sales-tax-breakdown';
 
 interface TaxInvoicePdfModalProps {
   isOpen: boolean;
@@ -98,23 +99,12 @@ export function TaxInvoicePdfModal({
       .join(', ');
   const displayBillingAddress = invoice.billingAddress || fallbackBillingAddress || '—';
 
-  // Group HSN + GST rate summary
-  const hsnMap = new Map<
-    string,
-    { hsn: string; rate: number; taxable: number; cgst: number; sgst: number; igst: number }
-  >();
-  for (const item of items) {
-    const hsn = item.variant?.product?.hsnCode || item.hsnCode || '—';
-    const rate = Number(item.gstRate || 0);
-    const key = `${hsn}::${rate}`;
-    const prev = hsnMap.get(key) || { hsn, rate, taxable: 0, cgst: 0, sgst: 0, igst: 0 };
-    prev.taxable += Number(item.taxableValue || 0);
-    prev.cgst += Number(item.cgstAmount || 0);
-    prev.sgst += Number(item.sgstAmount || 0);
-    prev.igst += Number(item.igstAmount || 0);
-    hsnMap.set(key, prev);
-  }
-  const hsnSummary = Array.from(hsnMap.values());
+  // Keep freight/extra-charge tax separate and visible, including legacy invoices
+  // that only stored a lump-sum additionalCharges value.
+  const freightCharges = buildFreightChargeRows(invoice, {
+    isInterState,
+    isTaxExempt: isBillOfSupply,
+  });
 
   const handlePrint = () => {
     window.print();
@@ -251,13 +241,23 @@ export function TaxInvoicePdfModal({
                   <th className="p-2 text-right">Disc</th>
                   {!isBillOfSupply && <th className="p-2 text-right">Taxable</th>}
                   {!isBillOfSupply && <th className="p-2 text-right">GST %</th>}
-                  {!isBillOfSupply && <th className="p-2 text-right">Tax</th>}
+                  {!isBillOfSupply && (isInterState
+                    ? <th className="p-2 text-right">IGST % / Amt</th>
+                    : <>
+                      <th className="p-2 text-right">CGST % / Amt</th>
+                      <th className="p-2 text-right">SGST % / Amt</th>
+                    </>)}
                   <th className="p-2 text-right">Total</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {items.map((item, idx) => {
-                  const taxAmt = Number(item.cgstAmount || 0) + Number(item.sgstAmount || 0) + Number(item.igstAmount || 0);
+                  const gstRate = Number(item.gstRate || 0);
+                  const cgstRate = gstRate / 2;
+                  const sgstRate = gstRate / 2;
+                  const cgst = Number(item.cgstAmount || 0);
+                  const sgst = Number(item.sgstAmount || 0);
+                  const igst = Number(item.igstAmount || 0);
                   return (
                     <tr key={item.id || idx}>
                       <td className="p-2">{idx + 1}</td>
@@ -267,8 +267,13 @@ export function TaxInvoicePdfModal({
                       <td className="p-2 text-right font-mono">₹{Number(item.unitPrice).toFixed(2)}</td>
                       <td className="p-2 text-right font-mono">₹{Number(item.discountAmount || 0).toFixed(2)}</td>
                       {!isBillOfSupply && <td className="p-2 text-right font-mono">₹{Number(item.taxableValue).toFixed(2)}</td>}
-                      {!isBillOfSupply && <td className="p-2 text-right font-mono">{Number(item.gstRate)}%</td>}
-                      {!isBillOfSupply && <td className="p-2 text-right font-mono">₹{taxAmt.toFixed(2)}</td>}
+                      {!isBillOfSupply && <td className="p-2 text-right font-mono">{gstRate.toFixed(2)}%</td>}
+                      {!isBillOfSupply && (isInterState
+                        ? <td className="p-2 text-right font-mono">{gstRate.toFixed(2)}% / ₹{igst.toFixed(2)}</td>
+                        : <>
+                          <td className="p-2 text-right font-mono">{cgstRate.toFixed(2)}% / ₹{cgst.toFixed(2)}</td>
+                          <td className="p-2 text-right font-mono">{sgstRate.toFixed(2)}% / ₹{sgst.toFixed(2)}</td>
+                        </>)}
                       <td className="p-2 text-right font-mono font-semibold">₹{Number(item.totalAmount).toFixed(2)}</td>
                     </tr>
                   );
@@ -277,32 +282,59 @@ export function TaxInvoicePdfModal({
             </table>
           )}
 
-          {/* HSN Tax Summary */}
-          {!isBillOfSupply && !isDeliveryChallan && hsnSummary.length > 0 && (
+          {!isDeliveryChallan && freightCharges.length > 0 && (
             <div>
-              <div className="mb-1 text-[10px] font-bold uppercase text-slate-500">HSN / Tax Summary</div>
-              <table className="invoice-template-table w-full border border-slate-200 text-[11px]">
+              <div className="mb-1 text-[10px] font-bold uppercase text-slate-500">
+                Freight / Extra Charges GST Breakdown
+              </div>
+              <table className="invoice-template-table w-full border border-slate-200 text-[10px]">
                 <thead className="bg-slate-100">
                   <tr>
-                    <th className="p-1.5 text-left">HSN</th>
-                    <th className="p-1.5 text-right">Rate</th>
-                    <th className="p-1.5 text-right">Taxable</th>
-                    <th className="p-1.5 text-right">CGST</th>
-                    <th className="p-1.5 text-right">SGST</th>
-                    <th className="p-1.5 text-right">IGST</th>
+                    <th className="p-1.5 text-left">Charge</th>
+                    <th className="p-1.5 text-right">Amount</th>
+                    <th className="p-1.5 text-right">GST %</th>
+                    {isInterState ? (
+                      <th className="p-1.5 text-right">IGST % / Amount</th>
+                    ) : (
+                      <>
+                        <th className="p-1.5 text-right">CGST % / Amount</th>
+                        <th className="p-1.5 text-right">SGST % / Amount</th>
+                      </>
+                    )}
+                    <th className="p-1.5 text-right">Charge Total</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {hsnSummary.map((h, i) => (
-                    <tr key={i}>
-                      <td className="p-1.5 font-mono">{h.hsn}</td>
-                      <td className="p-1.5 text-right font-mono">{h.rate}%</td>
-                      <td className="p-1.5 text-right font-mono">₹{h.taxable.toFixed(2)}</td>
-                      <td className="p-1.5 text-right font-mono">₹{h.cgst.toFixed(2)}</td>
-                      <td className="p-1.5 text-right font-mono">₹{h.sgst.toFixed(2)}</td>
-                      <td className="p-1.5 text-right font-mono">₹{h.igst.toFixed(2)}</td>
+                  {freightCharges.map((charge) => (
+                    <tr key={charge.id}>
+                      <td className="p-1.5 font-medium">{charge.label}</td>
+                      <td className="p-1.5 text-right font-mono">₹{charge.taxableAmount.toFixed(2)}</td>
+                      <td className="p-1.5 text-right font-mono">{charge.gstRate.toFixed(2)}%</td>
+                      {isInterState ? (
+                        <td className="p-1.5 text-right font-mono">{charge.igstRate.toFixed(2)}% / ₹{charge.igstAmount.toFixed(2)}</td>
+                      ) : (
+                        <>
+                          <td className="p-1.5 text-right font-mono">{charge.cgstRate.toFixed(2)}% / ₹{charge.cgstAmount.toFixed(2)}</td>
+                          <td className="p-1.5 text-right font-mono">{charge.sgstRate.toFixed(2)}% / ₹{charge.sgstAmount.toFixed(2)}</td>
+                        </>
+                      )}
+                      <td className="p-1.5 text-right font-mono font-semibold">₹{charge.totalAmount.toFixed(2)}</td>
                     </tr>
                   ))}
+                  <tr className="border-t border-slate-300 font-semibold">
+                    <td className="p-1.5">Total Freight / Charges</td>
+                    <td className="p-1.5 text-right font-mono">₹{freightCharges.reduce((sum, charge) => sum + charge.taxableAmount, 0).toFixed(2)}</td>
+                    <td className="p-1.5" />
+                    {isInterState ? (
+                      <td className="p-1.5 text-right font-mono">₹{freightCharges.reduce((sum, charge) => sum + charge.igstAmount, 0).toFixed(2)}</td>
+                    ) : (
+                      <>
+                        <td className="p-1.5 text-right font-mono">₹{freightCharges.reduce((sum, charge) => sum + charge.cgstAmount, 0).toFixed(2)}</td>
+                        <td className="p-1.5 text-right font-mono">₹{freightCharges.reduce((sum, charge) => sum + charge.sgstAmount, 0).toFixed(2)}</td>
+                      </>
+                    )}
+                    <td className="p-1.5 text-right font-mono">₹{freightCharges.reduce((sum, charge) => sum + charge.totalAmount, 0).toFixed(2)}</td>
+                  </tr>
                 </tbody>
               </table>
             </div>
