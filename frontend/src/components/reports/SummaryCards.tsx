@@ -15,17 +15,17 @@ export function SummaryCards({ cards }: { cards: SummaryCardItem[] }) {
   };
 
   return (
-    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
       {cards.map((card) => (
         <div
           key={card.label}
-          className="p-3.5 rounded-xl border border-border bg-surface shadow-subtle"
+          className="p-4 rounded-xl border border-border bg-surface shadow-subtle"
         >
-          <div className="text-[11px] font-medium text-text-secondary">{card.label}</div>
-          <div className={`text-xl font-bold font-mono mt-1 ${toneClass[card.tone || 'default']}`}>
+          <div className="text-xs font-medium text-text-secondary">{card.label}</div>
+          <div className={`font-heading text-2xl font-bold tabular-nums mt-1.5 ${toneClass[card.tone || 'default']}`}>
             {card.value}
           </div>
-          {card.hint && <div className="text-[11px] text-text-tertiary mt-0.5">{card.hint}</div>}
+          {card.hint && <div className="text-xs text-text-tertiary mt-1">{card.hint}</div>}
         </div>
       ))}
     </div>
