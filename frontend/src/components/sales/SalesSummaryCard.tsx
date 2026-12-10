@@ -4,7 +4,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { InvoiceType } from "@nirvagam/shared";
 import { amountInWordsINR } from "@/lib/indian-states";
 import { Button } from "@/components/ui/button";
-import { TaxBreakdownRow } from "./sales-tax-breakdown";
 
 export interface SalesSummaryItem {
   id?: string;
@@ -94,93 +93,6 @@ export function getPrimaryButtonLabel(
   }
 }
 
-function SummaryBreakdownTable({
-  id,
-  labelHeader,
-  amountHeader,
-  rows,
-  isInterState,
-  totalLabel,
-}: {
-  id: string;
-  labelHeader: string;
-  amountHeader: string;
-  rows: TaxBreakdownRow[];
-  isInterState: boolean;
-  totalLabel: string;
-}) {
-  const totalTaxable = rows.reduce((sum, row) => sum + row.taxableAmount, 0);
-  const totalCgst = rows.reduce((sum, row) => sum + row.cgstAmount, 0);
-  const totalSgst = rows.reduce((sum, row) => sum + row.sgstAmount, 0);
-  const totalIgst = rows.reduce((sum, row) => sum + row.igstAmount, 0);
-  const totalAmount = rows.reduce((sum, row) => sum + row.totalAmount, 0);
-
-  return (
-    <div id={id} className="overflow-x-auto text-[12px] text-text-secondary">
-      <table className="w-full min-w-[620px] border-collapse text-[11px]">
-        <thead>
-          <tr className="border-y border-border text-text-tertiary">
-            <th className="px-2 py-1.5 text-left font-medium">{labelHeader}</th>
-            <th className="px-2 py-1.5 text-right font-medium">{amountHeader}</th>
-            <th className="px-2 py-1.5 text-right font-medium">GST %</th>
-            {isInterState ? (
-              <th className="px-2 py-1.5 text-right font-medium">IGST % / Amt</th>
-            ) : (
-              <>
-                <th className="px-2 py-1.5 text-right font-medium">CGST % / Amt</th>
-                <th className="px-2 py-1.5 text-right font-medium">SGST % / Amt</th>
-              </>
-            )}
-            <th className="px-2 py-1.5 text-right font-medium">Total</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.id} className="border-b border-border/70">
-              <td className="px-2 py-1.5 font-medium text-text-primary">{row.label}</td>
-              <td className="px-2 py-1.5 text-right font-mono">{formatInr(row.taxableAmount)}</td>
-              <td className="px-2 py-1.5 text-right font-mono">{row.gstRate.toFixed(2)}%</td>
-              {isInterState ? (
-                <td className="px-2 py-1.5 text-right font-mono">
-                  {row.igstRate.toFixed(2)}% / {formatInr(row.igstAmount)}
-                </td>
-              ) : (
-                <>
-                  <td className="px-2 py-1.5 text-right font-mono">
-                    {row.cgstRate.toFixed(2)}% / {formatInr(row.cgstAmount)}
-                  </td>
-                  <td className="px-2 py-1.5 text-right font-mono">
-                    {row.sgstRate.toFixed(2)}% / {formatInr(row.sgstAmount)}
-                  </td>
-                </>
-              )}
-              <td className="px-2 py-1.5 text-right font-mono font-medium">
-                {formatInr(row.totalAmount)}
-              </td>
-            </tr>
-          ))}
-          {rows.length > 1 && (
-            <tr className="border-t border-border font-semibold text-text-primary">
-              <td className="px-2 py-1.5">{totalLabel}</td>
-              <td className="px-2 py-1.5 text-right font-mono">{formatInr(totalTaxable)}</td>
-              <td className="px-2 py-1.5" />
-              {isInterState ? (
-                <td className="px-2 py-1.5 text-right font-mono">{formatInr(totalIgst)}</td>
-              ) : (
-                <>
-                  <td className="px-2 py-1.5 text-right font-mono">{formatInr(totalCgst)}</td>
-                  <td className="px-2 py-1.5 text-right font-mono">{formatInr(totalSgst)}</td>
-                </>
-              )}
-              <td className="px-2 py-1.5 text-right font-mono">{formatInr(totalAmount)}</td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 export function SalesSummaryCard({
   invoiceType,
   isEditingDraft = false,
@@ -193,9 +105,9 @@ export function SalesSummaryCard({
   taxRateLabels: _taxRateLabels,
   isInterState,
   pricesIncludeTax,
-  items = [],
+  items: _items = [],
   additionalCharges,
-  charges,
+  charges: _charges,
   roundOffAmount,
   grandTotal,
   amountReceived,
@@ -212,51 +124,10 @@ export function SalesSummaryCard({
 
   const valueCls = (value: number) =>
     Math.abs(value) < 0.005
-      ? "font-sans tabular-nums text-text-tertiary"
-      : "font-sans tabular-nums font-medium text-text-primary";
+      ? "font-sans tabular-nums whitespace-nowrap text-text-tertiary"
+      : "font-sans tabular-nums whitespace-nowrap font-medium text-text-primary";
   const primaryLabel = getPrimaryButtonLabel(invoiceType, isEditingDraft);
   const totalTax = isInterState ? igstAmount : cgstAmount + sgstAmount;
-  const itemRows: TaxBreakdownRow[] = items.map((item, index) => ({
-    id: `${item.id || item.name || "item"}-${index}`,
-    label: item.name || "Item",
-    taxableAmount: Number(item.taxableValue || 0),
-    gstRate: Number(item.gstRate || 0),
-    cgstRate: Number(item.cgstRate || 0),
-    cgstAmount: Number(item.cgstAmount || 0),
-    sgstRate: Number(item.sgstRate || 0),
-    sgstAmount: Number(item.sgstAmount || 0),
-    igstRate: Number(item.igstRate || 0),
-    igstAmount: Number(item.igstAmount || 0),
-    totalAmount: Number(item.totalAmount || 0),
-  }));
-  const hasItems = itemRows.length > 0;
-  const activeCharges = charges.filter(
-    (charge) =>
-      Number(charge.amount || 0) > 0 || Boolean(charge.name.trim()),
-  );
-  const chargeRows: TaxBreakdownRow[] = activeCharges.map((charge, index) => {
-    const amount = Number(charge.amount || 0);
-    const rate = Number(charge.gstRate || 0);
-    const tax = Number(charge.gstAmount || 0);
-    const halfRate = rate / 2;
-    const cgst = isInterState ? 0 : Number((tax / 2).toFixed(2));
-    const sgst = isInterState ? 0 : Number((tax - cgst).toFixed(2));
-    const label = charge.name || "Extra charge";
-    return {
-      id: `${label}-${index}`,
-      label,
-      taxableAmount: amount,
-      gstRate: rate,
-      cgstRate: isInterState ? 0 : halfRate,
-      cgstAmount: cgst,
-      sgstRate: isInterState ? 0 : halfRate,
-      sgstAmount: sgst,
-      igstRate: isInterState ? rate : 0,
-      igstAmount: isInterState ? tax : 0,
-      totalAmount: amount + tax,
-    };
-  });
-  const hasCharges = chargeRows.length > 0;
 
   useEffect(() => {
     const card = summaryCardRef.current;
@@ -288,7 +159,7 @@ export function SalesSummaryCard({
   return (
     <aside
       ref={summaryCardRef}
-      className={`rounded-xl border border-border bg-surface p-6 shadow-sm font-sans lg:sticky lg:top-4 lg:self-start max-h-[calc(100vh-32px)] ${
+      className={`rounded-xl border border-border bg-surface p-6 shadow-sm font-sans lg:sticky lg:top-4 lg:self-start max-h-[calc(100vh-32px)] overflow-x-hidden ${
         isScrollable ? "overflow-y-auto" : "overflow-y-hidden"
       }`}
       data-scrollable={isScrollable}
@@ -327,58 +198,25 @@ export function SalesSummaryCard({
           </span>
         </div>
 
-        {hasItems ? (
-          <div data-summary-section="gst">
-            <div
-              className="min-h-[40px] flex items-center justify-between gap-3"
-              data-summary-row="gst"
-            >
-              <span className="font-medium text-text-secondary">GST</span>
-              <span className={valueCls(totalTax)}>{formatInr(totalTax)}</span>
-            </div>
-            <SummaryBreakdownTable
-              id="sales-summary-items-breakdown"
-              labelHeader="Item"
-              amountHeader="Taxable"
-              rows={itemRows}
-              isInterState={isInterState}
-              totalLabel="Total Items"
-            />
-          </div>
-        ) : (
-          <div
-            className="h-[40px] flex items-center justify-between gap-3"
-            data-summary-row="gst"
-          >
-            <span className="text-text-secondary">GST</span>
-            <span className={valueCls(totalTax)}>{formatInr(totalTax)}</span>
-          </div>
-        )}
+        <div
+          className="h-[40px] flex items-center justify-between gap-3"
+          data-summary-row="gst"
+        >
+          <span className="whitespace-nowrap text-text-secondary">GST</span>
+          <span className={valueCls(totalTax)}>{formatInr(totalTax)}</span>
+        </div>
 
-        {hasCharges ? (
-          <div data-summary-section="charges">
-            <div className="min-h-[40px] flex items-center justify-between gap-3" data-summary-row="charges">
-              <span className="font-medium text-text-secondary">Freight / extra charges</span>
-              <span className={valueCls(additionalCharges)}>{formatInr(additionalCharges)}</span>
-            </div>
-            <SummaryBreakdownTable
-              id="sales-summary-charges-breakdown"
-              labelHeader="Charge"
-              amountHeader="Amount"
-              rows={chargeRows}
-              isInterState={isInterState}
-              totalLabel="Total Charges"
-            />
-          </div>
-        ) : (
-          <div
-            className="h-[40px] flex items-center justify-between gap-3"
-            data-summary-row="charges"
-          >
-            <span className="text-text-secondary">Extra charges</span>
-            <span className={valueCls(0)}>{formatInr(0)}</span>
-          </div>
-        )}
+        <div
+          className="h-[40px] flex items-center justify-between gap-3"
+          data-summary-row="charges"
+        >
+          <span className="whitespace-nowrap text-text-secondary">
+            Freight / extra charges
+          </span>
+          <span className={valueCls(additionalCharges)}>
+            {formatInr(additionalCharges)}
+          </span>
+        </div>
 
         <div
           className="h-[40px] flex items-center justify-between gap-3"
