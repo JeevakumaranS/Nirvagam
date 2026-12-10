@@ -359,7 +359,7 @@ export function SalesDocumentForm({
   const [isWalkIn, setIsWalkIn] = useState(false);
   const [customerSearch, setCustomerSearch] = useState("");
   const [customerMenuOpen, setCustomerMenuOpen] = useState(false);
-  const [selectedBillingAddress, setSelectedBillingAddress] = useState<string>(
+  const [billingAddressId, setBillingAddressId] = useState<string>(
     draftDoc?.billingAddress || "",
   );
   const [placeOfSupplyCode, setPlaceOfSupplyCode] = useState<string>(
@@ -665,7 +665,9 @@ export function SalesDocumentForm({
       if (d.customerId !== undefined) setCustomerId(d.customerId);
       if (d.isWalkIn !== undefined) setIsWalkIn(Boolean(d.isWalkIn));
       if (d.placeOfSupplyCode) setPlaceOfSupplyCode(d.placeOfSupplyCode);
-      if (d.selectedBillingAddress !== undefined) setSelectedBillingAddress(d.selectedBillingAddress);
+      if (d.billingAddressId !== undefined || d.selectedBillingAddress !== undefined) {
+        setBillingAddressId(String(d.billingAddressId ?? d.selectedBillingAddress ?? ""));
+      }
       if (Array.isArray(d.items)) {
         const variantTaxMap = new Map<string, boolean>();
         for (const prod of products) {
@@ -725,7 +727,8 @@ export function SalesDocumentForm({
             customerId,
             isWalkIn,
             placeOfSupplyCode,
-            selectedBillingAddress,
+            billingAddressId,
+            selectedBillingAddress: selectedBillingAddressObj?.label || "",
             items,
             charges,
             notes,
@@ -747,7 +750,7 @@ export function SalesDocumentForm({
     customerId,
     isWalkIn,
     placeOfSupplyCode,
-    selectedBillingAddress,
+    billingAddressId,
     items,
     charges,
     notes,
@@ -786,32 +789,56 @@ export function SalesDocumentForm({
   );
 
   const getCustomerBillingAddresses = useCallback((customer: any) => {
-    if (!customer) return [] as Array<{ label: string; stateCode?: string }>;
-    const list: Array<{ label: string; stateCode?: string }> = [];
+    if (!customer) {
+      return [] as Array<{
+        id: string;
+        label: string;
+        stateCode?: string;
+        isDefaultBilling: boolean;
+        isDefaultShipping: boolean;
+      }>;
+    }
+    const list: Array<{
+      id: string;
+      label: string;
+      stateCode?: string;
+      isDefaultBilling: boolean;
+      isDefaultShipping: boolean;
+    }> = [];
     const seen = new Set<string>();
-    const pushAddr = (label?: string, stateCode?: string) => {
+    const normalizeText = (s?: string) =>
+      String(s || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "");
+    const pushAddr = (
+      label?: string,
+      stateCode?: string,
+      opts?: { id?: string; isDefaultBilling?: boolean; isDefaultShipping?: boolean },
+    ) => {
       const clean = (label || "").trim();
-      if (!clean || seen.has(clean)) return;
+      if (!clean) return;
+      const norm = normalizeText(clean);
+      if (seen.has(clean) || (norm && seen.has(norm))) return;
       seen.add(clean);
-      list.push({ label: clean, stateCode });
+      if (norm) seen.add(norm);
+      list.push({
+        id: opts?.id ? String(opts.id) : clean,
+        label: clean,
+        stateCode,
+        isDefaultBilling: Boolean(opts?.isDefaultBilling),
+        isDefaultShipping: Boolean(opts?.isDefaultShipping),
+      });
     };
-    const primary = [
-      customer.billingAddress,
-      customer.billingCity,
-      customer.billingPincode,
-    ]
-      .filter(Boolean)
-      .join(", ");
-    if (primary) pushAddr(primary, customer.billingStateCode);
     if (Array.isArray(customer.billingAddresses)) {
-      for (const addr of customer.billingAddresses) {
+      customer.billingAddresses.forEach((addr: any, idx: number) => {
         if (typeof addr === "string") {
-          pushAddr(addr, customer.billingStateCode);
+          pushAddr(addr, customer.billingStateCode, { id: addr });
         } else if (addr && typeof addr === "object") {
           const text = [
             addr.label ? `[${addr.label}]` : "",
             addr.street || addr.addressLine1 || addr.address,
             addr.city,
+            addr.state,
             addr.pincode,
           ]
             .filter(Boolean)
@@ -821,8 +848,39 @@ export function SalesDocumentForm({
                 (s) => s.name.toLowerCase() === String(addr.state).trim().toLowerCase(),
               )?.code
             : undefined;
-          pushAddr(text, addr.stateCode || matchedState || customer.billingStateCode);
+          pushAddr(text, addr.stateCode || matchedState || customer.billingStateCode, {
+            id: addr.id != null ? String(addr.id) : text || `addr-${idx}`,
+            isDefaultBilling: Boolean(
+              addr.isDefaultBilling ?? addr.isDefault ?? addr.is_default_billing,
+            ),
+            isDefaultShipping: Boolean(
+              addr.isDefaultShipping ?? addr.is_default_shipping,
+            ),
+          });
         }
+      });
+    }
+    const primary = [
+      customer.billingAddress || customer.billingStreet,
+      customer.billingCity,
+      customer.billingState,
+      customer.billingPincode,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    if (primary) {
+      const primaryStreetNorm = normalizeText(
+        customer.billingAddress || customer.billingStreet,
+      );
+      const alreadyCoveredByFirst =
+        list.length > 0 &&
+        primaryStreetNorm.length > 0 &&
+        normalizeText(list[0].label).includes(primaryStreetNorm);
+      if (!alreadyCoveredByFirst) {
+        pushAddr(primary, customer.billingStateCode, {
+          id: customer.billingAddressId ? String(customer.billingAddressId) : primary,
+          isDefaultBilling: list.length === 0,
+        });
       }
     }
     return list;
@@ -839,6 +897,9 @@ export function SalesDocumentForm({
       setCustomerId(customer.id);
       setCustomerSearch("");
       setCustomerMenuOpen(false);
+      setTouchedFields((p) => ({ ...p, billingAddress: false }));
+      setBillingAddressId("");
+      setShippingAddress("");
       const isWalkInCust =
         String(customer.name || "").trim().toLowerCase() === "walk-in customer";
       if (isWalkInCust) {
@@ -857,19 +918,65 @@ export function SalesDocumentForm({
         setDueDate(baseDate.toISOString().slice(0, 10));
       }
       const addrs = getCustomerBillingAddresses(customer);
-      const singleAddr = addrs.length === 1 ? addrs[0] : undefined;
-      setSelectedBillingAddress(singleAddr?.label || "");
+      const defBilling =
+        addrs.find((a) => a.isDefaultBilling) ??
+        (addrs.length === 1 ? addrs[0] : null);
+      const defShipping =
+        addrs.find((a) => a.isDefaultShipping) ?? defBilling;
+      setBillingAddressId(defBilling ? String(defBilling.id) : "");
       setPlaceOfSupplyCode(
+        defBilling?.stateCode ||
           customer.billingStateCode ||
-          singleAddr?.stateCode ||
           customer.shippingStateCode ||
           taxContext.stateCode ||
           "33",
       );
-      setShippingAddress(customer.shippingAddress || singleAddr?.label || "");
+      setShippingAddress(customer.shippingAddress || defShipping?.label || "");
     },
     [invoiceDate, getCustomerBillingAddresses, taxContext.stateCode],
   );
+
+  useEffect(() => {
+    if (!customerId || isWalkIn || customersLoading || !selectedCustomer) return;
+    if (customerBillingAddresses.length === 0) return;
+
+    const currentMatched = billingAddressId
+      ? customerBillingAddresses.find(
+          (a) =>
+            String(a.id) === String(billingAddressId) ||
+            a.label === billingAddressId,
+        )
+      : undefined;
+
+    if (currentMatched) {
+      if (String(currentMatched.id) !== String(billingAddressId)) {
+        setBillingAddressId(String(currentMatched.id));
+      }
+      return;
+    }
+
+    const def =
+      customerBillingAddresses.find((a) => a.isDefaultBilling) ??
+      (customerBillingAddresses.length === 1 ? customerBillingAddresses[0] : null);
+    if (def) {
+      setBillingAddressId(String(def.id));
+      if (def.stateCode) {
+        setPlaceOfSupplyCode(def.stateCode);
+      }
+      const defShip =
+        customerBillingAddresses.find((a) => a.isDefaultShipping) ?? def;
+      setShippingAddress((prev) => prev || defShip.label);
+    } else if (billingAddressId) {
+      setBillingAddressId("");
+    }
+  }, [
+    customerId,
+    isWalkIn,
+    selectedCustomer,
+    customerBillingAddresses,
+    customersLoading,
+    billingAddressId,
+  ]);
 
   const selectWalkInCustomer = async () => {
     setCustomerMenuOpen(false);
@@ -1234,7 +1341,8 @@ export function SalesDocumentForm({
     0,
   );
   const selectedBillingAddressObj = customerBillingAddresses.find(
-    (a) => a.label === selectedBillingAddress,
+    (a) =>
+      String(a.id) === String(billingAddressId) || a.label === billingAddressId,
   );
   const effectiveCustomerStateCode =
     placeOfSupplyCode ||
@@ -1475,7 +1583,7 @@ export function SalesDocumentForm({
         setCustomerId(originalInvoice.customerId);
       }
       if (originalInvoice.billingAddress) {
-        setSelectedBillingAddress(originalInvoice.billingAddress);
+        setBillingAddressId(String(originalInvoice.billingAddress));
       }
       if (originalInvoice.notes) setNotes(originalInvoice.notes);
       if (originalInvoice.terms) setTerms(originalInvoice.terms);
@@ -1488,13 +1596,30 @@ export function SalesDocumentForm({
   const fieldErrors = useMemo(() => {
     const errs: Record<string, string> = {};
     if (!customerId) errs.customerId = "Select a customer or Walk-in customer.";
+    if (
+      customerId &&
+      !isWalkIn &&
+      customerBillingAddresses.length > 0 &&
+      !billingAddressId.trim()
+    ) {
+      errs.billingAddress = "Select a billing address.";
+    }
     if (dueDate && invoiceDate && dueDate < invoiceDate) {
       errs.dueDate = "Due Date cannot be earlier than Issue Date.";
     }
     if (items.length === 0) errs.items = "Add at least one item to the document.";
     if (hasExcessivePayment) errs.payment = "Amount received cannot exceed Grand Total.";
     return errs;
-  }, [customerId, dueDate, invoiceDate, items.length, hasExcessivePayment]);
+  }, [
+    customerId,
+    isWalkIn,
+    customerBillingAddresses.length,
+    billingAddressId,
+    dueDate,
+    invoiceDate,
+    items.length,
+    hasExcessivePayment,
+  ]);
 
   const scrollToFirstError = () => {
     const first = document.querySelector("[data-field-error='true']") as HTMLElement | null;
@@ -1519,6 +1644,19 @@ export function SalesDocumentForm({
     }
     if (!customerId) {
       toast({ type: "warning", title: "Customer Required", message: "Please select a customer." });
+      setTimeout(scrollToFirstError, 20);
+      return;
+    }
+    if (
+      !isWalkIn &&
+      customerBillingAddresses.length > 0 &&
+      !billingAddressId.trim()
+    ) {
+      toast({
+        type: "warning",
+        title: "Billing Address Required",
+        message: "Please select a billing address.",
+      });
       setTimeout(scrollToFirstError, 20);
       return;
     }
@@ -1669,10 +1807,10 @@ export function SalesDocumentForm({
         pricesIncludeTax: allItemsTaxInclusive,
         placeOfSupplyCode: effectiveCustomerStateCode,
         billingAddress:
-          selectedBillingAddress ||
           selectedBillingAddressObj?.label ||
-          customerBillingAddresses[0]?.label ||
-          selectedCustomer?.billingAddress ||
+          (customerBillingAddresses.length === 0
+            ? selectedCustomer?.billingAddress
+            : undefined) ||
           undefined,
         discountAmount:
           invoiceType === InvoiceType.DELIVERY_CHALLAN ||
@@ -2320,11 +2458,17 @@ export function SalesDocumentForm({
                       ...customerOptions.map((c) => ({
                         value: c.id,
                         label: `${c.name}${c.companyName ? ` · ${c.companyName}` : ""}`,
-                        sublabel: [c.phone, c.gstin, c.billingState]
+                        sublabel: [
+                          c.phone,
+                          c.gstin,
+                          c.billingAddress || c.billingStreet,
+                          c.billingCity,
+                          c.billingState,
+                        ]
                           .filter(Boolean)
                           .join(" · "),
                         group: "Customers",
-                        keywords: `${c.name} ${c.companyName || ""} ${c.phone || ""} ${c.gstin || ""}`,
+                        keywords: `${c.name} ${c.companyName || ""} ${c.phone || ""} ${c.gstin || ""} ${c.billingAddress || c.billingStreet || ""} ${c.billingCity || ""} ${c.billingState || ""}`,
                       })),
                     ]}
                     footerAction={{
@@ -2360,6 +2504,72 @@ export function SalesDocumentForm({
                   <p className="h-5 overflow-hidden text-[13px] leading-5 text-text-secondary">
                     {isInterState ? "Inter-state (IGST)" : "Intra-state (CGST + SGST)"}
                   </p>
+                </div>
+
+                <div
+                  className="min-w-0 md:col-span-12"
+                  data-field-error={Boolean(
+                    (touchedFields.billingAddress || submitAttempted) &&
+                      fieldErrors.billingAddress,
+                  )}
+                >
+                  <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
+                    Billing Address{" "}
+                    {!isWalkIn && customerBillingAddresses.length > 0 && (
+                      <span className="text-rose-500">*</span>
+                    )}
+                  </label>
+                  <SearchableSelect
+                    aria-label="Billing Address"
+                    disabled={!selectedCustomer || customerBillingAddresses.length === 0}
+                    value={String(billingAddressId || "")}
+                    placeholder={
+                      !selectedCustomer
+                        ? "Select a customer first..."
+                        : customerBillingAddresses.length === 0
+                          ? "No saved billing address for this customer"
+                          : "Search and choose a billing address..."
+                    }
+                    searchPlaceholder="Search billing address..."
+                    emptyMessage="No matching billing address found."
+                    onChange={(val) => {
+                      const nextId = String(val || "");
+                      setTouchedFields((p) => ({ ...p, billingAddress: true }));
+                      setBillingAddressId(nextId);
+                      const matched = customerBillingAddresses.find(
+                        (a) => String(a.id) === nextId,
+                      );
+                      if (matched?.stateCode) {
+                        setPlaceOfSupplyCode(matched.stateCode);
+                      }
+                      if (matched?.label && !selectedCustomer?.shippingAddress) {
+                        setShippingAddress(matched.label);
+                      }
+                    }}
+                    options={customerBillingAddresses.map((addr, i) => ({
+                      value: String(addr.id),
+                      label: addr.label,
+                      sublabel: addr.stateCode
+                        ? INDIAN_STATES.find((s) => s.code === addr.stateCode)?.name
+                        : undefined,
+                      group:
+                        customerBillingAddresses.length > 1
+                          ? `Saved Addresses (${customerBillingAddresses.length})`
+                          : "Billing Address",
+                      keywords: `${addr.label} ${addr.stateCode || ""} ${i + 1}`,
+                    }))}
+                  />
+                  <div className="mt-1 h-5 overflow-hidden">
+                    {(touchedFields.billingAddress || submitAttempted) &&
+                      fieldErrors.billingAddress && (
+                        <p
+                          className="truncate text-[13px] leading-5 text-rose-600"
+                          title={fieldErrors.billingAddress}
+                        >
+                          {fieldErrors.billingAddress}
+                        </p>
+                      )}
+                  </div>
                 </div>
               </div>
 
@@ -2414,27 +2624,34 @@ export function SalesDocumentForm({
                       selectedCustomer ? "text-text-primary" : "text-text-tertiary"
                     }`}
                     title={
-                      selectedBillingAddress ||
-                      [
-                        selectedCustomer?.billingAddress,
-                        selectedCustomer?.billingCity,
-                        selectedCustomer?.billingPincode,
-                      ]
-                        .filter(Boolean)
-                        .join(", ") ||
+                      selectedBillingAddressObj?.label ||
+                      (customerBillingAddresses.length === 0
+                        ? [
+                            selectedCustomer?.billingAddress ||
+                              selectedCustomer?.billingStreet,
+                            selectedCustomer?.billingCity,
+                            selectedCustomer?.billingState,
+                            selectedCustomer?.billingPincode,
+                          ]
+                            .filter(Boolean)
+                            .join(", ")
+                        : "") ||
                       (selectedCustomer ? "—" : "")
                     }
                   >
                     {selectedCustomer
-                      ? selectedBillingAddress ||
-                        [
-                          selectedCustomer.billingAddress,
-                          selectedCustomer.billingCity,
-                          selectedCustomer.billingPincode,
-                        ]
-                          .filter(Boolean)
-                          .join(", ") ||
-                        "—"
+                      ? selectedBillingAddressObj?.label ||
+                        (customerBillingAddresses.length === 0
+                          ? [
+                              selectedCustomer.billingAddress ||
+                                selectedCustomer.billingStreet,
+                              selectedCustomer.billingCity,
+                              selectedCustomer.billingState,
+                              selectedCustomer.billingPincode,
+                            ]
+                              .filter(Boolean)
+                              .join(", ") || "—"
+                          : "—")
                       : "—"}
                   </div>
                 </div>

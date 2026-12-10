@@ -223,6 +223,13 @@
   }
 
   @media print {
+    html,
+    body,
+    * {
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+
     @page {
       margin: 12mm;
     }
@@ -304,14 +311,14 @@
 
     @page invoice-a4 {
       size: A4 portrait;
-      margin: 0;
+      margin: 10mm;
     }
 
     html:has(.invoice-document-print-root),
     body:has(.invoice-document-print-root) {
       margin: 0 !important;
       padding: 0 !important;
-      width: 210mm !important;
+      width: 190mm !important;
       height: auto !important;
       overflow: visible !important;
       background: #ffffff !important;
@@ -332,8 +339,8 @@
 
     body:has(.invoice-document-print-root) [role="dialog"] {
       position: static !important;
-      width: 210mm !important;
-      max-width: 210mm !important;
+      width: 190mm !important;
+      max-width: 190mm !important;
       max-height: none !important;
       overflow: visible !important;
       border: none !important;
@@ -367,17 +374,17 @@
 
     .invoice-document-print-root {
       page: invoice-a4;
-      width: 210mm !important;
+      width: 190mm !important;
       margin: 0 !important;
       padding: 0 !important;
       background: #ffffff !important;
     }
 
     .invoice-document-print-root .invoice-template-document-page {
-      width: 210mm !important;
-      min-height: 297mm !important;
+      width: 190mm !important;
+      min-height: 0 !important;
       margin: 0 !important;
-      padding: 12mm 14mm !important;
+      padding: 0 !important;
       border: none !important;
       border-radius: 0 !important;
       box-shadow: none !important;
@@ -385,18 +392,28 @@
       overflow: visible !important;
     }
 
+    .invoice-document-print-root .invoice-table-scroll,
+    .invoice-document-print-root .overflow-x-auto {
+      overflow: visible !important;
+      overflow-x: visible !important;
+      min-width: 0 !important;
+    }
+
     .invoice-document-print-root .invoice-template-table {
       width: 100% !important;
       min-width: 0 !important;
       table-layout: fixed !important;
+      border-collapse: collapse !important;
     }
 
-    .invoice-document-print-root .invoice-template-table th,
-    .invoice-document-print-root .invoice-template-table td {
-      overflow-wrap: anywhere !important;
+    .invoice-document-print-root .invoice-item-cell {
+      overflow-wrap: break-word !important;
+      word-break: normal !important;
+      hyphens: none !important;
     }
 
-    .invoice-document-print-root tr {
+    .invoice-document-print-root tr,
+    .invoice-document-print-root .invoice-no-break {
       break-inside: avoid !important;
       page-break-inside: avoid !important;
     }
