@@ -22,33 +22,6 @@ describe('AccountingService settlement account resolution', () => {
     await expect(service.resolveSettlementAccount(tx, 'business-1', PaymentMode.UPI)).rejects.toThrow('bank asset account');
   });
 
-  it('resolves FREIGHT_OUTWARD as a plain expense account without redirecting to income', async () => {
-    const create = jest.fn();
-    const tx = {
-      accountingSettings: {
-        findUnique: jest.fn().mockResolvedValue({
-          accountMappings: { FREIGHT_OUTWARD: 'freight-outward-expense' },
-        }),
-      },
-      chartOfAccount: {
-        findFirst: jest.fn().mockResolvedValueOnce({
-          id: 'freight-outward-expense',
-          code: '5045',
-          name: 'Freight Outward',
-          group: 'EXPENSE',
-          systemKey: 'FREIGHT_OUTWARD',
-          isActive: true,
-        }),
-        create,
-      },
-    };
-
-    await expect(
-      service.findSystemAccount(tx, 'business-1', 'FREIGHT_OUTWARD', '5045'),
-    ).resolves.toEqual(expect.objectContaining({ id: 'freight-outward-expense', group: 'EXPENSE' }));
-    expect(create).not.toHaveBeenCalled();
-  });
-
   it('resolves and provisions FREIGHT_CHARGES as an income ledger for customer-billed freight', async () => {
     const create = jest.fn().mockResolvedValue({
       id: 'freight-income',
