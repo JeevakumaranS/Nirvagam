@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateJournalDto } from './dto/create-journal.dto';
-import { PaginationParams, PaymentMode } from '@nirvagam/shared';
+import { InvoiceType, PaginationParams, PaymentMode } from '@nirvagam/shared';
 import { ImportBankStatementDto } from './dto/bank-reconciliation.dto';
 import * as XLSX from 'xlsx';
 import ExcelJS from 'exceljs';
@@ -47,7 +47,6 @@ const ESSENTIAL_SYSTEM_ACCOUNTS = [
   { key: 'SERVICE_INCOME', code: '4020', name: 'Service Income', group: 'INCOME', subGroup: 'Service Income' },
   { key: 'COGS', code: '5010', name: 'Cost of Goods Sold (COGS)', group: 'EXPENSE', subGroup: 'COGS' },
   { key: 'PURCHASES', code: '5020', name: 'Purchase Expenses', group: 'EXPENSE', subGroup: 'Purchases' },
-  { key: 'FREIGHT_OUTWARD', code: '5045', name: 'Freight Outward', group: 'EXPENSE', subGroup: 'Transport' },
   { key: 'FREIGHT_CHARGES', code: '4030', name: 'Freight Charges', group: 'INCOME', subGroup: 'Other Income' },
   { key: 'INPUT_CGST', code: '1051', name: 'Input CGST', group: 'ASSET', subGroup: 'Input GST' },
   { key: 'INPUT_SGST', code: '1052', name: 'Input SGST', group: 'ASSET', subGroup: 'Input GST' },
@@ -60,6 +59,16 @@ const ESSENTIAL_SYSTEM_ACCOUNTS = [
   { key: 'OWNER_DRAWINGS', code: '3030', name: "Owner's Drawings", group: 'EQUITY', subGroup: "Owner's Drawings" },
   { key: 'CURRENT_YEAR_PROFIT_LOSS', code: '3040', name: 'Current Year Profit/Loss', group: 'EQUITY', subGroup: 'Current Year Profit/Loss' },
 ] as const;
+
+const ACCOUNTING_RECEIVABLE_DOCUMENT_TYPES = [
+  InvoiceType.TAX_INVOICE,
+  InvoiceType.BILL_OF_SUPPLY,
+  InvoiceType.NON_GST,
+  InvoiceType.POS_RECEIPT,
+  InvoiceType.CREDIT_NOTE,
+  InvoiceType.DEBIT_NOTE,
+  InvoiceType.SALES_RETURN,
+];
 
 @Injectable()
 export class AccountingService {
@@ -278,7 +287,7 @@ export class AccountingService {
     const expectedGroup: Record<string, string> = {
       AR_CONTROL: 'ASSET', INVENTORY: 'ASSET', INPUT_CGST: 'ASSET', INPUT_SGST: 'ASSET', INPUT_IGST: 'ASSET',
       AP_CONTROL: 'LIABILITY', OUTPUT_CGST: 'LIABILITY', OUTPUT_SGST: 'LIABILITY', OUTPUT_IGST: 'LIABILITY',
-      SALES_REVENUE: 'INCOME', SERVICE_INCOME: 'INCOME', COGS: 'EXPENSE', PURCHASES: 'EXPENSE', FREIGHT_OUTWARD: 'EXPENSE', FREIGHT_CHARGES: 'INCOME', RETAINED_EARNINGS: 'EQUITY',
+      SALES_REVENUE: 'INCOME', SERVICE_INCOME: 'INCOME', COGS: 'EXPENSE', PURCHASES: 'EXPENSE', FREIGHT_CHARGES: 'INCOME', RETAINED_EARNINGS: 'EQUITY',
     };
     if (systemKey === 'CASH_DEFAULT' && !account.isCash) throw new BadRequestException('CASH_DEFAULT must map to an account marked as cash');
     if (systemKey === 'BANK_DEFAULT' && !account.isBank) throw new BadRequestException('BANK_DEFAULT must map to an account marked as bank');
@@ -774,6 +783,20 @@ export class AccountingService {
   }
 
   private async ensureEssentialAccountsAndMappings(tx: any, businessId: string) {
+    // Freight Outward is no longer a system-managed account. Keep any old
+    // ledger for historical reporting, but make it an ordinary COA account.
+    if (typeof tx.chartOfAccount?.findMany === 'function' && typeof tx.chartOfAccount?.update === 'function') {
+      const legacyFreightOutward = await tx.chartOfAccount.findMany({
+        where: { businessId, systemKey: 'FREIGHT_OUTWARD' },
+        select: { id: true },
+      });
+      for (const account of legacyFreightOutward) {
+        await tx.chartOfAccount.update({
+          where: { id: account.id },
+          data: { systemKey: null, isSystem: false },
+        });
+      }
+    }
     const accountsByKey = new Map<string, any>();
     for (const definition of ESSENTIAL_SYSTEM_ACCOUNTS) {
       let account = await tx.chartOfAccount.findFirst({ where: { businessId, systemKey: definition.key } });
@@ -842,6 +865,7 @@ export class AccountingService {
       }
     }
     const mergedMappings = { ...current, ...mappings };
+    delete mergedMappings.FREIGHT_OUTWARD;
     if (!existing) {
       return tx.accountingSettings.create({ data: { businessId, accountMappings: mergedMappings } });
     }
@@ -1903,6 +1927,8 @@ export class AccountingService {
         ...branchFilter,
         invoiceDate: { lte: asOf },
         documentStatus: 'POSTED',
+        invoiceType: { in: ACCOUNTING_RECEIVABLE_DOCUMENT_TYPES },
+        journalEntryId: { not: null },
       },
       include: {
         customer: { select: { id: true, name: true, phone: true, gstin: true } },
