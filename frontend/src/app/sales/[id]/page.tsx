@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { TaxInvoicePdfModal } from "@/components/sales/TaxInvoicePdfModal";
 import { formatInr } from "@/components/sales/SalesSummaryCard";
+import { buildFreightChargeRows } from "@/components/sales/sales-tax-breakdown";
 
 export default function SalesDocumentViewPage() {
   const params = useParams<{ id: string }>();
@@ -81,6 +82,14 @@ export default function SalesDocumentViewPage() {
   }
 
   const isDraft = doc.documentStatus === "DRAFT" || doc.status === "DRAFT";
+  const isBillOfSupply =
+    doc.invoiceType === "BILL_OF_SUPPLY" || doc.invoiceType === "NON_GST";
+  const isDeliveryChallan = doc.invoiceType === "DELIVERY_CHALLAN";
+  const isInterState = Number(doc.igstAmount || 0) > 0;
+  const freightCharges = buildFreightChargeRows(doc, {
+    isInterState,
+    isTaxExempt: isBillOfSupply,
+  });
 
   return (
     <div className="min-h-screen bg-background font-sans">
@@ -173,46 +182,193 @@ export default function SalesDocumentViewPage() {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-[14px]">
+            <table className="w-full min-w-[680px] text-left text-[14px]">
               <thead>
                 <tr className="border-b border-border text-[13px] font-semibold text-text-secondary">
                   <th className="py-2.5 pr-4">Item</th>
                   <th className="py-2.5 px-3 text-right">Qty</th>
                   <th className="py-2.5 px-3 text-right">Rate</th>
-                  <th className="py-2.5 px-3 text-right">GST %</th>
-                  <th className="py-2.5 pl-3 text-right">Amount</th>
+                  {!isBillOfSupply && !isDeliveryChallan && (
+                    <>
+                      <th className="py-2.5 px-3 text-right">Taxable</th>
+                      <th className="py-2.5 px-3 text-right">GST %</th>
+                      {isInterState ? (
+                        <th className="py-2.5 px-3 text-right">IGST % / Amt</th>
+                      ) : (
+                        <>
+                          <th className="py-2.5 px-3 text-right">CGST % / Amt</th>
+                          <th className="py-2.5 px-3 text-right">SGST % / Amt</th>
+                        </>
+                      )}
+                    </>
+                  )}
+                  <th className="py-2.5 pl-3 text-right">Total</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/70">
-                {(doc.items || []).map((item: any) => (
-                  <tr key={item.id}>
-                    <td className="py-3 pr-4">
-                      <div className="font-medium text-text-primary">
-                        {item.variant?.product?.name || item.description || "Item"}
-                      </div>
-                      {item.variant?.sku && (
-                        <div className="text-[13px] text-text-secondary">
-                          {item.variant.sku}
+                {(doc.items || []).map((item: any) => {
+                  const gstRate = Number(item.gstRate || 0);
+                  const halfRate = gstRate / 2;
+                  return (
+                    <tr key={item.id}>
+                      <td className="py-3 pr-4">
+                        <div className="font-medium text-text-primary">
+                          {item.variant?.product?.name || item.description || "Item"}
                         </div>
+                        {item.variant?.sku && (
+                          <div className="text-[13px] text-text-secondary">
+                            {item.variant.sku}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-right tabular-nums">
+                        {Number(item.quantity)} {item.unitName || ""}
+                      </td>
+                      <td className="py-3 px-3 text-right tabular-nums">
+                        {formatInr(Number(item.unitPrice || 0))}
+                      </td>
+                      {!isBillOfSupply && !isDeliveryChallan && (
+                        <>
+                          <td className="py-3 px-3 text-right tabular-nums">
+                            {formatInr(Number(item.taxableValue || 0))}
+                          </td>
+                          <td className="py-3 px-3 text-right tabular-nums">
+                            {gstRate.toFixed(2)}%
+                          </td>
+                          {isInterState ? (
+                            <td className="py-3 px-3 text-right tabular-nums">
+                              {gstRate.toFixed(2)}% / {formatInr(Number(item.igstAmount || 0))}
+                            </td>
+                          ) : (
+                            <>
+                              <td className="py-3 px-3 text-right tabular-nums">
+                                {halfRate.toFixed(2)}% / {formatInr(Number(item.cgstAmount || 0))}
+                              </td>
+                              <td className="py-3 px-3 text-right tabular-nums">
+                                {halfRate.toFixed(2)}% / {formatInr(Number(item.sgstAmount || 0))}
+                              </td>
+                            </>
+                          )}
+                        </>
                       )}
-                    </td>
-                    <td className="py-3 px-3 text-right tabular-nums">
-                      {Number(item.quantity)} {item.unitName || ""}
-                    </td>
-                    <td className="py-3 px-3 text-right tabular-nums">
-                      {formatInr(Number(item.unitPrice || 0))}
-                    </td>
-                    <td className="py-3 px-3 text-right tabular-nums">
-                      {Number(item.gstRate || 0)}%
-                    </td>
-                    <td className="py-3 pl-3 text-right font-semibold tabular-nums">
-                      {formatInr(Number(item.totalAmount || 0))}
-                    </td>
-                  </tr>
-                ))}
+                      <td className="py-3 pl-3 text-right font-semibold tabular-nums">
+                        {formatInr(Number(item.totalAmount || 0))}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
+
+          {!isDeliveryChallan && freightCharges.length > 0 && (
+            <div className="space-y-2 border-t border-border pt-5">
+              <h2 className="text-[13px] font-semibold uppercase tracking-wide text-text-secondary">
+                Freight / Extra Charges GST Breakdown
+              </h2>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[620px] text-left text-[13px]">
+                  <thead>
+                    <tr className="border-b border-border text-[12px] font-semibold text-text-secondary">
+                      <th className="py-2 pr-4">Charge</th>
+                      <th className="py-2 px-3 text-right">Amount</th>
+                      <th className="py-2 px-3 text-right">GST %</th>
+                      {isInterState ? (
+                        <th className="py-2 px-3 text-right">IGST % / Amt</th>
+                      ) : (
+                        <>
+                          <th className="py-2 px-3 text-right">CGST % / Amt</th>
+                          <th className="py-2 px-3 text-right">SGST % / Amt</th>
+                        </>
+                      )}
+                      <th className="py-2 pl-3 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/70">
+                    {freightCharges.map((charge) => (
+                      <tr key={charge.id}>
+                        <td className="py-2.5 pr-4 font-medium text-text-primary">
+                          {charge.label}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">
+                          {formatInr(charge.taxableAmount)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">
+                          {charge.gstRate.toFixed(2)}%
+                        </td>
+                        {isInterState ? (
+                          <td className="py-2.5 px-3 text-right tabular-nums">
+                            {charge.igstRate.toFixed(2)}% / {formatInr(charge.igstAmount)}
+                          </td>
+                        ) : (
+                          <>
+                            <td className="py-2.5 px-3 text-right tabular-nums">
+                              {charge.cgstRate.toFixed(2)}% / {formatInr(charge.cgstAmount)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right tabular-nums">
+                              {charge.sgstRate.toFixed(2)}% / {formatInr(charge.sgstAmount)}
+                            </td>
+                          </>
+                        )}
+                        <td className="py-2.5 pl-3 text-right font-semibold tabular-nums">
+                          {formatInr(charge.totalAmount)}
+                        </td>
+                      </tr>
+                    ))}
+                    <tr className="border-t border-border font-semibold text-text-primary">
+                      <td className="py-2.5 pr-4">Total Freight / Charges</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">
+                        {formatInr(
+                          freightCharges.reduce(
+                            (sum, charge) => sum + charge.taxableAmount,
+                            0,
+                          ),
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3" />
+                      {isInterState ? (
+                        <td className="py-2.5 px-3 text-right tabular-nums">
+                          {formatInr(
+                            freightCharges.reduce(
+                              (sum, charge) => sum + charge.igstAmount,
+                              0,
+                            ),
+                          )}
+                        </td>
+                      ) : (
+                        <>
+                          <td className="py-2.5 px-3 text-right tabular-nums">
+                            {formatInr(
+                              freightCharges.reduce(
+                                (sum, charge) => sum + charge.cgstAmount,
+                                0,
+                              ),
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">
+                            {formatInr(
+                              freightCharges.reduce(
+                                (sum, charge) => sum + charge.sgstAmount,
+                                0,
+                              ),
+                            )}
+                          </td>
+                        </>
+                      )}
+                      <td className="py-2.5 pl-3 text-right tabular-nums">
+                        {formatInr(
+                          freightCharges.reduce(
+                            (sum, charge) => sum + charge.totalAmount,
+                            0,
+                          ),
+                        )}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

@@ -3331,6 +3331,19 @@ export function SalesDocumentForm({
             taxRateLabels={taxRateLabels}
             isInterState={isInterState}
             pricesIncludeTax={allItemsTaxInclusive}
+            items={gstCalculation.items.map((item) => ({
+              id: item.id,
+              name: item.name,
+              taxableValue: item.taxableValue,
+              gstRate: item.gstRate,
+              cgstRate: item.cgstRate,
+              cgstAmount: item.cgstAmount,
+              sgstRate: item.sgstRate,
+              sgstAmount: item.sgstAmount,
+              igstRate: item.igstRate,
+              igstAmount: item.igstAmount,
+              totalAmount: item.totalAmount,
+            }))}
             additionalCharges={additionalChargesTotal}
             charges={activeChargeRows.map((charge) => ({
               name: charge.name,
