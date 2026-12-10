@@ -750,16 +750,24 @@ export class SalesService {
       invoiceType !== InvoiceType.BILL_OF_SUPPLY &&
       invoiceType !== InvoiceType.NON_GST;
     const taxSettings = (branch.business.taxSettings || {}) as Record<string, any>;
+    const isValidGstinValue = (val?: string | null) =>
+      Boolean(
+        val &&
+          val.trim().length === 15 &&
+          !val.toLowerCase().includes("configured in"),
+      );
     const hasSharedBranchGstin = branch.business.branches.some((b) =>
-      Boolean(b.gstin?.trim()),
+      isValidGstinValue(b.gstin),
     );
+    const hasRegistrationGstin = branch.business.gstRegistrations.length > 0;
     const sellerRegisteredForGst =
       isGstDocument &&
       Boolean(
-        branch.gstin?.trim() ||
-          branch.business.gstRegistrations.length ||
+        isValidGstinValue(branch.gstin) ||
+          hasRegistrationGstin ||
           hasSharedBranchGstin ||
-          taxSettings.gstRegistered,
+          (taxSettings.gstRegistered &&
+            (branch.gstin?.trim() || branch.business.gstRegistrations.length)),
       );
     if (invoiceType === InvoiceType.TAX_INVOICE && !sellerRegisteredForGst) {
       throw new BadRequestException(
@@ -2264,6 +2272,7 @@ export class SalesService {
       include: {
         items: true,
         branch: { include: { business: true } },
+        journalEntry: { select: { status: true } },
       },
     });
 
@@ -2299,7 +2308,11 @@ export class SalesService {
         },
       });
 
-      if (wasPosted && invoice.journalEntryId) {
+      if (
+        wasPosted &&
+        invoice.journalEntryId &&
+        invoice.journalEntry?.status !== "REVERSED"
+      ) {
         await this.accounting.reverseJournal(
           tx,
           invoice.branch.businessId,

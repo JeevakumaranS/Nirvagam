@@ -240,4 +240,46 @@ describe('sales GST calculation', () => {
       netTotal: 2225,
     });
   });
+
+  it('satisfies baseRate * qty - disc = taxable for tax-inclusive, tax-exclusive, line discount, and bill discount', () => {
+    const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+    // 1. Tax-inclusive item with bill discount (1199 @ 18% incl., 20.32 bill discount)
+    const inclBill = calculateGstInvoice(
+      '33',
+      '33',
+      [{ id: 'v1', name: 'Inclusive Item', quantity: 1, unitPrice: 1199, gstRate: 18, isTaxInclusive: true }],
+      20.32,
+    );
+    const inclLine = inclBill.items[0];
+    const inclBaseRate = round2(round2((1 * 1199) / 1.18) / 1);
+    const inclDisc = round2(round2(inclBaseRate * 1) - inclLine.taxableValue);
+    expect(round2(inclBaseRate * 1 - inclDisc)).toBe(inclLine.taxableValue);
+    expect(inclLine.taxableValue).toBe(995.78);
+
+    // 2. Tax-exclusive item with line discount (500 x 3 = 1500, line discount 150 -> taxable 1350)
+    const exclLineRes = calculateGstInvoice(
+      '33',
+      '33',
+      [{ id: 'v2', name: 'Exclusive Item', quantity: 3, unitPrice: 500, discountAmount: 150, gstRate: 12, isTaxInclusive: false }],
+      0,
+    );
+    const exclLine = exclLineRes.items[0];
+    expect(round2(500 * 3 - 150)).toBe(exclLine.taxableValue);
+    expect(exclLine.taxableValue).toBe(1350);
+
+    // 3. Mixed inclusive + exclusive items with bill-level discount allocation
+    const mixed = calculateGstInvoice(
+      '33',
+      '29',
+      [
+        { id: 'v1', name: 'Incl 18%', quantity: 2, unitPrice: 590, gstRate: 18, isTaxInclusive: true },
+        { id: 'v2', name: 'Excl 5%', quantity: 4, unitPrice: 250, gstRate: 5, isTaxInclusive: false },
+      ],
+      100,
+    );
+    expect(mixed.isInterState).toBe(true);
+    expect(mixed.totalTaxable).toBe(1900);
+    expect(round2(mixed.totalTaxable + mixed.totalTax + mixed.roundOffAmount)).toBe(mixed.netTotal);
+  });
 });

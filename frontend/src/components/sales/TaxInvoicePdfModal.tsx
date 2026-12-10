@@ -1,140 +1,46 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Modal } from '@/components/ui/modal';
 import { Button } from '@/components/ui/button';
-import { amountInWordsINR, INDIAN_STATES } from '@/lib/indian-states';
+import { amountInWordsINR } from '@/lib/indian-states';
 import { AlertTriangle, Download, Printer, QrCode } from 'lucide-react';
 import { InvoiceTemplatePrintRoot } from '@/components/invoice-templates/invoice-template-renderer';
 import { useInvoiceTemplate } from '@/components/invoice-templates/use-invoice-template';
-import { buildFreightChargeRows } from './sales-tax-breakdown';
+import {
+  computePrintDocumentData,
+  DOCUMENT_NUMBER_LABELS,
+  fmtINR,
+  fmtPct,
+  formatPrintDate,
+  PrintSellerInfo,
+} from './sales-print-utils';
 
 interface TaxInvoicePdfModalProps {
   isOpen: boolean;
   onClose: () => void;
   invoice: any | null;
-  seller?: {
-    name?: string;
-    gstin?: string;
-    address?: string;
-    stateCode?: string;
-    pincode?: string;
-    city?: string;
-    bankDetails?: string;
-    declaration?: string;
-  };
-}
-
-const DOCUMENT_TITLES: Record<string, string> = {
-  TAX_INVOICE: 'TAX INVOICE',
-  BILL_OF_SUPPLY: 'BILL OF SUPPLY',
-  NON_GST: 'NON-GST INVOICE',
-  PROFORMA: 'PROFORMA INVOICE',
-  QUOTATION: 'QUOTATION',
-  ESTIMATE: 'ESTIMATE',
-  SALES_ORDER: 'SALES ORDER',
-  DELIVERY_CHALLAN: 'DELIVERY CHALLAN',
-  CREDIT_NOTE: 'CREDIT NOTE',
-  DEBIT_NOTE: 'DEBIT NOTE',
-  SALES_RETURN: 'SALES RETURN',
-  RECURRING_INVOICE: 'RECURRING INVOICE',
-  POS_RECEIPT: 'POS RECEIPT',
-};
-
-const DOCUMENT_NUMBER_LABELS: Record<string, string> = {
-  TAX_INVOICE: 'Invoice No.',
-  BILL_OF_SUPPLY: 'Invoice No.',
-  NON_GST: 'Invoice No.',
-  PROFORMA: 'Proforma No.',
-  QUOTATION: 'Quotation No.',
-  ESTIMATE: 'Estimate No.',
-  SALES_ORDER: 'Order No.',
-  DELIVERY_CHALLAN: 'Challan No.',
-  CREDIT_NOTE: 'Credit Note No.',
-  DEBIT_NOTE: 'Debit Note No.',
-  SALES_RETURN: 'Return No.',
-  RECURRING_INVOICE: 'Invoice No.',
-  POS_RECEIPT: 'Receipt No.',
-};
-
-const GSTIN_REGEX = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
-
-const roundHalfUp = (v: number) =>
-  Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
-
-const fmtINR = (n: number) =>
-  new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(Number(n || 0));
-
-const fmtPct = (r: number) => {
-  const n = Number(r || 0);
-  return Number.isInteger(n) ? `${n}%` : `${Number(n.toFixed(2))}%`;
-};
-
-const fmtDateDDMMYYYY = (value: unknown): string => {
-  if (!value) return '—';
-  const raw = String(value).slice(0, 10);
-  const parts = raw.split('-');
-  if (parts.length === 3 && parts[0].length === 4) {
-    return `${parts[2]}/${parts[1]}/${parts[0]}`;
-  }
-  const d = new Date(String(value));
-  if (Number.isNaN(d.getTime())) return '—';
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const yyyy = d.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
-};
-
-function validateGstinField(
-  gstinRaw: unknown,
-  expectedStateCode: string,
-  label: string,
-  required: boolean,
-): string | null {
-  const g = String(gstinRaw || '').trim().toUpperCase();
-  if (!g || g.includes('CONFIGURED IN')) {
-    return required ? `${label} GSTIN is missing or uses placeholder text.` : null;
-  }
-  if (!GSTIN_REGEX.test(g)) {
-    return `${label} GSTIN "${g}" is invalid (expected 15-character GSTIN format).`;
-  }
-  if (expectedStateCode && g.slice(0, 2) !== expectedStateCode.padStart(2, '0')) {
-    return `${label} GSTIN "${g}" starts with state ${g.slice(0, 2)}, which does not match state code ${expectedStateCode}.`;
-  }
-  return null;
-}
-
-function validatePincodeAndCity(
-  pincodeRaw: unknown,
-  cityRaw: unknown,
-  addressText: unknown,
-  stateCode: string,
-  label: string,
-): string | null {
-  const addr = String(addressText || '');
-  const pinMatch = addr.match(/\b(\d{6})\b/);
-  const pin = String(pincodeRaw || pinMatch?.[1] || '').trim();
-  const city = `${String(cityRaw || '')} ${addr}`.toLowerCase();
-  if (!pin) return null;
-  if (!/^\d{6}$/.test(pin)) {
-    return `${label} pincode "${pin}" must be 6 digits.`;
-  }
-  if ((city.includes('trichy') || city.includes('tiruchirappalli')) && !/^62[01]/.test(pin)) {
-    return `${label} pincode "${pin}" is invalid for Trichy (expected 620xxx / 621xxx).`;
-  }
-  if (stateCode === '33' && !/^6[0-4]/.test(pin)) {
-    return `${label} pincode "${pin}" is outside Tamil Nadu (expected 60xxxx–64xxxx).`;
-  }
-  return null;
+  seller?: PrintSellerInfo;
 }
 
 const SECTION_LABEL_CLS =
   'text-[9px] font-semibold uppercase tracking-[0.06em] text-slate-500';
+
+const FRIENDLY_DOC_NAMES: Record<string, string> = {
+  TAX_INVOICE: 'Tax Invoice',
+  BILL_OF_SUPPLY: 'Bill of Supply',
+  NON_GST: 'Non-GST Invoice',
+  PROFORMA: 'Proforma Invoice',
+  QUOTATION: 'Quotation',
+  ESTIMATE: 'Estimate',
+  SALES_ORDER: 'Sales Order',
+  DELIVERY_CHALLAN: 'Delivery Challan',
+  CREDIT_NOTE: 'Credit Note',
+  DEBIT_NOTE: 'Debit Note',
+  SALES_RETURN: 'Sales Return',
+  RECURRING_INVOICE: 'Recurring Invoice',
+  POS_RECEIPT: 'POS Receipt',
+};
 
 export function TaxInvoicePdfModal({
   isOpen,
@@ -150,331 +56,107 @@ export function TaxInvoicePdfModal({
     error: templateError,
   } = useInvoiceTemplate(Boolean(isOpen && invoice && !isPosReceipt));
 
-  if (!invoice) return null;
+  const data = invoice ? computePrintDocumentData(invoice, seller) : null;
+  const companyName =
+    seller?.name || invoice?.branch?.name || 'Company';
 
-  const isBillOfSupply =
-    invoice.invoiceType === 'BILL_OF_SUPPLY' || invoice.invoiceType === 'NON_GST';
-  const isProforma = invoice.invoiceType === 'PROFORMA';
-  const isDeliveryChallan = invoice.invoiceType === 'DELIVERY_CHALLAN';
+  // Set meaningful PDF/print file title while preview is open
+  useEffect(() => {
+    if (!isOpen || !data) return;
+    const prevTitle = document.title;
+    const friendlyType =
+      FRIENDLY_DOC_NAMES[data.invoiceType] || data.docTitle;
+    document.title = `${friendlyType} ${data.displayDocNumber} - ${companyName}`;
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [isOpen, data, companyName]);
+
+  if (!invoice || !data) return null;
+
+  const {
+    config,
+    docTitle,
+    displayDocNumber,
+    dueDateFormatted,
+    invoiceDateFormatted,
+    sellerStateCode,
+    sellerStateName,
+    posCode,
+    posName,
+    isInterState,
+    sellerGstinDisplay,
+    sellerPan,
+    sellerAddress,
+    displayBillingAddress,
+    rawShippingAddress,
+    showShipTo,
+    itemRows,
+    freightCharges,
+    hasAnyChargeDiscount,
+    groupedUnitQtySummary,
+    taxSlabs,
+    itemsSubtotalBeforeDiscount,
+    chargesTaxableSum,
+    grossTaxableValue,
+    effectiveDiscount,
+    discountPctLabel,
+    totalTaxableValue,
+    totalCgst,
+    totalSgst,
+    totalIgst,
+    totalCess,
+    totalTax,
+    grandTotal,
+    roundOff,
+    paidAmount,
+    balanceDue,
+    requestedAdvance,
+    balanceAfterAdvance,
+    validationWarnings,
+  } = data;
+
   const deliveryMeta = (invoice.deliveryMetadata || {}) as Record<string, any>;
   const deliveryAck = deliveryMeta.acknowledgement as Record<string, any> | undefined;
-  const docTitle =
-    DOCUMENT_TITLES[invoice.invoiceType] ||
-    String(invoice.invoiceType || 'TAX INVOICE').replace(/_/g, ' ');
-  const rawItems: any[] = invoice.items || [];
-
-  const sellerStateCode = String(
-    seller?.stateCode || invoice.branch?.stateCode || '33',
-  ).padStart(2, '0');
-  const sellerStateName =
-    INDIAN_STATES.find((s) => s.code === sellerStateCode)?.name || sellerStateCode;
-  const posCode = String(
-    invoice.placeOfSupplyCode ||
-      invoice.customer?.shippingStateCode ||
-      invoice.customer?.billingStateCode ||
-      sellerStateCode,
-  ).padStart(2, '0');
-  const posName = INDIAN_STATES.find((s) => s.code === posCode)?.name || posCode;
-  const isInterState =
-    Number(invoice.igstAmount || 0) > 0 || sellerStateCode !== posCode;
-
-  const rawSellerGstin = String(seller?.gstin || invoice.branch?.gstin || '').trim();
-  const sellerGstinDisplay =
-    rawSellerGstin && !rawSellerGstin.toLowerCase().includes('configured in')
-      ? rawSellerGstin.toUpperCase()
-      : '';
-  const sellerAddress =
-    seller?.address ||
-    [
-      invoice.branch?.addressLine1,
-      invoice.branch?.city,
-      invoice.branch?.state,
-      invoice.branch?.pincode,
-    ]
-      .filter(Boolean)
-      .join(', ');
-
-  const firstCustomerAddress = Array.isArray(invoice.customer?.billingAddresses)
-    ? invoice.customer.billingAddresses[0]
-    : null;
-  const fallbackBillingAddress =
-    invoice.customer?.billingAddress ||
-    [
-      invoice.customer?.billingStreet ||
-        firstCustomerAddress?.street ||
-        firstCustomerAddress?.addressLine1 ||
-        firstCustomerAddress?.address,
-      invoice.customer?.billingCity || firstCustomerAddress?.city,
-      invoice.customer?.billingState || firstCustomerAddress?.state,
-      invoice.customer?.billingPincode || firstCustomerAddress?.pincode,
-    ]
-      .filter(Boolean)
-      .join(', ');
-  const displayBillingAddress = (invoice.billingAddress || fallbackBillingAddress || '').trim();
-  const rawShippingAddress = (
-    invoice.shippingAddress ||
-    deliveryMeta.deliveryAddress ||
-    invoice.customer?.shippingAddress ||
-    ''
-  ).trim();
-  const showShipTo =
-    Boolean(rawShippingAddress) &&
-    rawShippingAddress.toLowerCase() !== displayBillingAddress.toLowerCase();
-
-  // Compute item rows at paise precision and expose allocated bill discount per line
-  let principalSupplyRate = 0;
-  let principalSupplyTaxable = -1;
-  const invoiceDiscount = roundHalfUp(Number(invoice.discountAmount || 0));
-
-  const itemRows = rawItems.map((item, idx) => {
-    const qty = Number(item.quantity || 0);
-    const unitPrice = Number(item.unitPrice || 0);
-    const lineDisc = roundHalfUp(Number(item.discountAmount || 0));
-    const gstRate = isBillOfSupply ? 0 : Number(item.gstRate || 0);
-    const isInclusive = Boolean(
-      item.isTaxInclusive ??
-        item.variant?.isTaxInclusive ??
-        invoice.pricesIncludeTax,
-    );
-    const preBillDiscTaxable =
-      isInclusive && gstRate > 0
-        ? roundHalfUp(Math.max(0, qty * unitPrice - lineDisc) / (1 + gstRate / 100))
-        : roundHalfUp(Math.max(0, qty * unitPrice - lineDisc));
-
-    const storedTaxable = Number(item.taxableValue ?? 0);
-    const computedTaxable =
-      storedTaxable > 0 ? roundHalfUp(storedTaxable) : preBillDiscTaxable;
-
-    if (computedTaxable > principalSupplyTaxable) {
-      principalSupplyTaxable = computedTaxable;
-      principalSupplyRate = gstRate;
-    }
-
-    const allocatedBillDisc = roundHalfUp(Math.max(0, preBillDiscTaxable - computedTaxable));
-    const totalLineDisc = roundHalfUp(lineDisc + allocatedBillDisc);
-
-    const cgstRate = isInterState ? 0 : gstRate / 2;
-    const sgstRate = isInterState ? 0 : gstRate / 2;
-    const igstRate = isInterState ? gstRate : 0;
-    const cgst = isInterState
-      ? 0
-      : roundHalfUp(
-          item.cgstAmount !== undefined
-            ? Number(item.cgstAmount)
-            : (computedTaxable * cgstRate) / 100,
-        );
-    const sgst = isInterState
-      ? 0
-      : roundHalfUp(
-          item.sgstAmount !== undefined
-            ? Number(item.sgstAmount)
-            : (computedTaxable * sgstRate) / 100,
-        );
-    const igst = isInterState
-      ? roundHalfUp(
-          item.igstAmount !== undefined
-            ? Number(item.igstAmount)
-            : (computedTaxable * igstRate) / 100,
-        )
-      : 0;
-    const cessAmount = roundHalfUp(Number(item.cessAmount || 0));
-    const lineTotal = roundHalfUp(computedTaxable + cgst + sgst + igst + cessAmount);
-
-    return {
-      key: item.id || idx,
-      name: item.variant?.product?.name || item.variant?.name || item.description || 'Item',
-      sku: item.variant?.sku || '',
-      hsn: item.variant?.product?.hsnCode || item.hsnCode || '—',
-      qty,
-      unit: item.unitName || item.variant?.product?.unit?.symbol || 'PCS',
-      unitPrice,
-      isInclusive,
-      preBillDiscTaxable,
-      disc: totalLineDisc,
-      taxable: computedTaxable,
-      gstRate,
-      cgstRate,
-      cgst,
-      sgstRate,
-      sgst,
-      igstRate,
-      igst,
-      cessAmount,
-      lineTotal,
-    };
-  });
-
-  const allItemsInclusive =
-    itemRows.length > 0 && itemRows.every((r) => r.isInclusive);
-  const allItemsExclusive =
-    itemRows.length > 0 && itemRows.every((r) => !r.isInclusive);
-  const rateHeaderLabel = isBillOfSupply
-    ? 'Rate'
-    : allItemsInclusive
-      ? 'Rate (incl.)'
-      : allItemsExclusive
-        ? 'Rate (excl.)'
-        : 'Rate';
-
-  const freightCharges = buildFreightChargeRows(invoice, {
-    isInterState,
-    isTaxExempt: isBillOfSupply,
-    principalSupplyRate,
-  });
-
-  const hasAnyCess =
-    itemRows.some((r) => r.cessAmount > 0) ||
-    freightCharges.some((c) => Number(c.cessAmount || 0) > 0);
-
-  // Build sorted rate-wise Tax Summary (items + charges combined per slab)
-  const slabMap = new Map<
-    number,
-    {
-      gstRate: number;
-      taxable: number;
-      cgst: number;
-      sgst: number;
-      igst: number;
-      cess: number;
-      totalTax: number;
-    }
-  >();
-  const addSlab = (
-    rate: number,
-    taxable: number,
-    cgst: number,
-    sgst: number,
-    igst: number,
-    cess: number,
-  ) => {
-    const prev = slabMap.get(rate) || {
-      gstRate: rate,
-      taxable: 0,
-      cgst: 0,
-      sgst: 0,
-      igst: 0,
-      cess: 0,
-      totalTax: 0,
-    };
-    prev.taxable = roundHalfUp(prev.taxable + taxable);
-    prev.cgst = roundHalfUp(prev.cgst + cgst);
-    prev.sgst = roundHalfUp(prev.sgst + sgst);
-    prev.igst = roundHalfUp(prev.igst + igst);
-    prev.cess = roundHalfUp(prev.cess + cess);
-    prev.totalTax = roundHalfUp(prev.cgst + prev.sgst + prev.igst);
-    slabMap.set(rate, prev);
-  };
-  itemRows.forEach((r) => addSlab(r.gstRate, r.taxable, r.cgst, r.sgst, r.igst, r.cessAmount));
-  freightCharges.forEach((c) =>
-    addSlab(c.gstRate, c.taxableAmount, c.cgstAmount, c.sgstAmount, c.igstAmount, Number(c.cessAmount || 0)),
-  );
-  const taxSlabs = Array.from(slabMap.values())
-    .filter((s) => s.taxable > 0 || s.totalTax > 0)
-    .sort((a, b) => a.gstRate - b.gstRate);
-
-  const itemsSubtotalBeforeDiscount = roundHalfUp(
-    itemRows.reduce((s, r) => s + r.preBillDiscTaxable, 0),
-  );
-  const itemsTaxableAfterDiscount = roundHalfUp(
-    itemRows.reduce((s, r) => s + r.taxable, 0),
-  );
-  const chargesTaxableSum = roundHalfUp(
-    freightCharges.reduce((s, c) => s + c.taxableAmount, 0),
-  );
-  const grossTaxableValue = roundHalfUp(itemsSubtotalBeforeDiscount + chargesTaxableSum);
-  const effectiveDiscount = roundHalfUp(
-    invoiceDiscount > 0
-      ? invoiceDiscount
-      : Math.max(0, itemsSubtotalBeforeDiscount - itemsTaxableAfterDiscount),
-  );
-  const discountPctLabel =
-    itemsSubtotalBeforeDiscount > 0 && effectiveDiscount > 0
-      ? `${Number(((effectiveDiscount / itemsSubtotalBeforeDiscount) * 100).toFixed(2))}%`
-      : '';
-  const totalTaxableValue = roundHalfUp(
-    taxSlabs.reduce((s, slab) => s + slab.taxable, 0),
-  );
-  const totalCgst = roundHalfUp(taxSlabs.reduce((s, slab) => s + slab.cgst, 0));
-  const totalSgst = roundHalfUp(taxSlabs.reduce((s, slab) => s + slab.sgst, 0));
-  const totalIgst = roundHalfUp(taxSlabs.reduce((s, slab) => s + slab.igst, 0));
-  const totalCess = roundHalfUp(taxSlabs.reduce((s, slab) => s + slab.cess, 0));
-  const totalTax = roundHalfUp(totalCgst + totalSgst + totalIgst);
-  const itemsLineTotalSum = roundHalfUp(itemRows.reduce((s, r) => s + r.lineTotal, 0));
-  const chargesLineTotalSum = roundHalfUp(
-    freightCharges.reduce((s, c) => s + c.totalAmount, 0),
-  );
-  const rawTotal = roundHalfUp(totalTaxableValue + totalTax + totalCess);
-  const grandTotal = roundHalfUp(
-    Number(invoice.grandTotal ?? Math.round(rawTotal)),
-  );
-  const roundOff = roundHalfUp(grandTotal - rawTotal);
-  const paidAmount = roundHalfUp(Number(invoice.paidAmount || 0));
-  const balanceDue = roundHalfUp(Math.max(0, grandTotal - paidAmount));
-  const totalQty = itemRows.reduce((s, r) => s + r.qty, 0);
-
-  // Validation warnings (screen only, never printed)
-  const validationWarnings: string[] = [];
-  if (!isBillOfSupply) {
-    const sellerGstinErr = validateGstinField(
-      rawSellerGstin,
-      sellerStateCode,
-      'Seller',
-      true,
-    );
-    if (sellerGstinErr) validationWarnings.push(sellerGstinErr);
-    const buyerGstinErr = validateGstinField(
-      invoice.customer?.gstin,
-      posCode,
-      'Customer',
-      false,
-    );
-    if (buyerGstinErr) validationWarnings.push(buyerGstinErr);
-  }
-  const sellerPinErr = validatePincodeAndCity(
-    seller?.pincode || invoice.branch?.pincode,
-    seller?.city || invoice.branch?.city,
-    sellerAddress,
-    sellerStateCode,
-    'Seller',
-  );
-  if (sellerPinErr) validationWarnings.push(sellerPinErr);
-  const buyerPinErr = validatePincodeAndCity(
-    invoice.customer?.billingPincode || firstCustomerAddress?.pincode,
-    invoice.customer?.billingCity || firstCustomerAddress?.city,
-    displayBillingAddress,
-    posCode,
-    'Customer',
-  );
-  if (buyerPinErr) validationWarnings.push(buyerPinErr);
-  if (
-    !isDeliveryChallan &&
-    (!displayBillingAddress || displayBillingAddress.trim().length < 10)
-  ) {
-    validationWarnings.push(
-      'Customer billing address appears incomplete (missing street, city, or PIN).',
-    );
-  }
-
   const hasIrn = Boolean(invoice.irn && invoice.irnStatus === 'GENERATED');
-  const paymentStatusDisplay = invoice.paymentStatus
-    ? String(invoice.paymentStatus).replace(/_/g, ' ')
-    : '';
+  const rateHeaderLabel = config.showTaxColumns ? 'Rate (excl.)' : 'Rate';
 
-  const renderSharedColgroup = () =>
-    isInterState ? (
-      <colgroup>
-        <col style={{ width: '6mm' }} />
-        <col style={{ width: '44mm' }} />
-        <col style={{ width: '15mm' }} />
-        <col style={{ width: '15mm' }} />
-        <col style={{ width: '20mm' }} />
-        <col style={{ width: '14mm' }} />
-        <col style={{ width: '22mm' }} />
-        <col style={{ width: '11mm' }} />
-        <col style={{ width: '19mm' }} />
-        <col style={{ width: '24mm' }} />
-      </colgroup>
-    ) : (
+  // Total 190mm usable width across all table variants
+  const renderItemsColgroup = () => {
+    if (!config.showTaxColumns) {
+      // 8 columns (no CGST/SGST/IGST)
+      return (
+        <colgroup>
+          <col style={{ width: '8mm' }} />
+          <col style={{ width: '64mm' }} />
+          <col style={{ width: '18mm' }} />
+          <col style={{ width: '18mm' }} />
+          <col style={{ width: '22mm' }} />
+          <col style={{ width: '16mm' }} />
+          <col style={{ width: '22mm' }} />
+          <col style={{ width: '22mm' }} />
+        </colgroup>
+      );
+    }
+    if (isInterState) {
+      // 10 columns (IGST % + Amt)
+      return (
+        <colgroup>
+          <col style={{ width: '6mm' }} />
+          <col style={{ width: '44mm' }} />
+          <col style={{ width: '15mm' }} />
+          <col style={{ width: '15mm' }} />
+          <col style={{ width: '20mm' }} />
+          <col style={{ width: '14mm' }} />
+          <col style={{ width: '22mm' }} />
+          <col style={{ width: '11mm' }} />
+          <col style={{ width: '19mm' }} />
+          <col style={{ width: '24mm' }} />
+        </colgroup>
+      );
+    }
+    // 12 columns (CGST %/Amt + SGST %/Amt)
+    return (
       <colgroup>
         <col style={{ width: '6mm' }} />
         <col style={{ width: '38mm' }} />
@@ -490,16 +172,76 @@ export function TaxInvoicePdfModal({
         <col style={{ width: '21mm' }} />
       </colgroup>
     );
+  };
+
+  // Extra Charges colgroup: exact same 190mm total & right-side tax/total column widths as Items table
+  const renderChargesColgroup = () => {
+    const qtyHidden = true; // Charges have no unit quantity
+    const dropDisc = !hasAnyChargeDiscount;
+    if (!config.showTaxColumns) {
+      // Items non-tax: # (8) + Item (64) + HSN (18) + Qty (18) + Rate (22) + Disc (16) + Taxable (22) + Total (22)
+      const chargeWidth = 8 + 64 + (qtyHidden ? 18 : 0);
+      const amountWidth = 22 + (dropDisc ? 16 : 0);
+      return (
+        <colgroup>
+          <col style={{ width: `${chargeWidth}mm` }} />
+          <col style={{ width: '18mm' }} />
+          <col style={{ width: `${amountWidth}mm` }} />
+          {!dropDisc && <col style={{ width: '16mm' }} />}
+          <col style={{ width: '22mm' }} />
+          <col style={{ width: '22mm' }} />
+        </colgroup>
+      );
+    }
+    if (isInterState) {
+      // Items IGST: # (6) + Item (44) + HSN (15) + Qty (15) + Rate (20) + Disc (14) + Taxable (22) + IGST% (11) + IGST Amt (19) + Total (24)
+      const chargeWidth = 6 + 44 + (qtyHidden ? 15 : 0);
+      const amountWidth = 20 + (dropDisc ? 14 : 0);
+      return (
+        <colgroup>
+          <col style={{ width: `${chargeWidth}mm` }} />
+          <col style={{ width: '15mm' }} />
+          <col style={{ width: `${amountWidth}mm` }} />
+          {!dropDisc && <col style={{ width: '14mm' }} />}
+          <col style={{ width: '22mm' }} />
+          <col style={{ width: '11mm' }} />
+          <col style={{ width: '19mm' }} />
+          <col style={{ width: '24mm' }} />
+        </colgroup>
+      );
+    }
+    // Items CGST+SGST: # (6) + Item (38) + HSN (14) + Qty (14) + Rate (18) + Disc (13) + Taxable (18) + C% (9) + CAmt (15) + S% (9) + SAmt (15) + Total (21)
+    const chargeWidth = 6 + 38 + (qtyHidden ? 14 : 0);
+    const amountWidth = 18 + (dropDisc ? 13 : 0);
+    return (
+      <colgroup>
+        <col style={{ width: `${chargeWidth}mm` }} />
+        <col style={{ width: '14mm' }} />
+        <col style={{ width: `${amountWidth}mm` }} />
+        {!dropDisc && <col style={{ width: '13mm' }} />}
+        <col style={{ width: '18mm' }} />
+        <col style={{ width: '9mm' }} />
+        <col style={{ width: '15mm' }} />
+        <col style={{ width: '9mm' }} />
+        <col style={{ width: '15mm' }} />
+        <col style={{ width: '21mm' }} />
+      </colgroup>
+    );
+  };
 
   const handlePrint = () => {
     window.print();
   };
 
+  const sellerPhone = seller?.phone || invoice.branch?.phone;
+  const sellerEmail = seller?.email || invoice.branch?.email;
+  const sellerWebsite = seller?.website;
+
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={docTitle}
+      title={`${FRIENDLY_DOC_NAMES[data.invoiceType] || docTitle} — ${displayDocNumber}`}
       maxWidth={isPosReceipt ? '3xl' : '5xl'}
       bodyClassName={
         isPosReceipt
@@ -550,7 +292,7 @@ export function TaxInvoicePdfModal({
               >
                 <div className="flex items-center gap-1.5 font-semibold">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
-                  <span>Invoice Data Warnings ({validationWarnings.length})</span>
+                  <span>Document Data Warnings ({validationWarnings.length})</span>
                 </div>
                 <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
                   {validationWarnings.map((w, i) => (
@@ -565,38 +307,56 @@ export function TaxInvoicePdfModal({
                 isPosReceipt ? '' : 'invoice-template-document-page'
               }`}
             >
-              {/* A. Header */}
+              {/* A. Header: Left = Logo & Seller Info | Right = Large Document Title & Meta */}
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-300 pb-3">
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="invoice-template-title text-base font-extrabold tracking-tight text-slate-900">
-                    {docTitle}
-                  </div>
-                  <div className="text-[13px] font-bold text-slate-900">
-                    {seller?.name || invoice.branch?.name || 'Business Name'}
-                  </div>
-                  <div className="text-[10.5px] text-slate-600">
-                    {sellerAddress || 'Business address not configured'}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 pt-0.5 text-[10.5px] text-slate-700">
-                    <span className="inline-flex items-center gap-1">
-                      <span className={SECTION_LABEL_CLS}>GSTIN:</span>
-                      {sellerGstinDisplay ? (
-                        <strong className="font-mono text-slate-900">
-                          {sellerGstinDisplay}
-                        </strong>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-900">
-                          <AlertTriangle className="h-3 w-3 text-amber-700" />
-                          GSTIN missing
+                <div className="min-w-0 flex-1 flex items-start gap-3">
+                  {seller?.logoUrl && (
+                    <img
+                      src={seller.logoUrl}
+                      alt={`${companyName} logo`}
+                      className="h-12 w-12 shrink-0 rounded object-contain border border-slate-200 bg-white p-0.5"
+                    />
+                  )}
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-[15px] font-bold tracking-tight text-slate-900 leading-snug">
+                      {companyName}
+                    </div>
+                    {sellerAddress && (
+                      <div className="text-[10.5px] text-slate-600 leading-snug">
+                        {sellerAddress}
+                      </div>
+                    )}
+                    {(sellerPhone || sellerEmail || sellerWebsite) && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-600">
+                        {sellerPhone && <span>Phone: {sellerPhone}</span>}
+                        {sellerEmail && <span>Email: {sellerEmail}</span>}
+                        {sellerWebsite && <span>Web: {sellerWebsite}</span>}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 pt-0.5 text-[10.5px] text-slate-700">
+                      {sellerGstinDisplay && (
+                        <span>
+                          <span className={SECTION_LABEL_CLS}>GSTIN: </span>
+                          <strong className="font-mono text-slate-900">
+                            {sellerGstinDisplay}
+                          </strong>
                         </span>
                       )}
-                    </span>
-                    <span>
-                      <span className={SECTION_LABEL_CLS}>State: </span>
-                      <strong>
-                        {sellerStateName} ({sellerStateCode})
-                      </strong>
-                    </span>
+                      {sellerPan && (
+                        <span>
+                          <span className={SECTION_LABEL_CLS}>PAN: </span>
+                          <strong className="font-mono text-slate-900">
+                            {sellerPan}
+                          </strong>
+                        </span>
+                      )}
+                      <span>
+                        <span className={SECTION_LABEL_CLS}>State: </span>
+                        <strong>
+                          {sellerStateName} ({sellerStateCode})
+                        </strong>
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -608,32 +368,41 @@ export function TaxInvoicePdfModal({
                     </div>
                   )}
                   <div className="space-y-0.5 text-[10.5px]">
+                    <div className="invoice-template-title text-[18px] font-extrabold uppercase tracking-tight text-slate-900 leading-none pb-1">
+                      {docTitle}
+                    </div>
                     <div>
                       <span className={SECTION_LABEL_CLS}>
-                        {DOCUMENT_NUMBER_LABELS[invoice.invoiceType] || 'Document No.'}:{' '}
+                        {DOCUMENT_NUMBER_LABELS[data.invoiceType] || 'Document No.'}:{' '}
                       </span>
                       <strong className="font-mono text-slate-900">
-                        {invoice.invoiceNumber}
+                        {displayDocNumber}
                       </strong>
                     </div>
                     <div>
                       <span className={SECTION_LABEL_CLS}>Date: </span>
                       <span className="tabular-nums font-medium">
-                        {fmtDateDDMMYYYY(invoice.invoiceDate)}
+                        {invoiceDateFormatted}
                       </span>
                     </div>
-                    <div>
-                      <span className={SECTION_LABEL_CLS}>Due Date: </span>
-                      <span className="tabular-nums font-medium">
-                        {fmtDateDDMMYYYY(invoice.dueDate)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className={SECTION_LABEL_CLS}>Reverse Charge: </span>
-                      <span className="font-medium">
-                        {invoice.isRcm ? 'Yes' : 'No'}
-                      </span>
-                    </div>
+                    {config.showDueDate && (
+                      <div>
+                        <span className={SECTION_LABEL_CLS}>
+                          {config.dueDateLabel}:{' '}
+                        </span>
+                        <span className="tabular-nums font-medium">
+                          {dueDateFormatted}
+                        </span>
+                      </div>
+                    )}
+                    {config.showReverseCharge && (
+                      <div>
+                        <span className={SECTION_LABEL_CLS}>Reverse Charge: </span>
+                        <span className="font-medium">
+                          {invoice.isRcm ? 'Yes' : 'No'}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -646,13 +415,13 @@ export function TaxInvoicePdfModal({
               >
                 <div className="space-y-0.5">
                   <div className={SECTION_LABEL_CLS}>
-                    {isDeliveryChallan ? 'Customer / Consignee' : 'Bill To'}
+                    {config.isDeliveryChallan ? 'Customer / Consignee' : 'Bill To'}
                   </div>
                   <div className="text-[12px] font-bold text-slate-900">
                     {invoice.customer?.companyName || invoice.customer?.name || 'Customer'}
                   </div>
                   <div className="text-[10.5px] text-slate-600">
-                    {isDeliveryChallan
+                    {config.isDeliveryChallan
                       ? deliveryMeta.deliveryAddress || displayBillingAddress || '—'
                       : displayBillingAddress || '—'}
                   </div>
@@ -661,12 +430,14 @@ export function TaxInvoicePdfModal({
                       Phone: {invoice.customer.phone}
                     </div>
                   )}
-                  <div className="pt-0.5 text-[10.5px]">
-                    <span className={SECTION_LABEL_CLS}>GSTIN: </span>
-                    <span className="font-mono font-semibold text-slate-800">
-                      {invoice.customer?.gstin || 'Unregistered (B2C)'}
-                    </span>
-                  </div>
+                  {!config.isBillOfSupply && (
+                    <div className="pt-0.5 text-[10.5px]">
+                      <span className={SECTION_LABEL_CLS}>GSTIN: </span>
+                      <span className="font-mono font-semibold text-slate-800">
+                        {invoice.customer?.gstin || 'Unregistered (B2C)'}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {showShipTo && (
@@ -681,7 +452,7 @@ export function TaxInvoicePdfModal({
                   </div>
                 )}
 
-                {isDeliveryChallan ? (
+                {config.isDeliveryChallan ? (
                   <div className="space-y-0.5 text-[10.5px] text-slate-700">
                     <div className={SECTION_LABEL_CLS}>Transportation Details</div>
                     <div>
@@ -710,33 +481,33 @@ export function TaxInvoicePdfModal({
                     <div className="font-semibold text-slate-900">
                       {posName} ({posCode})
                     </div>
-                    <div className="text-slate-600">
-                      Supply Type:{' '}
-                      <strong>
-                        {isInterState
-                          ? 'Inter-State (IGST)'
-                          : 'Intra-State (CGST + SGST)'}
-                      </strong>
-                    </div>
-                    {paymentStatusDisplay && (
+                    {config.showTaxColumns && (
                       <div className="text-slate-600">
-                        Payment Status: <strong>{paymentStatusDisplay}</strong>
+                        Supply Type:{' '}
+                        <strong>
+                          {isInterState
+                            ? 'Inter-State (IGST)'
+                            : 'Intra-State (CGST + SGST)'}
+                        </strong>
                       </div>
+                    )}
+                    {config.isProforma && (
+                      <div className="text-slate-600 italic">Not a tax invoice</div>
                     )}
                   </div>
                 )}
               </div>
 
               {/* C. Items Table */}
-              {isDeliveryChallan ? (
+              {config.isDeliveryChallan ? (
                 <div className="invoice-table-scroll overflow-x-auto">
                   <table className="invoice-template-table w-full table-fixed border-collapse text-left text-[8pt]">
                     <thead>
                       <tr className="border-b border-slate-300 bg-slate-100 font-semibold text-slate-700 text-[7.5pt]">
                         <th className="p-[2mm]">#</th>
                         <th className="p-[2mm]">Product</th>
-                        <th className="p-[2mm]">HSN</th>
-                        <th className="p-[2mm] text-right whitespace-nowrap">Qty</th>
+                        <th className="p-[2mm] text-center">HSN</th>
+                        <th className="p-[2mm] text-center whitespace-nowrap">Qty</th>
                         <th className="p-[2mm]">Description</th>
                       </tr>
                     </thead>
@@ -745,12 +516,12 @@ export function TaxInvoicePdfModal({
                         <tr key={row.key}>
                           <td className="p-[2mm] tabular-nums">{idx + 1}</td>
                           <td className="invoice-item-cell p-[2mm] font-medium">{row.name}</td>
-                          <td className="p-[2mm] whitespace-nowrap">{row.hsn}</td>
-                          <td className="p-[2mm] text-right tabular-nums whitespace-nowrap font-semibold">
+                          <td className="p-[2mm] text-center whitespace-nowrap">{row.hsn}</td>
+                          <td className="p-[2mm] text-center tabular-nums whitespace-nowrap font-semibold">
                             {row.qty} {row.unit}
                           </td>
                           <td className="p-[2mm] text-slate-600">
-                            {deliveryMeta.itemDescriptions?.[rawItems[idx]?.variantId] || '—'}
+                            {deliveryMeta.itemDescriptions?.[invoice.items?.[idx]?.variantId] || '—'}
                           </td>
                         </tr>
                       ))}
@@ -761,43 +532,43 @@ export function TaxInvoicePdfModal({
                 <div className="space-y-1">
                   <div className="invoice-table-scroll overflow-x-auto">
                     <table className="invoice-template-table w-full table-fixed border-collapse border border-slate-300 text-left text-[8pt]">
-                      {renderSharedColgroup()}
+                      {renderItemsColgroup()}
                       <thead>
                         <tr className="border-b border-slate-300 bg-slate-100 font-semibold text-slate-800 text-[7.5pt]">
-                          <th rowSpan={2} className="border-r border-slate-200 p-[2mm] align-middle">
+                          <th rowSpan={config.showTaxColumns ? 2 : 1} className="border-r border-slate-200 p-[2mm] align-middle">
                             #
                           </th>
-                          <th rowSpan={2} className="border-r border-slate-200 p-[2mm] align-middle">
+                          <th rowSpan={config.showTaxColumns ? 2 : 1} className="border-r border-slate-200 p-[2mm] align-middle">
                             Item
                           </th>
-                          <th rowSpan={2} className="border-r border-slate-200 p-[2mm] align-middle">
+                          <th rowSpan={config.showTaxColumns ? 2 : 1} className="border-r border-slate-200 p-[2mm] text-center align-middle">
                             HSN
                           </th>
                           <th
-                            rowSpan={2}
-                            className="border-r border-slate-200 p-[2mm] text-right align-middle"
+                            rowSpan={config.showTaxColumns ? 2 : 1}
+                            className="border-r border-slate-200 p-[2mm] text-center align-middle"
                           >
                             Qty
                           </th>
                           <th
-                            rowSpan={2}
+                            rowSpan={config.showTaxColumns ? 2 : 1}
                             className="border-r border-slate-200 p-[2mm] text-right align-middle"
                           >
                             {rateHeaderLabel}
                           </th>
                           <th
-                            rowSpan={2}
+                            rowSpan={config.showTaxColumns ? 2 : 1}
                             className="border-r border-slate-200 p-[2mm] text-right align-middle"
                           >
                             Disc
                           </th>
                           <th
-                            rowSpan={2}
+                            rowSpan={config.showTaxColumns ? 2 : 1}
                             className="border-r border-slate-200 p-[2mm] text-right align-middle"
                           >
                             Taxable
                           </th>
-                          {!isBillOfSupply &&
+                          {config.showTaxColumns &&
                             (isInterState ? (
                               <th
                                 colSpan={2}
@@ -821,13 +592,13 @@ export function TaxInvoicePdfModal({
                                 </th>
                               </>
                             ))}
-                          <th rowSpan={2} className="p-[2mm] text-right align-middle">
+                          <th rowSpan={config.showTaxColumns ? 2 : 1} className="p-[2mm] text-right align-middle">
                             Total
                           </th>
                         </tr>
-                        <tr className="border-b border-slate-300 bg-slate-100 font-semibold text-slate-700 text-[7.5pt]">
-                          {!isBillOfSupply &&
-                            (isInterState ? (
+                        {config.showTaxColumns && (
+                          <tr className="border-b border-slate-300 bg-slate-100 font-semibold text-slate-700 text-[7.5pt]">
+                            {isInterState ? (
                               <>
                                 <th className="border-r border-slate-200 px-[1.5mm] py-1 text-right">
                                   %
@@ -851,8 +622,9 @@ export function TaxInvoicePdfModal({
                                   Amt
                                 </th>
                               </>
-                            ))}
-                        </tr>
+                            )}
+                          </tr>
+                        )}
                       </thead>
                       <tbody className="divide-y divide-slate-200">
                         {itemRows.map((row, idx) => (
@@ -870,22 +642,27 @@ export function TaxInvoicePdfModal({
                                 </div>
                               )}
                             </td>
-                            <td className="border-r border-slate-200 p-[2mm] whitespace-nowrap align-top">
+                            <td className="border-r border-slate-200 p-[2mm] text-center whitespace-nowrap align-top">
                               {row.hsn}
                             </td>
-                            <td className="border-r border-slate-200 p-[2mm] text-right tabular-nums whitespace-nowrap align-top">
+                            <td className="border-r border-slate-200 p-[2mm] text-center tabular-nums whitespace-nowrap align-top">
                               {row.qty} {row.unit}
                             </td>
                             <td className="border-r border-slate-200 p-[2mm] text-right tabular-nums whitespace-nowrap align-top">
-                              {fmtINR(row.unitPrice)}
+                              {fmtINR(row.baseRate)}
                             </td>
                             <td className="border-r border-slate-200 p-[2mm] text-right tabular-nums whitespace-nowrap align-top">
-                              {fmtINR(row.disc)}
+                              <div>{fmtINR(row.disc)}</div>
+                              {row.disc > 0 && row.discPct > 0 && (
+                                <div className="text-[6.5pt] text-slate-500">
+                                  ({fmtPct(row.discPct)})
+                                </div>
+                              )}
                             </td>
                             <td className="border-r border-slate-200 p-[2mm] text-right tabular-nums whitespace-nowrap align-top">
                               {fmtINR(row.taxable)}
                             </td>
-                            {!isBillOfSupply &&
+                            {config.showTaxColumns &&
                               (isInterState ? (
                                 <>
                                   <td className="border-r border-slate-200 p-[2mm] text-right tabular-nums whitespace-nowrap align-top">
@@ -921,51 +698,43 @@ export function TaxInvoicePdfModal({
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[9px] text-slate-500">
                     <span>
-                      {allItemsInclusive
-                        ? `Rate is GST-inclusive. Taxable = Rate ÷ (1 + GST%) − Disc.${
+                      {config.showTaxColumns
+                        ? `All rates are GST-exclusive. Taxable = Rate × Qty − Disc.${
                             effectiveDiscount > 0 && discountPctLabel
                               ? ` Bill discount of ${discountPctLabel} is allocated to items.`
                               : ''
                           }`
-                        : `Rate is GST-exclusive. Taxable = Rate × Qty − Disc.${
+                        : `Taxable = Rate × Qty − Disc.${
                             effectiveDiscount > 0 && discountPctLabel
                               ? ` Bill discount of ${discountPctLabel} is allocated to items.`
                               : ''
                           }`}
                     </span>
                     <span className="tabular-nums font-medium text-slate-600">
-                      Total Qty: {totalQty}
+                      Total Items: {itemRows.length}
+                      {groupedUnitQtySummary ? ` (${groupedUnitQtySummary})` : ''}
                     </span>
                   </div>
                 </div>
               )}
 
-              {/* D. Extra Charges Table (aligned with Items table via shared colgroup) */}
-              {!isDeliveryChallan && freightCharges.length > 0 && (
+              {/* D. Extra Charges Table (aligned with Items table, dropping empty Qty & zero-Disc) */}
+              {!config.isDeliveryChallan && freightCharges.length > 0 && (
                 <div>
                   <div className={`mb-1 ${SECTION_LABEL_CLS}`}>Extra Charges</div>
                   <div className="invoice-table-scroll overflow-x-auto">
                     <table className="invoice-template-table w-full table-fixed border-collapse border border-slate-300 text-left text-[8pt]">
-                      {renderSharedColgroup()}
+                      {renderChargesColgroup()}
                       <thead>
                         <tr className="border-b border-slate-300 bg-slate-100 font-semibold text-slate-800 text-[7.5pt]">
-                          <th colSpan={2} className="border-r border-slate-200 p-[2mm]">
-                            Charge
-                          </th>
-                          <th className="border-r border-slate-200 p-[2mm]">SAC</th>
-                          <th className="border-r border-slate-200 p-[2mm] text-right">
-                            Qty
-                          </th>
-                          <th className="border-r border-slate-200 p-[2mm] text-right">
-                            Amount
-                          </th>
-                          <th className="border-r border-slate-200 p-[2mm] text-right">
-                            Disc
-                          </th>
-                          <th className="border-r border-slate-200 p-[2mm] text-right">
-                            Taxable
-                          </th>
-                          {!isBillOfSupply &&
+                          <th className="border-r border-slate-200 p-[2mm]">Charge</th>
+                          <th className="border-r border-slate-200 p-[2mm] text-center">SAC</th>
+                          <th className="border-r border-slate-200 p-[2mm] text-right">Amount</th>
+                          {hasAnyChargeDiscount && (
+                            <th className="border-r border-slate-200 p-[2mm] text-right">Disc</th>
+                          )}
+                          <th className="border-r border-slate-200 p-[2mm] text-right">Taxable</th>
+                          {config.showTaxColumns &&
                             (isInterState ? (
                               <>
                                 <th className="border-r border-slate-200 p-[2mm] text-right">
@@ -997,28 +766,24 @@ export function TaxInvoicePdfModal({
                       <tbody className="divide-y divide-slate-200">
                         {freightCharges.map((c) => (
                           <tr key={c.id}>
-                            <td
-                              colSpan={2}
-                              className="border-r border-slate-200 p-[2mm] font-medium text-slate-900 whitespace-nowrap"
-                            >
+                            <td className="border-r border-slate-200 p-[2mm] font-medium text-slate-900 whitespace-nowrap">
                               {c.label}
                             </td>
-                            <td className="border-r border-slate-200 p-[2mm] whitespace-nowrap">
+                            <td className="border-r border-slate-200 p-[2mm] text-center whitespace-nowrap">
                               {c.sacCode}
-                            </td>
-                            <td className="border-r border-slate-200 p-[2mm] text-right tabular-nums whitespace-nowrap text-slate-500">
-                              —
                             </td>
                             <td className="border-r border-slate-200 p-[2mm] text-right tabular-nums whitespace-nowrap">
                               {fmtINR(Number(c.amount ?? c.taxableAmount))}
                             </td>
-                            <td className="border-r border-slate-200 p-[2mm] text-right tabular-nums whitespace-nowrap">
-                              {fmtINR(Number(c.discountAmount || 0))}
-                            </td>
+                            {hasAnyChargeDiscount && (
+                              <td className="border-r border-slate-200 p-[2mm] text-right tabular-nums whitespace-nowrap">
+                                {fmtINR(Number(c.discountAmount || 0))}
+                              </td>
+                            )}
                             <td className="border-r border-slate-200 p-[2mm] text-right tabular-nums whitespace-nowrap">
                               {fmtINR(c.taxableAmount)}
                             </td>
-                            {!isBillOfSupply &&
+                            {config.showTaxColumns &&
                               (isInterState ? (
                                 <>
                                   <td className="border-r border-slate-200 p-[2mm] text-right tabular-nums whitespace-nowrap">
@@ -1049,53 +814,14 @@ export function TaxInvoicePdfModal({
                             </td>
                           </tr>
                         ))}
-                        {freightCharges.length > 1 && (
-                          <tr className="border-t border-slate-300 bg-slate-50 font-semibold">
-                            <td colSpan={6} className="border-r border-slate-200 p-[2mm]">
-                              Total Extra Charges
-                            </td>
-                            <td className="border-r border-slate-200 p-[2mm] text-right tabular-nums whitespace-nowrap">
-                              {fmtINR(chargesTaxableSum)}
-                            </td>
-                            {!isBillOfSupply &&
-                              (isInterState ? (
-                                <>
-                                  <td className="border-r border-slate-200 p-[2mm]" />
-                                  <td className="border-r border-slate-200 p-[2mm] text-right tabular-nums whitespace-nowrap">
-                                    {fmtINR(
-                                      freightCharges.reduce((s, c) => s + c.igstAmount, 0),
-                                    )}
-                                  </td>
-                                </>
-                              ) : (
-                                <>
-                                  <td className="border-r border-slate-200 p-[2mm]" />
-                                  <td className="border-r border-slate-200 p-[2mm] text-right tabular-nums whitespace-nowrap">
-                                    {fmtINR(
-                                      freightCharges.reduce((s, c) => s + c.cgstAmount, 0),
-                                    )}
-                                  </td>
-                                  <td className="border-r border-slate-200 p-[2mm]" />
-                                  <td className="border-r border-slate-200 p-[2mm] text-right tabular-nums whitespace-nowrap">
-                                    {fmtINR(
-                                      freightCharges.reduce((s, c) => s + c.sgstAmount, 0),
-                                    )}
-                                  </td>
-                                </>
-                              ))}
-                            <td className="p-[2mm] text-right tabular-nums whitespace-nowrap">
-                              {fmtINR(chargesLineTotalSum)}
-                            </td>
-                          </tr>
-                        )}
                       </tbody>
                     </table>
                   </div>
                 </div>
               )}
 
-              {/* Lower Section: Left = Amount in Words + Tax Summary by Rate + Bank/Terms | Right = Totals */}
-              {isDeliveryChallan ? (
+              {/* Lower Section */}
+              {config.isDeliveryChallan ? (
                 <div className="invoice-no-break grid grid-cols-1 gap-4 border-t border-slate-300 pt-3 text-xs sm:grid-cols-2">
                   <div className="space-y-1">
                     <div className={SECTION_LABEL_CLS}>Delivery Instructions</div>
@@ -1115,7 +841,7 @@ export function TaxInvoicePdfModal({
                         </div>
                         <div>
                           Received By: <strong>{deliveryAck.receivedBy}</strong> (
-                          {fmtDateDDMMYYYY(deliveryAck.receivedDate)})
+                          {formatPrintDate(deliveryAck.receivedDate)})
                         </div>
                       </>
                     ) : (
@@ -1125,7 +851,7 @@ export function TaxInvoicePdfModal({
                 </div>
               ) : (
                 <div className="invoice-no-break grid grid-cols-1 gap-5 border-t border-slate-300 pt-3 sm:grid-cols-2">
-                  {/* Left: Amount in Words, Tax Summary by Rate, Bank Details, Terms */}
+                  {/* Left: Amount in Words, Tax Summary by Rate, Bank Details + UPI, Terms, Notes */}
                   <div className="space-y-3">
                     <div>
                       <div className={SECTION_LABEL_CLS}>Amount in Words</div>
@@ -1134,8 +860,8 @@ export function TaxInvoicePdfModal({
                       </div>
                     </div>
 
-                    {!isBillOfSupply && taxSlabs.length > 0 && (
-                      <div>
+                    {config.showTaxColumns && taxSlabs.length > 0 && (
+                      <div className="invoice-no-break">
                         <div className={`mb-1 ${SECTION_LABEL_CLS}`}>
                           Tax Summary by Rate
                         </div>
@@ -1219,26 +945,34 @@ export function TaxInvoicePdfModal({
                       </div>
                     )}
 
-                    {seller?.bankDetails && (
-                      <div>
-                        <div className={SECTION_LABEL_CLS}>Bank Details</div>
-                        <div className="mt-0.5 text-[10px] text-slate-600">
-                          {seller.bankDetails}
+                    {config.showBankSection && seller?.bankDetails && (
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className={SECTION_LABEL_CLS}>Bank Details</div>
+                          <div className="mt-0.5 text-[10px] text-slate-600 whitespace-pre-line">
+                            {seller.bankDetails}
+                          </div>
                         </div>
+                        {seller.showUpiQr && seller.upiId && (
+                          <div className="flex flex-col items-center rounded border border-slate-300 bg-slate-50 p-1.5 text-[8px] text-slate-600 shrink-0">
+                            <QrCode className="h-10 w-10 text-slate-800" />
+                            <span className="mt-0.5 font-mono">{seller.upiId}</span>
+                          </div>
+                        )}
                       </div>
                     )}
-                    {invoice.terms && (
+                    {invoice.terms && String(invoice.terms).trim() && (
                       <div>
                         <div className={SECTION_LABEL_CLS}>Terms &amp; Conditions</div>
-                        <div className="mt-0.5 text-[10px] text-slate-600">
+                        <div className="mt-0.5 text-[10px] text-slate-600 whitespace-pre-line">
                           {invoice.terms}
                         </div>
                       </div>
                     )}
-                    {invoice.notes && (
+                    {invoice.notes && String(invoice.notes).trim() && (
                       <div>
                         <div className={SECTION_LABEL_CLS}>Notes</div>
-                        <div className="mt-0.5 text-[10px] text-slate-600">
+                        <div className="mt-0.5 text-[10px] text-slate-600 whitespace-pre-line">
                           {invoice.notes}
                         </div>
                       </div>
@@ -1246,7 +980,7 @@ export function TaxInvoicePdfModal({
                   </div>
 
                   {/* Right: Totals Panel */}
-                  <div className="space-y-1 text-[10.5px]">
+                  <div className="invoice-no-break space-y-1 text-[10.5px]">
                     <div className="flex justify-between gap-4">
                       <span className="text-slate-600">
                         Items Subtotal (taxable, before discount)
@@ -1272,7 +1006,7 @@ export function TaxInvoicePdfModal({
                     {effectiveDiscount > 0 && (
                       <div className="flex justify-between gap-4 text-emerald-700">
                         <span>
-                          Less: Discount{discountPctLabel ? ` (${discountPctLabel} on items)` : ''}
+                          Less: Discount{discountPctLabel ? ` (${discountPctLabel})` : ''}
                         </span>
                         <span className="tabular-nums font-medium whitespace-nowrap">
                           −{fmtINR(effectiveDiscount)}
@@ -1286,7 +1020,7 @@ export function TaxInvoicePdfModal({
                       </span>
                     </div>
 
-                    {!isBillOfSupply && !isInterState && (
+                    {config.showTaxColumns && !isInterState && (
                       <>
                         {taxSlabs
                           .filter((s) => s.cgst > 0)
@@ -1333,7 +1067,7 @@ export function TaxInvoicePdfModal({
                       </>
                     )}
 
-                    {!isBillOfSupply && isInterState && (
+                    {config.showTaxColumns && isInterState && (
                       <>
                         {taxSlabs
                           .filter((s) => s.igst > 0)
@@ -1359,7 +1093,7 @@ export function TaxInvoicePdfModal({
                       </>
                     )}
 
-                    {!isBillOfSupply && totalCess > 0 && (
+                    {config.showTaxColumns && totalCess > 0 && (
                       <div className="flex justify-between gap-4 font-medium text-slate-800">
                         <span>Total Cess</span>
                         <span className="tabular-nums whitespace-nowrap">
@@ -1368,7 +1102,7 @@ export function TaxInvoicePdfModal({
                       </div>
                     )}
 
-                    {!isBillOfSupply && (
+                    {config.showTaxColumns && (
                       <div className="flex justify-between gap-4 border-t border-slate-200 pt-1 font-semibold text-slate-900">
                         <span>Total Tax</span>
                         <span className="tabular-nums whitespace-nowrap">
@@ -1385,60 +1119,86 @@ export function TaxInvoicePdfModal({
                     </div>
 
                     <div className="invoice-template-total flex justify-between gap-4 rounded bg-slate-100 px-2 py-1.5 text-[12.5px] font-bold text-slate-900 border border-slate-300">
-                      <span>{isProforma ? 'ESTIMATED TOTAL' : 'GRAND TOTAL'}</span>
+                      <span>{config.totalLabel}</span>
                       <span className="tabular-nums whitespace-nowrap">
                         {fmtINR(grandTotal)}
                       </span>
                     </div>
 
-                    <div className="flex justify-between gap-4 text-slate-600">
-                      <span>Paid</span>
-                      <span className="tabular-nums whitespace-nowrap">
-                        {fmtINR(paidAmount)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-4 font-bold text-slate-900">
-                      <span>BALANCE DUE</span>
-                      <span className="tabular-nums whitespace-nowrap">
-                        {fmtINR(balanceDue)}
-                      </span>
-                    </div>
+                    {config.showAdvanceBlock && (
+                      <>
+                        <div className="flex justify-between gap-4 text-slate-600">
+                          <span>Advance Requested</span>
+                          <span className="tabular-nums whitespace-nowrap">
+                            {fmtINR(requestedAdvance)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-4 text-slate-600">
+                          <span>Advance Received</span>
+                          <span className="tabular-nums whitespace-nowrap">
+                            {fmtINR(paidAmount)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-4 font-bold text-slate-900">
+                          <span>BALANCE AFTER ADVANCE</span>
+                          <span className="tabular-nums whitespace-nowrap">
+                            {fmtINR(balanceAfterAdvance)}
+                          </span>
+                        </div>
+                      </>
+                    )}
 
-                    <div className="pt-1 text-right text-[9px] text-slate-500 tabular-nums">
-                      Check: {fmtINR(totalTaxableValue)} + {fmtINR(totalTax)}
-                      {totalCess > 0 ? ` + ${fmtINR(totalCess)}` : ''}
-                      {roundOff !== 0
-                        ? ` ${roundOff < 0 ? '−' : '+'} ${fmtINR(Math.abs(roundOff))}`
-                        : ''}{' '}
-                      = {fmtINR(grandTotal)} · Items ({fmtINR(itemsLineTotalSum)})
-                      {chargesLineTotalSum > 0
-                        ? ` + Charges (${fmtINR(chargesLineTotalSum)})`
-                        : ''}
-                      {roundOff !== 0
-                        ? ` ${roundOff < 0 ? '−' : '+'} ${fmtINR(Math.abs(roundOff))}`
-                        : ''}{' '}
-                      = {fmtINR(grandTotal)}
-                    </div>
+                    {config.showPaymentBlock && (
+                      <>
+                        <div className="flex justify-between gap-4 text-slate-600">
+                          <span>Paid</span>
+                          <span className="tabular-nums whitespace-nowrap">
+                            {fmtINR(paidAmount)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-4 font-bold text-slate-900">
+                          <span>BALANCE DUE</span>
+                          <span className="tabular-nums whitespace-nowrap">
+                            {fmtINR(balanceDue)}
+                          </span>
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
               )}
 
-              {/* G. Footer */}
+              {/* G. Footer: Declaration + Signature Block */}
               <div className="invoice-no-break flex flex-wrap items-end justify-between gap-4 border-t border-slate-300 pt-3 text-[9.5px] text-slate-500">
-                <span className="max-w-lg">
-                  {seller?.declaration ||
-                    (isBillOfSupply
-                      ? 'Supply of exempted/nil-rated goods or services. No GST charged.'
-                      : 'Declaration: We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.')}
-                </span>
-                <div className="flex items-end gap-6 shrink-0">
-                  <span>Page 1 of 1</span>
-                  <div className="text-right">
-                    <div className="h-7" />
-                    <span className="border-t border-slate-300 pt-1 font-semibold text-slate-800">
-                      Authorised Signatory
-                    </span>
+                <div className="max-w-lg space-y-1">
+                  {(seller?.declaration || config.defaultDeclaration) && (
+                    <p>{seller?.declaration || config.defaultDeclaration}</p>
+                  )}
+                  <div className="text-[8.5px] text-slate-400">Page 1 of 1</div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="text-[9.5px] font-semibold text-slate-800">
+                    For {companyName}
                   </div>
+                  <div className="h-[20mm] flex items-center justify-end gap-2">
+                    {seller?.stampUrl && (
+                      <img
+                        src={seller.stampUrl}
+                        alt="Company stamp"
+                        className="max-h-[18mm] object-contain"
+                      />
+                    )}
+                    {seller?.signatureUrl && (
+                      <img
+                        src={seller.signatureUrl}
+                        alt="Authorised signature"
+                        className="max-h-[18mm] object-contain"
+                      />
+                    )}
+                  </div>
+                  <span className="border-t border-slate-400 pt-1 font-semibold text-slate-800">
+                    Authorised Signatory
+                  </span>
                 </div>
               </div>
             </div>

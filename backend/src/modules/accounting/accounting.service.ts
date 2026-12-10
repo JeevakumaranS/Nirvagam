@@ -1486,6 +1486,19 @@ export class AccountingService {
       }
       if (payment) await tx.paymentAllocation.deleteMany({ where: { paymentId: payment.id } });
     }
+    if (original.sourceType === 'SALES_INVOICE' && original.sourceId) {
+      const salesInv = await tx.salesInvoice.findUnique({
+        where: { id: original.sourceId },
+        select: { id: true, invoiceType: true, paidAmount: true },
+      });
+      if (salesInv && salesInv.invoiceType === 'POS_RECEIPT' && Number(salesInv.paidAmount) > 0) {
+        await tx.paymentAllocation.deleteMany({ where: { salesInvoiceId: salesInv.id } });
+        await tx.salesInvoice.update({
+          where: { id: salesInv.id },
+          data: { paidAmount: 0, paymentStatus: 'UNPAID' },
+        });
+      }
+    }
     if (original.sourceType === 'SUPPLIER_PAYMENT' || original.sourceType === 'BOOKS_PAYMENT_SUPPLIER') {
       const purchasePayment = await tx.purchasePayment.findFirst({
         where: { businessId, journalEntryId: original.id, isDeleted: false },
