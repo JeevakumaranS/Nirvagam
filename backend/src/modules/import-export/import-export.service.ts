@@ -1,7 +1,8 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AccountingService } from '../accounting/accounting.service';
 import { ProductsService } from '../products/products.service';
 import { AuthUser, roundQuantity, validateUnitQuantity } from '@nirvagam/shared';
 import * as XLSX from 'xlsx';
@@ -172,6 +173,7 @@ export class ImportExportService {
     private readonly prisma: PrismaService,
     private readonly products: ProductsService,
     private readonly registry: ImportExportRegistry,
+    @Optional() private readonly accounting?: AccountingService,
   ) {
     registry.register({ operation: 'catalog', label: 'Inventory catalog', fields: INVENTORY_CATALOG_FIELDS });
     registry.register({ operation: 'movements', label: 'Bulk stock movements', fields: INVENTORY_MOVEMENT_FIELDS });
@@ -616,7 +618,30 @@ export class ImportExportService {
         if (row.__skipDuplicate) { if (row.__kind !== 'variant_product') skipped++; continue; }
         groups.set(row.sku || row.variantSku || '', [...(groups.get(row.sku || row.variantSku || '') || []), row]);
       }
+      const postOpeningStockByBranch = async (
+        valueByBranch: Map<string, number>,
+        label: string,
+      ) => {
+        if (!this.accounting || typeof this.prisma.$transaction !== 'function') return;
+        for (const [branchId, rawValue] of valueByBranch.entries()) {
+          const amount = Number(rawValue.toFixed(2));
+          if (amount <= 0) continue;
+          await this.prisma.$transaction((tx) =>
+            this.accounting!.postOpeningStockJournal(tx, {
+              businessId: user.businessId,
+              branchId,
+              amount,
+              reference: job.fileName || id,
+              narration: `${label} (${job.fileName || id})`,
+              idempotencyKey: `opening-stock-import:${id}:${branchId}`,
+              actorId: user.id,
+            }),
+          );
+        }
+      };
+
       if (job.operation === 'movements' || job.operation === 'transfers') {
+        const movementOpeningByBranch = new Map<string, number>();
         for (const row of rows) {
           if (invalid.has(`${row.__sheet || ''}:${row.__row}`)) continue;
           try {
@@ -630,7 +655,13 @@ export class ImportExportService {
             const key = `import:${id}:${row.__row}`;
             if (job.operation === 'movements') {
               const target = await branch(row.branchCode);
-              await this.products.stockOperation(user.businessId, user.id, { variantId: variant.id, branchId: target.id, type: row.type.toUpperCase(), quantity: Number(row.quantity), unitCost: Number(row.unitCost || 0), reason: row.reason || 'Bulk stock import', reference: row.reference, idempotencyKey: key });
+              const direction = row.type.toUpperCase();
+              const qty = Number(row.quantity);
+              const unitCost = Number(row.unitCost || 0);
+              await this.products.stockOperation(user.businessId, user.id, { variantId: variant.id, branchId: target.id, type: direction, quantity: qty, unitCost, reason: row.reason || 'Bulk stock import', reference: row.reference, idempotencyKey: key });
+              if (direction === 'IN' && unitCost > 0 && String(row.reason || '').toLowerCase().includes('opening')) {
+                movementOpeningByBranch.set(target.id, (movementOpeningByBranch.get(target.id) || 0) + qty * unitCost);
+              }
             } else {
               const from = await branch(row.fromBranchCode), to = await branch(row.toBranchCode);
               await this.products.transfer(user.businessId, user.id, { variantId: variant.id, fromBranchId: from.id, toBranchId: to.id, quantity: Number(row.quantity), reason: row.reference || 'Bulk branch transfer', idempotencyKey: key });
@@ -639,9 +670,11 @@ export class ImportExportService {
           } catch (error: any) { errors.push({ row: row.__row, sheet: row.__sheet, record: row.variantSku || `Row ${row.__row}`, field: 'record', message: error.message, status: 'failed' }); failed++; }
           await this.prisma.importExportJob.update({ where: { id }, data: { processedRows: success + failed + invalid.size, successRows: success, failedRows: failed + invalid.size } });
         }
+        await postOpeningStockByBranch(movementOpeningByBranch, 'Opening stock movement import');
         const status = failed || invalid.size ? (success ? 'PARTIAL' : 'FAILED') : 'COMPLETED';
         return this.prisma.importExportJob.update({ where: { id }, data: { status: status as any, errorMessage: status === 'FAILED' ? (errors[0]?.message || 'Import failed') : null, processedRows: rows.length, successRows: success, failedRows: failed + invalid.size, result: { errors }, completedAt: new Date() } });
       }
+      const catalogOpeningByBranch = new Map<string, number>();
       for (const group of groups.values()) {
         const current = await this.prisma.product.findFirst({
           where: { businessId: user.businessId, sku: group[0].sku },
@@ -733,7 +766,12 @@ export class ImportExportService {
                 const variant = await this.prisma.productVariant.findFirst({ where: { productId: product.id, sku: variantSku } });
                 const branch = await this.prisma.branch.findFirst({ where: { businessId: user.businessId, code: row.openingStockBranch || undefined, id: row.openingStockBranch ? undefined : user.branchId } });
                 if (!variant || !branch) throw new BadRequestException('Opening stock variant or branch was not found');
-                await this.products.stockOperation(user.businessId, user.id, { variantId: variant.id, branchId: branch.id, type: 'IN', quantity: roundQuantity(Number(row.openingStock)), unitCost: Number(row.purchasePrice || 0), reason: 'Opening stock import', reference: `import:${id}:${row.__row}` });
+                const openingQty = roundQuantity(Number(row.openingStock));
+                const unitCost = Number(row.purchasePrice || 0);
+                await this.products.stockOperation(user.businessId, user.id, { variantId: variant.id, branchId: branch.id, type: 'IN', quantity: openingQty, unitCost, reason: 'Opening stock import', reference: `import:${id}:${row.__row}` });
+                if (unitCost > 0) {
+                  catalogOpeningByBranch.set(branch.id, (catalogOpeningByBranch.get(branch.id) || 0) + openingQty * unitCost);
+                }
               }
               success++;
             } catch (rowError: any) {
@@ -744,6 +782,7 @@ export class ImportExportService {
         } catch (error: any) { group.filter((row) => row.__kind !== 'variant_product').forEach((row) => errors.push({ row: row.__row, sheet: row.__sheet, record: row.variantSku || row.sku || row.name || `Row ${row.__row}`, field: 'record', message: error.message, status: 'failed' })); failed += groupCount; }
         await this.prisma.importExportJob.update({ where: { id }, data: { processedRows: success + failed + skipped + invalid.size, successRows: success, failedRows: failed + invalid.size, skippedRows: skipped } });
       }
+      await postOpeningStockByBranch(catalogOpeningByBranch, 'Opening stock import');
       const status = failed || invalid.size ? (success ? 'PARTIAL' : 'FAILED') : 'COMPLETED';
       const countableTotal = rows.filter((row) => row.__kind !== 'variant_product').length;
       return this.prisma.importExportJob.update({ where: { id }, data: { status: status as any, errorMessage: status === 'FAILED' ? (errors[0]?.message || 'Import failed') : null, processedRows: countableTotal, successRows: success, failedRows: failed + invalid.size, skippedRows: skipped, result: { errors }, completedAt: new Date() } });

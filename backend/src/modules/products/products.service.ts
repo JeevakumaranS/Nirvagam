@@ -3,9 +3,11 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  Optional,
 } from "@nestjs/common";
 import { Prisma, StockMovementType } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
+import { AccountingService } from "../accounting/accounting.service";
 import { CreateProductDto } from "./dto/create-product.dto";
 import { CreateUnitDto, UpdateUnitDto } from "./dto/create-unit.dto";
 import {
@@ -245,7 +247,10 @@ const quickSelectUnitSymbols = new Set([
 export class ProductsService {
   private readonly metadataInitialization = new Map<string, Promise<void>>();
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private accounting?: AccountingService,
+  ) {}
 
   private getPagination(params: PaginationParams = {}) {
     const page = Math.max(1, Number(params.page) || 1);
@@ -529,6 +534,18 @@ export class ProductsService {
             notes: "Opening Stock Balance",
           },
         });
+
+        const openingValue = Number((dto.openingStock * purchasePrice).toFixed(2));
+        if (openingValue > 0 && this.accounting) {
+          await this.accounting.postOpeningStockJournal(tx, {
+            businessId,
+            branchId,
+            amount: openingValue,
+            reference: product.sku,
+            narration: `Opening stock for ${product.name} (${product.sku})`,
+            idempotencyKey: `opening-stock:product:${product.id}:${branchId}`,
+          });
+        }
       }
 
       return product;

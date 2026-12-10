@@ -413,7 +413,7 @@ describe("Sales & Billing Document Status Workflow", () => {
     const accounts: Record<string, string> = {
       AR_CONTROL: "ar",
       SALES_REVENUE: "sales",
-      FREIGHT_OUTWARD: "freight",
+      FREIGHT_CHARGES: "freight",
       OUTPUT_CGST: "cgst",
       OUTPUT_SGST: "sgst",
       OUTPUT_IGST: "igst",
@@ -505,7 +505,7 @@ describe("Sales & Billing Document Status Workflow", () => {
     const accounts: Record<string, string> = {
       AR_CONTROL: "ar",
       SALES_REVENUE: "sales",
-      FREIGHT_OUTWARD: "freight",
+      FREIGHT_CHARGES: "freight",
       OUTPUT_CGST: "cgst",
       OUTPUT_SGST: "sgst",
       OUTPUT_IGST: "igst",
@@ -548,7 +548,7 @@ describe("Sales & Billing Document Status Workflow", () => {
     const accounts: Record<string, string> = {
       AR_CONTROL: "ar",
       SALES_REVENUE: "sales",
-      FREIGHT_OUTWARD: "freight",
+      FREIGHT_CHARGES: "freight",
       CASH_DEFAULT: "cash",
       OUTPUT_CGST: "cgst",
       OUTPUT_SGST: "sgst",
@@ -666,5 +666,97 @@ describe("Sales & Billing Document Status Workflow", () => {
       ],
     });
     expect(mockAccounting.reverseJournal).not.toHaveBeenCalled();
+  });
+
+  it("17. posts perpetual COGS and Inventory reduction using item cost and reverses COGS on return", async () => {
+    const saleHarness = createHarness();
+    const accounts: Record<string, string> = {
+      AR_CONTROL: "ar",
+      SALES_REVENUE: "sales",
+      OUTPUT_CGST: "cgst",
+      OUTPUT_SGST: "sgst",
+      COGS: "cogs",
+      INVENTORY: "inventory",
+    };
+    saleHarness.mockAccounting.resolveSystemAccount.mockImplementation(async (_tx: any, _biz: string, key: string) => ({
+      id: accounts[key] || "other",
+    }));
+    saleHarness.mockAccounting.findSystemAccount.mockImplementation(async (_tx: any, _biz: string, key: string) => ({
+      id: accounts[key] || "other",
+    }));
+    saleHarness.mockPrisma.productVariant.findMany.mockResolvedValueOnce([
+      { id: "var-1", isTaxInclusive: false, purchasePrice: 350 },
+    ]);
+    saleHarness.mockTx.stockBalance.findUnique.mockResolvedValueOnce({
+      id: "sb-1",
+      quantity: 10,
+      averageCost: 400,
+    });
+
+    await saleHarness.service.create("biz-1", "br-1", {
+      ...baseDto,
+      items: [{ variantId: "var-1", quantity: 2, unitPrice: 1000, gstRate: 18 }],
+    });
+
+    const saleLines = saleHarness.mockTx.journalLine.createMany.mock.calls[0][0].data;
+    expect(saleLines).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ accountId: "cogs", debit: 800, credit: 0, notes: "Cost of goods sold" }),
+        expect.objectContaining({ accountId: "inventory", debit: 0, credit: 800, notes: "Inventory reduction on sale" }),
+      ]),
+    );
+    expect(saleHarness.mockTx.stockMovement.create).toHaveBeenCalledTimes(1);
+    expect(saleHarness.mockTx.stockMovement.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ unitCost: 400, totalCost: 800 }),
+      }),
+    );
+
+    const returnHarness = createHarness();
+    returnHarness.mockAccounting.resolveSystemAccount.mockImplementation(async (_tx: any, _biz: string, key: string) => ({
+      id: accounts[key] || "other",
+    }));
+    returnHarness.mockAccounting.findSystemAccount.mockImplementation(async (_tx: any, _biz: string, key: string) => ({
+      id: accounts[key] || "other",
+    }));
+    returnHarness.mockPrisma.productVariant.findMany.mockResolvedValueOnce([
+      { id: "var-1", isTaxInclusive: false, purchasePrice: 400 },
+    ]);
+    returnHarness.mockPrisma.salesInvoice.findFirst.mockResolvedValueOnce({
+      id: "orig-1",
+      invoiceType: InvoiceType.TAX_INVOICE,
+      grandTotal: 2360,
+    });
+    returnHarness.mockTx.salesInvoice.findUnique.mockResolvedValueOnce({
+      id: "orig-1",
+      documentStatus: DocumentStatus.POSTED,
+      grandTotal: 2360,
+    });
+    returnHarness.mockPrisma.salesInvoiceItem.findMany.mockResolvedValueOnce([
+      { variantId: "var-1", quantity: 2, unitPrice: 1000, discountAmount: 0, gstRate: 18, taxableValue: 2000, totalAmount: 2360 },
+    ]);
+    returnHarness.mockTx.salesInvoiceItem.findMany.mockResolvedValueOnce([
+      { variantId: "var-1", quantity: 2, unitPrice: 1000, discountAmount: 0, gstRate: 18, taxableValue: 2000, totalAmount: 2360 },
+    ]);
+    returnHarness.mockTx.stockBalance.findUnique.mockResolvedValueOnce({
+      id: "sb-1",
+      quantity: 8,
+      averageCost: 400,
+    });
+
+    await returnHarness.service.create("biz-1", "br-1", {
+      ...baseDto,
+      invoiceType: InvoiceType.SALES_RETURN,
+      relatedInvoiceId: "orig-1",
+      items: [{ variantId: "var-1", quantity: 1, unitPrice: 1000, gstRate: 18 }],
+    });
+
+    const returnLines = returnHarness.mockTx.journalLine.createMany.mock.calls[0][0].data;
+    expect(returnLines).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ accountId: "cogs", debit: 0, credit: 400, notes: "COGS reversal on sales return" }),
+        expect.objectContaining({ accountId: "inventory", debit: 400, credit: 0, notes: "Inventory restocked on sales return" }),
+      ]),
+    );
   });
 });
