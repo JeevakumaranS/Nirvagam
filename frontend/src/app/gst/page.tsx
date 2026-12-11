@@ -821,41 +821,6 @@ export default function GstManagementPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <div className="inline-flex rounded-lg border border-border bg-surface p-0.5">
-            <button
-              type="button"
-              onClick={() => setReturnMode("GSTR1")}
-              className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                returnMode === "GSTR1"
-                  ? "bg-accent text-white shadow-sm"
-                  : "text-text-secondary hover:text-text-primary"
-              }`}
-            >
-              GSTR-1
-            </button>
-            <button
-              type="button"
-              onClick={() => setReturnMode("GSTR3B")}
-              className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                returnMode === "GSTR3B"
-                  ? "bg-accent text-white shadow-sm"
-                  : "text-text-secondary hover:text-text-primary"
-              }`}
-            >
-              GSTR-3B
-            </button>
-            <button
-              type="button"
-              onClick={() => setReturnMode("ECOMPLIANCE")}
-              className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                returnMode === "ECOMPLIANCE"
-                  ? "bg-accent text-white shadow-sm"
-                  : "text-text-secondary hover:text-text-primary"
-              }`}
-            >
-              E-Invoice &amp; E-Way Bill
-            </button>
-          </div>
           <input
             type="month"
             aria-label="Return Period"

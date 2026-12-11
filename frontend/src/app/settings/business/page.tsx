@@ -235,57 +235,70 @@ export default function BusinessSettingsPage() {
 
   if (loading) {
     return (
-      <div className="space-y-4">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-40 w-full" />
-        <Skeleton className="h-40 w-full" />
+      <div className="w-full space-y-6">
+        <div className="space-y-1.5">
+          <Skeleton className="h-7 w-56" />
+          <Skeleton className="h-4 w-80" />
+        </div>
+        <Skeleton className="h-72 w-full rounded-xl" />
+        <Skeleton className="h-56 w-full rounded-xl" />
       </div>
     );
   }
 
   return (
-    <div className="space-y-6 max-w-4xl">
-      <div>
-        <h2 className="text-base font-semibold text-text-primary">Business Entity & Branches</h2>
-        <p className="text-xs text-text-secondary mt-0.5">
-          Configure statutory identifiers, multi-branch operations, and active GST registrations.
-        </p>
+    <div className="w-full space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <h2 className="font-heading text-2xl font-bold tracking-tight text-text-primary">
+            Business Entity &amp; Branches
+          </h2>
+          <p className="text-sm text-text-secondary mt-1">
+            Configure statutory identifiers, multi-branch operations, and active GST registrations.
+          </p>
+        </div>
+
+        {businesses.length > 1 && (
+          <div className="w-full sm:w-64">
+            <Select
+              label="Business Profile"
+              value={selectedBusinessId}
+              onChange={(e) => {
+                const nextBusinessId = e.target.value;
+                setSelectedBusinessId(nextBusinessId);
+                loadBusiness(nextBusinessId);
+              }}
+            >
+              {businesses.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.tradeName || item.legalName}
+                </option>
+              ))}
+            </Select>
+          </div>
+        )}
       </div>
 
-      {businesses.length > 1 && (
-        <div className="max-w-sm">
-          <Select
-            label="Business Profile"
-            value={selectedBusinessId}
-            onChange={(e) => {
-              const nextBusinessId = e.target.value;
-              setSelectedBusinessId(nextBusinessId);
-              loadBusiness(nextBusinessId);
-            }}
-          >
-            {businesses.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.tradeName || item.legalName}
-              </option>
-            ))}
-          </Select>
-        </div>
-      )}
-
       {/* Legal Entity Profile Form */}
-      <div className="p-4 bg-background border border-border rounded-lg shadow-subtle space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-border">
-          <div className="flex items-center gap-2">
-            <Building2 className="w-4 h-4 text-accent" />
-            <h3 className="text-xs font-semibold text-text-primary uppercase tracking-wider font-mono">
+      <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-subtle">
+        <div className="flex items-center justify-between gap-3 border-b border-border bg-surface-secondary/45 px-6 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+              <Building2 className="h-4 w-4" />
+            </div>
+            <h3 className="text-sm font-semibold text-text-primary">
               Legal Entity Information
             </h3>
           </div>
-          <Badge size="sm" variant="accent">{business?.businessType}</Badge>
+          {business?.businessType && (
+            <span className="inline-flex items-center rounded-md border border-accent/25 bg-accent/10 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-accent">
+              {business.businessType}
+            </span>
+          )}
         </div>
 
-        <form onSubmit={handleUpdateProfile} className="space-y-3">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <form onSubmit={handleUpdateProfile} className="p-6 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Input
               label="Legal Name (As per GST / PAN)"
               value={business?.legalName || ''}
@@ -298,7 +311,7 @@ export default function BusinessSettingsPage() {
             />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Input
               label="Business Email"
               type="email"
@@ -313,7 +326,7 @@ export default function BusinessSettingsPage() {
             />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <Input
               label="Permanent Account Number (PAN)"
               value={business?.pan || ''}
@@ -331,16 +344,26 @@ export default function BusinessSettingsPage() {
             />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="rounded-lg border border-border bg-surface-secondary/40 p-3">
-              <p className="mb-2 text-xs font-semibold text-text-primary">Business Logo</p>
-              <div className="flex items-center gap-3">
-                <label className="flex h-16 w-16 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border bg-surface hover:border-accent">
-                  {business?.logoUrl ? (
-                    <img src={business.logoUrl} alt="Business logo" className="h-full w-full object-contain p-1" />
-                  ) : (
-                    <Upload className="h-5 w-5 text-text-tertiary" />
-                  )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-text-primary">Business Logo</p>
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-surface-secondary/25 p-3.5 transition-colors hover:border-accent/60 hover:bg-accent/[0.02]">
+                <label className="flex flex-1 cursor-pointer items-center gap-3.5 min-w-0">
+                  <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-surface shadow-sm">
+                    {business?.logoUrl ? (
+                      <img src={business.logoUrl} alt="Business logo" className="h-full w-full object-contain p-1" />
+                    ) : (
+                      <Upload className="h-4 w-4 text-accent" />
+                    )}
+                  </span>
+                  <span className="min-w-0 space-y-0.5">
+                    <span className="block text-xs font-medium text-text-primary">
+                      {business?.logoUrl ? 'Replace business logo' : 'Upload business logo'}
+                    </span>
+                    <span className="block text-[11px] text-text-secondary">
+                      PNG, JPG, or WebP up to 1 MB
+                    </span>
+                  </span>
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
@@ -348,30 +371,37 @@ export default function BusinessSettingsPage() {
                     onChange={(e) => handleImageUpload('logoUrl', e.target.files?.[0])}
                   />
                 </label>
-                <div className="space-y-1">
-                  <p className="text-[11px] text-text-secondary">PNG, JPG, or WebP up to 1 MB</p>
-                  {business?.logoUrl && (
-                    <button
-                      type="button"
-                      className="text-[11px] font-medium text-danger hover:underline"
-                      onClick={() => setBusiness({ ...business, logoUrl: '' })}
-                    >
-                      Remove logo
-                    </button>
-                  )}
-                </div>
+                {business?.logoUrl && (
+                  <button
+                    type="button"
+                    className="shrink-0 text-xs font-medium text-danger hover:underline"
+                    onClick={() => setBusiness({ ...business, logoUrl: '' })}
+                  >
+                    Remove logo
+                  </button>
+                )}
               </div>
             </div>
 
-            <div className="rounded-lg border border-border bg-surface-secondary/40 p-3">
-              <p className="mb-2 text-xs font-semibold text-text-primary">Authorized Digital Signature</p>
-              <div className="flex items-center gap-3">
-                <label className="flex h-16 w-16 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border bg-surface hover:border-accent">
-                  {business?.signatureUrl ? (
-                    <img src={business.signatureUrl} alt="Digital signature" className="h-full w-full object-contain p-1" />
-                  ) : (
-                    <Upload className="h-5 w-5 text-text-tertiary" />
-                  )}
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-text-primary">Authorized Digital Signature</p>
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-surface-secondary/25 p-3.5 transition-colors hover:border-accent/60 hover:bg-accent/[0.02]">
+                <label className="flex flex-1 cursor-pointer items-center gap-3.5 min-w-0">
+                  <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-surface shadow-sm">
+                    {business?.signatureUrl ? (
+                      <img src={business.signatureUrl} alt="Digital signature" className="h-full w-full object-contain p-1" />
+                    ) : (
+                      <Upload className="h-4 w-4 text-accent" />
+                    )}
+                  </span>
+                  <span className="min-w-0 space-y-0.5">
+                    <span className="block text-xs font-medium text-text-primary">
+                      {business?.signatureUrl ? 'Replace digital signature' : 'Upload digital signature'}
+                    </span>
+                    <span className="block text-[11px] text-text-secondary">
+                      PNG, JPG, or WebP up to 1 MB
+                    </span>
+                  </span>
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
@@ -379,55 +409,56 @@ export default function BusinessSettingsPage() {
                     onChange={(e) => handleImageUpload('signatureUrl', e.target.files?.[0])}
                   />
                 </label>
-                <div className="space-y-1">
-                  <p className="text-[11px] text-text-secondary">PNG, JPG, or WebP up to 1 MB</p>
-                  {business?.signatureUrl && (
-                    <button
-                      type="button"
-                      className="text-[11px] font-medium text-danger hover:underline"
-                      onClick={() => setBusiness({ ...business, signatureUrl: '' })}
-                    >
-                      Remove signature
-                    </button>
-                  )}
-                </div>
+                {business?.signatureUrl && (
+                  <button
+                    type="button"
+                    className="shrink-0 text-xs font-medium text-danger hover:underline"
+                    onClick={() => setBusiness({ ...business, signatureUrl: '' })}
+                  >
+                    Remove signature
+                  </button>
+                )}
               </div>
             </div>
           </div>
 
-          <div className="rounded-lg border border-border bg-surface-secondary/40 p-3 space-y-3">
+          <div className="rounded-xl border border-border bg-surface-secondary/35 p-4 space-y-3.5">
             <div>
-              <h4 className="text-xs font-semibold text-text-primary">Tax Settings</h4>
-              <p className="mt-0.5 text-[11px] text-text-secondary">
+              <h4 className="text-sm font-semibold text-text-primary">Tax Settings</h4>
+              <p className="mt-0.5 text-xs text-text-secondary">
                 GSTIN can be configured per branch. Changes here are included with profile changes.
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Switch
-                label="GST registered"
-                checked={!!business?.taxSettings?.gstRegistered}
-                onChange={(checked) => updateTaxSetting('gstRegistered', checked)}
-              />
-              <Switch
-                label="Composition scheme"
-                checked={!!business?.taxSettings?.compositionScheme}
-                onChange={(checked) => updateTaxSetting('compositionScheme', checked)}
-              />
-              <Switch
-                label="E-invoicing enabled"
-                checked={!!business?.taxSettings?.eInvoicingEnabled}
-                onChange={(checked) => updateTaxSetting('eInvoicingEnabled', checked)}
-              />
-              <Switch
-                label="E-way bill enabled"
-                checked={!!business?.taxSettings?.eWayBillEnabled}
-                onChange={(checked) => updateTaxSetting('eWayBillEnabled', checked)}
-              />
+              {[
+                { key: 'gstRegistered', label: 'GST registered' },
+                { key: 'compositionScheme', label: 'Composition scheme' },
+                { key: 'eInvoicingEnabled', label: 'E-invoicing enabled' },
+                { key: 'eWayBillEnabled', label: 'E-way bill enabled' },
+              ].map((item) => {
+                const enabled = !!business?.taxSettings?.[item.key];
+                return (
+                  <div
+                    key={item.key}
+                    className={`rounded-lg border px-3.5 py-2.5 transition-colors ${
+                      enabled
+                        ? 'border-accent/40 bg-accent/[0.04]'
+                        : 'border-border/80 bg-surface'
+                    }`}
+                  >
+                    <Switch
+                      label={item.label}
+                      checked={enabled}
+                      onChange={(checked) => updateTaxSetting(item.key, checked)}
+                    />
+                  </div>
+                );
+              })}
             </div>
           </div>
 
           {profileHasChanges && (
-            <div className="flex justify-end pt-2">
+            <div className="flex justify-end pt-4 border-t border-border/70">
               <Button type="submit" variant="primary" size="sm" loading={saving} icon={<Check className="w-3.5 h-3.5" />}>
                 Save Profile Changes
               </Button>
@@ -437,99 +468,107 @@ export default function BusinessSettingsPage() {
       </div>
 
       {/* Branches List Section */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-xs font-semibold text-text-primary uppercase tracking-wider font-mono">
-              Operating Branches & Outlets
-            </h3>
-            <p className="text-xs text-text-secondary">
-              Showing branches from all business profiles. New branches are added to the selected profile.
-            </p>
+      <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-subtle">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border bg-surface-secondary/45 px-6 py-4">
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent mt-0.5">
+              <Store className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-text-primary">
+                Operating Branches &amp; Outlets
+              </h3>
+              <p className="text-xs text-text-secondary mt-0.5">
+                Showing branches from all business profiles. New branches are added to the selected profile.
+              </p>
+            </div>
           </div>
           <Button
             size="sm"
             variant="primary"
             onClick={openNewBranchForm}
             icon={<Plus className="w-3.5 h-3.5" />}
+            className="shrink-0 self-start sm:self-auto"
           >
             Add Branch
           </Button>
         </div>
 
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Branch Name</TableHead>
-              <TableHead>Code</TableHead>
-              <TableHead>Business</TableHead>
-              <TableHead>GSTIN</TableHead>
-              <TableHead>Location</TableHead>
-              <TableHead className="text-center">Classification</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {branches.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={7} className="py-6 text-center text-text-secondary">
-                  No branches configured yet.
-                </TableCell>
+        <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-surface-secondary/25">
+                <TableHead>Branch Name</TableHead>
+                <TableHead>Code</TableHead>
+                <TableHead>Business</TableHead>
+                <TableHead>GSTIN</TableHead>
+                <TableHead>Location</TableHead>
+                <TableHead className="text-center">Classification</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
               </TableRow>
-            ) : branches.map((b) => (
-              <TableRow key={b.id}>
-                <TableCell className="font-medium text-text-primary flex items-center gap-2">
-                  <Store className="w-3.5 h-3.5 text-text-tertiary" />
-                  {b.name}
-                </TableCell>
-                <TableCell className="font-mono text-accent font-semibold">{b.code}</TableCell>
-                <TableCell className="text-text-secondary">{b.businessName}</TableCell>
-                <TableCell className="font-mono text-text-secondary">{b.gstin || 'Non-GST / Shared'}</TableCell>
-                <TableCell className="text-text-secondary">{b.city}, {b.state}</TableCell>
-                <TableCell className="text-center">
-                  {b.isHeadOffice ? (
-                    <Badge size="sm" variant="accent">Head Office</Badge>
-                  ) : (
-                    <Badge size="sm" variant="neutral">Branch Outlet</Badge>
-                  )}
-                </TableCell>
-                <TableCell className="text-right">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    icon={<Edit3 className="h-3.5 w-3.5" />}
-                    onClick={() => openBranchEditor(b)}
-                  >
-                    Edit
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {branches.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="py-8 text-center text-text-secondary">
+                    No branches configured yet.
+                  </TableCell>
+                </TableRow>
+              ) : branches.map((b) => (
+                <TableRow key={b.id} className="hover:bg-surface-secondary/35 transition-colors">
+                  <TableCell className="font-medium text-text-primary">
+                    {b.name}
+                  </TableCell>
+                  <TableCell className="font-mono text-accent font-semibold">{b.code}</TableCell>
+                  <TableCell className="text-text-secondary">{b.businessName}</TableCell>
+                  <TableCell className="font-mono text-text-secondary">{b.gstin || 'Non-GST / Shared'}</TableCell>
+                  <TableCell className="text-text-secondary">{b.city}, {b.state}</TableCell>
+                  <TableCell className="text-center">
+                    {b.isHeadOffice ? (
+                      <Badge size="sm" variant="accent">Head Office</Badge>
+                    ) : (
+                      <Badge size="sm" variant="neutral">Branch Outlet</Badge>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      icon={<Edit3 className="h-3.5 w-3.5" />}
+                      onClick={() => openBranchEditor(b)}
+                      className="hover:text-accent hover:bg-accent/10"
+                    >
+                      Edit
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
       </div>
 
       {/* Fiscal Period & Tax Information */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="p-4 bg-surface-secondary border border-border rounded-lg space-y-2">
-          <div className="flex items-center gap-2 text-text-primary font-medium text-xs">
+        <div className="p-5 bg-surface border border-border rounded-xl shadow-subtle space-y-1.5">
+          <div className="flex items-center gap-2 text-text-primary font-semibold text-xs">
             <Calendar className="w-4 h-4 text-accent" />
             <span>Active Financial Year</span>
           </div>
-          <p className="text-sm font-semibold font-mono text-text-primary">FY 2026-2027</p>
-          <p className="text-[11px] text-text-secondary">01 April 2026 to 31 March 2027 • Status: Unlocked (Active Posting)</p>
+          <p className="text-base font-bold font-mono text-text-primary pt-0.5">FY 2026-2027</p>
+          <p className="text-xs text-text-secondary">01 April 2026 to 31 March 2027 • Status: Unlocked (Active Posting)</p>
         </div>
 
-        <div className="p-4 bg-surface-secondary border border-border rounded-lg space-y-2">
-          <div className="flex items-center gap-2 text-text-primary font-medium text-xs">
+        <div className="p-5 bg-surface border border-border rounded-xl shadow-subtle space-y-1.5">
+          <div className="flex items-center gap-2 text-text-primary font-semibold text-xs">
             <ShieldCheck className="w-4 h-4 text-emerald-500" />
             <span>GST Statutory Registration</span>
           </div>
-          <p className="text-sm font-semibold font-mono text-text-primary">
+          <p className="text-base font-bold font-mono text-text-primary pt-0.5">
             {branches.find((branch) => branch.gstin)?.gstin || 'No GSTIN configured'}
           </p>
-          <p className="text-[11px] text-text-secondary">
+          <p className="text-xs text-text-secondary">
             Edit a branch to update its GSTIN and statutory location.
           </p>
         </div>
@@ -544,8 +583,8 @@ export default function BusinessSettingsPage() {
           ? 'Update branch details, tax registration, and location.'
           : 'Configure a new branch store or regional sales outlet.'}
       >
-        <form onSubmit={handleSaveBranch} className="space-y-3">
-          <div className="grid grid-cols-2 gap-2.5">
+        <form onSubmit={handleSaveBranch} className="space-y-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="Branch Name *"
               value={branchForm.name}
@@ -577,7 +616,7 @@ export default function BusinessSettingsPage() {
             required
           />
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="City"
               value={branchForm.city}
@@ -592,7 +631,7 @@ export default function BusinessSettingsPage() {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="State Code"
               value={branchForm.stateCode}
