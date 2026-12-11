@@ -153,7 +153,7 @@ export async function loadLedger(
   } else if (mode === 'CASH_BOOK' || mode === 'BANK_BOOK') {
     payload = await apiFetch<any>(mode === 'CASH_BOOK' ? '/accounting/cash-book' : '/accounting/bank-book', { params: query });
     const books = (payload?.accounts || []).filter(Boolean);
-    return books.reduce((acc: any, book: any) => ({
+    payload = books.reduce((acc: any, book: any) => ({
       openingBalance: acc.openingBalance + Number(book.openingBalance || 0),
       closingBalance: acc.closingBalance + Number(book.closingBalance || 0),
       entries: [...acc.entries, ...(book.entries || [])],
@@ -177,7 +177,11 @@ export async function loadLedger(
       credit: Number(entry.credit || 0),
       runningBalance: Number(entry.runningBalance || 0),
       status: 'POSTED',
-    })),
+    })).sort((left: any, right: any) =>
+      right.date.localeCompare(left.date) ||
+      right.voucherNumber.localeCompare(left.voucherNumber) ||
+      right.id.localeCompare(left.id),
+    ),
   };
 }
 

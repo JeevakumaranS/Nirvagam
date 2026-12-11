@@ -791,7 +791,7 @@ export function ExpenseIncomeModule({
 
   const filteredRows = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
-    return rows.filter((row) => {
+    return [...rows].filter((row) => {
       const rowDate = row.entry.date.slice(0, 10);
       const matchesSearch =
         !normalizedSearch ||
@@ -819,7 +819,11 @@ export function ExpenseIncomeModule({
         matchesFrom &&
         matchesTo
       );
-    });
+    }).sort(
+      (left, right) =>
+        right.entry.date.slice(0, 10).localeCompare(left.entry.date.slice(0, 10)) ||
+        right.entry.entryNumber.localeCompare(left.entry.entryNumber),
+    );
   }, [rows, search, categoryFilter, paymentFilter, fromDate, toDate]);
 
   useEffect(() => {

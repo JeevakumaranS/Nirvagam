@@ -1710,7 +1710,7 @@ export class AccountingService {
             include: { account: true },
           },
         },
-        orderBy: [{ date: 'desc' }, { entryNumber: 'desc' }],
+        orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { entryNumber: 'desc' }],
       }),
     ]);
 
