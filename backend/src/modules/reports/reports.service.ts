@@ -633,7 +633,7 @@ export class ReportsService {
               debit: true,
               credit: true,
               journalEntry: {
-                select: { date: true, isPosted: true },
+                select: { date: true, isPosted: true, sourceType: true, status: true },
               },
             },
           },
@@ -933,7 +933,9 @@ export class ReportsService {
       for (const jl of lines) {
         const entryDate = jl.journalEntry?.date ? new Date(jl.journalEntry.date) : null;
         const isPosted = jl.journalEntry ? jl.journalEntry.isPosted !== false : true;
-        if (!isPosted) continue;
+        const isReversal = jl.journalEntry?.sourceType === 'REVERSAL';
+        const isReversed = jl.journalEntry?.status === 'REVERSED';
+        if (!isPosted || isReversal || isReversed) continue;
 
         const debit = Number(jl.debit || 0);
         const credit = Number(jl.credit || 0);

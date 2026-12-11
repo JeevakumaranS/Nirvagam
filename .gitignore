@@ -13,6 +13,7 @@ yarn-error.log*
 coverage/
 .DS_Store
 *.local
+backups/
 backend\tsconfig.tsbuildinfo
 packages/shared/tsconfig.tsbuildinfo
 *.tsbuildinfo
