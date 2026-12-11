@@ -778,10 +778,10 @@ export default function GstManagementPage() {
         : eCompliance?.gstin;
 
   return (
-    <div className="space-y-6">
-      {/* Return Mode Switcher + Header */}
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div>
+    <div className="mx-auto max-w-[1400px] space-y-5">
+      {/* Page Header & Actions */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="font-heading text-2xl font-bold tracking-tight text-text-primary">
               {returnMode === "GSTR1"
@@ -820,6 +820,7 @@ export default function GstManagementPage() {
           </p>
         </div>
 
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="inline-flex rounded-lg border border-border bg-surface p-0.5">
             <button
@@ -861,14 +862,14 @@ export default function GstManagementPage() {
             aria-label="Return Period"
             value={month}
             onChange={(e) => e.target.value && setMonth(e.target.value)}
-            className="h-10 rounded-lg border border-border bg-surface px-3 text-sm font-medium text-text-primary focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
+            className="h-9 rounded-lg border border-border bg-surface px-3 text-sm font-medium text-text-primary focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
           />
           {activeBranches.length > 1 && (
             <select
               aria-label="Branch"
               value={branchId}
               onChange={(e) => setBranchId(e.target.value)}
-              className="h-10 rounded-lg border border-border bg-surface px-3 text-sm text-text-primary focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
+              className="h-9 rounded-lg border border-border bg-surface px-3 text-sm text-text-primary focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
             >
               <option value="">All Branches ({activeGstin || "Business"})</option>
               {activeBranches.map((b) => (
@@ -930,6 +931,35 @@ export default function GstManagementPage() {
             </>
           )}
         </div>
+      </div>
+
+      {/* Primary Return Mode Navigation Tabs */}
+      <div className="border-b border-border">
+        <nav aria-label="GST Return Modes" className="-mb-px flex items-center gap-6 overflow-x-auto">
+          {(
+            [
+              { id: "GSTR1", label: "GSTR-1" },
+              { id: "GSTR3B", label: "GSTR-3B" },
+              { id: "ECOMPLIANCE", label: "E-Invoice & E-Way Bill" },
+            ] as const
+          ).map((item) => {
+            const active = returnMode === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setReturnMode(item.id)}
+                className={`whitespace-nowrap border-b-2 px-1 py-2.5 text-sm font-medium transition-colors ${
+                  active
+                    ? "border-accent text-accent font-semibold"
+                    : "border-transparent text-text-secondary hover:border-border hover:text-text-primary"
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
       </div>
 
       {loading &&
@@ -1008,7 +1038,7 @@ export default function GstManagementPage() {
                     eCompliance.invoices.map((inv) => (
                       <tr key={inv.id} className="hover:bg-surface-secondary/30">
                         <td className="px-4 py-3">
-                          <Link href={`/sales/${inv.id}`} className="font-semibold text-primary hover:underline">
+                          <Link href={`/sales/${inv.id}`} className="font-semibold text-accent hover:underline">
                             {inv.invoiceNumber}
                           </Link>
                           <div className="text-xs text-text-secondary">
@@ -1229,7 +1259,7 @@ export default function GstManagementPage() {
             </div>
             <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
               <div className="text-xs font-medium text-text-secondary">Cash Payable (PMT-06)</div>
-              <div className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-primary">
+              <div className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-accent">
                 {fmtINR(gstr3b.summary.totalCashPayable)}
               </div>
               <div className="mt-1 text-xs text-text-tertiary">After Rule 88A offset</div>
@@ -1405,7 +1435,7 @@ export default function GstManagementPage() {
                       <td className="px-4 py-3 text-right tabular-nums">{fmtINR(row.paidThroughIgst)}</td>
                       <td className="px-4 py-3 text-right tabular-nums">{fmtINR(row.paidThroughCgst)}</td>
                       <td className="px-4 py-3 text-right tabular-nums">{fmtINR(row.paidThroughSgst)}</td>
-                      <td className="px-4 py-3 text-right font-semibold tabular-nums text-primary">
+                      <td className="px-4 py-3 text-right font-semibold tabular-nums text-accent">
                         {fmtINR(row.taxPaidInCash)}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
@@ -1452,11 +1482,15 @@ export default function GstManagementPage() {
       ) : data ? (
         <>
           {/* Filing Context Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm shadow-sm">
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
-              <div>
-                <span className="text-text-tertiary">Supplier GSTIN: </span>
-                <span className="font-semibold text-text-primary">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm shadow-subtle">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5">
+              <div className="flex items-center gap-1.5">
+                <span className="text-text-tertiary">Supplier GSTIN:</span>
+                <span
+                  className={`font-semibold ${
+                    data.gstin ? "font-mono text-text-primary" : "text-amber-700 dark:text-amber-400"
+                  }`}
+                >
                   {data.gstin || "Not configured in Business Profile"}
                 </span>
               </div>
@@ -1475,13 +1509,13 @@ export default function GstManagementPage() {
               <button
                 type="button"
                 onClick={() => setTab("CHECKS")}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 hover:underline dark:text-amber-400"
+                className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100/80 transition-colors dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300"
               >
                 <AlertTriangle className="h-3.5 w-3.5" />
                 {data.summary.errorCount} error(s), {data.summary.warningCount} warning(s) — Review
               </button>
             ) : (
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-400">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 All posted invoices pass GSTR-1 checks
               </span>
@@ -1490,14 +1524,14 @@ export default function GstManagementPage() {
 
           {/* 5 KPI Summary Cards */}
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
-            <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
+            <div className="rounded-xl border border-border bg-surface p-4 shadow-subtle">
               <div className="text-xs font-medium text-text-secondary">B2B Invoices (4A)</div>
               <div className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-text-primary">
                 {data.summary.b2bCount}
               </div>
               <div className="mt-1 text-xs text-text-tertiary">Registered buyers</div>
             </div>
-            <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
+            <div className="rounded-xl border border-border bg-surface p-4 shadow-subtle">
               <div className="text-xs font-medium text-text-secondary">B2C Supplies (5A + 7)</div>
               <div className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-text-primary">
                 {data.summary.b2clCount + data.summary.b2csRowCount}
@@ -1506,7 +1540,7 @@ export default function GstManagementPage() {
                 {data.summary.b2clCount} large · {data.summary.b2csRowCount} rate groups
               </div>
             </div>
-            <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
+            <div className="rounded-xl border border-border bg-surface p-4 shadow-subtle">
               <div className="text-xs font-medium text-text-secondary">Credit / Debit Notes</div>
               <div className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-text-primary">
                 {data.summary.cdnrCount + data.summary.cdnurCount}
@@ -1515,16 +1549,16 @@ export default function GstManagementPage() {
                 {data.summary.cdnrCount} CDNR · {data.summary.cdnurCount} CDNUR
               </div>
             </div>
-            <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
+            <div className="rounded-xl border border-border bg-surface p-4 shadow-subtle">
               <div className="text-xs font-medium text-text-secondary">Net Outward Taxable</div>
               <div className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-text-primary">
                 {fmtINR(data.summary.netTaxable)}
               </div>
               <div className="mt-1 text-xs text-text-tertiary">Across all tables</div>
             </div>
-            <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
+            <div className="rounded-xl border border-border bg-surface p-4 shadow-subtle">
               <div className="text-xs font-medium text-text-secondary">Total Output GST</div>
-              <div className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-primary">
+              <div className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-accent">
                 {fmtINR(data.summary.netTax)}
               </div>
               <div className="mt-1 truncate text-xs tabular-nums text-text-tertiary">
@@ -1533,8 +1567,8 @@ export default function GstManagementPage() {
             </div>
           </div>
 
-          {/* Tabs */}
-          <div className="flex flex-wrap gap-1.5 rounded-xl border border-border bg-surface p-1.5 shadow-sm">
+          {/* GSTR-1 Section Tabs */}
+          <div className="flex items-center gap-1.5 overflow-x-auto rounded-xl border border-border bg-surface p-1.5 shadow-subtle">
             {tabItems.map((item) => {
               const active = tab === item.key;
               return (
@@ -1542,7 +1576,7 @@ export default function GstManagementPage() {
                   key={item.key}
                   type="button"
                   onClick={() => setTab(item.key)}
-                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
+                  className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
                     active
                       ? "bg-accent text-white shadow-sm"
                       : "text-text-secondary hover:bg-surface-secondary hover:text-text-primary"
@@ -1551,7 +1585,7 @@ export default function GstManagementPage() {
                   <span>{item.label}</span>
                   {item.count !== undefined && (
                     <span
-                      className={`rounded-full px-1.5 py-0.5 text-xs tabular-nums ${
+                      className={`rounded-full px-1.5 py-0.5 text-xs font-semibold tabular-nums ${
                         active
                           ? "bg-white/20 text-white"
                           : item.key === "CHECKS" && item.count > 0
@@ -1599,7 +1633,7 @@ export default function GstManagementPage() {
                           <td className="px-4 py-3 font-medium text-text-primary">{r.customerGstin}</td>
                           <td className="px-4 py-3 text-text-primary">{r.customerName}</td>
                           <td className="px-4 py-3">
-                            <Link href={`/sales/${r.id}`} className="font-medium text-primary hover:underline">
+                            <Link href={`/sales/${r.id}`} className="font-medium text-accent hover:underline">
                               {r.invoiceNumber}
                             </Link>
                           </td>
@@ -1644,7 +1678,7 @@ export default function GstManagementPage() {
                         <tr key={r.id} className="hover:bg-surface-secondary/30">
                           <td className="px-4 py-3 text-text-primary">{r.customerName}</td>
                           <td className="px-4 py-3">
-                            <Link href={`/sales/${r.id}`} className="font-medium text-primary hover:underline">
+                            <Link href={`/sales/${r.id}`} className="font-medium text-accent hover:underline">
                               {r.invoiceNumber}
                             </Link>
                           </td>
@@ -1733,7 +1767,7 @@ export default function GstManagementPage() {
                         <tr key={r.id} className="hover:bg-surface-secondary/30">
                           <td className="px-4 py-3 text-xs font-medium text-text-secondary">{r.regStatus}</td>
                           <td className="px-4 py-3">
-                            <Link href={`/sales/${r.id}`} className="font-medium text-primary hover:underline">
+                            <Link href={`/sales/${r.id}`} className="font-medium text-accent hover:underline">
                               {r.invoiceNumber}
                             </Link>
                           </td>

@@ -38,9 +38,14 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
+import { apiFetch } from '@/lib/api';
 import { Badge } from '@/components/ui/badge';
 import { Modal } from '@/components/ui/modal';
+import { Skeleton } from '@/components/ui/skeleton';
+import { resolvePresetRange } from '@/services/reports/date-utils';
+import { ReportDataset, setReportDataset } from '@/services/reports/live-dataset';
 import { REPORT_GROUPS, REPORT_REGISTRY } from '@/services/reports/report-registry';
+import { ReportsService } from '@/services/reports/reports.service';
 import { ReportDefinition } from '@/services/reports/types';
 
 const RECENT_STORAGE_KEY = 'nirvagam_recent_reports_v1';
@@ -116,6 +121,72 @@ function ReportsHomeContent() {
   const [search, setSearch] = useState('');
   const [recentIds, setRecentIds] = useState<string[]>([]);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [inventorySummary, setInventorySummary] = useState<{
+    totalSkus: number;
+    totalUnits: number;
+    totalValue: number;
+    inStock: number;
+    lowStock: number;
+    outOfStock: number;
+    branchCount: number;
+  } | null>(null);
+  const [inventoryLoading, setInventoryLoading] = useState(false);
+  const [inventoryError, setInventoryError] = useState('');
+
+  useEffect(() => {
+    if (activeGroupId !== 'inventory') return;
+    let mounted = true;
+    setInventoryLoading(true);
+    setInventoryError('');
+
+    apiFetch<ReportDataset>('/reports/dataset')
+      .then((dataset) => {
+        if (!mounted) return;
+        setReportDataset(dataset);
+        const range = resolvePresetRange('THIS_FY');
+        const baseFilters = {
+          preset: 'THIS_FY' as const,
+          ...range,
+          branchId: 'ALL',
+          period: 'DAILY' as const,
+          topBottom: 'ALL' as const,
+          accountId: '',
+          bankAccountId: '',
+          productId: 'ALL',
+          valuationMethod: 'AVERAGE' as const,
+          deadStockDays: 60 as const,
+        };
+        const stockSummary = ReportsService.getStockSummary(baseFilters);
+        const stockValuation = ReportsService.getStockValuation(baseFilters);
+        const rows = stockSummary.rows || [];
+        const totalUnits = rows.reduce((sum, r) => sum + Number(r.qty || 0), 0);
+        const inStock = rows.filter((r) => r.status === 'In stock').length;
+        const lowStock = rows.filter((r) => r.status === 'Low').length;
+        const outOfStock = rows.filter((r) => r.status === 'Out of stock').length;
+        const totalValue = Number(stockValuation.totalsRow?.value || 0);
+
+        setInventorySummary({
+          totalSkus: rows.length,
+          totalUnits,
+          totalValue,
+          inStock,
+          lowStock,
+          outOfStock,
+          branchCount: (dataset.branches || []).length,
+        });
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        setInventoryError(err instanceof Error ? err.message : 'Unable to load inventory summary.');
+      })
+      .finally(() => {
+        if (mounted) setInventoryLoading(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [activeGroupId]);
 
   useEffect(() => {
     try {
@@ -206,6 +277,89 @@ function ReportsHomeContent() {
         </div>
       </div>
 
+      {/* Inventory & Stock Live Summary (shown on Inventory Reports) */}
+      {activeGroupId === 'inventory' && (
+        <section className="rounded-xl border border-border bg-surface p-4 shadow-subtle space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-text-primary">
+                Inventory &amp; Stock Summary
+              </h2>
+              <p className="text-xs text-text-secondary">
+                Live stock levels and valuation across{' '}
+                {inventorySummary ? `${inventorySummary.branchCount || 1} branch(es)` : 'all branches'}.
+              </p>
+            </div>
+            <Link
+              href="/inventory"
+              className="text-xs font-semibold text-accent hover:underline"
+            >
+              Open Inventory &amp; Stock →
+            </Link>
+          </div>
+
+          {inventoryLoading ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <Skeleton key={idx} className="h-16 w-full rounded-lg" />
+              ))}
+            </div>
+          ) : inventoryError ? (
+            <div className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger">
+              {inventoryError}
+            </div>
+          ) : inventorySummary ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              <div className="rounded-lg border border-border/80 bg-surface-secondary/40 p-3">
+                <div className="text-[11px] font-medium text-text-secondary">Total SKUs</div>
+                <div className="mt-1 text-lg font-bold tabular-nums text-text-primary">
+                  {inventorySummary.totalSkus.toLocaleString('en-IN')}
+                </div>
+              </div>
+              <div className="rounded-lg border border-border/80 bg-surface-secondary/40 p-3">
+                <div className="text-[11px] font-medium text-text-secondary">Total Units</div>
+                <div className="mt-1 text-lg font-bold tabular-nums text-text-primary">
+                  {inventorySummary.totalUnits.toLocaleString('en-IN')}
+                </div>
+              </div>
+              <div className="rounded-lg border border-border/80 bg-surface-secondary/40 p-3">
+                <div className="text-[11px] font-medium text-text-secondary">Stock Value</div>
+                <div className="mt-1 text-lg font-bold tabular-nums text-accent">
+                  ₹{inventorySummary.totalValue.toLocaleString('en-IN', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </div>
+              </div>
+              <div className="rounded-lg border border-border/80 bg-surface-secondary/40 p-3">
+                <div className="text-[11px] font-medium text-text-secondary">In Stock</div>
+                <div className="mt-1 text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {inventorySummary.inStock.toLocaleString('en-IN')}
+                </div>
+              </div>
+              <Link
+                href="/reports/low-stock"
+                className="rounded-lg border border-border/80 bg-surface-secondary/40 p-3 hover:border-amber-400 transition-colors"
+              >
+                <div className="text-[11px] font-medium text-text-secondary">Low Stock</div>
+                <div className="mt-1 text-lg font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                  {inventorySummary.lowStock.toLocaleString('en-IN')}
+                </div>
+              </Link>
+              <Link
+                href="/reports/stock-summary"
+                className="rounded-lg border border-border/80 bg-surface-secondary/40 p-3 hover:border-rose-400 transition-colors"
+              >
+                <div className="text-[11px] font-medium text-text-secondary">Out of Stock</div>
+                <div className="mt-1 text-lg font-bold tabular-nums text-rose-600 dark:text-rose-400">
+                  {inventorySummary.outOfStock.toLocaleString('en-IN')}
+                </div>
+              </Link>
+            </div>
+          ) : null}
+        </section>
+      )}
+
       {/* Recently Viewed Row */}
       {!search.trim() && !activeGroup && recentReports.length > 0 && (
         <section className="space-y-2.5">
@@ -233,10 +387,12 @@ function ReportsHomeContent() {
           if (items.length === 0) return null;
           return (
             <section key={group.id} className="space-y-3">
-              <div>
-                <h2 className="text-sm font-bold text-text-primary">{group.label}</h2>
-                <p className="text-xs text-text-secondary">{group.description}</p>
-              </div>
+              {!activeGroup && (
+                <div>
+                  <h2 className="text-sm font-bold text-text-primary">{group.label}</h2>
+                  <p className="text-xs text-text-secondary">{group.description}</p>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {items.map((report) => (
                   <ReportCard key={report.id} report={report} />
