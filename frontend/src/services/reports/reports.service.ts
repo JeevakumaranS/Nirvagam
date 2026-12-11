@@ -1445,10 +1445,11 @@ export const ReportsService = {
           ? Object.values(p.branchStock).reduce((s, q) => s + q, 0)
           : p.branchStock[filters.branchId] || 0;
       const status = qty <= 0 ? 'Out of stock' : qty <= p.reorderLevel ? 'Low' : 'In stock';
+      const category = (p.category || '').trim() || 'Uncategorized';
       return {
         id: p.id,
         product: p.name,
-        category: p.category,
+        category,
         unit: p.unit,
         qty,
         reorderLevel: p.reorderLevel,
@@ -1487,7 +1488,6 @@ export const ReportsService = {
   getStockValuation(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
     const method = filters.valuationMethod || 'AVERAGE';
-    const catTotals = new Map<string, number>();
 
     const rows = ds.products.map((p) => {
       const qty =
@@ -1496,9 +1496,11 @@ export const ReportsService = {
           : p.branchStock[filters.branchId] || 0;
       const cost = method === 'LATEST' ? p.latestCost : p.avgCost;
       const value = round2(qty * cost);
-      catTotals.set(p.category, round2((catTotals.get(p.category) || 0) + value));
-      return { id: p.id, product: p.name, category: p.category, qty, cost, value };
+      const category = (p.category || '').trim() || 'Uncategorized';
+      return { id: p.id, product: p.name, category, qty, cost, value };
     });
+
+    rows.sort((a, b) => b.value - a.value || b.qty - a.qty);
 
     const grandTotal = round2(rows.reduce((s, r) => s + r.value, 0));
     return {
@@ -1509,11 +1511,6 @@ export const ReportsService = {
         { label: 'Valuation Method', value: method === 'LATEST' ? 'Latest Cost' : 'Average Cost' },
         { label: 'Grand Total Value', value: formatCurrency(grandTotal), tone: 'accent' },
       ],
-      chart: {
-        title: 'Stock Value by Category',
-        type: 'pie',
-        data: Array.from(catTotals.entries()).map(([label, value]) => ({ label, value })),
-      },
       columns: [
         { key: 'product', label: 'Product', sortable: true },
         { key: 'category', label: 'Category', sortable: true },
