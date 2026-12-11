@@ -74,7 +74,6 @@ const invoiceTypeOptions = [
   { value: InvoiceType.BILL_OF_SUPPLY, label: "Bill of Supply" },
   { value: InvoiceType.PROFORMA, label: "Proforma Invoice" },
   { value: InvoiceType.QUOTATION, label: "Quotation" },
-  { value: InvoiceType.SALES_ORDER, label: "Sales Order" },
   { value: InvoiceType.CREDIT_NOTE, label: "Credit Note" },
   { value: InvoiceType.DEBIT_NOTE, label: "Debit Note" },
   { value: InvoiceType.SALES_RETURN, label: "Sales Return" },
@@ -2067,136 +2066,15 @@ export default function SalesPage() {
       return;
     }
 
-    const quotationItems: any[] = quotationActionTarget.items || [];
-    if (quotationTargetType === InvoiceType.TAX_INVOICE) {
-      const gstinCheck = validateCustomerGstin(
-        quotationActionTarget.customer?.gstin || "",
-        quotationPosCode,
-      );
-      if (!gstinCheck.valid) {
-        toast({
-          type: "warning",
-          title: "Invalid Customer GSTIN",
-          message: gstinCheck.error,
-        });
-        return;
-      }
-    }
-
-    if (
-      quotationTargetType === InvoiceType.BILL_OF_SUPPLY &&
-      quotationSellerRegType === "REGULAR" &&
-      quotationItems.some((item) => Number(item.gstRate || 0) > 0)
-    ) {
-      toast({
-        type: "warning",
-        title: "Taxable Item Blocked",
-        message:
-          "Bill of Supply (GST Reg: Regular) only allows GST nil (0%) products. Choose Tax Invoice or Composition/Unregistered.",
-      });
-      return;
-    }
-
-    const payAmt = Number(quotationPaymentAmount || 0);
-    if (
-      (quotationTargetType === InvoiceType.TAX_INVOICE ||
-        quotationTargetType === InvoiceType.BILL_OF_SUPPLY) &&
-      payAmt > 0 &&
-      !quotationPaymentReference.trim()
-    ) {
-      const meta = getPaymentReferenceMeta(quotationPaymentMode);
-      toast({
-        type: "warning",
-        title: "Payment Details Required",
-        message: meta.requiredMessage,
-      });
-      return;
-    }
-
-    try {
-      setQuotationSubmitting(true);
-      const res = await apiFetch("/sales/invoices", {
-        method: "POST",
-        body: JSON.stringify({
-          customerId: quotationActionTarget.customerId,
-          invoiceType: quotationTargetType,
-          relatedInvoiceId: quotationActionTarget.id,
-          invoiceDate: today(),
-          dueDate:
-            quotationTargetType === InvoiceType.TAX_INVOICE ||
-            quotationTargetType === InvoiceType.BILL_OF_SUPPLY
-              ? quotationDueDate
-              : undefined,
-          placeOfSupplyCode: quotationPosCode,
-          billingAddress: quotationBillingAddress || undefined,
-          requestedAdvance:
-            quotationTargetType === InvoiceType.PROFORMA
-              ? Math.max(0, Number(quotationRequestedAdvance || 0))
-              : undefined,
-          sellerRegistrationType:
-            quotationTargetType === InvoiceType.BILL_OF_SUPPLY
-              ? quotationSellerRegType
-              : undefined,
-          pricesIncludeTax: false,
-          discountAmount: Number(quotationActionTarget.discountAmount || 0),
-          additionalCharges: Number(
-            quotationActionTarget.additionalCharges || 0,
-          ),
-          notes: quotationActionTarget.notes || undefined,
-          terms: quotationActionTarget.terms || undefined,
-          payments:
-            (quotationTargetType === InvoiceType.TAX_INVOICE ||
-              quotationTargetType === InvoiceType.BILL_OF_SUPPLY) &&
-            payAmt > 0
-              ? [
-                  {
-                    amount: payAmt,
-                    mode: quotationPaymentMode,
-                    reference: quotationPaymentReference.trim(),
-                  },
-                ]
-              : [],
-          items: quotationItems.map((item) => ({
-            variantId: item.variantId,
-            quantity: Number(item.quantity),
-            unitPrice: Number(item.unitPrice),
-            discountAmount: Number(item.discountAmount || 0),
-            gstRate:
-              quotationTargetType === InvoiceType.BILL_OF_SUPPLY
-                ? 0
-                : Number(item.gstRate || 0),
-            unitName: item.unitName || undefined,
-            isTaxInclusive:
-              quotationTargetType === InvoiceType.BILL_OF_SUPPLY
-                ? false
-                : Boolean(
-                    item.variant?.isTaxInclusive ??
-                    item.variant?.product?.isTaxInclusive ??
-                    quotationActionTarget.pricesIncludeTax,
-                  ),
-          })),
-        }),
-      });
-      await apiFetch(`/sales/invoices/${quotationActionTarget.id}/issue`, {
-        method: "POST",
-      }).catch(() => undefined);
-      const created = res?.data || res;
-      toast({
-        type: "success",
-        title: "Quotation Converted",
-        message: `${quotationActionTarget.invoiceNumber} converted to ${created?.invoiceNumber || quotationTargetType}.`,
-      });
-      setQuotationActionTarget(null);
-      loadData();
-    } catch (err: any) {
-      toast({
-        type: "error",
-        title: "Conversion failed",
-        message: err.message,
-      });
-    } finally {
-      setQuotationSubmitting(false);
-    }
+    const typeSlugMap: Record<string, string> = {
+      [InvoiceType.PROFORMA]: "proforma",
+      [InvoiceType.TAX_INVOICE]: "tax_invoice",
+      [InvoiceType.BILL_OF_SUPPLY]: "bill_of_supply",
+    };
+    const slug = typeSlugMap[quotationTargetType] || "tax_invoice";
+    const sourceId = quotationActionTarget.id;
+    setQuotationActionTarget(null);
+    router.push(`/sales/new?type=${slug}&from=${sourceId}`);
   };
 
   const handleAcknowledgeDelivery = async (e: React.FormEvent) => {
@@ -2880,11 +2758,30 @@ export default function SalesPage() {
                   inv.invoiceType === InvoiceType.PROFORMA
                     ? inv.adjustments?.find(
                         (adjustment: any) =>
-                          adjustment.invoiceType === InvoiceType.TAX_INVOICE ||
-                          adjustment.invoiceType === InvoiceType.BILL_OF_SUPPLY,
+                          adjustment.documentStatus !== "CANCELLED" &&
+                          (adjustment.invoiceType === InvoiceType.TAX_INVOICE ||
+                            adjustment.invoiceType === InvoiceType.BILL_OF_SUPPLY),
                       )
-                    : undefined;
-                const isConvertedProforma = Boolean(convertedDoc);
+                    : inv.invoiceType === InvoiceType.QUOTATION ||
+                        inv.invoiceType === InvoiceType.ESTIMATE
+                      ? inv.adjustments?.find(
+                          (adjustment: any) =>
+                            adjustment.documentStatus !== "CANCELLED" &&
+                            (adjustment.invoiceType === InvoiceType.PROFORMA ||
+                              adjustment.invoiceType === InvoiceType.TAX_INVOICE ||
+                              adjustment.invoiceType === InvoiceType.BILL_OF_SUPPLY ||
+                              adjustment.invoiceType === InvoiceType.NON_GST),
+                        )
+                      : undefined;
+                const isConvertedProforma = Boolean(
+                  inv.invoiceType === InvoiceType.PROFORMA && convertedDoc,
+                );
+                const isConvertedQuotation = Boolean(
+                  (inv.invoiceType === InvoiceType.QUOTATION ||
+                    inv.invoiceType === InvoiceType.ESTIMATE) &&
+                    convertedDoc,
+                );
+                const isConvertedDoc = isConvertedProforma || isConvertedQuotation;
                 return (
                   <TableRow key={inv.id}>
                     <TableCell>
@@ -2912,7 +2809,7 @@ export default function SalesPage() {
                     </TableCell>
                     <TableCell className="text-center">
                       <div className="flex flex-col items-center gap-1">
-                        {isConvertedProforma ? (
+                        {isConvertedDoc ? (
                           <Badge size="sm" variant="success">
                             Converted
                           </Badge>
@@ -3178,6 +3075,19 @@ export default function SalesPage() {
                               )}
                             </>
                           )}
+                        {(inv.invoiceType === InvoiceType.QUOTATION ||
+                          inv.invoiceType === InvoiceType.ESTIMATE) &&
+                          docStatus !== "CANCELLED" &&
+                          !isConvertedQuotation && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => openQuotationActionModal(inv)}
+                              title="Convert Quotation (Proforma / Tax Invoice / Bill of Supply)"
+                            >
+                              <ArrowRightLeft className="w-3.5 h-3.5 text-accent" />
+                            </Button>
+                          )}
                         {inv.invoiceType === InvoiceType.PROFORMA &&
                           docStatus !== "CANCELLED" &&
                           !isConvertedProforma &&
@@ -3239,7 +3149,7 @@ export default function SalesPage() {
                           <span className="text-[11px] text-text-tertiary">
                             Cancelled
                           </span>
-                        ) : !isConvertedProforma ? (
+                        ) : !isConvertedDoc ? (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -3431,11 +3341,6 @@ export default function SalesPage() {
                 group: "Orders & Proforma",
               },
               {
-                value: InvoiceType.SALES_ORDER,
-                label: "Convert to Sales Order",
-                group: "Orders & Proforma",
-              },
-              {
                 value: InvoiceType.TAX_INVOICE,
                 label: "Convert to Tax Invoice",
                 group: "Final Bills",
@@ -3445,11 +3350,15 @@ export default function SalesPage() {
                 label: "Convert to Bill of Supply",
                 group: "Final Bills",
               },
-              {
-                value: "ISSUE_ONLY",
-                label: "Issue Quotation (as-is)",
-                group: "Other",
-              },
+              ...(quotationActionTarget?.documentStatus === "DRAFT"
+                ? [
+                    {
+                      value: "ISSUE_ONLY",
+                      label: "Issue Quotation (as-is)",
+                      group: "Other",
+                    },
+                  ]
+                : []),
             ]}
           />
 
@@ -3599,7 +3508,7 @@ export default function SalesPage() {
             >
               {quotationTargetType === "ISSUE_ONLY"
                 ? "Issue Quotation"
-                : "Convert & Create"}
+                : "Open in Form"}
             </Button>
           </div>
         </form>

@@ -88,6 +88,7 @@ export interface SalesLineItem {
 interface SalesDocumentFormProps {
   initialType?: InvoiceType;
   draftDoc?: any | null;
+  sourceInvoiceId?: string;
 }
 
 const invoiceTypeOptions = [
@@ -95,7 +96,6 @@ const invoiceTypeOptions = [
   { value: InvoiceType.BILL_OF_SUPPLY, label: "Bill of Supply" },
   { value: InvoiceType.PROFORMA, label: "Proforma Invoice" },
   { value: InvoiceType.QUOTATION, label: "Quotation" },
-  { value: InvoiceType.SALES_ORDER, label: "Sales Order" },
   { value: InvoiceType.CREDIT_NOTE, label: "Credit Note" },
   { value: InvoiceType.DEBIT_NOTE, label: "Debit Note" },
   { value: InvoiceType.SALES_RETURN, label: "Sales Return" },
@@ -310,6 +310,7 @@ const SALES_ITEM_INPUT_CLS =
 export function SalesDocumentForm({
   initialType = InvoiceType.TAX_INVOICE,
   draftDoc = null,
+  sourceInvoiceId,
 }: SalesDocumentFormProps) {
   const router = useRouter();
   const { toast } = useToast();
@@ -1850,6 +1851,33 @@ export function SalesDocumentForm({
       if (originalInvoice.billingAddress) {
         setBillingAddressId(String(originalInvoice.billingAddress));
       }
+      if (originalInvoice.placeOfSupplyCode) {
+        setPlaceOfSupplyCode(String(originalInvoice.placeOfSupplyCode));
+      }
+      if (Number(originalInvoice.discountAmount || 0) > 0) {
+        setDiscountMode("amount");
+        setDiscountValue(String(originalInvoice.discountAmount));
+        setDiscountOpen(true);
+      }
+      if (
+        Array.isArray(originalInvoice.additionalChargeLines) &&
+        originalInvoice.additionalChargeLines.length > 0
+      ) {
+        setCharges(
+          originalInvoice.additionalChargeLines.map((c: any) =>
+            normalizeSalesExtraCharge(c),
+          ),
+        );
+        setDiscountOpen(true);
+      } else if (Number(originalInvoice.additionalCharges || 0) > 0) {
+        setCharges([
+          normalizeSalesExtraCharge({
+            name: "Extra Charge",
+            amount: String(originalInvoice.additionalCharges),
+          }),
+        ]);
+        setDiscountOpen(true);
+      }
       if (originalInvoice.notes) setNotes(originalInvoice.notes);
       if (originalInvoice.terms) setTerms(originalInvoice.terms);
     } catch (err: any) {
@@ -1860,6 +1888,14 @@ export function SalesDocumentForm({
       });
     }
   };
+
+  const preloadedSourceRef = useRef(false);
+  useEffect(() => {
+    if (sourceInvoiceId && !draftDoc && !preloadedSourceRef.current) {
+      preloadedSourceRef.current = true;
+      void handleRelatedInvoiceSelect(sourceInvoiceId);
+    }
+  }, [sourceInvoiceId, draftDoc]);
 
   // Inline validation errors
   const fieldErrors = useMemo(() => {

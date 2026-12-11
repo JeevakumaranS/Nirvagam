@@ -872,11 +872,11 @@ export class ReportsService {
     const periodSalesTotal = periodSalesRows.reduce((s, r) => s + Number(r.grandTotal || 0), 0);
     const prevSalesTotal = prevPeriodSalesRows.reduce((s, r) => s + Number(r.grandTotal || 0), 0);
     const periodNetSalesExTax = periodSalesRows.reduce(
-      (s, r) => s + Number(r.taxableAmount || 0) + Number(r.additionalCharges || 0),
+      (s, r) => s + Number(r.taxableAmount || 0),
       0,
     );
     const prevNetSalesExTax = prevPeriodSalesRows.reduce(
-      (s, r) => s + Number(r.taxableAmount || 0) + Number(r.additionalCharges || 0),
+      (s, r) => s + Number(r.taxableAmount || 0),
       0,
     );
 
