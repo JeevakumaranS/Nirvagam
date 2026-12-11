@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Patch, Body, Param, Query, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { SalesService } from './sales.service';
-import { CreateInvoiceDto, CreateInvoicePaymentDto, ConvertProformaDto, AcknowledgeDeliveryDto, CancelInvoiceDto, ToggleRecurringDto } from './dto/create-invoice.dto';
+import { CreateInvoiceDto, CreateInvoicePaymentDto, ConvertProformaDto, AcknowledgeDeliveryDto, CancelInvoiceDto, ToggleRecurringDto, SettleCreditNoteDto } from './dto/create-invoice.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -131,6 +131,24 @@ export class SalesController {
     @Body() dto: ToggleRecurringDto,
   ) {
     return this.salesService.toggleRecurringActive(user.businessId, user.branchId, id, dto.active, user.id);
+  }
+
+  @Get('invoices/:id/adjustment-summary')
+  @RequirePermissions('sales_invoice:view')
+  @ApiOperation({ summary: 'Get original invoice adjustment summary (credited/debited quantities, amounts, and history)' })
+  async getAdjustmentSummary(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.salesService.getAdjustmentSummary(id, user.businessId, user.branchId);
+  }
+
+  @Post('invoices/:id/settle-credit')
+  @RequirePermissions('sales_invoice:create')
+  @ApiOperation({ summary: 'Settle a posted sales credit note via outstanding adjustment, cash/bank refund, or credit balance' })
+  async settleCreditNote(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: SettleCreditNoteDto,
+  ) {
+    return this.salesService.settleCreditNote(id, user.businessId, user.branchId, dto, user.id);
   }
 
   @Post('invoices/:id/cancel')

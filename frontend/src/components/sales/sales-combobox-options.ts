@@ -39,13 +39,6 @@ export const SALES_DOC_TYPE_GROUPED_OPTIONS: SearchableSelectOption[] = [
     keywords: "proforma advance",
   },
   {
-    value: InvoiceType.SALES_ORDER,
-    label: "Sales Order",
-    sublabel: "Confirmed customer order",
-    group: "Orders & Quotes",
-    keywords: "so order",
-  },
-  {
     value: InvoiceType.DELIVERY_CHALLAN,
     label: "Delivery Challan",
     sublabel: "Goods dispatch without invoice",

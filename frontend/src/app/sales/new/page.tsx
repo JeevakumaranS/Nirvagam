@@ -24,8 +24,9 @@ function NewSalesDocumentInner() {
   const searchParams = useSearchParams();
   const rawType = (searchParams.get("type") || "tax_invoice").toLowerCase();
   const initialType = TYPE_PARAM_MAP[rawType] || InvoiceType.TAX_INVOICE;
+  const fromId = searchParams.get("from") || undefined;
 
-  return <SalesDocumentForm initialType={initialType} />;
+  return <SalesDocumentForm initialType={initialType} sourceInvoiceId={fromId} />;
 }
 
 export default function NewSalesDocumentPage() {

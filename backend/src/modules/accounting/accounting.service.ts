@@ -48,6 +48,10 @@ const ESSENTIAL_SYSTEM_ACCOUNTS = [
   { key: 'COGS', code: '5010', name: 'Cost of Goods Sold (COGS)', group: 'EXPENSE', subGroup: 'COGS' },
   { key: 'PURCHASES', code: '5020', name: 'Purchase Expenses', group: 'EXPENSE', subGroup: 'Purchases' },
   { key: 'FREIGHT_CHARGES', code: '4030', name: 'Freight Charges', group: 'INCOME', subGroup: 'Other Income' },
+  { key: 'SALES_RETURN', code: '4040', name: 'Sales Return', group: 'INCOME', subGroup: 'Sales Return' },
+  { key: 'PURCHASE_RETURN', code: '5030', name: 'Purchase Return', group: 'EXPENSE', subGroup: 'Purchase Return' },
+  { key: 'PURCHASE_DISCOUNT', code: '5040', name: 'Purchase Discount', group: 'EXPENSE', subGroup: 'Purchase Discount' },
+  { key: 'CUSTOMER_CREDIT_BALANCE', code: '2030', name: 'Customer Credit Balance', group: 'LIABILITY', subGroup: 'Customer Credits' },
   { key: 'INPUT_CGST', code: '1051', name: 'Input CGST', group: 'ASSET', subGroup: 'Input GST' },
   { key: 'INPUT_SGST', code: '1052', name: 'Input SGST', group: 'ASSET', subGroup: 'Input GST' },
   { key: 'INPUT_IGST', code: '1053', name: 'Input IGST', group: 'ASSET', subGroup: 'Input GST' },
@@ -1361,7 +1365,24 @@ export class AccountingService {
         OR: [{ systemKey }, ...(fallbackCode ? [{ code: fallbackCode }] : [])],
       },
     });
-    if (!account) throw new BadRequestException(`Accounting account mapping ${systemKey} is not configured`);
+    if (!account) {
+      const def = ESSENTIAL_SYSTEM_ACCOUNTS.find((d) => d.key === systemKey);
+      if (def && tx.chartOfAccount?.create) {
+        return tx.chartOfAccount.create({
+          data: {
+            businessId,
+            code: def.code,
+            name: def.name,
+            group: def.group,
+            subGroup: def.subGroup,
+            systemKey: def.key,
+            isSystem: true,
+            isActive: true,
+          },
+        });
+      }
+      throw new BadRequestException(`Accounting account mapping ${systemKey} is not configured`);
+    }
     return account;
   }
 
@@ -1937,12 +1958,71 @@ export class AccountingService {
       orderBy: [{ invoiceDate: 'desc' }, { dueDate: 'desc' }, { invoiceNumber: 'desc' }],
     });
 
-    return invoices.map((invoice) => {
+    // The customer statement also includes customer receipts posted as
+    // advances/unapplied payments. Fetch those receipts here as well so the
+    // customer-level receivables table does not overstate the balance when a
+    // receipt has not been allocated directly to a sales invoice.
+    const customerIds = [...new Set(invoices.map((invoice) => invoice.customerId))];
+    const receivableInvoiceIds = new Set(invoices.map((invoice) => invoice.id));
+    const customerPayments = customerIds.length
+      ? await this.prisma.payment.findMany({
+          where: {
+            customerId: { in: customerIds },
+            type: 'CUSTOMER_RECEIPT',
+            branch: { businessId, ...(query.branchId && query.branchId !== 'ALL' ? { id: query.branchId } : {}) },
+            paymentDate: { lte: asOf },
+          },
+          select: {
+            customerId: true,
+            amount: true,
+            allocations: { select: { amount: true, salesInvoiceId: true } },
+          },
+        })
+      : [];
+
+    const unappliedByCustomer = new Map<string, any>();
+    for (const payment of customerPayments) {
+      if (!payment.customerId) continue;
+      const allocated = payment.allocations.reduce(
+        (sum, allocation) =>
+          allocation.salesInvoiceId && receivableInvoiceIds.has(allocation.salesInvoiceId)
+            ? sum.add(this.decimal(allocation.amount))
+            : sum,
+        this.decimal(0),
+      );
+      const unapplied = this.decimal(payment.amount).sub(allocated);
+      if (unapplied.gt(0)) {
+        unappliedByCustomer.set(
+          payment.customerId,
+          (unappliedByCustomer.get(payment.customerId) || this.decimal(0)).add(unapplied),
+        );
+      }
+    }
+
+    // Apply unapplied receipts FIFO to the customer's invoices. The table is
+    // grouped by customer, so the exact invoice assignment is less important
+    // than ensuring the summed customer balance matches the statement.
+    const invoiceRows = invoices.map((invoice) => {
       const paid = invoice.allocations
         .filter((allocation) => allocation.payment.paymentDate <= asOf)
         .reduce((sum, allocation) => sum.add(this.decimal(allocation.amount)), this.decimal(0));
       const total = this.decimal(invoice.grandTotal);
-      const balance = total.sub(paid);
+      return { invoice, total, paid, balance: total.sub(paid) };
+    });
+    const unappliedRemaining = new Map(unappliedByCustomer);
+    for (const row of [...invoiceRows].sort((a, b) => {
+      const dateDifference = a.invoice.invoiceDate.getTime() - b.invoice.invoiceDate.getTime();
+      return dateDifference || a.invoice.invoiceNumber.localeCompare(b.invoice.invoiceNumber);
+    })) {
+      const credit = unappliedRemaining.get(row.invoice.customerId);
+      if (!credit?.gt(0) || !row.balance.gt(0)) continue;
+      const applied = credit.gt(row.balance) ? row.balance : credit;
+      row.paid = row.paid.add(applied);
+      row.balance = row.balance.sub(applied);
+      unappliedRemaining.set(row.invoice.customerId, credit.sub(applied));
+    }
+
+    return invoiceRows.map(({ invoice, total, paid, balance }) => {
       return {
         id: invoice.id,
         billNumber: invoice.invoiceNumber,

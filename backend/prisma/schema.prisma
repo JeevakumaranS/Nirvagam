@@ -1023,6 +1023,15 @@ model SalesInvoice {
   deliveryMetadata      Json?                @map("delivery_metadata")
   notes                 String?
   terms                 String?
+  reasonCode            String?              @map("reason_code")
+  settlementMethod      String?              @map("settlement_method")
+  settlementStatus      String?              @map("settlement_status")
+  settledAmount         Decimal              @default(0) @map("settled_amount") @db.Decimal(15, 2)
+  gstAdjustmentEligible Boolean              @default(true) @map("gst_adjustment_eligible")
+  physicalReturn        Boolean              @default(false) @map("physical_return")
+  stockDisposition      String?              @map("stock_disposition")
+  returnBranchId        String?              @map("return_branch_id") @db.Uuid
+  returnDate            DateTime?            @map("return_date")
   irn                   String?              @map("irn")
   ackNo                 String?              @map("ack_no")
   ackDate               DateTime?            @map("ack_date")
@@ -1464,6 +1473,7 @@ model PurchaseInvoice {
   paymentAllocations PurchasePaymentAllocation[]
   accountingEntries  JournalEntry[]              @relation("PurchaseInvoiceAccountingEntries")
   journalLines       JournalLine[]               @relation("PurchaseInvoiceJournalLines")
+  returns            PurchaseReturn[]
 
   @@unique([branchId, invoiceNumber])
   @@index([chainId])
@@ -1550,6 +1560,22 @@ model PurchaseReturn {
   calculationRule    Json                 @default("{}") @map("calculation_rule")
   taxSummary         Json                 @default("{}") @map("tax_summary")
   reason             String?
+  noteType           String               @default("PURCHASE_DEBIT_NOTE") @map("note_type")
+  reasonCode         String?              @map("reason_code")
+  referenceNumber    String?              @map("reference_number")
+  remarks            String?
+  supplierNoteNumber String?              @map("supplier_note_number")
+  supplierNoteDate   DateTime?            @map("supplier_note_date")
+  attachmentUrl      String?              @map("attachment_url")
+  physicalReturn     Boolean              @default(false) @map("physical_return")
+  returnWarehouseId  String?              @map("return_warehouse_id") @db.Uuid
+  dispatchDate       DateTime?            @map("dispatch_date")
+  transporterDetails String?              @map("transporter_details")
+  settlementMethod   String?              @map("settlement_method")
+  settlementStatus   String               @default("UNSETTLED") @map("settlement_status")
+  settledAmount      Decimal              @default(0) @map("settled_amount") @db.Decimal(15, 2)
+  gstAdjustmentEligible Boolean           @default(true) @map("gst_adjustment_eligible")
+  roundOff           Decimal              @default(0) @map("round_off") @db.Decimal(15, 2)
   createdById        String               @map("created_by") @db.Uuid
   updatedById        String?              @map("updated_by") @db.Uuid
   version            Int                  @default(1)
@@ -1557,11 +1583,14 @@ model PurchaseReturn {
   createdAt          DateTime             @default(now()) @map("created_at")
   updatedAt          DateTime             @updatedAt @map("updated_at")
 
-  branch   Branch               @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  supplier Supplier             @relation(fields: [supplierId], references: [id])
-  items    PurchaseReturnItem[]
+  branch          Branch               @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  supplier        Supplier             @relation(fields: [supplierId], references: [id])
+  purchaseInvoice PurchaseInvoice      @relation(fields: [purchaseInvoiceId], references: [id])
+  items           PurchaseReturnItem[]
 
   @@unique([branchId, returnNumber])
+  @@index([purchaseInvoiceId])
+  @@index([noteType])
   @@map("purchase_returns")
 }
 
@@ -1571,10 +1600,12 @@ model PurchaseReturnItem {
   variantId        String? @map("variant_id") @db.Uuid
   itemName         String? @map("item_name")
   unit             String? @default("PCS")
+  hsnCode          String? @map("hsn_code")
   invoiceItemId    String? @map("invoice_item_id") @db.Uuid
   description      String?
   quantity         Decimal @db.Decimal(15, 3)
   unitRate         Decimal @map("unit_rate") @db.Decimal(15, 4)
+  discountAmount   Decimal @default(0) @map("discount_amount") @db.Decimal(15, 2)
   taxableValue     Decimal @default(0) @map("taxable_value") @db.Decimal(15, 2)
   taxRate          Decimal @default(0) @map("tax_rate") @db.Decimal(5, 2)
   cgstAmount       Decimal @default(0) @map("cgst_amount") @db.Decimal(15, 2)

@@ -13,6 +13,14 @@ yarn-error.log*
 coverage/
 .DS_Store
 *.local
+backups/
 backend\tsconfig.tsbuildinfo
 packages/shared/tsconfig.tsbuildinfo
 *.tsbuildinfo
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/

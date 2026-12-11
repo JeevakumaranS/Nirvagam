@@ -35,6 +35,9 @@ import {
   XCircle,
   Send,
   Eye,
+  FileMinus,
+  FilePlus,
+  RotateCcw,
 } from "lucide-react";
 
 type MainTab =
@@ -116,18 +119,154 @@ function PurchasesPageInner() {
     }
   }, [tab, search, toast]);
 
+  const [viewingRequest, setViewingRequest] = useState<any | null>(null);
+  const [viewingInvoiceAdj, setViewingInvoiceAdj] = useState<{
+    invoice: any;
+    summary: any | null;
+    loading: boolean;
+  } | null>(null);
+  const [settleAdjTarget, setSettleAdjTarget] = useState<any | null>(null);
+  const [settleAdjMethod, setSettleAdjMethod] = useState<
+    "ADJUST_OUTSTANDING" | "CASH_REFUND" | "BANK_REFUND" | "CREDIT_BALANCE"
+  >("ADJUST_OUTSTANDING");
+  const [settleAdjAmount, setSettleAdjAmount] = useState("");
+  const [settlingAdj, setSettlingAdj] = useState(false);
+
+  const openInvoiceAdjustments = async (invoiceRow: any) => {
+    setViewingInvoiceAdj({ invoice: invoiceRow, summary: null, loading: true });
+    try {
+      const res = await apiFetch<any>(
+        `/purchases/invoices/${invoiceRow.id}/adjustment-summary`,
+      );
+      setViewingInvoiceAdj({
+        invoice: invoiceRow,
+        summary: res?.data || res,
+        loading: false,
+      });
+    } catch (err: any) {
+      toast({
+        type: "error",
+        title: "Failed to load adjustments",
+        message: err?.message || "Unable to fetch adjustment summary.",
+      });
+      setViewingInvoiceAdj(null);
+    }
+  };
+
   useEffect(() => {
     loadMasterData();
   }, [loadMasterData]);
+
+  const [viewingRequest, setViewingRequest] = useState<any | null>(null);
+  const [viewingInvoiceAdj, setViewingInvoiceAdj] = useState<{
+    invoice: any;
+    summary: any | null;
+    loading: boolean;
+  } | null>(null);
+  const [settleAdjTarget, setSettleAdjTarget] = useState<any | null>(null);
+  const [settleAdjMethod, setSettleAdjMethod] = useState<
+    "ADJUST_OUTSTANDING" | "CASH_REFUND" | "BANK_REFUND" | "CREDIT_BALANCE"
+  >("ADJUST_OUTSTANDING");
+  const [settleAdjAmount, setSettleAdjAmount] = useState("");
+  const [settlingAdj, setSettlingAdj] = useState(false);
+
+  const openInvoiceAdjustments = async (invoiceRow: any) => {
+    setViewingInvoiceAdj({ invoice: invoiceRow, summary: null, loading: true });
+    try {
+      const res = await apiFetch<any>(
+        `/purchases/invoices/${invoiceRow.id}/adjustment-summary`,
+      );
+      setViewingInvoiceAdj({
+        invoice: invoiceRow,
+        summary: res?.data || res,
+        loading: false,
+      });
+    } catch (err: any) {
+      toast({
+        type: "error",
+        title: "Failed to load adjustments",
+        message: err?.message || "Unable to fetch adjustment summary.",
+      });
+      setViewingInvoiceAdj(null);
+    }
+  };
 
   useEffect(() => {
     loadTabList();
   }, [loadTabList]);
 
+  const [viewingRequest, setViewingRequest] = useState<any | null>(null);
+  const [viewingInvoiceAdj, setViewingInvoiceAdj] = useState<{
+    invoice: any;
+    summary: any | null;
+    loading: boolean;
+  } | null>(null);
+  const [settleAdjTarget, setSettleAdjTarget] = useState<any | null>(null);
+  const [settleAdjMethod, setSettleAdjMethod] = useState<
+    "ADJUST_OUTSTANDING" | "CASH_REFUND" | "BANK_REFUND" | "CREDIT_BALANCE"
+  >("ADJUST_OUTSTANDING");
+  const [settleAdjAmount, setSettleAdjAmount] = useState("");
+  const [settlingAdj, setSettlingAdj] = useState(false);
+
+  const openInvoiceAdjustments = async (invoiceRow: any) => {
+    setViewingInvoiceAdj({ invoice: invoiceRow, summary: null, loading: true });
+    try {
+      const res = await apiFetch<any>(
+        `/purchases/invoices/${invoiceRow.id}/adjustment-summary`,
+      );
+      setViewingInvoiceAdj({
+        invoice: invoiceRow,
+        summary: res?.data || res,
+        loading: false,
+      });
+    } catch (err: any) {
+      toast({
+        type: "error",
+        title: "Failed to load adjustments",
+        message: err?.message || "Unable to fetch adjustment summary.",
+      });
+      setViewingInvoiceAdj(null);
+    }
+  };
+
   useEffect(() => {
     setPage(1);
     setOpenMenuId(null);
   }, [tab, search, statusFilter, dateFilter]);
+
+  const [viewingRequest, setViewingRequest] = useState<any | null>(null);
+  const [viewingInvoiceAdj, setViewingInvoiceAdj] = useState<{
+    invoice: any;
+    summary: any | null;
+    loading: boolean;
+  } | null>(null);
+  const [settleAdjTarget, setSettleAdjTarget] = useState<any | null>(null);
+  const [settleAdjMethod, setSettleAdjMethod] = useState<
+    "ADJUST_OUTSTANDING" | "CASH_REFUND" | "BANK_REFUND" | "CREDIT_BALANCE"
+  >("ADJUST_OUTSTANDING");
+  const [settleAdjAmount, setSettleAdjAmount] = useState("");
+  const [settlingAdj, setSettlingAdj] = useState(false);
+
+  const openInvoiceAdjustments = async (invoiceRow: any) => {
+    setViewingInvoiceAdj({ invoice: invoiceRow, summary: null, loading: true });
+    try {
+      const res = await apiFetch<any>(
+        `/purchases/invoices/${invoiceRow.id}/adjustment-summary`,
+      );
+      setViewingInvoiceAdj({
+        invoice: invoiceRow,
+        summary: res?.data || res,
+        loading: false,
+      });
+    } catch (err: any) {
+      toast({
+        type: "error",
+        title: "Failed to load adjustments",
+        message: err?.message || "Unable to fetch adjustment summary.",
+      });
+      setViewingInvoiceAdj(null);
+    }
+  };
 
   useEffect(() => {
     if (!openMenuId) return;
@@ -719,6 +858,62 @@ function PurchasesPageInner() {
                             </Button>
                           )}
 
+                          {tab === "invoices" &&
+                            ["APPROVED", "PARTIALLY_PAID", "PAID"].includes(
+                              row.status,
+                            ) && (
+                              <>
+                                <button
+                                  type="button"
+                                  aria-label="Adjustments & History"
+                                  title="Adjustments & History"
+                                  onClick={() => openInvoiceAdjustments(row)}
+                                  className="w-8 h-8 rounded-lg hover:bg-surface-secondary flex items-center justify-center text-text-secondary hover:text-text-primary transition-colors"
+                                >
+                                  <Eye className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Create Debit Note"
+                                  title="Create Debit Note"
+                                  onClick={() =>
+                                    router.push(
+                                      `/purchases/debit-note?invoiceId=${row.id}`,
+                                    )
+                                  }
+                                  className="w-8 h-8 rounded-lg hover:bg-surface-secondary flex items-center justify-center text-amber-700 transition-colors"
+                                >
+                                  <FileMinus className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Record Supplier Credit Note"
+                                  title="Record Supplier Credit Note"
+                                  onClick={() =>
+                                    router.push(
+                                      `/purchases/supplier-credit-note?invoiceId=${row.id}`,
+                                    )
+                                  }
+                                  className="w-8 h-8 rounded-lg hover:bg-surface-secondary flex items-center justify-center text-emerald-700 transition-colors"
+                                >
+                                  <FilePlus className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Reverse Purchase Invoice"
+                                  title="Reverse Purchase Invoice"
+                                  onClick={() =>
+                                    handleCancel(
+                                      `/purchases/invoices/${row.id}/reverse`,
+                                    )
+                                  }
+                                  className="w-8 h-8 rounded-lg hover:bg-danger/10 flex items-center justify-center text-danger transition-colors"
+                                >
+                                  <RotateCcw className="w-4 h-4" />
+                                </button>
+                              </>
+                            )}
+
                           {tab === "requests" && (
                             <button
                               type="button"
@@ -1005,6 +1200,240 @@ function PurchasesPageInner() {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(viewingInvoiceAdj)}
+        onClose={() => setViewingInvoiceAdj(null)}
+        title={`Invoice Adjustments — ${viewingInvoiceAdj?.invoice?.invoiceNumber || ""}`}
+      >
+        {viewingInvoiceAdj && (
+          <div className="space-y-4 text-sm">
+            {viewingInvoiceAdj.loading ? (
+              <p className="text-text-secondary">Loading adjustment history...</p>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg border border-border bg-surface-secondary/30 p-3">
+                  <div>
+                    <div className="text-xs text-text-tertiary">Original Total</div>
+                    <div className="font-semibold tabular-nums">
+                      ₹{Number(viewingInvoiceAdj.summary?.originalInvoice?.grandTotal || 0).toFixed(2)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-text-tertiary">Adjusted</div>
+                    <div className="font-semibold tabular-nums text-amber-700">
+                      ₹{Number(viewingInvoiceAdj.summary?.previouslyAdjustedAmount || 0).toFixed(2)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-text-tertiary">Remaining Adjustable</div>
+                    <div className="font-semibold tabular-nums text-emerald-700">
+                      ₹{Number(viewingInvoiceAdj.summary?.remainingAdjustableAmount || 0).toFixed(2)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-text-tertiary">Supplier Outstanding</div>
+                    <div className="font-semibold tabular-nums">
+                      ₹{Number(viewingInvoiceAdj.summary?.supplierOutstanding || 0).toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    icon={<FileMinus className="w-3.5 h-3.5" />}
+                    onClick={() => {
+                      const invId = viewingInvoiceAdj.invoice.id;
+                      setViewingInvoiceAdj(null);
+                      router.push(`/purchases/debit-note?invoiceId=${invId}`);
+                    }}
+                  >
+                    Create Debit Note
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    icon={<FilePlus className="w-3.5 h-3.5" />}
+                    onClick={() => {
+                      const invId = viewingInvoiceAdj.invoice.id;
+                      setViewingInvoiceAdj(null);
+                      router.push(`/purchases/supplier-credit-note?invoiceId=${invId}`);
+                    }}
+                  >
+                    Record Supplier Credit Note
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    icon={<RotateCcw className="w-3.5 h-3.5" />}
+                    onClick={() => {
+                      const invId = viewingInvoiceAdj.invoice.id;
+                      setViewingInvoiceAdj(null);
+                      handleCancel(`/purchases/invoices/${invId}/reverse`);
+                    }}
+                  >
+                    Reverse Invoice
+                  </Button>
+                </div>
+
+                <div className="max-h-72 overflow-y-auto rounded-md border border-border divide-y divide-border">
+                  {(viewingInvoiceAdj.summary?.adjustments || []).length === 0 ? (
+                    <div className="p-4 text-center text-text-tertiary">
+                      No debit notes or supplier credit notes recorded yet.
+                    </div>
+                  ) : (
+                    (viewingInvoiceAdj.summary?.adjustments || []).map((adj: any) => {
+                      const remaining =
+                        Number(adj.grandTotal || 0) - Number(adj.settledAmount || 0);
+                      const canSettle =
+                        adj.status === "POSTED" && remaining > 0.01;
+                      return (
+                        <div
+                          key={adj.id}
+                          className="flex flex-wrap items-center justify-between gap-2 p-3"
+                        >
+                          <div>
+                            <div className="font-medium text-text-primary">
+                              {adj.returnNumber}{" "}
+                              <span className="ml-1 rounded bg-surface-secondary px-1.5 py-0.5 text-[11px]">
+                                {adj.noteType === "SUPPLIER_CREDIT_NOTE"
+                                  ? "Supplier Credit Note"
+                                  : "Purchase Debit Note"}
+                              </span>
+                            </div>
+                            <div className="text-xs text-text-secondary">
+                              {adj.reasonCode || "—"} · {adj.settlementStatus || adj.status}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold tabular-nums">
+                              ₹{Number(adj.grandTotal || 0).toFixed(2)}
+                            </span>
+                            {canSettle && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => {
+                                  setSettleAdjTarget(adj);
+                                  setSettleAdjMethod("ADJUST_OUTSTANDING");
+                                  setSettleAdjAmount(remaining.toFixed(2));
+                                }}
+                              >
+                                Settle
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="flex justify-end border-t border-border pt-3">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setViewingInvoiceAdj(null)}
+                  >
+                    Close
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(settleAdjTarget)}
+        onClose={() => !settlingAdj && setSettleAdjTarget(null)}
+        title={`Settle ${settleAdjTarget?.returnNumber || ""}`}
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-medium">Settlement Method</label>
+            <select
+              value={settleAdjMethod}
+              onChange={(e) => setSettleAdjMethod(e.target.value as any)}
+              className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-sm"
+            >
+              <option value="ADJUST_OUTSTANDING">Adjust Against Supplier Payable</option>
+              <option value="CASH_REFUND">Cash Refund Received</option>
+              <option value="BANK_REFUND">Bank Refund Received</option>
+              <option value="CREDIT_BALANCE">Maintain Supplier Credit Balance</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium">Amount (₹)</label>
+            <input
+              type="number"
+              min="0.01"
+              step="0.01"
+              value={settleAdjAmount}
+              onChange={(e) => setSettleAdjAmount(e.target.value)}
+              className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-right text-sm tabular-nums"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setSettleAdjTarget(null)}
+              disabled={settlingAdj}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={settlingAdj}
+              onClick={async () => {
+                if (!settleAdjTarget) return;
+                setSettlingAdj(true);
+                try {
+                  const endpoint =
+                    settleAdjTarget.noteType === "SUPPLIER_CREDIT_NOTE"
+                      ? `/purchases/supplier-credit-notes/${settleAdjTarget.id}/settle`
+                      : `/purchases/debit-notes/${settleAdjTarget.id}/settle`;
+                  await apiFetch(endpoint, {
+                    method: "POST",
+                    body: JSON.stringify({
+                      settlementMethod: settleAdjMethod,
+                      amount: Number(settleAdjAmount || 0),
+                      allocateToInvoiceId:
+                        settleAdjMethod === "ADJUST_OUTSTANDING"
+                          ? viewingInvoiceAdj?.invoice?.id
+                          : undefined,
+                    }),
+                  });
+                  toast({ type: "success", title: "Adjustment settled" });
+                  setSettleAdjTarget(null);
+                  if (viewingInvoiceAdj?.invoice) {
+                    await openInvoiceAdjustments(viewingInvoiceAdj.invoice);
+                  }
+                  await loadTabList();
+                } catch (err: any) {
+                  toast({
+                    type: "error",
+                    title: "Settlement failed",
+                    message: err?.message || "Unable to settle adjustment.",
+                  });
+                } finally {
+                  setSettlingAdj(false);
+                }
+              }}
+            >
+              {settlingAdj ? "Settling..." : "Confirm"}
+            </Button>
+          </div>
+        </div>
       </Modal>
 
     </div>

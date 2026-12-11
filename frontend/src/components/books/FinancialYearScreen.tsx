@@ -7,7 +7,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
-import { Lock, MoreHorizontal, Plus, RefreshCw, Trash2, Unlock } from "lucide-react";
+import { ChevronDown, ChevronRight, Lock, MoreHorizontal, Plus, RefreshCw, Trash2, Unlock } from "lucide-react";
+
+const defaultIndianFy = () => {
+  const now = new Date();
+  const startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+  return {
+    name: `FY ${startYear}-${String(startYear + 1).slice(-2)}`,
+    startDate: `${startYear}-04-01`,
+    endDate: `${startYear + 1}-03-31`,
+  };
+};
 
 const dateLabel = (value: string) => new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" }).format(new Date(value));
 const monthLabel = (value: string) => new Intl.DateTimeFormat("en-IN", { month: "short", year: "numeric", timeZone: "Asia/Kolkata" }).format(new Date(value));
@@ -29,8 +39,13 @@ export function FinancialYearScreen({ canEdit }: { canEdit: boolean }) {
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
-  const [form, setForm] = useState({ name: "", startDate: "", endDate: "" });
+  const [form, setForm] = useState(() => defaultIndianFy());
+  const [expandedYears, setExpandedYears] = useState<Record<string, boolean>>({});
   const pageRef = useRef<HTMLDivElement>(null);
+
+  const toggleExpanded = (id: string) => {
+    setExpandedYears((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   const load = async () => {
     setLoading(true);
@@ -73,7 +88,7 @@ export function FinancialYearScreen({ canEdit }: { canEdit: boolean }) {
     try {
       await apiFetch("/accounting/fiscal-periods", { method: "POST", body: JSON.stringify(form) });
       setModalOpen(false);
-      setForm({ name: "", startDate: "", endDate: "" });
+      setForm(defaultIndianFy());
       toast({ type: "success", title: "Financial year created" });
       await load();
     } catch (error: any) {
@@ -124,7 +139,7 @@ export function FinancialYearScreen({ canEdit }: { canEdit: boolean }) {
   return <div ref={pageRef} className="min-w-0 space-y-4">
     <div className="flex items-center justify-between gap-3 border-b border-border/70 pb-3">
       <h2 className="min-w-0 truncate text-lg font-semibold text-text-primary">FY &amp; Period Locking</h2>
-      <div className="flex shrink-0 items-center gap-2"><Button size="sm" variant="secondary" onClick={() => void load()} icon={<RefreshCw className="h-3.5 w-3.5" />}>Refresh</Button>{canEdit && <Button size="sm" variant="primary" onClick={() => setModalOpen(true)} icon={<Plus className="h-3.5 w-3.5" />}>Add Financial Year</Button>}</div>
+      <div className="flex shrink-0 items-center gap-2"><Button size="sm" variant="secondary" onClick={() => void load()} icon={<RefreshCw className="h-3.5 w-3.5" />}>Refresh</Button>{canEdit && <Button size="sm" variant="primary" onClick={() => { setForm(defaultIndianFy()); setModalOpen(true); }} icon={<Plus className="h-3.5 w-3.5" />}>Add Financial Year</Button>}</div>
     </div>
 
     {loading ? <div className="rounded-xl border border-border p-8 text-sm text-text-secondary">Loading financial years…</div> : <section className="relative min-w-0 overflow-visible rounded-xl border border-border bg-surface shadow-subtle">
@@ -137,13 +152,19 @@ export function FinancialYearScreen({ canEdit }: { canEdit: boolean }) {
             const yearPeriods = periodsFor(year);
             const closed = isYearClosed(year, yearPeriods);
             const persisted = !String(year.id).startsWith("fy-");
+            const isExpanded = Boolean(expandedYears[year.id]);
             return <React.Fragment key={year.id}>
               <div className={`grid grid-cols-[minmax(0,1.45fr)_minmax(110px,0.8fr)_minmax(110px,0.8fr)_90px_68px] items-center gap-3 px-4 py-3 ${year.id === selected?.id ? "bg-accent/5" : ""}`}>
-                <button className="min-w-0 truncate text-left font-semibold text-accent hover:underline" onClick={() => setSelectedId(year.id)}>{year.name}<span className="ml-2 text-xs font-normal text-text-secondary">{yearPeriods.length} {yearPeriods.length === 1 ? "period" : "periods"}</span></button>
+                <div className="flex min-w-0 items-center gap-2">
+                  <button type="button" onClick={() => toggleExpanded(year.id)} className="flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-surface-secondary text-text-secondary" aria-label={`Toggle monthly periods for ${year.name}`}>
+                    {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                  </button>
+                  <button className="min-w-0 truncate text-left font-semibold text-accent hover:underline" onClick={() => { setSelectedId(year.id); toggleExpanded(year.id); }}>{year.name}<span className="ml-2 text-xs font-normal text-text-secondary">{yearPeriods.length} {yearPeriods.length === 1 ? "period" : "periods"}</span></button>
+                </div>
                 <span className="text-sm text-text-primary">{dateLabel(year.startDate)}</span><span className="text-sm text-text-primary">{dateLabel(year.endDate)}</span><span><Badge variant={closed ? "danger" : "success"}>{closed ? "Closed" : "Open"}</Badge></span>
                 <div className="flex justify-end">{canEdit && <ActionMenu>{year.id === selected?.id && <ActionItem onClick={() => void closeOrReopenYear(year, yearPeriods, closed)}>{closed ? <><Unlock className="h-4 w-4" />Reopen FY</> : <><Lock className="h-4 w-4" />Close FY</>}</ActionItem>}{persisted && <ActionItem danger onClick={() => void deleteYear(year)}><Trash2 className="h-4 w-4" />Delete</ActionItem>}</ActionMenu>}</div>
               </div>
-              {yearPeriods.map((period: any) => <div key={period.id} className="grid grid-cols-[minmax(0,1.45fr)_minmax(110px,0.8fr)_minmax(110px,0.8fr)_90px_68px] items-center gap-3 bg-surface-secondary/40 px-4 py-2.5 text-sm"><span className="min-w-0 truncate pl-5 text-text-secondary"><span className="mr-2 text-text-tertiary">↳</span>{period.name.includes(" · ") ? period.name.split(" · ").slice(1).join(" · ") : monthLabel(period.startDate)}</span><span className="text-text-secondary">{dateLabel(period.startDate)}</span><span className="text-text-secondary">{dateLabel(period.endDate)}</span><span><Badge variant={period.isLocked ? "danger" : "success"}>{period.isLocked ? "Locked" : "Open"}</Badge></span><div className="flex justify-end">{canEdit && !closed && <ActionMenu><ActionItem onClick={() => void updatePeriod(period)}>{period.isLocked ? <><Unlock className="h-4 w-4" />Unlock</> : <><Lock className="h-4 w-4" />Lock</>}</ActionItem></ActionMenu>}</div></div>)}
+              {isExpanded && yearPeriods.map((period: any) => <div key={period.id} className="grid grid-cols-[minmax(0,1.45fr)_minmax(110px,0.8fr)_minmax(110px,0.8fr)_90px_68px] items-center gap-3 bg-surface-secondary/40 px-4 py-2.5 text-sm"><span className="min-w-0 truncate pl-10 text-text-secondary"><span className="mr-2 text-text-tertiary">↳</span>{period.name.includes(" · ") ? period.name.split(" · ").slice(1).join(" · ") : monthLabel(period.startDate)}</span><span className="text-text-secondary">{dateLabel(period.startDate)}</span><span className="text-text-secondary">{dateLabel(period.endDate)}</span><span><Badge variant={period.isLocked ? "danger" : "success"}>{period.isLocked ? "Locked" : "Open"}</Badge></span><div className="flex justify-end">{canEdit && !closed && <ActionMenu><ActionItem onClick={() => void updatePeriod(period)}>{period.isLocked ? <><Unlock className="h-4 w-4" />Unlock</> : <><Lock className="h-4 w-4" />Lock</>}</ActionItem></ActionMenu>}</div></div>)}
             </React.Fragment>;
           })}
         </div>
@@ -153,9 +174,10 @@ export function FinancialYearScreen({ canEdit }: { canEdit: boolean }) {
             const yearPeriods = periodsFor(year);
             const closed = isYearClosed(year, yearPeriods);
             const persisted = !String(year.id).startsWith("fy-");
+            const isExpanded = Boolean(expandedYears[year.id]);
             return <div key={year.id} className={`p-4 ${year.id === selected?.id ? "bg-accent/5" : ""}`}>
-              <div className="flex items-start justify-between gap-3"><div className="min-w-0"><button className="truncate text-left font-semibold text-accent hover:underline" onClick={() => setSelectedId(year.id)}>{year.name}</button><p className="mt-1 text-xs text-text-secondary">{dateLabel(year.startDate)} – {dateLabel(year.endDate)} · {yearPeriods.length} {yearPeriods.length === 1 ? "period" : "periods"}</p></div><Badge variant={closed ? "danger" : "success"}>{closed ? "Closed" : "Open"}</Badge>{canEdit && <ActionMenu>{year.id === selected?.id && <ActionItem onClick={() => void closeOrReopenYear(year, yearPeriods, closed)}>{closed ? "Reopen FY" : "Close FY"}</ActionItem>}{persisted && <ActionItem danger onClick={() => void deleteYear(year)}>Delete</ActionItem>}</ActionMenu>}</div>
-              {yearPeriods.length > 0 && <div className="mt-3 space-y-2 border-l-2 border-border pl-3">{yearPeriods.map((period: any) => <div key={period.id} className="flex items-center justify-between gap-2 rounded-lg bg-surface-secondary/50 px-3 py-2"><div className="min-w-0"><p className="truncate text-sm text-text-primary">{period.name.includes(" · ") ? period.name.split(" · ").slice(1).join(" · ") : monthLabel(period.startDate)}</p><p className="text-[11px] text-text-secondary">{dateLabel(period.startDate)} – {dateLabel(period.endDate)}</p></div><div className="flex shrink-0 items-center gap-2"><Badge variant={period.isLocked ? "danger" : "success"}>{period.isLocked ? "Locked" : "Open"}</Badge>{canEdit && !closed && <ActionMenu><ActionItem onClick={() => void updatePeriod(period)}>{period.isLocked ? <><Unlock className="h-4 w-4" />Unlock</> : <><Lock className="h-4 w-4" />Lock</>}</ActionItem></ActionMenu>}</div></div>)}</div>}
+              <div className="flex items-start justify-between gap-3"><div className="min-w-0"><button className="truncate text-left font-semibold text-accent hover:underline" onClick={() => { setSelectedId(year.id); toggleExpanded(year.id); }}>{year.name}</button><p className="mt-1 text-xs text-text-secondary">{dateLabel(year.startDate)} – {dateLabel(year.endDate)} · {yearPeriods.length} {yearPeriods.length === 1 ? "period" : "periods"}</p></div><Badge variant={closed ? "danger" : "success"}>{closed ? "Closed" : "Open"}</Badge>{canEdit && <ActionMenu>{year.id === selected?.id && <ActionItem onClick={() => void closeOrReopenYear(year, yearPeriods, closed)}>{closed ? "Reopen FY" : "Close FY"}</ActionItem>}{persisted && <ActionItem danger onClick={() => void deleteYear(year)}>Delete</ActionItem>}</ActionMenu>}</div>
+              {isExpanded && yearPeriods.length > 0 && <div className="mt-3 space-y-2 border-l-2 border-border pl-3">{yearPeriods.map((period: any) => <div key={period.id} className="flex items-center justify-between gap-2 rounded-lg bg-surface-secondary/50 px-3 py-2"><div className="min-w-0"><p className="truncate text-sm text-text-primary">{period.name.includes(" · ") ? period.name.split(" · ").slice(1).join(" · ") : monthLabel(period.startDate)}</p><p className="text-[11px] text-text-secondary">{dateLabel(period.startDate)} – {dateLabel(period.endDate)}</p></div><div className="flex shrink-0 items-center gap-2"><Badge variant={period.isLocked ? "danger" : "success"}>{period.isLocked ? "Locked" : "Open"}</Badge>{canEdit && !closed && <ActionMenu><ActionItem onClick={() => void updatePeriod(period)}>{period.isLocked ? <><Unlock className="h-4 w-4" />Unlock</> : <><Lock className="h-4 w-4" />Lock</>}</ActionItem></ActionMenu>}</div></div>)}</div>}
             </div>;
           })}
         </div>
