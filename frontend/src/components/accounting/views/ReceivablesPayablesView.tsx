@@ -60,7 +60,14 @@ export function ReceivablesPayablesView({
       if (overdue <= 30) row.current += outstanding; else if (overdue <= 60) row.d31_60 += outstanding; else if (overdue <= 90) row.d61_90 += outstanding; else row.d90Plus += outstanding;
       buckets.set(bill.partyId, row);
     }
-    return { ageingRows: [...buckets.values()], openBills: bills };
+    return {
+      ageingRows: [...buckets.values()],
+      openBills: [...bills].sort(
+        (left, right) =>
+          right.date.localeCompare(left.date) ||
+          right.billNumber.localeCompare(left.billNumber),
+      ),
+    };
   }, [partyType, branchId, state, parties]);
 
   const totalOutstanding = openBills.reduce((s, b) => s + (b.total - b.paid), 0);
