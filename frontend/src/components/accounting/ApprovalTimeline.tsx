@@ -14,25 +14,30 @@ export function ApprovalTimeline({ items }: { items: ApprovalHistoryItem[] }) {
 
   return (
     <div className="space-y-2">
-      {items.map((item) => (
-        <div key={item.id} className="flex items-start gap-2.5 text-xs">
-          <div className="mt-0.5">{iconFor(item.action)}</div>
-          <div className="flex-1">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-text-primary">
-                {item.action} by {item.actor}
-              </span>
-              <span className="text-text-tertiary">
-                {new Date(item.timestamp).toLocaleString('en-IN', {
-                  dateStyle: 'short',
-                  timeStyle: 'short',
-                })}
-              </span>
+      {[...items]
+        .sort((left, right) =>
+          Date.parse(right.timestamp) - Date.parse(left.timestamp) ||
+          right.id.localeCompare(left.id),
+        )
+        .map((item) => (
+          <div key={item.id} className="flex items-start gap-2.5 text-xs">
+            <div className="mt-0.5">{iconFor(item.action)}</div>
+            <div className="flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-text-primary">
+                  {item.action} by {item.actor}
+                </span>
+                <span className="text-text-tertiary">
+                  {new Date(item.timestamp).toLocaleString('en-IN', {
+                    dateStyle: 'short',
+                    timeStyle: 'short',
+                  })}
+                </span>
+              </div>
+              {item.comment && <p className="mt-0.5 text-text-secondary">{item.comment}</p>}
             </div>
-            {item.comment && <p className="mt-0.5 text-text-secondary">{item.comment}</p>}
           </div>
-        </div>
-      ))}
+        ))}
     </div>
   );
 }
