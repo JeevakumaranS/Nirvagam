@@ -3,7 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { PaymentMode, PaymentStatus } from '@nirvagam/shared';
+import { InvoiceType, PaymentMode, PaymentStatus } from '@nirvagam/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AccountingService } from './accounting.service';
 
@@ -936,6 +936,18 @@ export class BooksService {
         branch: { businessId },
         ...(customerId ? { customerId } : {}),
         documentStatus: 'POSTED',
+        invoiceType: {
+          in: [
+            InvoiceType.TAX_INVOICE,
+            InvoiceType.BILL_OF_SUPPLY,
+            InvoiceType.NON_GST,
+            InvoiceType.POS_RECEIPT,
+            InvoiceType.CREDIT_NOTE,
+            InvoiceType.DEBIT_NOTE,
+            InvoiceType.SALES_RETURN,
+          ],
+        },
+        journalEntryId: { not: null },
         paymentStatus: { in: [PaymentStatus.UNPAID, PaymentStatus.PARTIALLY_PAID] },
       },
       select: {

@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { INDIAN_STATES } from "@/lib/indian-states";
+import { validateGstin, validatePincodeForState } from "@/lib/indian-validation";
 
 const EMPTY_CUSTOMER_FORM = {
   name: "",
@@ -60,13 +61,20 @@ const EMPTY_SUPPLIER_FORM = {
   openingBalance: "0",
 };
 
-function getPartnerValidationError(phone: string, gstin: string) {
+function getPartnerValidationError(
+  phone: string,
+  gstin: string,
+  stateCode?: string,
+  pincode?: string,
+  city?: string,
+) {
   if (!/^\d{10}$/.test(phone)) {
     return "Phone number must contain exactly 10 digits.";
   }
-  if (gstin && !/^[A-Z0-9]{15}$/.test(gstin)) {
-    return "GSTIN must contain exactly 15 letters and digits.";
-  }
+  const gstinErr = validateGstin(gstin, stateCode, "GSTIN");
+  if (gstinErr) return gstinErr;
+  const pinErr = validatePincodeForState(pincode, stateCode, city, "Pincode");
+  if (pinErr) return pinErr;
   return null;
 }
 
@@ -236,6 +244,9 @@ export default function PartnersPage() {
     const validationError = getPartnerValidationError(
       custForm.phone,
       custForm.gstin,
+      billingAddresses[0]?.stateCode,
+      custForm.billingPincode,
+      custForm.billingStreet,
     );
     if (validationError) {
       toast({
@@ -334,6 +345,9 @@ export default function PartnersPage() {
     const validationError = getPartnerValidationError(
       suppForm.phone,
       suppForm.gstin,
+      suppForm.stateCode,
+      suppForm.pincode,
+      suppForm.city,
     );
     if (validationError) {
       toast({

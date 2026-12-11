@@ -10,6 +10,7 @@ import { Select } from '@/components/ui/select';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
 import { useToast } from '@/components/ui/toast';
 import { Switch } from '@/components/ui/switch';
+import { validateGstin, validatePincodeForState } from '@/lib/indian-validation';
 import { Building2, Plus, Store, Calendar, ShieldCheck, Check, Edit3, Upload } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -192,6 +193,16 @@ export default function BusinessSettingsPage() {
     e.preventDefault();
     if (!branchForm.name || !branchForm.code || !business?.id) {
       toast({ type: 'warning', title: 'Missing fields', message: 'Branch name and unique code are required.' });
+      return;
+    }
+    const gstinErr = validateGstin(branchForm.gstin, branchForm.stateCode, 'Branch GSTIN');
+    if (gstinErr) {
+      toast({ type: 'warning', title: 'Invalid GSTIN', message: gstinErr });
+      return;
+    }
+    const pinErr = validatePincodeForState(branchForm.pincode, branchForm.stateCode, branchForm.city, 'Branch pincode');
+    if (pinErr) {
+      toast({ type: 'warning', title: 'Invalid Pincode', message: pinErr });
       return;
     }
 

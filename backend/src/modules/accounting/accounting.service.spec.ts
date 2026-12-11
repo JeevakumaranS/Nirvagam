@@ -21,6 +21,37 @@ describe('AccountingService settlement account resolution', () => {
     };
     await expect(service.resolveSettlementAccount(tx, 'business-1', PaymentMode.UPI)).rejects.toThrow('bank asset account');
   });
+
+  it('resolves and provisions FREIGHT_CHARGES as an income ledger for customer-billed freight', async () => {
+    const create = jest.fn().mockResolvedValue({
+      id: 'freight-income',
+      code: '4030',
+      group: 'INCOME',
+      systemKey: 'FREIGHT_CHARGES',
+      isActive: true,
+    });
+    const tx = {
+      accountingSettings: {
+        findUnique: jest.fn().mockResolvedValue({ accountMappings: {} }),
+      },
+      chartOfAccount: {
+        findFirst: jest.fn().mockResolvedValueOnce(null),
+        findMany: jest.fn().mockResolvedValue([]),
+        create,
+      },
+    };
+
+    await expect(
+      service.findSystemAccount(tx, 'business-1', 'FREIGHT_CHARGES', '4030'),
+    ).resolves.toEqual(expect.objectContaining({ id: 'freight-income', group: 'INCOME' }));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        name: 'Freight Charges',
+        group: 'INCOME',
+        systemKey: 'FREIGHT_CHARGES',
+      }),
+    }));
+  });
 });
 
 describe('AccountingService chart of accounts', () => {
@@ -758,5 +789,48 @@ describe('AccountingService posting invariants', () => {
         { accountId: 'cash', debit: 0, credit: 100 },
       ],
     })).resolves.toEqual(expect.objectContaining({ id: 'journal-1' }));
+  });
+
+  it('posts a balanced opening stock journal debiting Inventory and crediting Owner Capital', async () => {
+    const tx = makeTransaction(undefined, [
+      { id: 'inv-1020', isCash: false, isBank: false },
+      { id: 'cap-3010', isCash: false, isBank: false },
+    ]);
+    (tx.chartOfAccount as any).findFirst = jest.fn().mockImplementation(async ({ where }: any) => {
+      const ors = where?.OR || [];
+      if (ors.some((c: any) => c.systemKey === 'INVENTORY' || c.code === '1020')) {
+        return { id: 'inv-1020', code: '1020', group: 'ASSET', isActive: true };
+      }
+      if (ors.some((c: any) => c.systemKey === 'OWNER_CAPITAL' || c.code === '3010')) {
+        return { id: 'cap-3010', code: '3010', group: 'EQUITY', isActive: true };
+      }
+      return null;
+    });
+    (tx as any).documentNumberSeries = {
+      findFirst: jest.fn().mockResolvedValue(null),
+      create: jest.fn().mockImplementation(async ({ data }: any) => ({ id: 'ser-1', ...data })),
+      update: jest.fn(),
+    };
+    (tx as any).$executeRawUnsafe = jest.fn().mockResolvedValue(undefined);
+    const service = new AccountingService({ $transaction: (callback: any) => callback(tx) } as any);
+
+    await expect(service.postOpeningStockJournal(tx, {
+      businessId: 'business-1',
+      amount: 5000,
+      reference: 'OPENING-IMP',
+      idempotencyKey: 'opening-stock:1',
+    })).resolves.toEqual(expect.objectContaining({ id: 'journal-1' }));
+
+    expect(tx.journalEntry.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ sourceType: 'OPENING_STOCK', idempotencyKey: 'opening-stock:1' }),
+    }));
+    expect(tx.journalLine.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({ accountId: 'inv-1020', debit: '5000.00', credit: '0.00' }),
+        expect.objectContaining({ accountId: 'cap-3010', debit: '0.00', credit: '5000.00' }),
+      ],
+    });
+
+    await expect(service.postOpeningStockJournal(tx, { businessId: 'business-1', amount: 0 })).resolves.toBeNull();
   });
 });

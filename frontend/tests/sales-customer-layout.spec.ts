@@ -400,7 +400,7 @@ for (const width of [1440, 767, 390]) {
   });
 }
 
-test('sales summary conditionally expands inline GST and charge details', async ({ page }) => {
+test('sales summary renders item and freight GST tables directly', async ({ page }) => {
   await setupMocks(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/sales/new', { waitUntil: 'networkidle' });
@@ -415,36 +415,29 @@ test('sales summary conditionally expands inline GST and charge details', async 
     topRows.evaluateAll((rows) =>
       rows.map((row) => row.getBoundingClientRect().height),
     );
-  const isDirectBreakdown = (section: 'gst' | 'charges') =>
-    summary.evaluate((card, sectionName) => {
-      const wrapper = card.querySelector(
-        `[data-summary-section="${sectionName}"]`,
-      );
-      const row = wrapper?.querySelector('[data-summary-row]');
-      const breakdown = wrapper?.querySelector(
-        `#sales-summary-${sectionName}-breakdown`,
-      );
-      return Boolean(
-        wrapper &&
-          row &&
-          breakdown &&
-          breakdown.parentElement === wrapper &&
-          row.nextElementSibling === breakdown,
-      );
-    }, section);
+  const isDirectBreakdown = (section: 'gst' | 'charges', breakdownId: string) =>
+    summary.evaluate(
+      (card, { sectionName, targetId }) => {
+        const wrapper = card.querySelector(
+          `[data-summary-section="${sectionName}"]`,
+        );
+        const row = wrapper?.querySelector('[data-summary-row]');
+        const breakdown = wrapper?.querySelector(`#${targetId}`);
+        return Boolean(
+          wrapper &&
+            row &&
+            breakdown &&
+            breakdown.parentElement === wrapper &&
+            row.nextElementSibling === breakdown,
+        );
+      },
+      { sectionName: section, targetId: breakdownId },
+    );
 
   await expect(topRows).toHaveCount(5);
   expect(await rowHeights()).toEqual([40, 40, 40, 40, 40]);
   await expect(summary.locator('[data-summary-section="gst"]')).toHaveCount(0);
   await expect(summary.locator('[data-summary-section="charges"]')).toHaveCount(0);
-  await expect(summary.locator('[data-summary-row="gst"]')).not.toHaveAttribute(
-    'aria-expanded',
-    /./,
-  );
-  await expect(summary.locator('[data-summary-row="charges"]')).not.toHaveAttribute(
-    'aria-expanded',
-    /./,
-  );
   await expect(summary.getByText('No extra charges added')).toHaveCount(0);
   await expect(summary.getByRole('button', { name: 'Add charge' })).toHaveCount(0);
   await expect(summary).toHaveAttribute('data-scrollable', 'false');
@@ -456,23 +449,18 @@ test('sales summary conditionally expands inline GST and charge details', async 
   await productSearch.fill('Sunflower Oil');
   await page.getByRole('button', { name: /Sunflower Oil 15L/ }).click();
 
-  const gstRow = summary.locator('[data-summary-row="gst"]');
   await expect(summary.locator('[data-summary-section="gst"]')).toHaveCount(1);
-  await expect(gstRow).toHaveAttribute('aria-expanded', 'false');
   await expect(summary.locator('[data-summary-section="charges"]')).toHaveCount(0);
-  expect(await isDirectBreakdown('gst')).toBe(true);
-  expect(await rowHeights()).toEqual([40, 40, 40, 40, 40]);
+  expect(await isDirectBreakdown('gst', 'sales-summary-items-breakdown')).toBe(true);
 
-  await gstRow.click();
-  await expect(summary.locator('#sales-summary-gst-breakdown')).toBeVisible();
-  await expect(summary.getByText('Taxable amount')).toBeVisible();
-  await expect(summary.getByText('CGST (9%)')).toBeVisible();
-  await expect(summary.getByText('SGST (9%)')).toBeVisible();
-  expect(
-    await summary
-      .locator('#sales-summary-gst-breakdown > div')
-      .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height)),
-  ).toEqual([32, 32, 32]);
+  const itemsBreakdown = summary.locator('#sales-summary-items-breakdown');
+  await expect(itemsBreakdown).toBeVisible();
+  await expect(itemsBreakdown.locator('table')).toBeVisible();
+  await expect(itemsBreakdown.getByText('Sunflower Oil 15L')).toBeVisible();
+  await expect(itemsBreakdown.getByText('₹2,100.00')).toBeVisible();
+  await expect(itemsBreakdown.getByText('9.00% / ₹189.00')).toHaveCount(2);
+  await expect(itemsBreakdown.getByText('₹2,478.00')).toBeVisible();
+  await expect(summary.getByText('Taxable amount')).toHaveCount(0);
 
   const chargesCard = page
     .locator('main section')
@@ -486,25 +474,17 @@ test('sales summary conditionally expands inline GST and charge details', async 
   const chargeAmount = chargesCard.locator('input[placeholder="0.00"]').last();
   await chargeAmount.fill('125');
 
-  const chargesRow = summary.locator('[data-summary-row="charges"]');
   await expect(summary.locator('[data-summary-section="charges"]')).toHaveCount(1);
-  await expect(chargesRow).toHaveAttribute('aria-expanded', 'false');
   await expect(summary.locator('[data-summary-section="gst"]')).toHaveCount(1);
-  expect(await isDirectBreakdown('charges')).toBe(true);
-  expect(await rowHeights()).toEqual([40, 40, 40, 40, 40]);
+  expect(await isDirectBreakdown('gst', 'sales-summary-items-breakdown')).toBe(true);
+  expect(await isDirectBreakdown('charges', 'sales-summary-charges-breakdown')).toBe(true);
 
-  await chargesRow.click();
-  await expect(summary.locator('#sales-summary-charges-breakdown')).toBeVisible();
-  await expect(
-    summary.locator('#sales-summary-charges-breakdown').getByText('Freight'),
-  ).toBeVisible();
-  await expect(
-    summary.locator('#sales-summary-charges-breakdown').getByText('₹125.00'),
-  ).toBeVisible();
+  const chargesBreakdown = summary.locator('#sales-summary-charges-breakdown');
+  await expect(chargesBreakdown).toBeVisible();
+  await expect(chargesBreakdown.locator('table')).toBeVisible();
+  await expect(chargesBreakdown.getByText('Freight')).toBeVisible();
+  await expect(chargesBreakdown.getByText('₹125.00').first()).toBeVisible();
   await expect(summary.getByRole('button', { name: 'Add charge' })).toHaveCount(0);
-  expect(await isDirectBreakdown('gst')).toBe(true);
-  expect(await isDirectBreakdown('charges')).toBe(true);
-  expect(await rowHeights()).toEqual([40, 40, 40, 40, 40]);
 
   await page.setViewportSize({ width: 1440, height: 500 });
   await expect(summary).toHaveAttribute('data-scrollable', 'true');
@@ -520,18 +500,10 @@ test('sales summary conditionally expands inline GST and charge details', async 
   await page.setViewportSize({ width: 1440, height: 900 });
   await chargesCard.getByRole('button', { name: 'Remove charge' }).click();
   await expect(summary.locator('[data-summary-section="charges"]')).toHaveCount(0);
-  await expect(summary.locator('[data-summary-row="charges"]')).not.toHaveAttribute(
-    'aria-expanded',
-    /./,
-  );
 
   await chargesCard.getByRole('button', { name: 'Add charge' }).click();
   await chargesCard.locator('input[placeholder="0.00"]').last().fill('125');
   await expect(summary.locator('[data-summary-section="charges"]')).toHaveCount(1);
-  await expect(summary.locator('[data-summary-row="charges"]')).toHaveAttribute(
-    'aria-expanded',
-    'false',
-  );
 });
 
 for (const width of [1440, 1280, 1024, 768, 390]) {
@@ -566,7 +538,6 @@ for (const width of [1440, 1280, 1024, 768, 390]) {
     await expect(summary.locator('[data-summary-row="charges"]')).toContainText('₹100.00');
     await expect(summary.locator('[data-summary-row="gst"]')).toContainText('₹0.00');
     await expect(summary.locator('[data-summary-section="gst"]')).toHaveCount(0);
-    await summary.locator('[data-summary-row="charges"]').click();
     await expect(
       summary.locator('#sales-summary-charges-breakdown').getByText('Insurance'),
     ).toBeVisible();

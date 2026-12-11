@@ -52,6 +52,74 @@ const ACCOUNTING_DOCUMENT_TYPES = new Set<string>([
 
 const ALLOWED_SALES_GST_RATES = new Set([0, 0.1, 0.25, 3, 5, 12, 18, 28]);
 
+const roundMoney = (value: number) =>
+  Math.round((value + Number.EPSILON) * 100) / 100;
+
+const resolveSalesInventoryUnitCost = (
+  balance: { averageCost?: unknown } | null | undefined,
+  fallbackPurchasePrice?: unknown,
+) => {
+  const avgCost = Number(balance?.averageCost || 0);
+  const variantCost = Number(fallbackPurchasePrice || 0);
+  return avgCost > 0 ? avgCost : Math.max(0, variantCost);
+};
+
+/**
+ * Sales freight / extra charges are billed to the customer and posted on a
+ * separate Freight Charges line so they never mix into product sales
+ * revenue while their GST is posted into Output CGST/SGST/IGST.
+ */
+const getSalesChargeBreakdown = (
+  invoiceType: string,
+  additionalCharges: number,
+  additionalChargeLines?: Array<{ amount?: number; gstRate?: number }>,
+  options: { isInterState?: boolean; sellerRegisteredForGst?: boolean } = {},
+) => {
+  const isGstChargeDocument =
+    options.sellerRegisteredForGst !== false &&
+    invoiceType !== InvoiceType.BILL_OF_SUPPLY &&
+    invoiceType !== InvoiceType.NON_GST;
+  const isInterState = Boolean(options.isInterState);
+  let taxableChargeBase = 0;
+  let chargeCgst = 0;
+  let chargeSgst = 0;
+  let chargeIgst = 0;
+
+  if (isGstChargeDocument) {
+    for (const charge of additionalChargeLines || []) {
+      const amount = roundMoney(Math.max(0, Number(charge.amount || 0)));
+      const rate = Math.max(0, Number(charge.gstRate || 0));
+      if (amount <= 0 || rate <= 0) continue;
+
+      const taxAmount = roundMoney((amount * rate) / 100);
+      taxableChargeBase += amount;
+      if (isInterState) {
+        chargeIgst += taxAmount;
+      } else {
+        const cgst = roundMoney(taxAmount / 2);
+        chargeCgst += cgst;
+        chargeSgst += roundMoney(taxAmount - cgst);
+      }
+    }
+  }
+
+  const freightChargeBase = roundMoney(Math.max(0, Number(additionalCharges || 0)));
+  const freightCgst = roundMoney(chargeCgst);
+  const freightSgst = roundMoney(chargeSgst);
+  const freightIgst = roundMoney(chargeIgst);
+  const freightTotalTax = roundMoney(freightCgst + freightSgst + freightIgst);
+
+  return {
+    freightChargeBase,
+    taxableChargeBase: roundMoney(taxableChargeBase),
+    freightCgst,
+    freightSgst,
+    freightIgst,
+    freightTotalTax,
+    freightGrossTotal: roundMoney(freightChargeBase + freightTotalTax),
+  };
+};
+
 const STOCK_OUT_DOCUMENT_TYPES = new Set<string>([
   InvoiceType.TAX_INVOICE,
   InvoiceType.BILL_OF_SUPPLY,
@@ -417,6 +485,7 @@ export class SalesService {
       select: {
         id: true,
         isTaxInclusive: true,
+        purchasePrice: true,
         product: {
           select: {
             isTaxInclusive: true,
@@ -432,6 +501,9 @@ export class SalesService {
     }
     const variantUnitMap = new Map(
       validVariants.map((variant: any) => [variant.id, variant.product?.unit]),
+    );
+    const variantPurchasePriceMap = new Map(
+      validVariants.map((variant: any) => [variant.id, Number(variant.purchasePrice || 0)]),
     );
     for (const item of dto.items) {
       const unit = variantUnitMap.get(item.variantId);
@@ -678,16 +750,24 @@ export class SalesService {
       invoiceType !== InvoiceType.BILL_OF_SUPPLY &&
       invoiceType !== InvoiceType.NON_GST;
     const taxSettings = (branch.business.taxSettings || {}) as Record<string, any>;
+    const isValidGstinValue = (val?: string | null) =>
+      Boolean(
+        val &&
+          val.trim().length === 15 &&
+          !val.toLowerCase().includes("configured in"),
+      );
     const hasSharedBranchGstin = branch.business.branches.some((b) =>
-      Boolean(b.gstin?.trim()),
+      isValidGstinValue(b.gstin),
     );
+    const hasRegistrationGstin = branch.business.gstRegistrations.length > 0;
     const sellerRegisteredForGst =
       isGstDocument &&
       Boolean(
-        branch.gstin?.trim() ||
-          branch.business.gstRegistrations.length ||
+        isValidGstinValue(branch.gstin) ||
+          hasRegistrationGstin ||
           hasSharedBranchGstin ||
-          taxSettings.gstRegistered,
+          (taxSettings.gstRegistered &&
+            (branch.gstin?.trim() || branch.business.gstRegistrations.length)),
       );
     if (invoiceType === InvoiceType.TAX_INVOICE && !sellerRegisteredForGst) {
       throw new BadRequestException(
@@ -723,7 +803,6 @@ export class SalesService {
         }
       }
     }
-    const otherChargesRevenueBase = additionalCharges;
     const resolveItemTaxInclusive = (item: CreateInvoiceDto["items"][number]) =>
       invoiceType === InvoiceType.BILL_OF_SUPPLY
         ? false
@@ -778,6 +857,15 @@ export class SalesService {
           gstRate: charge.gstRate,
         })),
         taxMode: invoiceType === InvoiceType.BILL_OF_SUPPLY ? "NONE" : "GST",
+      },
+    );
+    const salesChargeBreakdown = getSalesChargeBreakdown(
+      invoiceType,
+      additionalCharges,
+      additionalChargeLines,
+      {
+        isInterState: gstCalculation.isInterState,
+        sellerRegisteredForGst,
       },
     );
     if (invoiceType !== InvoiceType.DELIVERY_CHALLAN && gstCalculation.netTotal <= 0) {
@@ -1038,218 +1126,64 @@ export class SalesService {
         );
       }
 
+      const stockResult = shouldUpdateStock
+        ? await this.applySalesStockUpdates(tx, {
+            businessId,
+            preferredBranchId: resolvedBranchId,
+            invoiceType,
+            invoiceNumber,
+            items: gstCalculation.items.map((item) => ({
+              variantId: item.id,
+              name: item.name,
+              quantity: item.quantity,
+              purchasePrice: variantPurchasePriceMap.get(item.id) || 0,
+            })),
+          })
+        : {
+            totalCogs: billedFromDeliveryChallan
+              ? await this.computeDeliveryChallanCogs(
+                  tx,
+                  relatedInvoice!.id,
+                  resolvedBranchId,
+                  gstCalculation.items.map((item) => ({
+                    variantId: item.id,
+                    quantity: item.quantity,
+                    purchasePrice: variantPurchasePriceMap.get(item.id) || 0,
+                  })),
+                )
+              : 0,
+            movements: [] as Array<{
+              branchId: string;
+              variantId: string;
+              type: StockMovementType;
+              quantity: number;
+              unitCost: number;
+              totalCost: number;
+              notes: string;
+            }>,
+          };
+
       let journalEntryId: string | null = null;
       if (shouldPostAccounting) {
-        const [arAcc, salesAcc, cgstAcc, sgstAcc, igstAcc, roundAcc] =
-          await Promise.all([
-            this.accounting.resolveSystemAccount(
-              tx,
-              businessId,
-              "AR_CONTROL",
-              "1030",
-            ),
-            dto.incomeAccountId
-              ? Promise.resolve(incomeAccount)
-              : this.accounting.resolveSystemAccount(
-                  tx,
-                  businessId,
-                  "SALES_REVENUE",
-                  "4010",
-                ),
-            this.accounting.findSystemAccount(
-              tx,
-              businessId,
-              "OUTPUT_CGST",
-              "2021",
-            ),
-            this.accounting.findSystemAccount(
-              tx,
-              businessId,
-              "OUTPUT_SGST",
-              "2022",
-            ),
-            this.accounting.findSystemAccount(
-              tx,
-              businessId,
-              "OUTPUT_IGST",
-              "2023",
-            ),
-            this.accounting.findSystemAccount(
-              tx,
-              businessId,
-              "ROUNDING",
-              "5090",
-            ),
-          ]);
-        if (!arAcc || !salesAcc) {
-          throw new BadRequestException(
-            "Accounts receivable and sales revenue accounts must be configured",
-          );
-        }
-
-        let targetSalesAccountId = salesAcc.id;
-        if (invoiceType === InvoiceType.BILL_OF_SUPPLY && !dto.incomeAccountId) {
-          let exemptSalesAcc = await tx.chartOfAccount.findFirst({
-            where: { businessId, code: "4020" },
-          });
-          if (!exemptSalesAcc) {
-            exemptSalesAcc = await tx.chartOfAccount.create({
-              data: {
-                businessId,
-                code: "4020",
-                name: "Sales - Exempted Sales",
-                group: salesAcc.group,
-                isSystem: false,
-              },
-            });
-          }
-          targetSalesAccountId = exemptSalesAcc.id;
-        }
-
-        const initialSettlementLines: Array<{
-          accountId: string;
-          debit: number;
-          credit: number;
-          notes: string;
-          partyType?: "CUSTOMER";
-          partyId?: string;
-        }> = [];
-        if (!isCreditDocument && dto.payments?.length) {
-          for (const payment of dto.payments) {
-            const account = await this.accounting.findSystemAccount(
-              tx,
-              businessId,
-              payment.mode === PaymentMode.CASH ? "CASH_DEFAULT" : "BANK_DEFAULT",
-              payment.mode === PaymentMode.CASH ? "1010" : "1000",
-            );
-            if (!account) throw new BadRequestException("Selected Cash/Bank account is not configured");
-            initialSettlementLines.push({
-              accountId: account.id,
-              debit: payment.amount,
-              credit: 0,
-              notes: `Received by ${payment.mode}`,
-              partyType: "CUSTOMER",
-              partyId: customer.id,
-            });
-          }
-        }
-        const unpaidAmount = Math.max(0, Number((gstCalculation.netTotal - initialPaymentTotal).toFixed(2)));
-
-        const journal = await tx.journalEntry.create({
-          data: {
-            businessId,
-            entryNumber: `JRN-${invoiceNumber}`,
-            date: dto.invoiceDate ? new Date(dto.invoiceDate) : new Date(),
-            branchId,
-            narration:
-              invoiceType === InvoiceType.BILL_OF_SUPPLY
-                ? `Bill of Supply ${invoiceNumber} issued to ${customer.name}`
-                : `Sales Invoice ${invoiceNumber} issued to ${customer.name}`,
-            reference: invoiceNumber,
-            sourceType: "SALES_INVOICE",
-            isPosted: true,
-          },
+        journalEntryId = await this.postSalesMainJournal(tx, {
+          businessId,
+          branchId: resolvedBranchId,
+          customer,
+          invoiceNumber,
+          invoiceDate: dto.invoiceDate ? new Date(dto.invoiceDate) : new Date(),
+          invoiceType,
+          isCreditDocument,
+          incomeAccountId: dto.incomeAccountId ? incomeAccount?.id : undefined,
+          totalTaxable: gstCalculation.totalTaxable,
+          totalCgst: gstCalculation.totalCgst,
+          totalSgst: gstCalculation.totalSgst,
+          totalIgst: gstCalculation.totalIgst,
+          roundOffAmount: gstCalculation.roundOffAmount,
+          netTotal: gstCalculation.netTotal,
+          isInterState: gstCalculation.isInterState,
+          chargeBreakdown: salesChargeBreakdown,
+          cogsAmount: stockResult.totalCogs,
         });
-        journalEntryId = journal.id;
-
-        await tx.journalLine.createMany({
-          data: isCreditDocument
-            ? [
-                {
-                  journalEntryId: journal.id,
-                  accountId: arAcc.id,
-                  debit: 0,
-                  credit: gstCalculation.netTotal,
-                  notes: `Credit due to ${customer.name}`,
-                },
-                {
-                  journalEntryId: journal.id,
-                  accountId: targetSalesAccountId,
-                  debit: gstCalculation.totalTaxable + otherChargesRevenueBase,
-                  credit: 0,
-                  notes: "Sales reversal and other charges",
-                },
-              ]
-            : [
-                ...initialSettlementLines.map((line) => ({ ...line, journalEntryId: journal.id })),
-                ...(unpaidAmount > 0
-                  ? [{
-                  journalEntryId: journal.id,
-                  accountId: arAcc.id,
-                  debit: unpaidAmount,
-                  credit: 0,
-                  partyType: "CUSTOMER",
-                  partyId: customer.id,
-                  notes: `Receivable from ${customer.name}`,
-                }]
-                  : []),
-                {
-                  journalEntryId: journal.id,
-                  accountId: targetSalesAccountId,
-                  debit: 0,
-                  credit: gstCalculation.totalTaxable + otherChargesRevenueBase,
-                  notes:
-                    invoiceType === InvoiceType.BILL_OF_SUPPLY
-                      ? "Sales - Exempted Sales and Other Charges"
-                      : "Operating Sales Revenue and Other Charges",
-                },
-              ],
-        });
-
-        if (
-          gstCalculation.isInterState &&
-          igstAcc &&
-          gstCalculation.totalIgst > 0
-        ) {
-          await tx.journalLine.create({
-            data: {
-              journalEntryId: journal.id,
-              accountId: igstAcc.id,
-              debit: isCreditDocument ? gstCalculation.totalIgst : 0,
-              credit: isCreditDocument ? 0 : gstCalculation.totalIgst,
-              notes: "Output IGST Payable",
-            },
-          });
-        } else {
-          if (cgstAcc && gstCalculation.totalCgst > 0) {
-            await tx.journalLine.create({
-              data: {
-                journalEntryId: journal.id,
-                accountId: cgstAcc.id,
-                debit: isCreditDocument ? gstCalculation.totalCgst : 0,
-                credit: isCreditDocument ? 0 : gstCalculation.totalCgst,
-                notes: "Output CGST Payable",
-              },
-            });
-          }
-          if (sgstAcc && gstCalculation.totalSgst > 0) {
-            await tx.journalLine.create({
-              data: {
-                journalEntryId: journal.id,
-                accountId: sgstAcc.id,
-                debit: isCreditDocument ? gstCalculation.totalSgst : 0,
-                credit: isCreditDocument ? 0 : gstCalculation.totalSgst,
-                notes: "Output SGST Payable",
-              },
-            });
-          }
-        }
-
-        if (roundAcc && gstCalculation.roundOffAmount !== 0) {
-          await tx.journalLine.create({
-            data: {
-              journalEntryId: journal.id,
-              accountId: roundAcc.id,
-              debit: isCreditDocument
-                ? Math.max(0, gstCalculation.roundOffAmount)
-                : Math.max(0, -gstCalculation.roundOffAmount),
-              credit: isCreditDocument
-                ? Math.max(0, -gstCalculation.roundOffAmount)
-                : Math.max(0, gstCalculation.roundOffAmount),
-              notes: "Invoice Round-off Adjustment",
-            },
-          });
-        }
       }
 
       // 4. Create Sales Invoice Header
@@ -1334,6 +1268,7 @@ export class SalesService {
                 ? new Date(paymentInput.paymentDate)
                 : new Date(),
               reference: paymentInput.reference,
+              idempotencyKey: paymentInput.idempotencyKey || undefined,
             },
           });
           await tx.paymentAllocation.createMany({
@@ -1344,10 +1279,53 @@ export class SalesService {
             },
           });
 
+          const paymentAccount = await this.accounting.findSystemAccount(
+            tx,
+            businessId,
+            paymentInput.mode === PaymentMode.CASH ? "CASH_DEFAULT" : "BANK_DEFAULT",
+            paymentInput.mode === PaymentMode.CASH ? "1010" : "1000",
+          );
+          const receivableAccount = await this.accounting.resolveSystemAccount(
+            tx,
+            businessId,
+            "AR_CONTROL",
+            "1030",
+          );
+          if (!paymentAccount || !receivableAccount) {
+            throw new BadRequestException("Cash, bank, and accounts receivable accounts must be configured");
+          }
+          await this.accounting.createBalancedJournal(tx, {
+            businessId,
+            entryNumber: `JRN-${invoiceNumber}-PAY-${payment.id}`,
+            date: payment.paymentDate,
+            branchId: resolvedBranchId,
+            narration: `Payment received for ${invoiceNumber}`,
+            reference: paymentInput.reference || invoiceNumber,
+            sourceType: "CUSTOMER_RECEIPT",
+            sourceId: payment.id,
+            idempotencyKey: `sales-payment:${payment.id}`,
+            lines: [
+              {
+                accountId: paymentAccount.id,
+                debit: paymentInput.amount,
+                credit: 0,
+                notes: `Received by ${paymentInput.mode}`,
+              },
+              {
+                accountId: receivableAccount.id,
+                debit: 0,
+                credit: paymentInput.amount,
+                partyType: "CUSTOMER",
+                partyId: customer.id,
+                notes: `Invoice ${invoiceNumber} payment`,
+              },
+            ],
+          });
+
         }
       }
 
-      // 5. Create Line Items and Update Inventory Stock
+      // 5. Create Line Items and Record Inventory Movements
       for (const item of gstCalculation.items) {
         await tx.salesInvoiceItem.create({
           data: {
@@ -1369,184 +1347,14 @@ export class SalesService {
             totalAmount: item.totalAmount * (isCreditDocument ? -1 : 1),
           },
         });
-
-        if (shouldUpdateStock) {
-          let targetBranchId = branch.id;
-          let balance = await tx.stockBalance.findUnique({
-            where: {
-              branchId_variantId: {
-                branchId: targetBranchId,
-                variantId: item.id,
-              },
-            },
-          });
-
-          if (
-            STOCK_OUT_DOCUMENT_TYPES.has(invoiceType) &&
-            Number(balance?.quantity || 0) < item.quantity
-          ) {
-            const fallbackBalance = await tx.stockBalance.findFirst({
-              where: {
-                variantId: item.id,
-                branch: { businessId, isActive: true },
-                quantity: { gte: item.quantity },
-              },
-              orderBy: { quantity: "desc" },
-            });
-            if (fallbackBalance) {
-              balance = fallbackBalance;
-              targetBranchId = fallbackBalance.branchId;
-            }
-          }
-
-          if (STOCK_OUT_DOCUMENT_TYPES.has(invoiceType)) {
-            const primaryBalance = await tx.stockBalance.findUnique({
-              where: {
-                branchId_variantId: {
-                  branchId: resolvedBranchId,
-                  variantId: item.id,
-                },
-              },
-            });
-            const primaryQty = Math.max(0, Number(primaryBalance?.quantity || 0));
-
-            if (primaryBalance && primaryQty >= item.quantity) {
-              await tx.stockBalance.update({
-                where: { id: primaryBalance.id },
-                data: { quantity: { decrement: item.quantity } },
-              });
-              await tx.stockMovement.create({
-                data: {
-                  branchId: resolvedBranchId,
-                  variantId: item.id,
-                  type: StockMovementType.OUT_SALE,
-                  quantity: item.quantity,
-                  unitCost: item.unitPrice,
-                  totalCost: item.totalAmount,
-                  referenceId: invoice.id,
-                  notes: `Dispatched against ${invoiceNumber}`,
-                },
-              });
-            } else {
-              const branchBalances =
-                typeof tx.stockBalance.findMany === "function"
-                  ? await tx.stockBalance.findMany({
-                      where: {
-                        variantId: item.id,
-                        branch: { businessId },
-                      },
-                    })
-                  : primaryBalance
-                    ? [primaryBalance]
-                    : [];
-              const orderedBalances = [...branchBalances].sort((a, b) => {
-                if (a.branchId === resolvedBranchId) return -1;
-                if (b.branchId === resolvedBranchId) return 1;
-                return Number(b.quantity || 0) - Number(a.quantity || 0);
-              });
-              const totalAvailable = roundQuantity(
-                orderedBalances.reduce(
-                  (sum, b) => sum + Math.max(0, Number(b.quantity || 0)),
-                  0,
-                ),
-              );
-              if (roundQuantity(item.quantity) > totalAvailable) {
-                throw new BadRequestException(
-                  `Insufficient stock for ${item.name} (available: ${totalAvailable}, requested: ${item.quantity})`,
-                );
-              }
-
-              let remainingToDeduct = roundQuantity(item.quantity);
-              for (const bal of orderedBalances) {
-                if (remainingToDeduct <= 0) break;
-                const balQty = roundQuantity(Math.max(0, Number(bal.quantity || 0)));
-                if (balQty <= 0) continue;
-                const deductQty = roundQuantity(Math.min(remainingToDeduct, balQty));
-                await tx.stockBalance.update({
-                  where: { id: bal.id },
-                  data: { quantity: { decrement: deductQty } },
-                });
-                await tx.stockMovement.create({
-                  data: {
-                    branchId: bal.branchId || resolvedBranchId,
-                    variantId: item.id,
-                    type: StockMovementType.OUT_SALE,
-                    quantity: deductQty,
-                    unitCost: item.unitPrice,
-                    totalCost:
-                      item.quantity > 0
-                        ? (item.totalAmount * deductQty) / item.quantity
-                        : item.totalAmount,
-                    referenceId: invoice.id,
-                    notes: `Dispatched against ${invoiceNumber}`,
-                  },
-                });
-                remainingToDeduct = roundQuantity(remainingToDeduct - deductQty);
-              }
-            }
-          } else {
-            const balance = await tx.stockBalance.findUnique({
-              where: {
-                branchId_variantId: {
-                  branchId: resolvedBranchId,
-                  variantId: item.id,
-                },
-              },
-            });
-            if (balance) {
-              await tx.stockBalance.update({
-                where: { id: balance.id },
-                data: {
-                  quantity: STOCK_IN_DOCUMENT_TYPES.has(invoiceType)
-                    ? { increment: item.quantity }
-                    : { decrement: item.quantity },
-                },
-              });
-            } else if (STOCK_IN_DOCUMENT_TYPES.has(invoiceType)) {
-              await tx.stockBalance.create({
-                data: {
-                  branchId: resolvedBranchId,
-                  variantId: item.id,
-                  quantity: item.quantity,
-                },
-              });
-            }
-
-            await tx.stockMovement.create({
-              data: {
-                branchId: resolvedBranchId,
-                variantId: item.id,
-                type: STOCK_IN_DOCUMENT_TYPES.has(invoiceType)
-                  ? StockMovementType.RETURN_IN_CREDIT_NOTE
-                  : StockMovementType.OUT_SALE,
-                quantity: item.quantity,
-                unitCost: item.unitPrice,
-                totalCost: item.totalAmount,
-                referenceId: invoice.id,
-                notes: STOCK_IN_DOCUMENT_TYPES.has(invoiceType)
-                  ? `Returned against ${invoiceNumber}`
-                  : `Dispatched against ${invoiceNumber}`,
-              },
-            });
-          }
-
-          await tx.stockMovement.create({
-            data: {
-              branchId: targetBranchId,
-              variantId: item.id,
-              type: STOCK_IN_DOCUMENT_TYPES.has(invoiceType)
-                ? StockMovementType.RETURN_IN_CREDIT_NOTE
-                : StockMovementType.OUT_SALE,
-              quantity: item.quantity,
-              unitCost: item.unitPrice,
-              totalCost: item.totalAmount,
-              referenceId: invoice.id,
-              notes: STOCK_IN_DOCUMENT_TYPES.has(invoiceType)
-                ? `Returned against ${invoiceNumber}`
-                : `Dispatched against ${invoiceNumber}`,
-            },
-          });
-        }
+      }
+      for (const movement of stockResult.movements) {
+        await tx.stockMovement.create({
+          data: {
+            ...movement,
+            referenceId: invoice.id,
+          },
+        });
       }
 
       if (
@@ -1825,6 +1633,14 @@ export class SalesService {
       pricesIncludeTax: template.pricesIncludeTax,
       discountAmount: Number(template.discountAmount),
       additionalCharges: Number(template.additionalCharges),
+      additionalChargeLines: Array.isArray(template.additionalChargeLines)
+        ? (template.additionalChargeLines as any[]).map((charge) => ({
+            type: charge.type || "Other",
+            name: charge.name || "",
+            amount: Number(charge.amount || 0),
+            gstRate: Number(charge.gstRate || 0),
+          }))
+        : undefined,
       notes: template.notes || undefined,
       terms: template.terms || undefined,
       items: template.items.map((item) => ({
@@ -1943,6 +1759,7 @@ export class SalesService {
       select: {
         id: true,
         isTaxInclusive: true,
+        purchasePrice: true,
         product: {
           select: {
             isTaxInclusive: true,
@@ -1958,6 +1775,9 @@ export class SalesService {
     }
     const variantUnitMap = new Map(
       validVariants.map((variant: any) => [variant.id, variant.product?.unit]),
+    );
+    const variantPurchasePriceMap = new Map(
+      validVariants.map((variant: any) => [variant.id, Number(variant.purchasePrice || 0)]),
     );
     for (const item of dto.items) {
       const unit = variantUnitMap.get(item.variantId);
@@ -2032,7 +1852,7 @@ export class SalesService {
                 amount: charge.amount,
                 gstRate: charge.gstRate,
               })) as Prisma.InputJsonValue)
-            : undefined,
+            : Prisma.JsonNull,
           pricesIncludeTax: Boolean(dto.pricesIncludeTax),
           roundOff: gstCalculation.roundOffAmount,
           grandTotal: gstCalculation.netTotal,
@@ -2095,7 +1915,11 @@ export class SalesService {
       },
       include: {
         customer: true,
-        items: true,
+        items: {
+          include: {
+            variant: { select: { id: true, purchasePrice: true } },
+          },
+        },
         branch: { include: { business: true } },
       },
     });
@@ -2116,176 +1940,83 @@ export class SalesService {
       (STOCK_IN_DOCUMENT_TYPES.has(invoiceType) &&
         (invoiceType !== InvoiceType.SALES_RETURN ||
           stockTreatment === "Restock"));
+    const absNetTotal = Math.abs(Number(document.grandTotal));
+    const absTaxable = Math.abs(Number(document.taxableAmount));
+    const absCgst = Math.abs(Number(document.cgstAmount));
+    const absSgst = Math.abs(Number(document.sgstAmount));
+    const absIgst = Math.abs(Number(document.igstAmount));
+    const absRoundOff = Number(document.roundOff);
+    const documentChargeLines = Array.isArray(document.additionalChargeLines)
+      ? (document.additionalChargeLines as Array<{ amount?: number; gstRate?: number }>)
+      : undefined;
+    const salesChargeBreakdown = getSalesChargeBreakdown(
+      invoiceType,
+      Math.abs(Number(document.additionalCharges)),
+      documentChargeLines,
+      {
+        isInterState: absIgst > 0,
+        sellerRegisteredForGst: absCgst + absSgst + absIgst > 0,
+      },
+    );
 
     return this.prisma.$transaction(async (tx) => {
+      const stockResult = shouldUpdateStock
+        ? await this.applySalesStockUpdates(tx, {
+            businessId,
+            preferredBranchId: document.branchId,
+            invoiceType,
+            invoiceNumber: document.invoiceNumber,
+            items: document.items.map((item: any) => ({
+              variantId: item.variantId,
+              quantity: Number(item.quantity),
+              purchasePrice: item.variant?.purchasePrice || 0,
+            })),
+          })
+        : {
+            totalCogs: 0,
+            movements: [] as Array<{
+              branchId: string;
+              variantId: string;
+              type: StockMovementType;
+              quantity: number;
+              unitCost: number;
+              totalCost: number;
+              notes: string;
+            }>,
+          };
+
       let journalEntryId = document.journalEntryId;
 
       if (shouldPostAccounting && !journalEntryId) {
-        const [arAcc, salesAcc, cgstAcc, sgstAcc, igstAcc, roundingAcc] =
-          await Promise.all([
-            this.accounting.findSystemAccount(tx, businessId, "AR_CONTROL", "1030"),
-            this.accounting.findSystemAccount(tx, businessId, "SALES_REVENUE", "4010"),
-            this.accounting.findSystemAccount(tx, businessId, "OUTPUT_CGST", "2021"),
-            this.accounting.findSystemAccount(tx, businessId, "OUTPUT_SGST", "2022"),
-            this.accounting.findSystemAccount(tx, businessId, "OUTPUT_IGST", "2023"),
-            this.accounting.findSystemAccount(tx, businessId, "ROUNDING", "5090"),
-          ]);
-        if (!arAcc || !salesAcc) {
-          throw new BadRequestException(
-            "Accounts receivable and sales revenue accounts must be configured",
-          );
-        }
-
-        const absNetTotal = Math.abs(Number(document.grandTotal));
-        const absTaxable = Math.abs(Number(document.taxableAmount));
-        const absAdditional = Math.abs(Number(document.additionalCharges));
-        const absCgst = Math.abs(Number(document.cgstAmount));
-        const absSgst = Math.abs(Number(document.sgstAmount));
-        const absIgst = Math.abs(Number(document.igstAmount));
-        const absRoundOff = Number(document.roundOff);
-
-        const journal = await tx.journalEntry.create({
-          data: {
-            businessId,
-            entryNumber: `JRN-${document.invoiceNumber}`,
-            date: document.invoiceDate,
-            narration: `${invoiceType.replace(/_/g, " ")} ${document.invoiceNumber} posted for ${document.customer.name}`,
-            reference: document.invoiceNumber,
-            isPosted: true,
-          },
+        journalEntryId = await this.postSalesMainJournal(tx, {
+          businessId,
+          branchId: document.branchId,
+          customer: document.customer,
+          invoiceNumber: document.invoiceNumber,
+          invoiceDate: document.invoiceDate,
+          invoiceType,
+          isCreditDocument,
+          incomeAccountId: document.incomeAccountId || undefined,
+          sourceId: document.id,
+          totalTaxable: absTaxable,
+          totalCgst: absCgst,
+          totalSgst: absSgst,
+          totalIgst: absIgst,
+          roundOffAmount: absRoundOff,
+          netTotal: absNetTotal,
+          isInterState: absIgst > 0,
+          chargeBreakdown: salesChargeBreakdown,
+          cogsAmount: stockResult.totalCogs,
         });
-        journalEntryId = journal.id;
-
-        await tx.journalLine.createMany({
-          data: isCreditDocument
-            ? [
-                {
-                  journalEntryId: journal.id,
-                  accountId: arAcc.id,
-                  debit: 0,
-                  credit: absNetTotal,
-                  notes: `Credit due to ${document.customer.name}`,
-                },
-                {
-                  journalEntryId: journal.id,
-                  accountId: salesAcc.id,
-                  debit: absTaxable + absAdditional,
-                  credit: 0,
-                  notes: "Sales reversal and other charges",
-                },
-              ]
-            : [
-                {
-                  journalEntryId: journal.id,
-                  accountId: arAcc.id,
-                  debit: absNetTotal,
-                  credit: 0,
-                  notes: `Receivable from ${document.customer.name}`,
-                },
-                {
-                  journalEntryId: journal.id,
-                  accountId: salesAcc.id,
-                  debit: 0,
-                  credit: absTaxable + absAdditional,
-                  notes: "Operating Sales Revenue and Other Charges",
-                },
-              ],
-        });
-
-        if (igstAcc && absIgst > 0) {
-          await tx.journalLine.create({
-            data: {
-              journalEntryId: journal.id,
-              accountId: igstAcc.id,
-              debit: isCreditDocument ? absIgst : 0,
-              credit: isCreditDocument ? 0 : absIgst,
-              notes: "Output IGST",
-            },
-          });
-        } else {
-          if (cgstAcc && absCgst > 0) {
-            await tx.journalLine.create({
-              data: {
-                journalEntryId: journal.id,
-                accountId: cgstAcc.id,
-                debit: isCreditDocument ? absCgst : 0,
-                credit: isCreditDocument ? 0 : absCgst,
-                notes: "Output CGST",
-              },
-            });
-          }
-          if (sgstAcc && absSgst > 0) {
-            await tx.journalLine.create({
-              data: {
-                journalEntryId: journal.id,
-                accountId: sgstAcc.id,
-                debit: isCreditDocument ? absSgst : 0,
-                credit: isCreditDocument ? 0 : absSgst,
-                notes: "Output SGST",
-              },
-            });
-          }
-        }
-        if (roundingAcc && absRoundOff !== 0) {
-          const isDebit = isCreditDocument ? absRoundOff < 0 : absRoundOff > 0;
-          await tx.journalLine.create({
-            data: {
-              journalEntryId: journal.id,
-              accountId: roundingAcc.id,
-              debit: isDebit ? Math.abs(absRoundOff) : 0,
-              credit: isDebit ? 0 : Math.abs(absRoundOff),
-              notes: "Invoice Round Off",
-            },
-          });
-        }
       }
 
-      if (shouldUpdateStock) {
-        for (const item of document.items) {
-          const balance = await tx.stockBalance.findUnique({
-            where: {
-              branchId_variantId: {
-                branchId: document.branchId,
-                variantId: item.variantId,
-              },
-            },
-          });
-          const isStockIn = STOCK_IN_DOCUMENT_TYPES.has(invoiceType);
-          if (balance) {
-            await tx.stockBalance.update({
-              where: { id: balance.id },
-              data: {
-                quantity: isStockIn
-                  ? { increment: item.quantity }
-                  : { decrement: item.quantity },
-              },
-            });
-          } else if (isStockIn) {
-            await tx.stockBalance.create({
-              data: {
-                branchId: document.branchId,
-                variantId: item.variantId,
-                quantity: item.quantity,
-              },
-            });
-          }
-          await tx.stockMovement.create({
-            data: {
-              branchId: document.branchId,
-              variantId: item.variantId,
-              type: isStockIn
-                ? StockMovementType.RETURN_IN_CREDIT_NOTE
-                : StockMovementType.OUT_SALE,
-              quantity: item.quantity,
-              unitCost: item.unitPrice,
-              totalCost: item.totalAmount,
-              referenceId: document.id,
-              notes: isStockIn
-                ? `Returned against ${document.invoiceNumber}`
-                : `Dispatched against ${document.invoiceNumber}`,
-            },
-          });
-        }
+      for (const movement of stockResult.movements) {
+        await tx.stockMovement.create({
+          data: {
+            ...movement,
+            referenceId: document.id,
+          },
+        });
       }
 
       const nextPaymentStatus = calculatePaymentStatus(
@@ -2390,6 +2121,17 @@ export class SalesService {
       dueDate: proforma.dueDate.toISOString().slice(0, 10),
       discountAmount: Number(proforma.discountAmount || 0),
       additionalCharges: Number(proforma.additionalCharges || 0),
+      additionalChargeLines: Array.isArray(proforma.additionalChargeLines)
+        ? (proforma.additionalChargeLines as any[]).map((charge) => ({
+            type: charge.type || "Other",
+            name: charge.name || "",
+            amount: Number(charge.amount || 0),
+            gstRate:
+              dto.targetType === InvoiceType.BILL_OF_SUPPLY
+                ? 0
+                : Number(charge.gstRate || 0),
+          }))
+        : undefined,
       pricesIncludeTax:
         dto.targetType === InvoiceType.BILL_OF_SUPPLY ? false : proforma.pricesIncludeTax,
       billingAddress: proforma.billingAddress || undefined,
@@ -2530,6 +2272,7 @@ export class SalesService {
       include: {
         items: true,
         branch: { include: { business: true } },
+        journalEntry: { select: { status: true } },
       },
     });
 
@@ -2565,7 +2308,11 @@ export class SalesService {
         },
       });
 
-      if (wasPosted && invoice.journalEntryId) {
+      if (
+        wasPosted &&
+        invoice.journalEntryId &&
+        invoice.journalEntry?.status !== "REVERSED"
+      ) {
         await this.accounting.reverseJournal(
           tx,
           invoice.branch.businessId,
@@ -2574,6 +2321,28 @@ export class SalesService {
           `Cancellation reversal for ${invoice.invoiceNumber}: ${trimmedReason}`,
           invoice.branchId,
         );
+      }
+
+      if (wasPosted && typeof tx.journalEntry?.findFirst === "function") {
+        const freightJournal = await tx.journalEntry.findFirst({
+          where: {
+            businessId: invoice.branch.businessId,
+            sourceType: "SALES_FREIGHT",
+            sourceId: invoice.id,
+            status: "POSTED",
+          },
+          select: { id: true },
+        });
+        if (freightJournal) {
+          await this.accounting.reverseJournal(
+            tx,
+            invoice.branch.businessId,
+            freightJournal.id,
+            `JRN-CANCEL-${invoice.invoiceNumber}-FREIGHT`,
+            `Freight cancellation reversal for ${invoice.invoiceNumber}: ${trimmedReason}`,
+            invoice.branchId,
+          );
+        }
       }
 
       if (shouldReverseStock) {
@@ -2669,5 +2438,688 @@ export class SalesService {
 
       return enrichInvoiceStatuses(updated);
     });
+  }
+
+  private async isPerpetualInventory(tx: any, businessId: string) {
+    if (typeof tx.accountingSettings?.findUnique !== "function") return true;
+    const settings = await tx.accountingSettings.findUnique({
+      where: { businessId },
+      select: { inventoryMethod: true },
+    });
+    return settings?.inventoryMethod !== "PERIODIC";
+  }
+
+  private async computeDeliveryChallanCogs(
+    tx: any,
+    deliveryChallanId: string,
+    branchId: string,
+    items: Array<{ variantId: string; quantity: number; purchasePrice?: unknown }>,
+  ) {
+    if (typeof tx.stockMovement?.findMany === "function") {
+      const movements = await tx.stockMovement.findMany({
+        where: {
+          referenceId: deliveryChallanId,
+          type: StockMovementType.OUT_SALE,
+        },
+        select: { totalCost: true },
+      });
+      if (movements.length > 0) {
+        return roundMoney(
+          movements.reduce((sum: number, m: any) => sum + Number(m.totalCost || 0), 0),
+        );
+      }
+    }
+    let total = 0;
+    for (const item of items) {
+      const balance = await tx.stockBalance.findUnique({
+        where: { branchId_variantId: { branchId, variantId: item.variantId } },
+      });
+      const unitCost = resolveSalesInventoryUnitCost(balance, item.purchasePrice);
+      total = roundMoney(total + roundMoney(item.quantity * unitCost));
+    }
+    return total;
+  }
+
+  private async applySalesStockUpdates(
+    tx: any,
+    params: {
+      businessId: string;
+      preferredBranchId: string;
+      invoiceType: string;
+      invoiceNumber: string;
+      items: Array<{
+        variantId: string;
+        name?: string;
+        quantity: number;
+        purchasePrice?: unknown;
+      }>;
+    },
+  ) {
+    const { businessId, preferredBranchId, invoiceType, invoiceNumber, items } = params;
+    const isStockOut = STOCK_OUT_DOCUMENT_TYPES.has(invoiceType);
+    const movements: Array<{
+      branchId: string;
+      variantId: string;
+      type: StockMovementType;
+      quantity: number;
+      unitCost: number;
+      totalCost: number;
+      notes: string;
+    }> = [];
+    let totalCogs = 0;
+
+    for (const item of items) {
+      const qty = Number(item.quantity);
+      if (isStockOut) {
+        const primaryBalance = await tx.stockBalance.findUnique({
+          where: {
+            branchId_variantId: {
+              branchId: preferredBranchId,
+              variantId: item.variantId,
+            },
+          },
+        });
+        const primaryQty = Math.max(0, Number(primaryBalance?.quantity || 0));
+
+        if (primaryBalance && primaryQty >= qty) {
+          await tx.stockBalance.update({
+            where: { id: primaryBalance.id },
+            data: { quantity: { decrement: qty } },
+          });
+          const unitCost = roundMoney(
+            resolveSalesInventoryUnitCost(primaryBalance, item.purchasePrice),
+          );
+          const totalCost = roundMoney(qty * unitCost);
+          totalCogs = roundMoney(totalCogs + totalCost);
+          movements.push({
+            branchId: preferredBranchId,
+            variantId: item.variantId,
+            type: StockMovementType.OUT_SALE,
+            quantity: qty,
+            unitCost,
+            totalCost,
+            notes: `Dispatched against ${invoiceNumber}`,
+          });
+        } else {
+          const branchBalances =
+            typeof tx.stockBalance.findMany === "function"
+              ? await tx.stockBalance.findMany({
+                  where: {
+                    variantId: item.variantId,
+                    branch: { businessId },
+                  },
+                })
+              : primaryBalance
+                ? [primaryBalance]
+                : [];
+          const orderedBalances = [...branchBalances].sort((a, b) => {
+            if (a.branchId === preferredBranchId) return -1;
+            if (b.branchId === preferredBranchId) return 1;
+            return Number(b.quantity || 0) - Number(a.quantity || 0);
+          });
+          const totalAvailable = roundQuantity(
+            orderedBalances.reduce(
+              (sum, b) => sum + Math.max(0, Number(b.quantity || 0)),
+              0,
+            ),
+          );
+          if (roundQuantity(qty) > totalAvailable) {
+            throw new BadRequestException(
+              `Insufficient stock for ${item.name || item.variantId} (available: ${totalAvailable}, requested: ${qty})`,
+            );
+          }
+
+          let remainingToDeduct = roundQuantity(qty);
+          for (const bal of orderedBalances) {
+            if (remainingToDeduct <= 0) break;
+            const balQty = roundQuantity(Math.max(0, Number(bal.quantity || 0)));
+            if (balQty <= 0) continue;
+            const deductQty = roundQuantity(Math.min(remainingToDeduct, balQty));
+            await tx.stockBalance.update({
+              where: { id: bal.id },
+              data: { quantity: { decrement: deductQty } },
+            });
+            const unitCost = roundMoney(
+              resolveSalesInventoryUnitCost(bal, item.purchasePrice),
+            );
+            const totalCost = roundMoney(deductQty * unitCost);
+            totalCogs = roundMoney(totalCogs + totalCost);
+            movements.push({
+              branchId: bal.branchId || preferredBranchId,
+              variantId: item.variantId,
+              type: StockMovementType.OUT_SALE,
+              quantity: deductQty,
+              unitCost,
+              totalCost,
+              notes: `Dispatched against ${invoiceNumber}`,
+            });
+            remainingToDeduct = roundQuantity(remainingToDeduct - deductQty);
+          }
+        }
+      } else {
+        const balance = await tx.stockBalance.findUnique({
+          where: {
+            branchId_variantId: {
+              branchId: preferredBranchId,
+              variantId: item.variantId,
+            },
+          },
+        });
+        const unitCost = roundMoney(
+          resolveSalesInventoryUnitCost(balance, item.purchasePrice),
+        );
+        const totalCost = roundMoney(qty * unitCost);
+        totalCogs = roundMoney(totalCogs + totalCost);
+        if (balance) {
+          await tx.stockBalance.update({
+            where: { id: balance.id },
+            data: { quantity: { increment: qty } },
+          });
+        } else {
+          await tx.stockBalance.create({
+            data: {
+              branchId: preferredBranchId,
+              variantId: item.variantId,
+              quantity: qty,
+              averageCost: unitCost,
+            },
+          });
+        }
+        movements.push({
+          branchId: preferredBranchId,
+          variantId: item.variantId,
+          type: StockMovementType.RETURN_IN_CREDIT_NOTE,
+          quantity: qty,
+          unitCost,
+          totalCost,
+          notes: `Returned against ${invoiceNumber}`,
+        });
+      }
+    }
+
+    return { totalCogs, movements };
+  }
+
+  private async postSalesMainJournal(
+    tx: any,
+    params: {
+      businessId: string;
+      branchId: string;
+      customer: { id: string; name: string };
+      invoiceNumber: string;
+      invoiceDate: Date;
+      invoiceType: string;
+      isCreditDocument: boolean;
+      incomeAccountId?: string;
+      sourceId?: string;
+      entryNumberPrefix?: string;
+      totalTaxable: number;
+      totalCgst: number;
+      totalSgst: number;
+      totalIgst: number;
+      roundOffAmount: number;
+      netTotal: number;
+      isInterState: boolean;
+      chargeBreakdown: ReturnType<typeof getSalesChargeBreakdown>;
+      cogsAmount?: number;
+    },
+  ): Promise<string | null> {
+    const {
+      businessId,
+      branchId,
+      customer,
+      invoiceNumber,
+      invoiceDate,
+      invoiceType,
+      isCreditDocument,
+      incomeAccountId,
+      sourceId,
+      entryNumberPrefix,
+      totalTaxable,
+      totalCgst,
+      totalSgst,
+      totalIgst,
+      roundOffAmount,
+      netTotal,
+      isInterState,
+      chargeBreakdown,
+      cogsAmount,
+    } = params;
+
+    const effectiveCogsAmount = roundMoney(Math.max(0, Number(cogsAmount || 0)));
+    const shouldPostPerpetualCogs =
+      effectiveCogsAmount > 0 && (await this.isPerpetualInventory(tx, businessId));
+
+    const [arAcc, salesAcc, freightAcc, cgstAcc, sgstAcc, igstAcc, roundAcc, cogsAcc, inventoryAcc] =
+      await Promise.all([
+        this.accounting.resolveSystemAccount(
+          tx,
+          businessId,
+          "AR_CONTROL",
+          "1030",
+        ),
+        incomeAccountId
+          ? tx.chartOfAccount.findFirst({ where: { id: incomeAccountId, businessId, isActive: true } })
+          : this.accounting.resolveSystemAccount(
+              tx,
+              businessId,
+              "SALES_REVENUE",
+              "4010",
+            ),
+        chargeBreakdown.freightChargeBase > 0
+          ? this.accounting.findSystemAccount(tx, businessId, "FREIGHT_CHARGES", "4030")
+          : Promise.resolve(null),
+        this.accounting.findSystemAccount(tx, businessId, "OUTPUT_CGST", "2021"),
+        this.accounting.findSystemAccount(tx, businessId, "OUTPUT_SGST", "2022"),
+        this.accounting.findSystemAccount(tx, businessId, "OUTPUT_IGST", "2023"),
+        this.accounting.findSystemAccount(tx, businessId, "ROUNDING", "5090"),
+        shouldPostPerpetualCogs
+          ? this.accounting.findSystemAccount(tx, businessId, "COGS", "5010")
+          : Promise.resolve(null),
+        shouldPostPerpetualCogs
+          ? this.accounting.findSystemAccount(tx, businessId, "INVENTORY", "1020")
+          : Promise.resolve(null),
+      ]);
+    if (!arAcc || !salesAcc) {
+      throw new BadRequestException(
+        "Accounts receivable and sales revenue accounts must be configured",
+      );
+    }
+
+    let targetSalesAccountId = salesAcc.id;
+    if (invoiceType === InvoiceType.BILL_OF_SUPPLY && !incomeAccountId) {
+      let exemptSalesAcc = await tx.chartOfAccount.findFirst({
+        where: { businessId, code: "4020" },
+      });
+      if (!exemptSalesAcc) {
+        exemptSalesAcc = await tx.chartOfAccount.create({
+          data: {
+            businessId,
+            code: "4020",
+            name: "Sales - Exempted Sales",
+            group: salesAcc.group,
+            isSystem: false,
+          },
+        });
+      }
+      targetSalesAccountId = exemptSalesAcc.id;
+    }
+
+    const itemsTaxable = roundMoney(
+      Math.max(0, totalTaxable - chargeBreakdown.taxableChargeBase),
+    );
+    const invoiceArTotal = roundMoney(netTotal);
+
+    const lines: Array<{
+      journalEntryId: string;
+      accountId: string;
+      debit: number;
+      credit: number;
+      partyType?: string;
+      partyId?: string;
+      notes: string;
+    }> = [];
+
+    const journal = await tx.journalEntry.create({
+      data: {
+        businessId,
+        entryNumber: entryNumberPrefix || `JRN-${invoiceNumber}`,
+        date: invoiceDate,
+        branchId,
+        narration:
+          invoiceType === InvoiceType.BILL_OF_SUPPLY
+            ? `Bill of Supply ${invoiceNumber} issued to ${customer.name}`
+            : `Sales Invoice ${invoiceNumber} issued to ${customer.name}`,
+        reference: invoiceNumber,
+        sourceType: "SALES_INVOICE",
+        ...(sourceId ? { sourceId } : {}),
+        status: "DRAFT",
+        isPosted: false,
+      },
+    });
+
+    if (invoiceArTotal !== 0) {
+      const arDebit = isCreditDocument
+        ? Math.max(0, -invoiceArTotal)
+        : Math.max(0, invoiceArTotal);
+      const arCredit = isCreditDocument
+        ? Math.max(0, invoiceArTotal)
+        : Math.max(0, -invoiceArTotal);
+      lines.push({
+        journalEntryId: journal.id,
+        accountId: arAcc.id,
+        debit: arDebit,
+        credit: arCredit,
+        partyType: "CUSTOMER",
+        partyId: customer.id,
+        notes: isCreditDocument
+          ? `Credit due to ${customer.name}`
+          : `Receivable from ${customer.name}`,
+      });
+    }
+
+    if (itemsTaxable > 0) {
+      lines.push({
+        journalEntryId: journal.id,
+        accountId: targetSalesAccountId,
+        debit: isCreditDocument ? itemsTaxable : 0,
+        credit: isCreditDocument ? 0 : itemsTaxable,
+        notes: isCreditDocument
+          ? "Sales reversal"
+          : invoiceType === InvoiceType.BILL_OF_SUPPLY
+            ? "Sales - Exempted Sales"
+            : "Operating Sales Revenue",
+      });
+    }
+
+    if (chargeBreakdown.freightChargeBase > 0) {
+      if (!freightAcc) {
+        throw new BadRequestException(
+          "Freight Charges account must be configured",
+        );
+      }
+      lines.push({
+        journalEntryId: journal.id,
+        accountId: freightAcc.id,
+        debit: isCreditDocument ? chargeBreakdown.freightChargeBase : 0,
+        credit: isCreditDocument ? 0 : chargeBreakdown.freightChargeBase,
+        notes: isCreditDocument
+          ? "Freight Charges reversal"
+          : "Freight Charges billed to customer",
+      });
+    }
+
+    if (isInterState && igstAcc && totalIgst > 0) {
+      lines.push({
+        journalEntryId: journal.id,
+        accountId: igstAcc.id,
+        debit: isCreditDocument ? totalIgst : 0,
+        credit: isCreditDocument ? 0 : totalIgst,
+        notes: "Output IGST Payable",
+      });
+    } else {
+      if (cgstAcc && totalCgst > 0) {
+        lines.push({
+          journalEntryId: journal.id,
+          accountId: cgstAcc.id,
+          debit: isCreditDocument ? totalCgst : 0,
+          credit: isCreditDocument ? 0 : totalCgst,
+          notes: "Output CGST Payable",
+        });
+      }
+      if (sgstAcc && totalSgst > 0) {
+        lines.push({
+          journalEntryId: journal.id,
+          accountId: sgstAcc.id,
+          debit: isCreditDocument ? totalSgst : 0,
+          credit: isCreditDocument ? 0 : totalSgst,
+          notes: "Output SGST Payable",
+        });
+      }
+    }
+
+    if (roundAcc && roundOffAmount !== 0) {
+      lines.push({
+        journalEntryId: journal.id,
+        accountId: roundAcc.id,
+        debit: isCreditDocument
+          ? Math.max(0, roundOffAmount)
+          : Math.max(0, -roundOffAmount),
+        credit: isCreditDocument
+          ? Math.max(0, -roundOffAmount)
+          : Math.max(0, roundOffAmount),
+        notes: "Invoice Round-off Adjustment",
+      });
+    }
+
+    if (shouldPostPerpetualCogs && cogsAcc && inventoryAcc) {
+      lines.push({
+        journalEntryId: journal.id,
+        accountId: cogsAcc.id,
+        debit: isCreditDocument ? 0 : effectiveCogsAmount,
+        credit: isCreditDocument ? effectiveCogsAmount : 0,
+        notes: isCreditDocument ? "COGS reversal on sales return" : "Cost of goods sold",
+      });
+      lines.push({
+        journalEntryId: journal.id,
+        accountId: inventoryAcc.id,
+        debit: isCreditDocument ? effectiveCogsAmount : 0,
+        credit: isCreditDocument ? 0 : effectiveCogsAmount,
+        notes: isCreditDocument ? "Inventory restocked on sales return" : "Inventory reduction on sale",
+      });
+    }
+
+    const totalDebit = roundMoney(lines.reduce((sum, line) => sum + line.debit, 0));
+    const totalCredit = roundMoney(lines.reduce((sum, line) => sum + line.credit, 0));
+    if (totalDebit !== totalCredit) {
+      throw new BadRequestException(
+        `Sales journal is unbalanced: debit ${totalDebit.toFixed(2)} != credit ${totalCredit.toFixed(2)}`,
+      );
+    }
+
+    if (lines.length > 0) {
+      await tx.journalLine.createMany({ data: lines });
+    }
+
+    if (typeof tx.journalEntry.update === "function") {
+      await tx.journalEntry.update({
+        where: { id: journal.id },
+        data: { status: "POSTED", isPosted: true },
+      });
+    }
+
+    return journal.id;
+  }
+
+  /**
+   * Read-only audit helper that identifies legacy invoices with separate posted
+   * SALES_FREIGHT journals so they can be reviewed without mutating history.
+   */
+  async findSeparateSalesFreightJournals(businessId: string) {
+    const freightJournals = await this.prisma.journalEntry.findMany({
+      where: {
+        businessId,
+        sourceType: "SALES_FREIGHT",
+        sourceId: { not: null },
+        status: "POSTED",
+      },
+      include: { lines: true },
+      orderBy: [{ date: "asc" }, { entryNumber: "asc" }],
+    });
+
+    const invoiceIds = Array.from(
+      new Set(
+        freightJournals
+          .map((entry) => entry.sourceId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const invoices = invoiceIds.length
+      ? await this.prisma.salesInvoice.findMany({
+          where: {
+            id: { in: invoiceIds },
+            branch: { businessId },
+          },
+          include: {
+            customer: { select: { id: true, name: true } },
+            journalEntry: { include: { lines: true } },
+          },
+        })
+      : [];
+    const invoiceById = new Map(invoices.map((inv) => [inv.id, inv]));
+
+    return freightJournals.map((freightJournal) => {
+      const invoice = freightJournal.sourceId
+        ? invoiceById.get(freightJournal.sourceId)
+        : undefined;
+      return {
+        invoiceId: freightJournal.sourceId,
+        invoiceNumber: invoice?.invoiceNumber || freightJournal.reference || null,
+        documentStatus: invoice?.documentStatus || null,
+        mainJournalId: invoice?.journalEntryId || null,
+        mainEntryNumber: invoice?.journalEntry?.entryNumber || null,
+        freightJournalId: freightJournal.id,
+        freightEntryNumber: freightJournal.entryNumber,
+        freightJournalDebitTotal: roundMoney(
+          freightJournal.lines.reduce((sum, line) => sum + Number(line.debit || 0), 0),
+        ),
+      };
+    });
+  }
+
+  /**
+   * Explicit, opt-in consolidation for historical invoices that still have a
+   * separate posted SALES_FREIGHT journal. Defaults to dryRun=true and preserves
+   * immutability by reversing both split journals and posting one replacement.
+   */
+  async consolidateSeparateSalesFreightJournals(
+    businessId: string,
+    options: { dryRun?: boolean; invoiceIds?: string[]; actorId?: string } = {},
+  ) {
+    const dryRun = options.dryRun !== false;
+    const allCandidates = await this.findSeparateSalesFreightJournals(businessId);
+    const filterSet = options.invoiceIds?.length
+      ? new Set(options.invoiceIds)
+      : null;
+    const candidates = filterSet
+      ? allCandidates.filter(
+          (candidate) => candidate.invoiceId && filterSet.has(candidate.invoiceId),
+        )
+      : allCandidates;
+
+    if (dryRun || candidates.length === 0) {
+      return { dryRun: true, candidates, consolidatedCount: 0 };
+    }
+
+    const consolidated: Array<{
+      invoiceId: string;
+      invoiceNumber: string;
+      consolidatedJournalId: string | null;
+    }> = [];
+
+    for (const candidate of candidates) {
+      if (!candidate.invoiceId) continue;
+      await this.prisma.$transaction(async (tx) => {
+        const invoice = await tx.salesInvoice.findFirst({
+          where: { id: candidate.invoiceId!, branch: { businessId } },
+          include: {
+            customer: true,
+            branch: { include: { business: true } },
+            journalEntry: true,
+          },
+        });
+        if (!invoice || invoice.documentStatus !== DocumentStatus.POSTED) return;
+
+        const freightJournal = await tx.journalEntry.findFirst({
+          where: {
+            id: candidate.freightJournalId,
+            businessId,
+            sourceType: "SALES_FREIGHT",
+            sourceId: invoice.id,
+            status: "POSTED",
+          },
+        });
+        if (!freightJournal) return;
+
+        const reason = `Consolidate separate freight journal ${freightJournal.entryNumber} into ${invoice.invoiceNumber}`;
+        await this.accounting.reverseJournal(
+          tx,
+          businessId,
+          freightJournal.id,
+          `JRN-CONSOLIDATE-FRT-${invoice.invoiceNumber}`,
+          reason,
+          invoice.branchId,
+          options.actorId,
+        );
+
+        if (invoice.journalEntryId && invoice.journalEntry?.status === "POSTED") {
+          await this.accounting.reverseJournal(
+            tx,
+            businessId,
+            invoice.journalEntryId,
+            `JRN-CONSOLIDATE-SLS-${invoice.invoiceNumber}`,
+            reason,
+            invoice.branchId,
+            options.actorId,
+          );
+        }
+
+        const invoiceType = invoice.invoiceType as InvoiceType;
+        const isCreditDocument =
+          invoiceType === InvoiceType.CREDIT_NOTE ||
+          invoiceType === InvoiceType.SALES_RETURN;
+        const absCgst = Math.abs(Number(invoice.cgstAmount));
+        const absSgst = Math.abs(Number(invoice.sgstAmount));
+        const absIgst = Math.abs(Number(invoice.igstAmount));
+        const documentChargeLines = Array.isArray(invoice.additionalChargeLines)
+          ? (invoice.additionalChargeLines as Array<{
+              amount?: number;
+              gstRate?: number;
+            }>)
+          : undefined;
+        const chargeBreakdown = getSalesChargeBreakdown(
+          invoiceType,
+          Math.abs(Number(invoice.additionalCharges)),
+          documentChargeLines,
+          {
+            isInterState: absIgst > 0,
+            sellerRegisteredForGst: absCgst + absSgst + absIgst > 0,
+          },
+        );
+
+        const consolidatedJournalId = await this.postSalesMainJournal(tx, {
+          businessId,
+          branchId: invoice.branchId,
+          customer: invoice.customer,
+          invoiceNumber: invoice.invoiceNumber,
+          invoiceDate: invoice.invoiceDate,
+          invoiceType,
+          isCreditDocument,
+          incomeAccountId: invoice.incomeAccountId || undefined,
+          sourceId: invoice.id,
+          entryNumberPrefix: `JRN-${invoice.invoiceNumber}-CONSOLIDATED`,
+          totalTaxable: Math.abs(Number(invoice.taxableAmount)),
+          totalCgst: absCgst,
+          totalSgst: absSgst,
+          totalIgst: absIgst,
+          roundOffAmount: Number(invoice.roundOff),
+          netTotal: Math.abs(Number(invoice.grandTotal)),
+          isInterState: absIgst > 0,
+          chargeBreakdown,
+        });
+
+        await tx.salesInvoice.update({
+          where: { id: invoice.id },
+          data: { journalEntryId: consolidatedJournalId },
+        });
+        await tx.auditLog.create({
+          data: {
+            tenantId: invoice.branch.business.tenantId,
+            businessId,
+            userId: options.actorId || null,
+            action: "CONSOLIDATE_FREIGHT_JOURNAL",
+            entityType: "SalesInvoice",
+            entityId: invoice.id,
+            diff: {
+              reversedFreightJournalId: freightJournal.id,
+              reversedMainJournalId: invoice.journalEntryId,
+              consolidatedJournalId,
+            },
+          },
+        });
+        consolidated.push({
+          invoiceId: invoice.id,
+          invoiceNumber: invoice.invoiceNumber,
+          consolidatedJournalId,
+        });
+      });
+    }
+
+    return {
+      dryRun: false,
+      candidates,
+      consolidatedCount: consolidated.length,
+      consolidated,
+    };
   }
 }

@@ -123,7 +123,7 @@ export interface GstCalculationOptions {
   pricesIncludeTax?: boolean;
   sellerRegisteredForGst?: boolean;
   otherCharges?: number;
-  taxableCharges?: Array<{ amount: number; gstRate: number }>;
+  taxableCharges?: Array<GstTaxableChargeInput>;
   taxMode?: "GST" | "NONE";
 }
 
@@ -206,6 +206,28 @@ export interface GstTaxCalculationItem {
   discountAmount?: number;
   gstRate: number;
   isTaxInclusive?: boolean;
+  cessRate?: number;
+  cessFixedPerUnit?: number;
+}
+
+export interface GstTaxableChargeInput {
+  name?: string;
+  sacCode?: string;
+  amount: number;
+  discountAmount?: number;
+  gstRate: number;
+  isCompositeSupply?: boolean;
+  cessRate?: number;
+}
+
+export interface GstSlabSummaryRow {
+  gstRate: number;
+  taxableValue: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
+  cessAmount: number;
+  totalTax: number;
 }
 
 export interface GstCalculationResult {
@@ -214,9 +236,11 @@ export interface GstCalculationResult {
   totalCgst: number;
   totalSgst: number;
   totalIgst: number;
+  totalCess: number;
   totalTax: number;
   roundOffAmount: number;
   netTotal: number;
+  slabSummary: GstSlabSummaryRow[];
   items: Array<
     GstTaxCalculationItem & {
       taxableValue: number;
@@ -226,6 +250,7 @@ export interface GstCalculationResult {
       sgstAmount: number;
       igstRate: number;
       igstAmount: number;
+      cessAmount: number;
       totalAmount: number;
     }
   >;
@@ -271,7 +296,40 @@ export function calculateGstInvoice(
   let totalCgst = 0;
   let totalSgst = 0;
   let totalIgst = 0;
+  let totalCess = 0;
   let allocatedInvoiceDiscount = 0;
+
+  const slabMap = new Map<number, GstSlabSummaryRow>();
+  const addToSlab = (
+    rate: number,
+    taxable: number,
+    cgst: number,
+    sgst: number,
+    igst: number,
+    cess: number,
+  ) => {
+    const existing = slabMap.get(rate) || {
+      gstRate: rate,
+      taxableValue: 0,
+      cgstAmount: 0,
+      sgstAmount: 0,
+      igstAmount: 0,
+      cessAmount: 0,
+      totalTax: 0,
+    };
+    existing.taxableValue = roundMoney(existing.taxableValue + taxable);
+    existing.cgstAmount = roundMoney(existing.cgstAmount + cgst);
+    existing.sgstAmount = roundMoney(existing.sgstAmount + sgst);
+    existing.igstAmount = roundMoney(existing.igstAmount + igst);
+    existing.cessAmount = roundMoney(existing.cessAmount + cess);
+    existing.totalTax = roundMoney(
+      existing.cgstAmount + existing.sgstAmount + existing.igstAmount,
+    );
+    slabMap.set(rate, existing);
+  };
+
+  let principalSupplyRate = 0;
+  let principalSupplyTaxable = -1;
 
   const calculatedItems = lines.map(
     ({ item, rate, taxableValue: initialTaxableValue }, index) => {
@@ -288,20 +346,36 @@ export function calculateGstInvoice(
       const taxableValue = roundMoney(
         Math.max(0, initialTaxableValue - allocatedDiscount),
       );
-      const totalItemTax = roundMoney((taxableValue * rate) / 100);
+      if (taxableValue > principalSupplyTaxable) {
+        principalSupplyTaxable = taxableValue;
+        principalSupplyRate = rate;
+      }
       const cgstRate = isInterState ? 0 : rate / 2;
       const sgstRate = isInterState ? 0 : rate / 2;
       const igstRate = isInterState ? rate : 0;
-      const cgstAmount = isInterState ? 0 : roundMoney(totalItemTax / 2);
+      const cgstAmount = isInterState
+        ? 0
+        : roundMoney((taxableValue * cgstRate) / 100);
       const sgstAmount = isInterState
         ? 0
-        : roundMoney(totalItemTax - cgstAmount);
-      const igstAmount = isInterState ? totalItemTax : 0;
+        : roundMoney((taxableValue * sgstRate) / 100);
+      const igstAmount = isInterState
+        ? roundMoney((taxableValue * igstRate) / 100)
+        : 0;
+      const cessAmount = sellerRegistered
+        ? roundMoney(
+            (taxableValue * Math.max(0, item.cessRate || 0)) / 100 +
+              Math.max(0, item.quantity) * Math.max(0, item.cessFixedPerUnit || 0),
+          )
+        : 0;
+      const totalItemTax = roundMoney(cgstAmount + sgstAmount + igstAmount);
 
-      totalTaxable += taxableValue;
-      totalCgst += cgstAmount;
-      totalSgst += sgstAmount;
-      totalIgst += igstAmount;
+      totalTaxable = roundMoney(totalTaxable + taxableValue);
+      totalCgst = roundMoney(totalCgst + cgstAmount);
+      totalSgst = roundMoney(totalSgst + sgstAmount);
+      totalIgst = roundMoney(totalIgst + igstAmount);
+      totalCess = roundMoney(totalCess + cessAmount);
+      addToSlab(rate, taxableValue, cgstAmount, sgstAmount, igstAmount, cessAmount);
 
       return {
         ...item,
@@ -312,7 +386,8 @@ export function calculateGstInvoice(
         sgstAmount,
         igstRate,
         igstAmount,
-        totalAmount: roundMoney(taxableValue + totalItemTax),
+        cessAmount,
+        totalAmount: roundMoney(taxableValue + totalItemTax + cessAmount),
       };
     },
   );
@@ -321,44 +396,63 @@ export function calculateGstInvoice(
   let chargeCgst = 0;
   let chargeSgst = 0;
   let chargeIgst = 0;
+  let chargeCess = 0;
   if (sellerRegistered && options.taxMode !== "NONE") {
     for (const charge of options.taxableCharges || []) {
-      const amount = roundMoney(Math.max(0, charge.amount || 0));
-      const rate = Math.max(0, charge.gstRate || 0);
-      if (amount <= 0 || rate <= 0) continue;
-
-      const taxAmount = roundMoney((amount * rate) / 100);
-      taxableChargeAmount += amount;
-      if (isInterState) {
-        chargeIgst += taxAmount;
-      } else {
-        const cgstAmount = roundMoney(taxAmount / 2);
-        chargeCgst += cgstAmount;
-        chargeSgst += roundMoney(taxAmount - cgstAmount);
+      const amount = roundMoney(
+        Math.max(0, (charge.amount || 0) - (charge.discountAmount || 0)),
+      );
+      const rate = charge.isCompositeSupply
+        ? principalSupplyRate
+        : Math.max(0, charge.gstRate || 0);
+      if (amount <= 0) continue;
+      if (rate <= 0 && !charge.isCompositeSupply && (charge.cessRate || 0) <= 0) {
+        continue;
       }
+
+      const cgstAmount = isInterState
+        ? 0
+        : roundMoney((amount * (rate / 2)) / 100);
+      const sgstAmount = isInterState
+        ? 0
+        : roundMoney((amount * (rate / 2)) / 100);
+      const igstAmount = isInterState
+        ? roundMoney((amount * rate) / 100)
+        : 0;
+      const cessAmount = roundMoney(
+        (amount * Math.max(0, charge.cessRate || 0)) / 100,
+      );
+      taxableChargeAmount = roundMoney(taxableChargeAmount + amount);
+      chargeCgst = roundMoney(chargeCgst + cgstAmount);
+      chargeSgst = roundMoney(chargeSgst + sgstAmount);
+      chargeIgst = roundMoney(chargeIgst + igstAmount);
+      chargeCess = roundMoney(chargeCess + cessAmount);
+      addToSlab(rate, amount, cgstAmount, sgstAmount, igstAmount, cessAmount);
     }
   }
 
-  totalTaxable += taxableChargeAmount;
-  totalCgst += chargeCgst;
-  totalSgst += chargeSgst;
-  totalIgst += chargeIgst;
-  totalTaxable = roundMoney(totalTaxable);
-  totalCgst = roundMoney(totalCgst);
-  totalSgst = roundMoney(totalSgst);
-  totalIgst = roundMoney(totalIgst);
+  totalTaxable = roundMoney(totalTaxable + taxableChargeAmount);
+  totalCgst = roundMoney(totalCgst + chargeCgst);
+  totalSgst = roundMoney(totalSgst + chargeSgst);
+  totalIgst = roundMoney(totalIgst + chargeIgst);
+  totalCess = roundMoney(totalCess + chargeCess);
   const untaxedAdditionalCharges = Math.max(
     0,
-    Math.max(0, options.otherCharges || 0) - taxableChargeAmount,
+    roundMoney(Math.max(0, options.otherCharges || 0) - taxableChargeAmount),
   );
-  const rawTotal =
+  const rawTotal = roundMoney(
     totalTaxable +
-    totalCgst +
-    totalSgst +
-    totalIgst +
-    untaxedAdditionalCharges;
+      totalCgst +
+      totalSgst +
+      totalIgst +
+      totalCess +
+      untaxedAdditionalCharges,
+  );
   const roundedNetTotal = Math.round(rawTotal);
   const roundOffAmount = roundMoney(roundedNetTotal - rawTotal);
+  const slabSummary = Array.from(slabMap.values())
+    .filter((s) => s.taxableValue > 0 || s.totalTax > 0)
+    .sort((a, b) => a.gstRate - b.gstRate);
 
   return {
     isInterState,
@@ -366,9 +460,11 @@ export function calculateGstInvoice(
     totalCgst,
     totalSgst,
     totalIgst,
+    totalCess,
     totalTax: roundMoney(totalCgst + totalSgst + totalIgst),
     roundOffAmount,
     netTotal: roundedNetTotal,
+    slabSummary,
     items: calculatedItems,
   };
 }

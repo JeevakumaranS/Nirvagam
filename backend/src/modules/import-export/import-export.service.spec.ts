@@ -222,4 +222,57 @@ describe('ImportExportService templates and catalog parsing', () => {
       expect.objectContaining({ quantity: 18 }),
     );
   });
+
+  it('posts one consolidated opening stock journal per branch on catalog import without affecting purchases', async () => {
+    const pcsUnit = { id: 'unit-1', name: 'Pieces', symbol: 'PCS', isDefault: true, decimalPlaces: 0, quantityType: 'WHOLE' };
+    const prisma: any = {
+      unit: { findMany: jest.fn().mockResolvedValue([pcsUnit]), findFirst: jest.fn().mockResolvedValue(pcsUnit) },
+      category: { findMany: jest.fn().mockResolvedValue([]) },
+      brand: { findMany: jest.fn().mockResolvedValue([]) },
+      taxRate: { findMany: jest.fn().mockResolvedValue([{ id: 'tax-5', rate: 5, isDefault: true }]) },
+      branch: { findMany: jest.fn().mockResolvedValue([{ id: 'branch-1', code: 'HQ' }]), findFirst: jest.fn().mockResolvedValue({ id: 'branch-1', code: 'HQ' }) },
+      product: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
+      productVariant: { findFirst: jest.fn().mockResolvedValue({ id: 'var-1', sku: 'SKU-1' }), findMany: jest.fn().mockResolvedValue([]) },
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      $transaction: jest.fn().mockImplementation(async (cb: any) => cb({ id: 'tx-1' })),
+      importExportJob: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'job-open-1',
+          businessId: 'business-1',
+          fileName: 'opening.xlsx',
+          operation: 'catalog',
+          mode: 'CREATE_OR_UPDATE',
+          validation: {
+            rows: [
+              { __row: 2, __sheet: 'Standard Products', __kind: 'standard_product', name: 'Item A', sku: 'SKU-A', unit: 'PCS', taxRate: 5, purchasePrice: 50, mrp: 80, retailPrice: 70, minStockLevel: 1, openingStock: 10, openingStockBranch: 'HQ' },
+              { __row: 3, __sheet: 'Standard Products', __kind: 'standard_product', name: 'Item B', sku: 'SKU-B', unit: 'PCS', taxRate: 5, purchasePrice: 25, mrp: 40, retailPrice: 35, minStockLevel: 1, openingStock: 4, openingStockBranch: 'HQ' },
+            ],
+          },
+        }),
+        update: jest.fn().mockImplementation(({ data }) => Promise.resolve({ id: 'job-open-1', ...data })),
+      },
+    };
+    const productsMock: any = {
+      create: jest.fn().mockImplementation((_b: any, _br: any, dto: any) => Promise.resolve({ id: `prod-${dto.sku}`, ...dto })),
+      updateProduct: jest.fn(),
+      stockOperation: jest.fn().mockResolvedValue({ id: 'mov-1' }),
+    };
+    const accountingMock: any = {
+      postOpeningStockJournal: jest.fn().mockResolvedValue({ id: 'jrn-open-1' }),
+    };
+    const instance = new ImportExportService(prisma, productsMock, new ImportExportRegistry(), accountingMock);
+    const result: any = await (instance as any).process(user as any, 'job-open-1');
+
+    expect(result.status).toBe('COMPLETED');
+    expect(accountingMock.postOpeningStockJournal).toHaveBeenCalledTimes(1);
+    expect(accountingMock.postOpeningStockJournal).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        businessId: 'business-1',
+        branchId: 'branch-1',
+        amount: 600,
+        idempotencyKey: 'opening-stock-import:job-open-1:branch-1',
+      }),
+    );
+  });
 });

@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateJournalDto } from './dto/create-journal.dto';
-import { PaginationParams, PaymentMode } from '@nirvagam/shared';
+import { InvoiceType, PaginationParams, PaymentMode } from '@nirvagam/shared';
 import { ImportBankStatementDto } from './dto/bank-reconciliation.dto';
 import * as XLSX from 'xlsx';
 import ExcelJS from 'exceljs';
@@ -47,7 +47,7 @@ const ESSENTIAL_SYSTEM_ACCOUNTS = [
   { key: 'SERVICE_INCOME', code: '4020', name: 'Service Income', group: 'INCOME', subGroup: 'Service Income' },
   { key: 'COGS', code: '5010', name: 'Cost of Goods Sold (COGS)', group: 'EXPENSE', subGroup: 'COGS' },
   { key: 'PURCHASES', code: '5020', name: 'Purchase Expenses', group: 'EXPENSE', subGroup: 'Purchases' },
-  { key: 'FREIGHT_OUTWARD', code: '5045', name: 'Freight Outward', group: 'EXPENSE', subGroup: 'Transport' },
+  { key: 'FREIGHT_CHARGES', code: '4030', name: 'Freight Charges', group: 'INCOME', subGroup: 'Other Income' },
   { key: 'INPUT_CGST', code: '1051', name: 'Input CGST', group: 'ASSET', subGroup: 'Input GST' },
   { key: 'INPUT_SGST', code: '1052', name: 'Input SGST', group: 'ASSET', subGroup: 'Input GST' },
   { key: 'INPUT_IGST', code: '1053', name: 'Input IGST', group: 'ASSET', subGroup: 'Input GST' },
@@ -59,6 +59,16 @@ const ESSENTIAL_SYSTEM_ACCOUNTS = [
   { key: 'OWNER_DRAWINGS', code: '3030', name: "Owner's Drawings", group: 'EQUITY', subGroup: "Owner's Drawings" },
   { key: 'CURRENT_YEAR_PROFIT_LOSS', code: '3040', name: 'Current Year Profit/Loss', group: 'EQUITY', subGroup: 'Current Year Profit/Loss' },
 ] as const;
+
+const ACCOUNTING_RECEIVABLE_DOCUMENT_TYPES = [
+  InvoiceType.TAX_INVOICE,
+  InvoiceType.BILL_OF_SUPPLY,
+  InvoiceType.NON_GST,
+  InvoiceType.POS_RECEIPT,
+  InvoiceType.CREDIT_NOTE,
+  InvoiceType.DEBIT_NOTE,
+  InvoiceType.SALES_RETURN,
+];
 
 @Injectable()
 export class AccountingService {
@@ -110,7 +120,12 @@ export class AccountingService {
    */
   private async nextJournalNumber(tx: any, businessId: string, branchId?: string, date = new Date(), prefix = 'JRN-MANUAL-') {
     await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', `accounting-journal:${businessId}`);
-    const documentType = prefix === 'JRN-MANUAL-' ? 'JRN' : 'JRN-REVERSAL';
+    const documentType =
+      prefix === 'JRN-MANUAL-'
+        ? 'JRN'
+        : prefix === 'JRN-OPENING-STOCK-'
+          ? 'JRN-OPENING-STOCK'
+          : 'JRN-REVERSAL';
     const currentYear = date.getUTCFullYear();
     const series = await tx.documentNumberSeries.findFirst({
       where: { businessId, branchId: branchId || null, documentType, isActive: true },
@@ -272,7 +287,7 @@ export class AccountingService {
     const expectedGroup: Record<string, string> = {
       AR_CONTROL: 'ASSET', INVENTORY: 'ASSET', INPUT_CGST: 'ASSET', INPUT_SGST: 'ASSET', INPUT_IGST: 'ASSET',
       AP_CONTROL: 'LIABILITY', OUTPUT_CGST: 'LIABILITY', OUTPUT_SGST: 'LIABILITY', OUTPUT_IGST: 'LIABILITY',
-      SALES_REVENUE: 'INCOME', SERVICE_INCOME: 'INCOME', COGS: 'EXPENSE', PURCHASES: 'EXPENSE', FREIGHT_OUTWARD: 'EXPENSE', RETAINED_EARNINGS: 'EQUITY',
+      SALES_REVENUE: 'INCOME', SERVICE_INCOME: 'INCOME', COGS: 'EXPENSE', PURCHASES: 'EXPENSE', FREIGHT_CHARGES: 'INCOME', RETAINED_EARNINGS: 'EQUITY',
     };
     if (systemKey === 'CASH_DEFAULT' && !account.isCash) throw new BadRequestException('CASH_DEFAULT must map to an account marked as cash');
     if (systemKey === 'BANK_DEFAULT' && !account.isBank) throw new BadRequestException('BANK_DEFAULT must map to an account marked as bank');
@@ -768,6 +783,20 @@ export class AccountingService {
   }
 
   private async ensureEssentialAccountsAndMappings(tx: any, businessId: string) {
+    // Freight Outward is no longer a system-managed account. Keep any old
+    // ledger for historical reporting, but make it an ordinary COA account.
+    if (typeof tx.chartOfAccount?.findMany === 'function' && typeof tx.chartOfAccount?.update === 'function') {
+      const legacyFreightOutward = await tx.chartOfAccount.findMany({
+        where: { businessId, systemKey: 'FREIGHT_OUTWARD' },
+        select: { id: true },
+      });
+      for (const account of legacyFreightOutward) {
+        await tx.chartOfAccount.update({
+          where: { id: account.id },
+          data: { systemKey: null, isSystem: false },
+        });
+      }
+    }
     const accountsByKey = new Map<string, any>();
     for (const definition of ESSENTIAL_SYSTEM_ACCOUNTS) {
       let account = await tx.chartOfAccount.findFirst({ where: { businessId, systemKey: definition.key } });
@@ -776,7 +805,9 @@ export class AccountingService {
       }
       if (!account) {
         account = await tx.chartOfAccount.findFirst({ where: { businessId, code: definition.code } });
-        if (account && account.group === definition.group && !account.systemKey) {
+        const canAdoptLegacyFreightCharges =
+          definition.key === 'FREIGHT_CHARGES' && account?.systemKey === 'FREIGHT_OUTWARD_INCOME';
+        if (account && account.group === definition.group && (!account.systemKey || canAdoptLegacyFreightCharges)) {
           account = await tx.chartOfAccount.update({ where: { id: account.id }, data: { systemKey: definition.key, isActive: true, isSystem: true } });
         }
       }
@@ -834,6 +865,7 @@ export class AccountingService {
       }
     }
     const mergedMappings = { ...current, ...mappings };
+    delete mergedMappings.FREIGHT_OUTWARD;
     if (!existing) {
       return tx.accountingSettings.create({ data: { businessId, accountMappings: mergedMappings } });
     }
@@ -1239,6 +1271,78 @@ export class AccountingService {
     return entry;
   }
 
+  /**
+   * Records migrated/opening inventory stock in Accounting without touching
+   * Purchases or Accounts Payable: Dr 1020 Inventory / Cr 3010 Owner's Capital.
+   */
+  async postOpeningStockJournal(
+    tx: any,
+    params: {
+      businessId: string;
+      branchId?: string | null;
+      date?: Date;
+      amount: number;
+      reference?: string;
+      narration?: string;
+      idempotencyKey?: string;
+      actorId?: string;
+    },
+  ) {
+    const roundedAmount = Number(this.decimal(params.amount || 0).toFixed(2));
+    if (roundedAmount <= 0) return null;
+
+    if (params.idempotencyKey && tx.journalEntry?.findFirst) {
+      const existing = await tx.journalEntry.findFirst({
+        where: { businessId: params.businessId, idempotencyKey: params.idempotencyKey },
+      });
+      if (existing) return existing;
+    }
+
+    const [inventoryAcc, ownerCapitalAcc, retainedEarningsAcc] = await Promise.all([
+      this.findSystemAccount(tx, params.businessId, 'INVENTORY', '1020'),
+      this.findSystemAccount(tx, params.businessId, 'OWNER_CAPITAL', '3010'),
+      this.findSystemAccount(tx, params.businessId, 'RETAINED_EARNINGS', '3020'),
+    ]);
+    const equityAcc = ownerCapitalAcc || retainedEarningsAcc;
+    if (!inventoryAcc || !equityAcc) return null;
+
+    const postingDate = params.date && !Number.isNaN(params.date.getTime()) ? params.date : new Date();
+    const entryNumber = await this.nextJournalNumber(
+      tx,
+      params.businessId,
+      params.branchId || undefined,
+      postingDate,
+      'JRN-OPENING-STOCK-',
+    );
+
+    return this.createBalancedJournal(tx, {
+      businessId: params.businessId,
+      entryNumber,
+      date: postingDate,
+      branchId: params.branchId || undefined,
+      skipBackdatedCheck: true,
+      narration: params.narration || 'Opening stock inventory valuation',
+      reference: params.reference || 'OPENING-STOCK',
+      sourceType: 'OPENING_STOCK',
+      idempotencyKey: params.idempotencyKey,
+      createdById: params.actorId,
+      lines: [
+        {
+          accountId: inventoryAcc.id,
+          debit: roundedAmount,
+          credit: 0,
+          notes: params.narration || 'Opening inventory stock balance',
+        },
+        {
+          accountId: equityAcc.id,
+          debit: 0,
+          credit: roundedAmount,
+          notes: 'Opening stock capital offset',
+        },
+      ],
+    });
+  }
+
   async resolveSystemAccount(tx: any, businessId: string, systemKey: string, fallbackCode?: string) {
     const configured = tx.accountingSettings?.findUnique
       ? await tx.accountingSettings.findUnique({ where: { businessId }, select: { accountMappings: true } })
@@ -1301,9 +1405,51 @@ export class AccountingService {
     const mappedId = (configured?.accountMappings as Record<string, unknown> | null)?.[systemKey];
     if (typeof mappedId === 'string' && mappedId) {
       const mapped = await tx.chartOfAccount.findFirst({ where: { businessId, id: mappedId, isActive: true } });
-      if (mapped) this.validateSystemAccountMapping(systemKey, mapped);
-      return mapped;
+      if (mapped) {
+        this.validateSystemAccountMapping(systemKey, mapped);
+        return mapped;
+      }
     }
+
+    if (systemKey === 'FREIGHT_CHARGES') {
+      const freightCharges = await tx.chartOfAccount.findFirst({
+        where: {
+          businessId,
+          isActive: true,
+          group: 'INCOME',
+          OR: [
+            { systemKey: 'FREIGHT_CHARGES' },
+            { systemKey: 'FREIGHT_OUTWARD_INCOME' },
+            { code: '4030' },
+          ],
+        },
+      });
+      if (freightCharges) return freightCharges;
+
+      if (typeof tx.chartOfAccount?.create === 'function') {
+        const existingCodes = await tx.chartOfAccount.findMany({
+          where: { businessId },
+          select: { code: true },
+        });
+        const usedCodes = new Set(existingCodes.map((account: { code: string }) => account.code));
+        let codeNumber = 4030;
+        while (usedCodes.has(String(codeNumber))) codeNumber += 10;
+        return tx.chartOfAccount.create({
+          data: {
+            businessId,
+            code: String(codeNumber),
+            name: 'Freight Charges',
+            group: 'INCOME',
+            subGroup: 'Other Income',
+            systemKey: 'FREIGHT_CHARGES',
+            isSystem: true,
+            isActive: true,
+            description: 'Customer-collected freight and additional charges',
+          },
+        });
+      }
+    }
+
     return tx.chartOfAccount.findFirst({
       where: { businessId, isActive: true, OR: [{ systemKey }, ...(fallbackCode ? [{ code: fallbackCode }] : [])] },
     });
@@ -1363,6 +1509,19 @@ export class AccountingService {
         });
       }
       if (payment) await tx.paymentAllocation.deleteMany({ where: { paymentId: payment.id } });
+    }
+    if (original.sourceType === 'SALES_INVOICE' && original.sourceId) {
+      const salesInv = await tx.salesInvoice.findUnique({
+        where: { id: original.sourceId },
+        select: { id: true, invoiceType: true, paidAmount: true },
+      });
+      if (salesInv && salesInv.invoiceType === 'POS_RECEIPT' && Number(salesInv.paidAmount) > 0) {
+        await tx.paymentAllocation.deleteMany({ where: { salesInvoiceId: salesInv.id } });
+        await tx.salesInvoice.update({
+          where: { id: salesInv.id },
+          data: { paidAmount: 0, paymentStatus: 'UNPAID' },
+        });
+      }
     }
     if (original.sourceType === 'SUPPLIER_PAYMENT' || original.sourceType === 'BOOKS_PAYMENT_SUPPLIER') {
       const purchasePayment = await tx.purchasePayment.findFirst({
@@ -1768,6 +1927,8 @@ export class AccountingService {
         ...branchFilter,
         invoiceDate: { lte: asOf },
         documentStatus: 'POSTED',
+        invoiceType: { in: ACCOUNTING_RECEIVABLE_DOCUMENT_TYPES },
+        journalEntryId: { not: null },
       },
       include: {
         customer: { select: { id: true, name: true, phone: true, gstin: true } },

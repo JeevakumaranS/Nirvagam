@@ -11,6 +11,7 @@ import { AuditLogPanel } from './AuditLogPanel';
 import { formatINR, getJournalTotals } from './format';
 import { useToast } from '@/components/ui/toast';
 import { loadAuditHistory } from '@/services/accounting/accounting-api';
+import { buildFreightChargeRows } from '@/components/sales/sales-tax-breakdown';
 import { RotateCcw, PlusCircle } from 'lucide-react';
 
 interface VoucherDetailModalProps {
@@ -42,14 +43,17 @@ export function VoucherDetailModal({
   const [reversing, setReversing] = useState(false);
   const [reason, setReason] = useState('');
   const [auditLog, setAuditLog] = useState(voucher?.auditLog || []);
+  const [sourceInvoice, setSourceInvoice] = useState<any | null>(null);
 
   useEffect(() => {
     if (!voucher) {
       setAuditLog([]);
+      setSourceInvoice(null);
       return;
     }
     let cancelled = false;
     setAuditLog(voucher.auditLog || []);
+    setSourceInvoice(null);
     void loadAuditHistory('JournalEntry', voucher.id).then((entries) => {
       if (cancelled) return;
       setAuditLog(entries.map((entry: any) => ({
@@ -60,6 +64,17 @@ export function VoucherDetailModal({
         details: entry.diff ? JSON.stringify(entry.diff) : undefined,
       })));
     }).catch(() => { /* The voucher remains usable if audit history is unavailable. */ });
+
+    if (voucher.sourceDocType === 'SALES_INVOICE' && voucher.sourceId) {
+      void apiFetch<any>(`/sales/invoices/${voucher.sourceId}`)
+        .then((res) => {
+          if (cancelled) return;
+          setSourceInvoice(res?.data || res || null);
+        })
+        .catch(() => {
+          if (!cancelled) setSourceInvoice(null);
+        });
+    }
     return () => { cancelled = true; };
   }, [voucher]);
 
@@ -248,6 +263,160 @@ export function VoucherDetailModal({
           <h4 className="mb-2 text-sm font-semibold text-text-primary">Audit trail</h4>
           <AuditLogPanel entries={auditLog} />
         </section>
+
+        {sourceInvoice && (() => {
+          const items: any[] = Array.isArray(sourceInvoice.items) ? sourceInvoice.items : [];
+          const isInterState = Math.abs(Number(sourceInvoice.igstAmount || 0)) > 0;
+          const isTaxExempt =
+            sourceInvoice.invoiceType === 'BILL_OF_SUPPLY' ||
+            sourceInvoice.invoiceType === 'NON_GST';
+          const freightRows = buildFreightChargeRows(
+            {
+              additionalCharges: Math.abs(Number(sourceInvoice.additionalCharges || 0)),
+              additionalChargeLines: sourceInvoice.additionalChargeLines,
+            },
+            { isInterState, isTaxExempt },
+          );
+          const itemsTaxable = items.reduce(
+            (sum, item) => sum + Math.abs(Number(item.taxableValue || 0)),
+            0,
+          );
+          const freightBase = freightRows.reduce((sum, row) => sum + row.taxableAmount, 0);
+
+          return (
+            <section className="space-y-3 rounded-xl border border-border bg-surface-secondary/20 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-sm font-semibold text-text-primary">
+                  Source Invoice Breakdown
+                </h4>
+                <span className="font-mono text-xs text-text-secondary">
+                  {sourceInvoice.invoiceNumber}
+                </span>
+              </div>
+
+              {items.length > 0 && (
+                <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+                  <table className="w-full min-w-[36rem] text-left text-xs">
+                    <thead className="bg-surface-secondary text-[11px] uppercase text-text-secondary">
+                      <tr>
+                        <th className="px-3 py-2">Product</th>
+                        <th className="px-3 py-2 text-right">Qty</th>
+                        <th className="px-3 py-2 text-right">Taxable</th>
+                        <th className="px-3 py-2 text-right">GST %</th>
+                        {isInterState ? (
+                          <th className="px-3 py-2 text-right">IGST</th>
+                        ) : (
+                          <>
+                            <th className="px-3 py-2 text-right">CGST</th>
+                            <th className="px-3 py-2 text-right">SGST</th>
+                          </>
+                        )}
+                        <th className="px-3 py-2 text-right">Total</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {items.map((item, idx) => (
+                        <tr key={item.id || idx}>
+                          <td className="px-3 py-2 font-medium text-text-primary">
+                            {item.variant?.product?.name || item.description || 'Item'}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono">
+                            {Number(item.quantity || 0)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono">
+                            {formatINR(Math.abs(Number(item.taxableValue || 0)))}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono">
+                            {Number(item.gstRate || 0).toFixed(2)}%
+                          </td>
+                          {isInterState ? (
+                            <td className="px-3 py-2 text-right font-mono">
+                              {formatINR(Math.abs(Number(item.igstAmount || 0)))}
+                            </td>
+                          ) : (
+                            <>
+                              <td className="px-3 py-2 text-right font-mono">
+                                {formatINR(Math.abs(Number(item.cgstAmount || 0)))}
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono">
+                                {formatINR(Math.abs(Number(item.sgstAmount || 0)))}
+                              </td>
+                            </>
+                          )}
+                          <td className="px-3 py-2 text-right font-mono font-semibold">
+                            {formatINR(Math.abs(Number(item.totalAmount || 0)))}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {freightRows.length > 0 && (
+                <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+                  <table className="w-full min-w-[36rem] text-left text-xs">
+                    <thead className="bg-surface-secondary text-[11px] uppercase text-text-secondary">
+                      <tr>
+                        <th className="px-3 py-2">Freight / Charge</th>
+                        <th className="px-3 py-2 text-right">Amount</th>
+                        <th className="px-3 py-2 text-right">GST %</th>
+                        {isInterState ? (
+                          <th className="px-3 py-2 text-right">IGST</th>
+                        ) : (
+                          <>
+                            <th className="px-3 py-2 text-right">CGST</th>
+                            <th className="px-3 py-2 text-right">SGST</th>
+                          </>
+                        )}
+                        <th className="px-3 py-2 text-right">Total</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {freightRows.map((charge) => (
+                        <tr key={charge.id}>
+                          <td className="px-3 py-2 font-medium text-text-primary">
+                            {charge.label}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono">
+                            {formatINR(charge.taxableAmount)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono">
+                            {charge.gstRate.toFixed(2)}%
+                          </td>
+                          {isInterState ? (
+                            <td className="px-3 py-2 text-right font-mono">
+                              {formatINR(charge.igstAmount)}
+                            </td>
+                          ) : (
+                            <>
+                              <td className="px-3 py-2 text-right font-mono">
+                                {formatINR(charge.cgstAmount)}
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono">
+                                {formatINR(charge.sgstAmount)}
+                              </td>
+                            </>
+                          )}
+                          <td className="px-3 py-2 text-right font-mono font-semibold">
+                            {formatINR(charge.totalAmount)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-2 text-xs text-text-secondary">
+                <span>Product Taxable: <strong className="font-mono text-text-primary">{formatINR(itemsTaxable)}</strong></span>
+                <span>Freight Charges: <strong className="font-mono text-text-primary">{formatINR(freightBase)}</strong></span>
+                <span>Total Output GST: <strong className="font-mono text-text-primary">{formatINR(Math.abs(Number(sourceInvoice.totalTax || 0)))}</strong></span>
+                <span>Invoice Total: <strong className="font-mono text-text-primary">{formatINR(Math.abs(Number(sourceInvoice.grandTotal || 0)))}</strong></span>
+              </div>
+            </section>
+          );
+        })()}
 
         {reversing && (
           <div className="space-y-2 rounded-lg border border-rose-500/30 bg-rose-500/5 p-3">
