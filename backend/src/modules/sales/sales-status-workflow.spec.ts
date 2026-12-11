@@ -618,7 +618,7 @@ describe("Sales & Billing Document Status Workflow", () => {
     const returnLines = returnHarness.mockTx.journalLine.createMany.mock.calls[0][0].data;
     expect(returnLines).toEqual([
       expect.objectContaining({ accountId: "ar", debit: 0, credit: 1298 }),
-      expect.objectContaining({ accountId: "sales", debit: 1000, credit: 0 }),
+      expect.objectContaining({ accountId: "SALES_RETURN", debit: 1000, credit: 0 }),
       expect.objectContaining({ accountId: "freight", debit: 100, credit: 0, notes: "Freight Charges reversal" }),
       expect.objectContaining({ accountId: "cgst", debit: 99, credit: 0 }),
       expect.objectContaining({ accountId: "sgst", debit: 99, credit: 0 }),

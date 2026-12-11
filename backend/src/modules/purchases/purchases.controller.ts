@@ -37,6 +37,13 @@ import { PurchaseProcurementService } from "./services/purchase-procurement.serv
 import { PurchaseBillingService } from "./services/purchase-billing.service";
 import { PurchaseAttachmentsService } from "./services/purchase-attachments.service";
 import { PurchaseFinancialsReportsService } from "./services/purchase-financials-reports.service";
+import { PurchaseAdjustmentsService } from "./services/purchase-adjustments.service";
+import {
+  CancelPurchaseAdjustmentDto,
+  CreatePurchaseDebitNoteDto,
+  CreateSupplierCreditNoteDto,
+  SettlePurchaseAdjustmentDto,
+} from "./dto/purchase-adjustment.dto";
 import {
   CancelReasonDto,
   CreateInvoicePaymentDto,
@@ -63,6 +70,7 @@ export class PurchasesController {
     private readonly billing: PurchaseBillingService,
     private readonly attachments: PurchaseAttachmentsService,
     private readonly financials: PurchaseFinancialsReportsService,
+    private readonly adjustments: PurchaseAdjustmentsService,
   ) {}
 
   /* ---------------------------- SETTINGS & SERIES --------------------------- */
@@ -353,6 +361,110 @@ export class PurchasesController {
     @Body() dto: CancelReasonDto,
   ) {
     return this.billing.cancelInvoice(user, id, dto.reason);
+  }
+
+  @Get("invoices/:id/adjustment-summary")
+  @RequirePermissions("purchase_invoice:view")
+  getInvoiceAdjustmentSummary(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+  ) {
+    return this.adjustments.getInvoiceAdjustmentSummary(user, id);
+  }
+
+  @Post("invoices/:id/reverse")
+  @RequirePermissions("purchase_invoice:cancel")
+  reverseInvoice(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body() dto: CancelReasonDto,
+  ) {
+    return this.adjustments.reversePostedInvoice(user, id, dto.reason);
+  }
+
+  @Get("adjustments")
+  @RequirePermissions("purchase_invoice:view")
+  listAdjustments(
+    @CurrentUser() user: AuthUser,
+    @Query() query: { noteType?: string; purchaseInvoiceId?: string },
+  ) {
+    return this.adjustments.listAdjustments(user, query);
+  }
+
+  @Get("adjustments/:id")
+  @RequirePermissions("purchase_invoice:view")
+  getAdjustment(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.adjustments.getAdjustment(user, id);
+  }
+
+  @Post("debit-notes")
+  @RequirePermissions("purchase_invoice:create")
+  createPurchaseDebitNote(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreatePurchaseDebitNoteDto,
+  ) {
+    return this.adjustments.createDebitNote(user, dto);
+  }
+
+  @Post("debit-notes/:id/post")
+  @RequirePermissions("purchase_invoice:post")
+  postPurchaseDebitNote(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.adjustments.postAdjustment(user, id);
+  }
+
+  @Post("debit-notes/:id/settle")
+  @RequirePermissions("purchase_invoice:create")
+  settlePurchaseDebitNote(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body() dto: SettlePurchaseAdjustmentDto,
+  ) {
+    return this.adjustments.settleAdjustment(user, id, dto);
+  }
+
+  @Post("debit-notes/:id/cancel")
+  @RequirePermissions("purchase_invoice:cancel")
+  cancelPurchaseDebitNote(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body() dto: CancelPurchaseAdjustmentDto,
+  ) {
+    return this.adjustments.cancelAdjustment(user, id, dto.reason);
+  }
+
+  @Post("supplier-credit-notes")
+  @RequirePermissions("purchase_invoice:create")
+  createSupplierCreditNote(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateSupplierCreditNoteDto,
+  ) {
+    return this.adjustments.createSupplierCreditNote(user, dto);
+  }
+
+  @Post("supplier-credit-notes/:id/post")
+  @RequirePermissions("purchase_invoice:post")
+  postSupplierCreditNote(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.adjustments.postAdjustment(user, id);
+  }
+
+  @Post("supplier-credit-notes/:id/settle")
+  @RequirePermissions("purchase_invoice:create")
+  settleSupplierCreditNote(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body() dto: SettlePurchaseAdjustmentDto,
+  ) {
+    return this.adjustments.settleAdjustment(user, id, dto);
+  }
+
+  @Post("supplier-credit-notes/:id/cancel")
+  @RequirePermissions("purchase_invoice:cancel")
+  cancelSupplierCreditNote(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body() dto: CancelPurchaseAdjustmentDto,
+  ) {
+    return this.adjustments.cancelAdjustment(user, id, dto.reason);
   }
 
   /* -------------------------- SUPPLIER SELECTION ---------------------------- */

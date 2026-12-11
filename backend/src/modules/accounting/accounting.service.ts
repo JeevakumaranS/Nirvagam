@@ -48,6 +48,10 @@ const ESSENTIAL_SYSTEM_ACCOUNTS = [
   { key: 'COGS', code: '5010', name: 'Cost of Goods Sold (COGS)', group: 'EXPENSE', subGroup: 'COGS' },
   { key: 'PURCHASES', code: '5020', name: 'Purchase Expenses', group: 'EXPENSE', subGroup: 'Purchases' },
   { key: 'FREIGHT_CHARGES', code: '4030', name: 'Freight Charges', group: 'INCOME', subGroup: 'Other Income' },
+  { key: 'SALES_RETURN', code: '4040', name: 'Sales Return', group: 'INCOME', subGroup: 'Sales Return' },
+  { key: 'PURCHASE_RETURN', code: '5030', name: 'Purchase Return', group: 'EXPENSE', subGroup: 'Purchase Return' },
+  { key: 'PURCHASE_DISCOUNT', code: '5040', name: 'Purchase Discount', group: 'EXPENSE', subGroup: 'Purchase Discount' },
+  { key: 'CUSTOMER_CREDIT_BALANCE', code: '2030', name: 'Customer Credit Balance', group: 'LIABILITY', subGroup: 'Customer Credits' },
   { key: 'INPUT_CGST', code: '1051', name: 'Input CGST', group: 'ASSET', subGroup: 'Input GST' },
   { key: 'INPUT_SGST', code: '1052', name: 'Input SGST', group: 'ASSET', subGroup: 'Input GST' },
   { key: 'INPUT_IGST', code: '1053', name: 'Input IGST', group: 'ASSET', subGroup: 'Input GST' },
@@ -1361,7 +1365,24 @@ export class AccountingService {
         OR: [{ systemKey }, ...(fallbackCode ? [{ code: fallbackCode }] : [])],
       },
     });
-    if (!account) throw new BadRequestException(`Accounting account mapping ${systemKey} is not configured`);
+    if (!account) {
+      const def = ESSENTIAL_SYSTEM_ACCOUNTS.find((d) => d.key === systemKey);
+      if (def && tx.chartOfAccount?.create) {
+        return tx.chartOfAccount.create({
+          data: {
+            businessId,
+            code: def.code,
+            name: def.name,
+            group: def.group,
+            subGroup: def.subGroup,
+            systemKey: def.key,
+            isSystem: true,
+            isActive: true,
+          },
+        });
+      }
+      throw new BadRequestException(`Accounting account mapping ${systemKey} is not configured`);
+    }
     return account;
   }
 

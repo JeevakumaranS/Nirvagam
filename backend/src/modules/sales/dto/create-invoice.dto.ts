@@ -242,6 +242,77 @@ export class CreateInvoiceDto {
   @ApiProperty({ required: false })
   @IsOptional()
   deliveryMetadata?: Record<string, any>;
+
+  @ApiProperty({ required: false })
+  @IsString()
+  @IsOptional()
+  reasonCode?: string;
+
+  @ApiProperty({ required: false, default: false })
+  @IsBoolean()
+  @IsOptional()
+  physicalReturn?: boolean;
+
+  @ApiProperty({
+    enum: ['RESTOCK_SELLABLE', 'DAMAGED', 'QUARANTINE', 'SCRAP'],
+    required: false,
+  })
+  @IsIn(['RESTOCK_SELLABLE', 'DAMAGED', 'QUARANTINE', 'SCRAP'])
+  @IsOptional()
+  stockDisposition?: 'RESTOCK_SELLABLE' | 'DAMAGED' | 'QUARANTINE' | 'SCRAP';
+
+  @ApiProperty({ required: false })
+  @IsUUID()
+  @IsOptional()
+  returnBranchId?: string;
+
+  @ApiProperty({ required: false })
+  @IsDateString()
+  @IsOptional()
+  returnDate?: string;
+
+  @ApiProperty({ required: false, default: true })
+  @IsBoolean()
+  @IsOptional()
+  gstAdjustmentEligible?: boolean;
+
+  @ApiProperty({
+    enum: ['ADJUST_OUTSTANDING', 'CASH_REFUND', 'BANK_REFUND', 'CREDIT_BALANCE'],
+    required: false,
+  })
+  @IsIn(['ADJUST_OUTSTANDING', 'CASH_REFUND', 'BANK_REFUND', 'CREDIT_BALANCE'])
+  @IsOptional()
+  settlementMethod?:
+    | 'ADJUST_OUTSTANDING'
+    | 'CASH_REFUND'
+    | 'BANK_REFUND'
+    | 'CREDIT_BALANCE';
+
+  @ApiProperty({ required: false })
+  @IsUUID()
+  @IsOptional()
+  settlementAccountId?: string;
+
+  @ApiProperty({ required: false })
+  @IsString()
+  @IsOptional()
+  settlementReference?: string;
+
+  @ApiProperty({ required: false })
+  @IsDateString()
+  @IsOptional()
+  settlementDate?: string;
+
+  @ApiProperty({ required: false })
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  settledAmount?: number;
+
+  @ApiProperty({ required: false })
+  @IsUUID()
+  @IsOptional()
+  allocateToInvoiceId?: string;
 }
 
 export class AcknowledgeDeliveryDto {
@@ -292,4 +363,41 @@ export class ToggleRecurringDto {
   @ApiProperty({ example: true })
   @IsBoolean()
   active!: boolean;
+}
+
+export class SettleCreditNoteDto {
+  @ApiProperty({
+    enum: ['ADJUST_OUTSTANDING', 'CASH_REFUND', 'BANK_REFUND', 'CREDIT_BALANCE'],
+  })
+  @IsIn(['ADJUST_OUTSTANDING', 'CASH_REFUND', 'BANK_REFUND', 'CREDIT_BALANCE'])
+  settlementMethod!:
+    | 'ADJUST_OUTSTANDING'
+    | 'CASH_REFUND'
+    | 'BANK_REFUND'
+    | 'CREDIT_BALANCE';
+
+  @ApiProperty({ example: 500 })
+  @IsNumber()
+  @Min(0.01)
+  amount!: number;
+
+  @ApiProperty({ required: false })
+  @IsUUID()
+  @IsOptional()
+  allocateToInvoiceId?: string;
+
+  @ApiProperty({ required: false })
+  @IsUUID()
+  @IsOptional()
+  accountId?: string;
+
+  @ApiProperty({ required: false })
+  @IsString()
+  @IsOptional()
+  reference?: string;
+
+  @ApiProperty({ required: false })
+  @IsDateString()
+  @IsOptional()
+  settlementDate?: string;
 }

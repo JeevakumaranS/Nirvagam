@@ -1855,8 +1855,9 @@ export function SalesDocumentForm({
         setPlaceOfSupplyCode(String(originalInvoice.placeOfSupplyCode));
       }
       if (Number(originalInvoice.discountAmount || 0) > 0) {
-        setDiscountMode("amount");
-        setDiscountValue(String(originalInvoice.discountAmount));
+        setInvoiceDiscountInputMode("amount");
+        setInvoiceDiscount(Number(originalInvoice.discountAmount));
+        setInvoiceDiscountAmountInput(String(originalInvoice.discountAmount));
         setDiscountOpen(true);
       }
       if (
@@ -2572,7 +2573,14 @@ export function SalesDocumentForm({
                           items.some((i) => i.gstRate > 0),
                       );
                     }}
-                    options={SALES_DOC_TYPE_GROUPED_OPTIONS}
+                    options={
+                      invoiceType === InvoiceType.DELIVERY_CHALLAN && isEditing
+                        ? SALES_DOC_TYPE_GROUPED_OPTIONS
+                        : SALES_DOC_TYPE_GROUPED_OPTIONS.filter(
+                            (option) =>
+                              option.value !== InvoiceType.DELIVERY_CHALLAN,
+                          )
+                    }
                     searchPlaceholder="Search document type..."
                     className="text-[15px]"
                   />

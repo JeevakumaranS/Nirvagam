@@ -11,6 +11,7 @@ import {
   CreateInvoicePaymentDto,
   ConvertProformaDto,
   AcknowledgeDeliveryDto,
+  SettleCreditNoteDto,
 } from "./dto/create-invoice.dto";
 import {
   PaginationParams,
@@ -130,6 +131,7 @@ const STOCK_OUT_DOCUMENT_TYPES = new Set<string>([
 
 const STOCK_IN_DOCUMENT_TYPES = new Set<string>([
   InvoiceType.SALES_RETURN,
+  InvoiceType.CREDIT_NOTE,
 ]);
 
 const isPastDue = (dueDate: Date, now = new Date()) =>
@@ -564,19 +566,28 @@ export class SalesService {
             InvoiceType.SALES_ORDER,
             InvoiceType.DELIVERY_CHALLAN,
           ];
+      const isAdjustmentDoc = [
+        InvoiceType.CREDIT_NOTE,
+        InvoiceType.DEBIT_NOTE,
+        InvoiceType.SALES_RETURN,
+      ].includes(invoiceType);
       relatedInvoice = await this.prisma.salesInvoice.findFirst({
         where: {
           id: dto.relatedInvoiceId,
           customerId: customer.id,
           invoiceType: { in: allowedRelatedTypes },
           branch: { businessId },
-          documentStatus: { notIn: [DocumentStatus.CANCELLED] },
+          documentStatus: isAdjustmentDoc
+            ? DocumentStatus.POSTED
+            : { notIn: [DocumentStatus.CANCELLED] },
         },
         select: { id: true, grandTotal: true, invoiceType: true },
       });
       if (!relatedInvoice) {
         throw new NotFoundException(
-          "Referenced document was not found or is not eligible",
+          isAdjustmentDoc
+            ? "Original posted invoice was not found for this customer or is already cancelled/draft"
+            : "Referenced document was not found or is not eligible",
         );
       }
     }
@@ -591,13 +602,24 @@ export class SalesService {
     const stockTreatment =
       (dto.deliveryMetadata as Record<string, any> | undefined)
         ?.stockTreatment || "Restock";
+    const creditMeta = (dto.deliveryMetadata || {}) as Record<string, any>;
+    const isCreditPhysicalReturn =
+      dto.physicalReturn !== undefined
+        ? Boolean(dto.physicalReturn)
+        : creditMeta.physicalReturn !== undefined
+          ? Boolean(creditMeta.physicalReturn)
+          : creditMeta.adjustmentType !== "Amount Only";
+    const creditStockDisposition =
+      dto.stockDisposition || creditMeta.stockDisposition || "RESTOCK_SELLABLE";
     const shouldUpdateStock =
       !isDraftDocument &&
       !billedFromDeliveryChallan &&
       (STOCK_OUT_DOCUMENT_TYPES.has(invoiceType) ||
         (STOCK_IN_DOCUMENT_TYPES.has(invoiceType) &&
-          (invoiceType !== InvoiceType.SALES_RETURN ||
-            stockTreatment === "Restock")));
+          (invoiceType === InvoiceType.CREDIT_NOTE
+            ? isCreditPhysicalReturn && creditStockDisposition === "RESTOCK_SELLABLE"
+            : invoiceType !== InvoiceType.SALES_RETURN ||
+              stockTreatment === "Restock")));
 
     if (invoiceType === InvoiceType.BILL_OF_SUPPLY) {
       if (
@@ -1240,6 +1262,20 @@ export class SalesService {
               ? Number(dto.requestedAdvance || 0)
               : 0,
           billingAddress: dto.billingAddress || undefined,
+          reasonCode:
+            dto.reasonCode ||
+            (dto.deliveryMetadata as any)?.creditNoteReason ||
+            undefined,
+          physicalReturn:
+            invoiceType === InvoiceType.CREDIT_NOTE ? isCreditPhysicalReturn : false,
+          stockDisposition:
+            invoiceType === InvoiceType.CREDIT_NOTE ? creditStockDisposition : undefined,
+          returnBranchId: dto.returnBranchId || undefined,
+          returnDate: dto.returnDate ? new Date(dto.returnDate) : undefined,
+          gstAdjustmentEligible: dto.gstAdjustmentEligible !== false,
+          settlementMethod: dto.settlementMethod || undefined,
+          settlementStatus: isCreditDocument ? "UNSETTLED" : undefined,
+          settledAmount: 0,
           deliveryMetadata: dto.deliveryMetadata
             ? (dto.deliveryMetadata as Prisma.InputJsonValue)
             : undefined,
@@ -2700,12 +2736,25 @@ export class SalesService {
         ),
         incomeAccountId
           ? tx.chartOfAccount.findFirst({ where: { id: incomeAccountId, businessId, isActive: true } })
-          : this.accounting.resolveSystemAccount(
-              tx,
-              businessId,
-              "SALES_REVENUE",
-              "4010",
-            ),
+          : isCreditDocument && typeof this.accounting.findSystemAccount === "function"
+            ? this.accounting
+                .findSystemAccount(tx, businessId, "SALES_RETURN", "4040")
+                .then(
+                  (acc) =>
+                    acc ||
+                    this.accounting.resolveSystemAccount(
+                      tx,
+                      businessId,
+                      "SALES_REVENUE",
+                      "4010",
+                    ),
+                )
+            : this.accounting.resolveSystemAccount(
+                tx,
+                businessId,
+                "SALES_REVENUE",
+                "4010",
+              ),
         chargeBreakdown.freightChargeBase > 0
           ? this.accounting.findSystemAccount(tx, businessId, "FREIGHT_CHARGES", "4030")
           : Promise.resolve(null),
@@ -3121,5 +3170,401 @@ export class SalesService {
       consolidatedCount: consolidated.length,
       consolidated,
     };
+  }
+
+  async getAdjustmentSummary(
+    id: string,
+    businessId: string,
+    branchId?: string,
+  ) {
+    const invoice = await this.prisma.salesInvoice.findFirst({
+      where: {
+        id,
+        branch: { businessId, ...(branchId ? { id: branchId } : {}) },
+      },
+      include: {
+        customer: {
+          select: {
+            id: true,
+            name: true,
+            companyName: true,
+            gstin: true,
+            billingStreet: true,
+            billingCity: true,
+            billingState: true,
+            billingStateCode: true,
+            billingPincode: true,
+            openingBalance: true,
+          },
+        },
+        items: {
+          include: {
+            variant: {
+              include: {
+                product: { include: { unit: true } },
+              },
+            },
+          },
+        },
+        adjustments: {
+          where: {
+            invoiceType: {
+              in: [
+                InvoiceType.CREDIT_NOTE,
+                InvoiceType.DEBIT_NOTE,
+                InvoiceType.SALES_RETURN,
+              ],
+            },
+          },
+          include: { items: true },
+          orderBy: { createdAt: "desc" },
+        },
+      },
+    });
+
+    if (!invoice) {
+      throw new NotFoundException("Sales invoice not found");
+    }
+
+    const activeAdjustments = (invoice.adjustments || []).filter(
+      (adj: any) => adj.documentStatus !== DocumentStatus.CANCELLED,
+    );
+    const activeCredits = activeAdjustments.filter(
+      (adj: any) =>
+        adj.invoiceType === InvoiceType.CREDIT_NOTE ||
+        adj.invoiceType === InvoiceType.SALES_RETURN,
+    );
+    const activeDebits = activeAdjustments.filter(
+      (adj: any) => adj.invoiceType === InvoiceType.DEBIT_NOTE,
+    );
+
+    const creditedQtyByVariant = new Map<string, number>();
+    const debitedQtyByVariant = new Map<string, number>();
+
+    for (const cr of activeCredits) {
+      const meta = (cr.deliveryMetadata || {}) as Record<string, any>;
+      if (meta.adjustmentType === "Amount Only") continue;
+      for (const item of cr.items || []) {
+        creditedQtyByVariant.set(
+          item.variantId,
+          roundQuantity(
+            (creditedQtyByVariant.get(item.variantId) || 0) +
+              Number(item.quantity || 0),
+          ),
+        );
+      }
+    }
+    for (const dn of activeDebits) {
+      for (const item of dn.items || []) {
+        debitedQtyByVariant.set(
+          item.variantId,
+          roundQuantity(
+            (debitedQtyByVariant.get(item.variantId) || 0) +
+              Number(item.quantity || 0),
+          ),
+        );
+      }
+    }
+
+    const previouslyCreditedAmount = roundMoney(
+      activeCredits.reduce(
+        (sum: number, cr: any) => sum + Math.abs(Number(cr.grandTotal || 0)),
+        0,
+      ),
+    );
+    const previouslyDebitedAmount = roundMoney(
+      activeDebits.reduce(
+        (sum: number, dn: any) => sum + Math.abs(Number(dn.grandTotal || 0)),
+        0,
+      ),
+    );
+    const originalTotal = roundMoney(Number(invoice.grandTotal || 0));
+    const remainingAdjustableAmount = roundMoney(
+      Math.max(0, originalTotal - previouslyCreditedAmount),
+    );
+
+    // Customer outstanding across posted receivable documents
+    const customerInvoices = await this.prisma.salesInvoice.findMany({
+      where: {
+        customerId: invoice.customerId,
+        branch: { businessId },
+        documentStatus: DocumentStatus.POSTED,
+        invoiceType: {
+          in: [
+            InvoiceType.TAX_INVOICE,
+            InvoiceType.BILL_OF_SUPPLY,
+            InvoiceType.NON_GST,
+            InvoiceType.DEBIT_NOTE,
+          ],
+        },
+      },
+      select: {
+        id: true,
+        invoiceNumber: true,
+        invoiceDate: true,
+        grandTotal: true,
+        paidAmount: true,
+      },
+    });
+    const openInvoices = customerInvoices
+      .map((inv) => {
+        const balance = roundMoney(
+          Math.max(0, Number(inv.grandTotal || 0) - Number(inv.paidAmount || 0)),
+        );
+        return {
+          id: inv.id,
+          invoiceNumber: inv.invoiceNumber,
+          invoiceDate: inv.invoiceDate,
+          grandTotal: roundMoney(Number(inv.grandTotal || 0)),
+          paidAmount: roundMoney(Number(inv.paidAmount || 0)),
+          balanceDue: balance,
+        };
+      })
+      .filter((inv) => inv.balanceDue > 0.005);
+
+    const customerOutstanding = roundMoney(
+      openInvoices.reduce((s, inv) => s + inv.balanceDue, 0) +
+        Number(invoice.customer?.openingBalance || 0),
+    );
+
+    const lines = (invoice.items || []).map((item: any) => {
+      const originalQty = roundQuantity(Number(item.quantity || 0));
+      const previouslyCreditedQty = roundQuantity(
+        creditedQtyByVariant.get(item.variantId) || 0,
+      );
+      const previouslyDebitedQty = roundQuantity(
+        debitedQtyByVariant.get(item.variantId) || 0,
+      );
+      return {
+        id: item.id,
+        variantId: item.variantId,
+        name:
+          item.variant?.product?.name ||
+          item.variant?.name ||
+          item.description ||
+          "Item",
+        sku: item.variant?.sku || "",
+        hsnCode: item.variant?.product?.hsnCode || "",
+        unitName:
+          item.unitName || item.variant?.product?.unit?.symbol || "PCS",
+        originalQty,
+        previouslyCreditedQty,
+        availableCreditQty: roundQuantity(
+          Math.max(0, originalQty - previouslyCreditedQty),
+        ),
+        previouslyDebitedQty,
+        unitPrice: roundMoney(Number(item.unitPrice || 0)),
+        discountAmount: roundMoney(Number(item.discountAmount || 0)),
+        gstRate: Number(item.gstRate || 0),
+        taxableValue: roundMoney(Number(item.taxableValue || 0)),
+        cgstAmount: roundMoney(Number(item.cgstAmount || 0)),
+        sgstAmount: roundMoney(Number(item.sgstAmount || 0)),
+        igstAmount: roundMoney(Number(item.igstAmount || 0)),
+        totalAmount: roundMoney(Number(item.totalAmount || 0)),
+      };
+    });
+
+    return {
+      originalInvoice: {
+        id: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        invoiceType: invoice.invoiceType,
+        invoiceDate: invoice.invoiceDate,
+        documentStatus: invoice.documentStatus,
+        billingAddress: invoice.billingAddress,
+        taxableAmount: roundMoney(Number(invoice.taxableAmount || 0)),
+        cgstAmount: roundMoney(Number(invoice.cgstAmount || 0)),
+        sgstAmount: roundMoney(Number(invoice.sgstAmount || 0)),
+        igstAmount: roundMoney(Number(invoice.igstAmount || 0)),
+        totalTax: roundMoney(Number(invoice.totalTax || 0)),
+        grandTotal: originalTotal,
+        paidAmount: roundMoney(Number(invoice.paidAmount || 0)),
+        balanceDue: roundMoney(
+          Math.max(0, originalTotal - Number(invoice.paidAmount || 0)),
+        ),
+        pricesIncludeTax: invoice.pricesIncludeTax,
+        customer: invoice.customer,
+      },
+      previouslyCreditedAmount,
+      previouslyDebitedAmount,
+      remainingAdjustableAmount,
+      customerOutstanding,
+      openInvoices,
+      lines,
+      adjustments: (invoice.adjustments || []).map((adj: any) => ({
+        id: adj.id,
+        invoiceNumber: adj.invoiceNumber,
+        invoiceType: adj.invoiceType,
+        invoiceDate: adj.invoiceDate,
+        documentStatus: adj.documentStatus,
+        reasonCode:
+          adj.reasonCode ||
+          (adj.deliveryMetadata as any)?.creditNoteReason ||
+          null,
+        grandTotal: roundMoney(Math.abs(Number(adj.grandTotal || 0))),
+        settlementMethod: adj.settlementMethod,
+        settlementStatus: adj.settlementStatus,
+        settledAmount: roundMoney(Number(adj.settledAmount || 0)),
+      })),
+    };
+  }
+
+  async settleCreditNote(
+    id: string,
+    businessId: string,
+    branchId: string | undefined,
+    dto: SettleCreditNoteDto,
+    userId?: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const creditNote = await tx.salesInvoice.findFirst({
+        where: {
+          id,
+          branch: { businessId, ...(branchId ? { id: branchId } : {}) },
+          invoiceType: {
+            in: [InvoiceType.CREDIT_NOTE, InvoiceType.SALES_RETURN],
+          },
+        },
+        include: {
+          customer: true,
+          branch: { include: { business: true } },
+        },
+      });
+      if (!creditNote) {
+        throw new NotFoundException("Credit note not found");
+      }
+      if (creditNote.documentStatus !== DocumentStatus.POSTED) {
+        throw new BadRequestException("Only posted credit notes can be settled");
+      }
+
+      const totalCredit = roundMoney(Math.abs(Number(creditNote.grandTotal || 0)));
+      const alreadySettled = roundMoney(Number(creditNote.settledAmount || 0));
+      const availableCredit = roundMoney(Math.max(0, totalCredit - alreadySettled));
+      const amount = roundMoney(Number(dto.amount || 0));
+
+      if (amount <= 0) {
+        throw new BadRequestException("Settlement amount must be greater than zero");
+      }
+      if (amount > availableCredit + 0.005) {
+        throw new BadRequestException(
+          `Settlement amount (${amount.toFixed(2)}) exceeds remaining credit (${availableCredit.toFixed(2)})`,
+        );
+      }
+
+      if (dto.settlementMethod === "ADJUST_OUTSTANDING") {
+        const targetId = dto.allocateToInvoiceId || creditNote.relatedInvoiceId;
+        if (!targetId) {
+          throw new BadRequestException(
+            "Select an eligible open invoice to adjust against",
+          );
+        }
+        const targetInvoice = await tx.salesInvoice.findFirst({
+          where: {
+            id: targetId,
+            customerId: creditNote.customerId,
+            branch: { businessId },
+            documentStatus: DocumentStatus.POSTED,
+          },
+        });
+        if (!targetInvoice) {
+          throw new NotFoundException("Target invoice for adjustment not found");
+        }
+        const targetBalance = roundMoney(
+          Math.max(
+            0,
+            Number(targetInvoice.grandTotal || 0) -
+              Number(targetInvoice.paidAmount || 0),
+          ),
+        );
+        if (amount > targetBalance + 0.005) {
+          throw new BadRequestException(
+            `Allocation (${amount.toFixed(2)}) exceeds invoice balance due (${targetBalance.toFixed(2)})`,
+          );
+        }
+        const nextPaid = roundMoney(Number(targetInvoice.paidAmount || 0) + amount);
+        const nextPayStatus =
+          nextPaid >= Number(targetInvoice.grandTotal || 0) - 0.005
+            ? PaymentStatus.PAID
+            : PaymentStatus.PARTIALLY_PAID;
+        await tx.salesInvoice.update({
+          where: { id: targetInvoice.id },
+          data: { paidAmount: nextPaid, paymentStatus: nextPayStatus },
+        });
+      } else if (
+        dto.settlementMethod === "CASH_REFUND" ||
+        dto.settlementMethod === "BANK_REFUND"
+      ) {
+        const isCash = dto.settlementMethod === "CASH_REFUND";
+        const arAcc = await this.accounting.resolveSystemAccount(
+          tx,
+          businessId,
+          "AR_CONTROL",
+          "1030",
+        );
+        const settleAcc = dto.accountId
+          ? await tx.chartOfAccount.findFirst({
+              where: { id: dto.accountId, businessId, isActive: true },
+            })
+          : await this.accounting.resolveSettlementAccount(
+              tx,
+              businessId,
+              isCash ? PaymentMode.CASH : PaymentMode.BANK_TRANSFER,
+            );
+        if (!settleAcc) {
+          throw new BadRequestException("Selected refund account was not found");
+        }
+        const refundDate = dto.settlementDate
+          ? new Date(dto.settlementDate)
+          : new Date();
+        const entryNumber = `JRN-REF-${creditNote.invoiceNumber}-${Date.now().toString().slice(-4)}`;
+        await this.accounting.createBalancedJournal(tx, {
+          businessId,
+          entryNumber,
+          date: refundDate,
+          branchId: creditNote.branchId,
+          narration: `Customer refund for ${creditNote.invoiceNumber}`,
+          reference: dto.reference || creditNote.invoiceNumber,
+          sourceType: "CUSTOMER_REFUND",
+          sourceId: creditNote.id,
+          idempotencyKey: `sales-cn-refund:${creditNote.id}:${alreadySettled}:${amount}`,
+          createdById: userId,
+          lines: [
+            {
+              accountId: arAcc.id,
+              debit: amount.toFixed(2),
+              credit: "0.00",
+              partyType: "CUSTOMER",
+              partyId: creditNote.customerId,
+              notes: `Refund to ${creditNote.customer?.name || "Customer"}`,
+            },
+            {
+              accountId: settleAcc.id,
+              debit: "0.00",
+              credit: amount.toFixed(2),
+              notes: dto.reference || `Refund via ${isCash ? "Cash" : "Bank"}`,
+            },
+          ],
+        });
+      }
+
+      const nextSettled = roundMoney(alreadySettled + amount);
+      const nextStatus =
+        dto.settlementMethod === "CREDIT_BALANCE"
+          ? "UNAPPLIED"
+          : nextSettled >= totalCredit - 0.005
+            ? "SETTLED"
+            : "PARTIAL";
+
+      const updated = await tx.salesInvoice.update({
+        where: { id: creditNote.id },
+        data: {
+          settlementMethod: dto.settlementMethod,
+          settledAmount: nextSettled,
+          settlementStatus: nextStatus,
+        },
+      });
+
+      return updated;
+    });
   }
 }

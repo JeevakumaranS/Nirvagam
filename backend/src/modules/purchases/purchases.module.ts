@@ -6,6 +6,7 @@ import { PurchaseProcurementService } from './services/purchase-procurement.serv
 import { PurchaseBillingService } from './services/purchase-billing.service';
 import { PurchaseAttachmentsService } from './services/purchase-attachments.service';
 import { PurchaseFinancialsReportsService } from './services/purchase-financials-reports.service';
+import { PurchaseAdjustmentsService } from './services/purchase-adjustments.service';
 
 @Module({
   imports: [AccountingModule],
@@ -16,6 +17,7 @@ import { PurchaseFinancialsReportsService } from './services/purchase-financials
     PurchaseBillingService,
     PurchaseAttachmentsService,
     PurchaseFinancialsReportsService,
+    PurchaseAdjustmentsService,
   ],
   exports: [
     PurchaseCoreService,
@@ -23,6 +25,7 @@ import { PurchaseFinancialsReportsService } from './services/purchase-financials
     PurchaseBillingService,
     PurchaseAttachmentsService,
     PurchaseFinancialsReportsService,
+    PurchaseAdjustmentsService,
   ],
 })
 export class PurchasesModule {}
