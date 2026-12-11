@@ -932,6 +932,7 @@ export default function GstManagementPage() {
           )}
         </div>
       </div>
+      </div>
 
       {/* Primary Return Mode Navigation Tabs */}
       <div className="border-b border-border">
