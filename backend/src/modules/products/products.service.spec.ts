@@ -436,7 +436,23 @@ describe('ProductsService branch inventory', () => {
       take: 10,
       where: expect.objectContaining({
         branch: { businessId: 'business-id' },
-        variant: { product: { name: { contains: 'tea', mode: 'insensitive' } } },
+        OR: expect.arrayContaining([
+          expect.objectContaining({
+            variant: expect.objectContaining({
+              OR: expect.arrayContaining([
+                { sku: { contains: 'tea', mode: 'insensitive' } },
+                expect.objectContaining({
+                  product: expect.objectContaining({
+                    OR: expect.arrayContaining([
+                      { name: { contains: 'tea', mode: 'insensitive' } },
+                      { sku: { contains: 'tea', mode: 'insensitive' } },
+                    ]),
+                  }),
+                }),
+              ]),
+            }),
+          }),
+        ]),
       }),
     }));
   });

@@ -119,7 +119,6 @@ function PurchasesPageInner() {
     }
   }, [tab, search, toast]);
 
-  const [viewingRequest, setViewingRequest] = useState<any | null>(null);
   const [viewingInvoiceAdj, setViewingInvoiceAdj] = useState<{
     invoice: any;
     summary: any | null;
@@ -157,116 +156,14 @@ function PurchasesPageInner() {
     loadMasterData();
   }, [loadMasterData]);
 
-  const [viewingRequest, setViewingRequest] = useState<any | null>(null);
-  const [viewingInvoiceAdj, setViewingInvoiceAdj] = useState<{
-    invoice: any;
-    summary: any | null;
-    loading: boolean;
-  } | null>(null);
-  const [settleAdjTarget, setSettleAdjTarget] = useState<any | null>(null);
-  const [settleAdjMethod, setSettleAdjMethod] = useState<
-    "ADJUST_OUTSTANDING" | "CASH_REFUND" | "BANK_REFUND" | "CREDIT_BALANCE"
-  >("ADJUST_OUTSTANDING");
-  const [settleAdjAmount, setSettleAdjAmount] = useState("");
-  const [settlingAdj, setSettlingAdj] = useState(false);
-
-  const openInvoiceAdjustments = async (invoiceRow: any) => {
-    setViewingInvoiceAdj({ invoice: invoiceRow, summary: null, loading: true });
-    try {
-      const res = await apiFetch<any>(
-        `/purchases/invoices/${invoiceRow.id}/adjustment-summary`,
-      );
-      setViewingInvoiceAdj({
-        invoice: invoiceRow,
-        summary: res?.data || res,
-        loading: false,
-      });
-    } catch (err: any) {
-      toast({
-        type: "error",
-        title: "Failed to load adjustments",
-        message: err?.message || "Unable to fetch adjustment summary.",
-      });
-      setViewingInvoiceAdj(null);
-    }
-  };
-
   useEffect(() => {
     loadTabList();
   }, [loadTabList]);
-
-  const [viewingRequest, setViewingRequest] = useState<any | null>(null);
-  const [viewingInvoiceAdj, setViewingInvoiceAdj] = useState<{
-    invoice: any;
-    summary: any | null;
-    loading: boolean;
-  } | null>(null);
-  const [settleAdjTarget, setSettleAdjTarget] = useState<any | null>(null);
-  const [settleAdjMethod, setSettleAdjMethod] = useState<
-    "ADJUST_OUTSTANDING" | "CASH_REFUND" | "BANK_REFUND" | "CREDIT_BALANCE"
-  >("ADJUST_OUTSTANDING");
-  const [settleAdjAmount, setSettleAdjAmount] = useState("");
-  const [settlingAdj, setSettlingAdj] = useState(false);
-
-  const openInvoiceAdjustments = async (invoiceRow: any) => {
-    setViewingInvoiceAdj({ invoice: invoiceRow, summary: null, loading: true });
-    try {
-      const res = await apiFetch<any>(
-        `/purchases/invoices/${invoiceRow.id}/adjustment-summary`,
-      );
-      setViewingInvoiceAdj({
-        invoice: invoiceRow,
-        summary: res?.data || res,
-        loading: false,
-      });
-    } catch (err: any) {
-      toast({
-        type: "error",
-        title: "Failed to load adjustments",
-        message: err?.message || "Unable to fetch adjustment summary.",
-      });
-      setViewingInvoiceAdj(null);
-    }
-  };
 
   useEffect(() => {
     setPage(1);
     setOpenMenuId(null);
   }, [tab, search, statusFilter, dateFilter]);
-
-  const [viewingRequest, setViewingRequest] = useState<any | null>(null);
-  const [viewingInvoiceAdj, setViewingInvoiceAdj] = useState<{
-    invoice: any;
-    summary: any | null;
-    loading: boolean;
-  } | null>(null);
-  const [settleAdjTarget, setSettleAdjTarget] = useState<any | null>(null);
-  const [settleAdjMethod, setSettleAdjMethod] = useState<
-    "ADJUST_OUTSTANDING" | "CASH_REFUND" | "BANK_REFUND" | "CREDIT_BALANCE"
-  >("ADJUST_OUTSTANDING");
-  const [settleAdjAmount, setSettleAdjAmount] = useState("");
-  const [settlingAdj, setSettlingAdj] = useState(false);
-
-  const openInvoiceAdjustments = async (invoiceRow: any) => {
-    setViewingInvoiceAdj({ invoice: invoiceRow, summary: null, loading: true });
-    try {
-      const res = await apiFetch<any>(
-        `/purchases/invoices/${invoiceRow.id}/adjustment-summary`,
-      );
-      setViewingInvoiceAdj({
-        invoice: invoiceRow,
-        summary: res?.data || res,
-        loading: false,
-      });
-    } catch (err: any) {
-      toast({
-        type: "error",
-        title: "Failed to load adjustments",
-        message: err?.message || "Unable to fetch adjustment summary.",
-      });
-      setViewingInvoiceAdj(null);
-    }
-  };
 
   useEffect(() => {
     if (!openMenuId) return;

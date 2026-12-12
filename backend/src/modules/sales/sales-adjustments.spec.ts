@@ -1,5 +1,11 @@
 import { BadRequestException } from "@nestjs/common";
-import { DocumentStatus, InvoiceType } from "@nirvagam/shared";
+import {
+  CREDIT_NOTE_FULL_REVERSAL_ERROR,
+  DocumentStatus,
+  InvoiceType,
+  calculateGstInvoice,
+  validateCreditNoteRemainingQuantity,
+} from "@nirvagam/shared";
 import { SalesService } from "./sales.service";
 
 describe("Sales Credit Note & Debit Note Adjustment Workflows", () => {
@@ -394,5 +400,163 @@ describe("Sales Credit Note & Debit Note Adjustment Workflows", () => {
     expect(summary.previouslyCreditedAmount).toBe(236);
     expect(summary.previouslyDebitedAmount).toBe(118);
     expect(summary.remainingAdjustableAmount).toBe(944);
+  });
+
+  describe("Credit Note remaining quantity rule (blocks full invoice reversal)", () => {
+    it("handles all multi-product, cumulative, single-item, and decimal edge cases", () => {
+      // Product 1 = 1, Product 2 = 4:
+      // 1) P1 -> 1, P2 -> 0: Allowed (4 remaining)
+      const c1 = validateCreditNoteRemainingQuantity([
+        { id: "p1", invoicedQty: 1, currentCreditQty: 1 },
+        { id: "p2", invoicedQty: 4, currentCreditQty: 0 },
+      ]);
+      expect(c1.valid).toBe(true);
+      expect(c1.totalRemainingQty).toBe(4);
+
+      // 2) P1 -> 1, P2 -> 3: Allowed (1 remaining)
+      const c2 = validateCreditNoteRemainingQuantity([
+        { id: "p1", invoicedQty: 1, currentCreditQty: 1 },
+        { id: "p2", invoicedQty: 4, currentCreditQty: 3 },
+      ]);
+      expect(c2.valid).toBe(true);
+      expect(c2.totalRemainingQty).toBe(1);
+
+      // 3) P1 -> 0, P2 -> 4: Allowed (1 remaining)
+      const c3 = validateCreditNoteRemainingQuantity([
+        { id: "p1", invoicedQty: 1, currentCreditQty: 0 },
+        { id: "p2", invoicedQty: 4, currentCreditQty: 4 },
+      ]);
+      expect(c3.valid).toBe(true);
+      expect(c3.totalRemainingQty).toBe(1);
+
+      // 4) P1 -> 1, P2 -> 4 (everything): Blocked
+      const c4 = validateCreditNoteRemainingQuantity([
+        { id: "p1", invoicedQty: 1, currentCreditQty: 1 },
+        { id: "p2", invoicedQty: 4, currentCreditQty: 4 },
+      ]);
+      expect(c4.valid).toBe(false);
+      expect(c4.error).toBe(CREDIT_NOTE_FULL_REVERSAL_ERROR);
+
+      // 5) Cumulative: P2 -> 2 earlier, now P1 -> 1 + P2 -> 2: Blocked
+      const c5 = validateCreditNoteRemainingQuantity([
+        { id: "p1", invoicedQty: 1, previouslyCreditedQty: 0, currentCreditQty: 1 },
+        { id: "p2", invoicedQty: 4, previouslyCreditedQty: 2, currentCreditQty: 2 },
+      ]);
+      expect(c5.valid).toBe(false);
+      expect(c5.error).toBe(CREDIT_NOTE_FULL_REVERSAL_ERROR);
+
+      // 6) Single item qty=1: Blocked
+      const singleOne = validateCreditNoteRemainingQuantity([
+        { id: "p1", invoicedQty: 1, currentCreditQty: 1 },
+      ]);
+      expect(singleOne.valid).toBe(false);
+      expect(singleOne.error).toBe(CREDIT_NOTE_FULL_REVERSAL_ERROR);
+
+      // 7) Single item qty=3: 2 allowed, 3 blocked
+      expect(
+        validateCreditNoteRemainingQuantity([
+          { id: "p1", invoicedQty: 3, currentCreditQty: 2 },
+        ]).valid,
+      ).toBe(true);
+      expect(
+        validateCreditNoteRemainingQuantity([
+          { id: "p1", invoicedQty: 3, currentCreditQty: 3 },
+        ]).valid,
+      ).toBe(false);
+
+      // 8) Decimal qty: 2.5 KG -> 2.0 allowed (0.5 > 0), 2.5 blocked
+      const decOk = validateCreditNoteRemainingQuantity([
+        { id: "p1", invoicedQty: 2.5, currentCreditQty: 2.0 },
+      ]);
+      expect(decOk.valid).toBe(true);
+      expect(decOk.totalRemainingQty).toBe(0.5);
+      expect(
+        validateCreditNoteRemainingQuantity([
+          { id: "p1", invoicedQty: 2.5, currentCreditQty: 2.5 },
+        ]).valid,
+      ).toBe(false);
+    });
+
+    it("rejects full-invoice Credit Note on the backend even if frontend validation is bypassed", async () => {
+      const { service, mockTx } = createHarness();
+      // origInvoice has var-1 qty=10; simulate 8 already credited in a prior active Credit Note
+      mockTx.salesInvoice.findMany.mockResolvedValueOnce([
+        {
+          invoiceType: InvoiceType.CREDIT_NOTE,
+          deliveryMetadata: {},
+          items: [{ variantId: "var-1", quantity: 8 }],
+        },
+      ]);
+
+      await expect(
+        service.create("biz-1", "br-1", {
+          invoiceType: InvoiceType.CREDIT_NOTE,
+          relatedInvoiceId: "inv-orig",
+          customerId: "cust-1",
+          reasonCode: "Sales Return",
+          items: [{ variantId: "var-1", quantity: 2, unitPrice: 100, gstRate: 18 }],
+        } as any),
+      ).rejects.toThrow(CREDIT_NOTE_FULL_REVERSAL_ERROR);
+    });
+  });
+
+  describe("Product GST vs Freight GST separation", () => {
+    it("separates product GST and freight GST (₹100 freight at 5% => ₹105.00, product GST excludes ₹5)", () => {
+      // 6129 taxable: 6052.67 at 18% (1089.48 GST) -> wait: 6129 * 17.7758% or two items:
+      // Let's use 6052.67 at 18% (1089.48) + 76.33 at 0% = 6129.00 taxable, 1089.48 product GST
+      const intra = calculateGstInvoice(
+        "33",
+        "33",
+        [
+          { id: "i1", name: "Taxable Item", quantity: 1, unitPrice: 6052.67, gstRate: 18 },
+          { id: "i2", name: "Nil Item", quantity: 1, unitPrice: 76.33, gstRate: 0 },
+        ],
+        0,
+        {
+          otherCharges: 100,
+          taxableCharges: [{ amount: 100, gstRate: 5 }],
+        },
+      );
+
+      expect(intra.productTaxable).toBe(6129);
+      expect(intra.productTotalTax).toBe(1089.48);
+      expect(intra.freightTaxable).toBe(100);
+      expect(intra.freightCgst).toBe(2.5);
+      expect(intra.freightSgst).toBe(2.5);
+      expect(intra.freightIgst).toBe(0);
+      expect(intra.freightTotalTax).toBe(5);
+      expect(intra.freightTaxable + intra.freightTotalTax).toBe(105);
+      expect(intra.roundOffAmount).toBe(-0.48);
+      expect(intra.netTotal).toBe(7323);
+
+      const inter = calculateGstInvoice(
+        "33",
+        "27",
+        [{ id: "i1", name: "Item", quantity: 1, unitPrice: 1000, gstRate: 18 }],
+        0,
+        {
+          otherCharges: 100,
+          taxableCharges: [{ amount: 100, gstRate: 5 }],
+        },
+      );
+      expect(inter.productIgst).toBe(180);
+      expect(inter.freightIgst).toBe(5);
+      expect(inter.freightCgst).toBe(0);
+      expect(inter.freightSgst).toBe(0);
+
+      const inclusiveFreight = calculateGstInvoice(
+        "33",
+        "33",
+        [{ id: "i1", name: "Item", quantity: 1, unitPrice: 1000, gstRate: 18 }],
+        0,
+        {
+          otherCharges: 105,
+          taxableCharges: [{ amount: 105, gstRate: 5, isTaxInclusive: true }],
+        },
+      );
+      expect(inclusiveFreight.freightTaxable).toBe(100);
+      expect(inclusiveFreight.freightTotalTax).toBe(5);
+      expect(inclusiveFreight.productTotalTax).toBe(180);
+    });
   });
 });

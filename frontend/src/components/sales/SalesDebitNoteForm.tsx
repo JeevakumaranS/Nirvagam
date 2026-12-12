@@ -70,6 +70,9 @@ export function SalesDebitNoteForm({ initialInvoiceId }: { initialInvoiceId?: st
           list.filter(
             (i: any) =>
               i.documentStatus === "POSTED" &&
+              i.status !== "CANCELLED" &&
+              !i.cancelledAt &&
+              !i.isDeleted &&
               [
                 InvoiceType.TAX_INVOICE,
                 InvoiceType.BILL_OF_SUPPLY,

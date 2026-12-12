@@ -1011,6 +1011,8 @@ model SalesInvoice {
   sgstAmount            Decimal              @default(0) @map("sgst_amount") @db.Decimal(15, 2)
   igstAmount            Decimal              @default(0) @map("igst_amount") @db.Decimal(15, 2)
   totalTax              Decimal              @default(0) @map("total_tax") @db.Decimal(15, 2)
+  productGstAmount      Decimal              @default(0) @map("product_gst_amount") @db.Decimal(15, 2)
+  freightGstAmount      Decimal              @default(0) @map("freight_gst_amount") @db.Decimal(15, 2)
   discountAmount        Decimal              @default(0) @map("discount_amount") @db.Decimal(15, 2)
   additionalCharges     Decimal              @default(0) @map("additional_charges") @db.Decimal(15, 2)
   additionalChargeLines Json?                @map("additional_charge_lines")

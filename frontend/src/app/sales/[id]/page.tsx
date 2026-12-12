@@ -109,7 +109,12 @@ export default function SalesDocumentViewPage() {
   }
 
   const isDraft = doc.documentStatus === "DRAFT" || doc.status === "DRAFT";
+  const isCancelled =
+    doc.documentStatus === "CANCELLED" ||
+    doc.status === "CANCELLED" ||
+    Boolean(doc.cancelledAt);
   const isPostedInvoice =
+    !isCancelled &&
     (doc.documentStatus === "POSTED" || doc.status === "POSTED") &&
     !["CREDIT_NOTE", "DEBIT_NOTE", "QUOTATION", "PROFORMA_INVOICE"].includes(doc.invoiceType);
   const isBillOfSupply =
@@ -230,7 +235,16 @@ export default function SalesDocumentViewPage() {
             <div>
               <div className="text-[13px] text-text-secondary">Balance Due</div>
               <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-text-primary">
-                {formatInr(Number(doc.balanceAmount ?? 0))}
+                {formatInr(
+                  Number(
+                    doc.outstandingAmount ??
+                      doc.balanceAmount ??
+                      Math.max(
+                        0,
+                        Number(doc.grandTotal || 0) - Number(doc.paidAmount || 0),
+                      ),
+                  ),
+                )}
               </div>
             </div>
           </div>

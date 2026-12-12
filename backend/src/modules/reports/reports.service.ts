@@ -1689,6 +1689,8 @@ export class ReportsService {
         sgst,
         igst,
         totalTax: roundMoney(cgst + sgst + igst),
+        productGstAmount: roundMoney(Number(inv.productGstAmount || 0)),
+        freightGstAmount: roundMoney(Number(inv.freightGstAmount || 0)),
         invoiceValue: total,
         items: itemBreakdowns,
       };
