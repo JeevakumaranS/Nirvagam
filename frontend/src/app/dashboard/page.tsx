@@ -381,36 +381,6 @@ export default function DashboardPage() {
               </span>
             </p>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Link href="/team/users">
-              <Button
-                size="sm"
-                variant="secondary"
-                icon={<Users className="h-3.5 w-3.5" />}
-              >
-                {t("teamMembers")}
-              </Button>
-            </Link>
-            <Link href="/settings/business">
-              <Button
-                size="sm"
-                variant="secondary"
-                icon={<Building className="h-3.5 w-3.5" />}
-              >
-                {t("configureEntity")}
-              </Button>
-            </Link>
-            <Link href="/sales">
-              <Button
-                size="sm"
-                variant="primary"
-                icon={<Plus className="h-3.5 w-3.5" />}
-              >
-                {t("newTaxInvoice")}
-              </Button>
-            </Link>
-          </div>
         </div>
 
         <div className="mt-3.5 flex flex-col justify-between gap-3 border-t border-border/70 pt-3.5 lg:flex-row lg:items-center">
