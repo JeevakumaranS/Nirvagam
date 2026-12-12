@@ -462,6 +462,7 @@ export class ReportsService {
     businessId: string,
     branchId?: string,
     options: DashboardQueryOptions = {},
+    userId?: string,
   ) {
     const branchWhere = branchId ? { branchId } : { branch: { businessId } };
     const now = new Date();
@@ -477,16 +478,51 @@ export class ReportsService {
     const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
     const nextMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
 
+    const userAuditRows = userId
+      ? await this.prisma.auditLog.findMany({
+          where: { businessId, userId },
+          select: { entityType: true, entityId: true },
+        })
+      : [];
+    const auditIds = (entityType: string) => userAuditRows
+      .filter((row) => row.entityType === entityType)
+      .map((row) => row.entityId);
+    const ownedSalesIds = userId ? auditIds('SalesInvoice') : undefined;
+    const ownedExpenseIds = userId ? auditIds('Expense') : undefined;
+    const ownedPaymentIds = userId ? auditIds('Payment') : undefined;
+    const ownedJournalIds = userId ? auditIds('JournalEntry') : undefined;
+
+    const ownedPurchaseMeta = userId
+      ? await this.prisma.purchaseInvoice.findMany({
+          where: { businessId, createdById: userId },
+          select: { id: true, supplierId: true },
+        })
+      : [];
+    const ownedStockVariantIds = userId
+      ? Array.from(new Set((await this.prisma.stockMovement.findMany({
+          where: { performedById: userId, ...(branchId ? { branchId } : {}) },
+          select: { variantId: true },
+        })).map((row) => row.variantId)))
+      : undefined;
+    const ownedCustomerIds = userId && ownedSalesIds
+      ? Array.from(new Set((await this.prisma.salesInvoice.findMany({
+          where: { id: { in: ownedSalesIds } },
+          select: { customerId: true },
+        })).map((row) => row.customerId)))
+      : undefined;
+
     const salesWhere = {
       ...branchWhere,
       documentStatus: DocumentStatus.POSTED,
       invoiceType: { in: SALES_REPORT_DOCUMENT_TYPES },
+      ...(userId ? { id: { in: ownedSalesIds || [] } } : {}),
     };
 
     const purchaseWhere = {
       ...branchWhere,
       isDeleted: false,
       status: { notIn: POSTED_PURCHASE_EXCLUDED_STATUSES },
+      ...(userId ? { createdById: userId } : {}),
     };
 
     const [
@@ -584,18 +620,19 @@ export class ReportsService {
           })
         : Promise.resolve([]),
       this.prisma.customer.aggregate({
-        where: { businessId, isActive: true },
+        where: { businessId, isActive: true, ...(userId ? { id: { in: ownedCustomerIds || [] } } : {}) },
         _sum: { openingBalance: true },
         _count: { id: true },
       }),
       this.prisma.supplier.aggregate({
-        where: { businessId },
+        where: { businessId, ...(userId ? { id: { in: ownedPurchaseMeta.map((row) => row.supplierId) } } : {}) },
         _sum: { openingBalance: true },
         _count: { id: true },
       }),
       this.prisma.stockBalance.findMany({
         where: {
           branch: branchId ? { id: branchId } : { businessId },
+          ...(userId ? { variantId: { in: ownedStockVariantIds || [] } } : {}),
         },
         select: {
           quantity: true,
@@ -629,6 +666,7 @@ export class ReportsService {
           group: true,
           subGroup: true,
           journalLines: {
+            where: userId ? { journalEntry: { createdById: userId } } : undefined,
             select: {
               debit: true,
               credit: true,
@@ -644,7 +682,7 @@ export class ReportsService {
         : Promise.resolve(null),
       this.prisma.salesInvoice.findMany({
         where: {
-          ...branchWhere,
+          ...salesWhere,
           documentStatus: { not: DocumentStatus.CANCELLED },
           invoiceType: { in: SALES_REPORT_DOCUMENT_TYPES },
         },
@@ -684,6 +722,7 @@ export class ReportsService {
             where: {
               ...branchWhere,
               expenseDate: { gte: previousStartDate, lte: endDate },
+              ...(userId ? { id: { in: ownedExpenseIds || [] } } : {}),
             },
             orderBy: { expenseDate: 'desc' },
             select: {
@@ -730,7 +769,7 @@ export class ReportsService {
         : Promise.resolve([]),
       this.prisma.salesInvoice.findMany({
         where: {
-          ...branchWhere,
+          ...salesWhere,
           documentStatus: DocumentStatus.POSTED,
           paymentStatus: {
             in: [
@@ -783,7 +822,7 @@ export class ReportsService {
       }),
       this.prisma.payment?.findMany
         ? this.prisma.payment.findMany({
-            where: branchWhere,
+            where: { ...branchWhere, ...(userId ? { id: { in: ownedPaymentIds || [] } } : {}) },
             orderBy: { paymentDate: 'desc' },
             take: 5,
             select: {
@@ -805,6 +844,7 @@ export class ReportsService {
               ...branchWhere,
               isDeleted: false,
               status: 'POSTED',
+              ...(userId ? { createdById: userId } : {}),
             },
             orderBy: { paymentDate: 'desc' },
             take: 5,
@@ -825,6 +865,7 @@ export class ReportsService {
               businessId,
               isPosted: true,
               entryNumber: { startsWith: 'JRN-MANUAL-' },
+              ...(userId ? { id: { in: ownedJournalIds || [] } } : {}),
             },
             orderBy: { date: 'desc' },
             take: 5,
@@ -844,6 +885,7 @@ export class ReportsService {
               ...branchWhere,
               type: { in: ['OUT_SALE', 'RETURN_IN_CREDIT_NOTE'] },
               createdAt: { gte: previousStartDate, lte: endDate },
+              ...(userId ? { performedById: userId } : {}),
             },
             select: {
               type: true,

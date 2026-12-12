@@ -256,9 +256,9 @@ export function IncomeManagementModule() {
   const isAdmin = Boolean(user?.roles.includes('SUPER_ADMIN') || user?.roles.includes('PLATFORM_SUPER_ADMIN') || user?.platformAdmin);
   const canCreateInvoice = Boolean(isAdmin || user?.permissions.includes('sales_invoice:create'));
   const canCancelInvoice = Boolean(isAdmin || user?.permissions.includes('sales_invoice:cancel'));
-  const canEnsureDefaultCategories = Boolean(isAdmin || user?.permissions.includes('accounting:create'));
-  const canCreateCategory = Boolean(isAdmin || user?.roles.includes('BUSINESS_OWNER') || user?.permissions.includes('accounting:create'));
-  const canEditCategories = Boolean(isAdmin || user?.permissions.includes('accounting:edit'));
+  const canEnsureDefaultCategories = Boolean(isAdmin || user?.permissions.includes('accounting:account_create'));
+  const canCreateCategory = Boolean(isAdmin || user?.roles.includes('BUSINESS_OWNER') || user?.permissions.includes('accounting:account_create'));
+  const canEditCategories = Boolean(isAdmin || user?.permissions.includes('accounting:entry_edit'));
   const canViewCategories = Boolean(isAdmin || user?.permissions.includes('accounting:view'));
   const canView = Boolean(isAdmin || user?.permissions.includes('sales_invoice:view') || canViewCategories || user?.permissions.includes('report:view') || user?.permissions.includes('report:access_reports'));
 
@@ -815,7 +815,7 @@ export function IncomeManagementModule() {
               <datalist id="income-category-suggestions">{categories.filter((category) => category.isActive).map((category) => <option key={category.id} value={category.name} />)}</datalist>
               <div className="mt-1 flex items-center justify-between gap-2"><p className="text-[11px] text-text-tertiary">Choose an active income category or add one.</p><Button type="button" size="sm" variant="outline" onClick={() => {
                 if (!canCreateCategory) {
-                  toast({ type: 'error', title: 'Permission required', message: 'You need accounting:create permission to add an income category.' });
+                  toast({ type: 'error', title: 'Permission required', message: 'You need accounting:account_create permission to add an income category.' });
                   return;
                 }
                 openCategory();

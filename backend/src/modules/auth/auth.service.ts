@@ -432,7 +432,18 @@ export class AuthService {
           select: { id: true, name: true, slug: true, status: true },
         },
         userRoles: {
-          select: { role: { select: { id: true, name: true, description: true } } },
+          select: {
+            role: {
+              select: {
+                id: true,
+                name: true,
+                description: true,
+                rolePermissions: {
+                  select: { permission: { select: { resource: true, action: true } } },
+                },
+              },
+            },
+          },
         },
         branchAssignments: {
           select: {
@@ -454,6 +465,14 @@ export class AuthService {
       throw new NotFoundException('User profile not found');
     }
 
+    const permissions = Array.from(new Set(
+      user.userRoles.flatMap((userRole) =>
+        userRole.role.rolePermissions.map((rolePermission) =>
+          `${rolePermission.permission.resource}:${rolePermission.permission.action}`,
+        ),
+      ),
+    ));
+
     const passwordState = await this.prisma.$queryRaw<Array<{ mustChangePassword: boolean }>>`
       SELECT must_change_password AS "mustChangePassword"
       FROM users
@@ -461,6 +480,7 @@ export class AuthService {
     `;
     return {
       ...user,
+      permissions,
       mustChangePassword: passwordState[0]?.mustChangePassword ?? false,
       platformAdmin: false,
     };

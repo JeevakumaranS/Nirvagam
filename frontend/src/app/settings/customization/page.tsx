@@ -1,81 +1,182 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { DataTable, DataTableColumn } from '@/components/ui/DataTable';
 import { Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
 import { Modal } from '@/components/ui/modal';
-import { Switch } from '@/components/ui/switch';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
+import { useToast } from '@/components/ui/toast';
 import { InvoiceTemplatesPanel } from '@/components/invoice-templates/invoice-templates-panel';
 import {
-  Layers,
-  Plus,
-  SlidersHorizontal,
-  Table,
-  History,
-  Sparkles,
-  ArrowRight,
-  ShieldAlert,
-  CheckCircle2,
-  AlertTriangle,
-  Lock,
-  ArrowUpRight,
-  Database,
-  Percent,
-  Ruler,
-  Trash2,
-  Receipt,
   FileText,
+  Plus,
+  Receipt,
+  Ruler,
+  Search,
+  Trash2,
+  X,
 } from 'lucide-react';
 
+interface UnitRecord {
+  id: string;
+  symbol: string;
+  name: string;
+  decimalPlaces: number;
+  isActive: boolean;
+}
+
+interface AdditionalChargeRecord {
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+
+type SettingsTab = 'units' | 'charges' | 'invoiceTemplates';
+type StatusFilter = 'all' | 'enabled' | 'disabled';
+
+function CatalogToolbar({
+  title,
+  counts,
+  search,
+  onSearchChange,
+  searchPlaceholder,
+  searchAriaLabel,
+  statusFilter,
+  onStatusFilterChange,
+  filterAriaLabel,
+}: {
+  title: string;
+  counts: { total: number; enabled: number; disabled: number };
+  search: string;
+  onSearchChange: (value: string) => void;
+  searchPlaceholder: string;
+  searchAriaLabel: string;
+  statusFilter: StatusFilter;
+  onStatusFilterChange: (value: StatusFilter) => void;
+  filterAriaLabel: string;
+}) {
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-3.5 shadow-card">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-text-primary">{title}</h3>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-secondary/50 px-3 py-1.5 text-xs">
+            <span className="text-text-secondary">Total</span>
+            <span className="font-semibold tabular-nums text-text-primary">
+              {counts.total}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-success/25 bg-success/10 px-3 py-1.5 text-xs">
+            <span className="font-medium text-success">Enabled</span>
+            <span className="font-semibold tabular-nums text-success">
+              {counts.enabled}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-secondary/50 px-3 py-1.5 text-xs">
+            <span className="text-text-secondary">Disabled</span>
+            <span className="font-semibold tabular-nums text-text-primary">
+              {counts.disabled}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-2.5 border-t border-border/70 pt-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="w-full min-w-0 sm:max-w-xs">
+          <Input
+            value={search}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder={searchPlaceholder}
+            aria-label={searchAriaLabel}
+            className="!h-auto min-h-[2.25rem] py-1.5 !text-xs"
+            prefixIcon={<Search className="h-3.5 w-3.5" />}
+            suffixIcon={
+              search ? (
+                <button
+                  type="button"
+                  onClick={() => onSearchChange('')}
+                  aria-label="Clear search"
+                  className="rounded p-0.5 text-text-tertiary hover:text-text-primary"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : undefined
+            }
+          />
+        </div>
+
+        <div
+          role="group"
+          aria-label={filterAriaLabel}
+          className="inline-flex w-full shrink-0 items-center rounded-lg border border-border bg-surface-secondary/60 p-0.5 sm:w-auto"
+        >
+          {(
+            [
+              { id: 'all', label: 'All' },
+              { id: 'enabled', label: 'Enabled' },
+              { id: 'disabled', label: 'Disabled' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              aria-pressed={statusFilter === opt.id}
+              onClick={() => onStatusFilterChange(opt.id)}
+              className={`flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-all sm:flex-initial ${
+                statusFilter === opt.id
+                  ? 'bg-surface text-text-primary shadow-subtle'
+                  : 'text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function CustomizationPage() {
-  const [entities, setEntities] = useState<any[]>([]);
-  const [selectedEntity, setSelectedEntity] = useState<string>('customers');
-  const [metadata, setMetadata] = useState<any>(null);
-  const [history, setHistory] = useState<any[]>([]);
-  const [templates, setTemplates] = useState<any[]>([]);
-  const [units, setUnits] = useState<any[]>([]);
+  const { toast } = useToast();
+
+  // Units state
+  const [units, setUnits] = useState<UnitRecord[]>([]);
   const [newUnit, setNewUnit] = useState({ symbol: '', name: '', decimalPlaces: '0' });
-  const [taxRates, setTaxRates] = useState<any[]>([]);
-  const [newTaxRate, setNewTaxRate] = useState({ name: '', rate: '0' });
-  const [taxRatesError, setTaxRatesError] = useState('');
-  const [additionalCharges, setAdditionalCharges] = useState<any[]>([]);
+  const [isAddUnitOpen, setIsAddUnitOpen] = useState(false);
+  const [savingUnit, setSavingUnit] = useState(false);
+  const [unitFormError, setUnitFormError] = useState('');
+  const [unitSearch, setUnitSearch] = useState('');
+  const [unitStatusFilter, setUnitStatusFilter] = useState<StatusFilter>('all');
+  const [unitPage, setUnitPage] = useState(1);
+  const [unitPageSize, setUnitPageSize] = useState(10);
+
+  // Additional charges state
+  const [additionalCharges, setAdditionalCharges] = useState<AdditionalChargeRecord[]>([]);
   const [newCharge, setNewCharge] = useState({ name: '' });
+  const [isAddChargeOpen, setIsAddChargeOpen] = useState(false);
+  const [savingCharge, setSavingCharge] = useState(false);
+  const [chargeFormError, setChargeFormError] = useState('');
+  const [chargeSearch, setChargeSearch] = useState('');
+  const [chargeStatusFilter, setChargeStatusFilter] = useState<StatusFilter>('all');
+  const [chargePage, setChargePage] = useState(1);
+  const [chargePageSize, setChargePageSize] = useState(10);
+
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'units' | 'taxes' | 'charges' | 'fields' | 'entities' | 'templates' | 'history' | 'invoiceTemplates'>('units');
-
-  // Modals
-  const [isAddFieldModalOpen, setIsAddFieldModalOpen] = useState(false);
-  const [isCreateEntityModalOpen, setIsCreateEntityModalOpen] = useState(false);
-  const [impactPreview, setImpactPreview] = useState<any>(null);
-  const [isImpactModalOpen, setIsImpactModalOpen] = useState(false);
-
-  // Form states
-  const [newField, setNewField] = useState({
-    fieldKey: '',
-    label: '',
-    datatype: 'text',
-    storage: 'jsonb',
-    required: false,
-    showInList: true,
-  });
-
-  const [newEntity, setNewEntity] = useState({
-    key: '',
-    label: '',
-    pluralLabel: '',
-    icon: 'Layers',
-  });
+  const [activeTab, setActiveTab] = useState<SettingsTab>('units');
+  const tabIdPrefix = useId();
 
   useEffect(() => {
-    loadEntities();
-    loadTemplates();
-    loadUnits();
-    loadTaxRates();
-    loadAdditionalCharges();
+    Promise.all([loadUnits(), loadAdditionalCharges()]).finally(() => {
+      setLoading(false);
+    });
   }, []);
 
   useEffect(() => {
@@ -83,75 +184,6 @@ export default function CustomizationPage() {
       setActiveTab('invoiceTemplates');
     }
   }, []);
-
-  async function loadTaxRates() {
-    try {
-      const res = await apiFetch('/products/meta/tax-rates?activeOnly=false');
-      setTaxRates(Array.isArray(res) ? res : []);
-      setTaxRatesError('');
-    } catch (err: any) {
-      setTaxRatesError(err.message || 'Failed to load tax rates');
-    }
-  }
-
-  async function handleCreateTaxRate(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newTaxRate.name.trim()) return;
-    try {
-      await apiFetch('/products/meta/tax-rates', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: newTaxRate.name.trim(),
-          rate: Number(newTaxRate.rate),
-        }),
-      });
-      setNewTaxRate({ name: '', rate: '0' });
-      loadTaxRates();
-    } catch (err: any) {
-      alert(err.message || 'Failed to create tax rate');
-    }
-  }
-
-  async function handleUpdateTaxRate(taxRate: any) {
-    const rate = Number(taxRate.rate);
-    if (!taxRate.name.trim() || taxRate.rate === '' || !Number.isFinite(rate) || rate < 0 || rate > 100) {
-      alert('Enter a tax name and a rate between 0 and 100');
-      return;
-    }
-    try {
-      await apiFetch(`/products/meta/tax-rates/${taxRate.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          name: taxRate.name.trim(),
-          rate,
-        }),
-      });
-      loadTaxRates();
-    } catch (err: any) {
-      alert(err.message || 'Failed to update tax rate');
-    }
-  }
-
-  async function handleToggleTaxRate(id: string, isActive: boolean) {
-    try {
-      await apiFetch(`/products/meta/tax-rates/${id}/toggle`, {
-        method: 'PATCH',
-        body: JSON.stringify({ isActive }),
-      });
-      setTaxRates((prev) => prev.map((taxRate) => (taxRate.id === id ? { ...taxRate, isActive } : taxRate)));
-    } catch (err: any) {
-      alert(err.message || 'Failed to update tax rate');
-    }
-  }
-
-  async function handleDeleteTaxRate(id: string) {
-    try {
-      await apiFetch(`/products/meta/tax-rates/${id}`, { method: 'DELETE' });
-      setTaxRates((prev) => prev.filter((taxRate) => taxRate.id !== id));
-    } catch (err: any) {
-      alert(err.message || 'Failed to delete tax rate');
-    }
-  }
 
   async function loadAdditionalCharges() {
     try {
@@ -168,13 +200,31 @@ export default function CustomizationPage() {
       });
       setAdditionalCharges((prev) => prev.map((c) => (c.id === id ? { ...c, isActive } : c)));
     } catch (err: any) {
-      alert(err.message || 'Failed to update charge');
+      toast({
+        type: 'error',
+        title: 'Unable to update charge',
+        message: err?.message || 'Failed to update charge',
+      });
     }
+  }
+
+  function openAddChargeModal() {
+    setChargeFormError('');
+    setNewCharge({ name: '' });
+    setIsAddChargeOpen(true);
+  }
+
+  function closeAddChargeModal() {
+    if (savingCharge) return;
+    setIsAddChargeOpen(false);
+    setChargeFormError('');
   }
 
   async function handleCreateAdditionalCharge(e: React.FormEvent) {
     e.preventDefault();
     if (!newCharge.name.trim()) return;
+    setSavingCharge(true);
+    setChargeFormError('');
     try {
       await apiFetch('/purchases/additional-charges', {
         method: 'POST',
@@ -183,9 +233,16 @@ export default function CustomizationPage() {
         }),
       });
       setNewCharge({ name: '' });
-      loadAdditionalCharges();
+      setIsAddChargeOpen(false);
+      await loadAdditionalCharges();
+      toast({
+        type: 'success',
+        title: 'Custom charge added',
+      });
     } catch (err: any) {
-      alert(err.message || 'Failed to create charge');
+      setChargeFormError(err?.message || 'Failed to create charge');
+    } finally {
+      setSavingCharge(false);
     }
   }
 
@@ -193,8 +250,16 @@ export default function CustomizationPage() {
     try {
       await apiFetch(`/purchases/additional-charges/${id}`, { method: 'DELETE' });
       setAdditionalCharges((prev) => prev.filter((c) => c.id !== id));
+      toast({
+        type: 'success',
+        title: 'Additional charge deleted',
+      });
     } catch (err: any) {
-      alert(err.message || 'Failed to delete charge');
+      toast({
+        type: 'error',
+        title: 'Unable to delete charge',
+        message: err?.message || 'Failed to delete charge',
+      });
     }
   }
 
@@ -213,13 +278,31 @@ export default function CustomizationPage() {
       });
       setUnits((prev) => prev.map((u) => (u.id === id ? { ...u, isActive } : u)));
     } catch (err: any) {
-      alert(err.message || 'Failed to update unit');
+      toast({
+        type: 'error',
+        title: 'Unable to update unit',
+        message: err?.message || 'Failed to update unit',
+      });
     }
+  }
+
+  function openAddUnitModal() {
+    setUnitFormError('');
+    setNewUnit({ symbol: '', name: '', decimalPlaces: '0' });
+    setIsAddUnitOpen(true);
+  }
+
+  function closeAddUnitModal() {
+    if (savingUnit) return;
+    setIsAddUnitOpen(false);
+    setUnitFormError('');
   }
 
   async function handleCreateCustomUnit(e: React.FormEvent) {
     e.preventDefault();
     if (!newUnit.symbol.trim() || !newUnit.name.trim()) return;
+    setSavingUnit(true);
+    setUnitFormError('');
     try {
       await apiFetch('/products/meta/units', {
         method: 'POST',
@@ -230,9 +313,16 @@ export default function CustomizationPage() {
         }),
       });
       setNewUnit({ symbol: '', name: '', decimalPlaces: '0' });
-      loadUnits();
+      setIsAddUnitOpen(false);
+      await loadUnits();
+      toast({
+        type: 'success',
+        title: 'Custom unit added',
+      });
     } catch (err: any) {
-      alert(err.message || 'Failed to create unit');
+      setUnitFormError(err?.message || 'Failed to create unit');
+    } finally {
+      setSavingUnit(false);
     }
   }
 
@@ -240,924 +330,638 @@ export default function CustomizationPage() {
     try {
       await apiFetch(`/products/meta/units/${id}`, { method: 'DELETE' });
       setUnits((prev) => prev.filter((u) => u.id !== id));
+      toast({
+        type: 'success',
+        title: 'Unit deleted',
+      });
     } catch (err: any) {
-      alert(err.message || 'Failed to delete unit');
+      toast({
+        type: 'error',
+        title: 'Unable to delete unit',
+        message: err?.message || 'Failed to delete unit',
+      });
     }
   }
+
+  const unitCounts = useMemo(() => {
+    const total = units.length;
+    const enabled = units.filter((u) => u.isActive).length;
+    return { total, enabled, disabled: total - enabled };
+  }, [units]);
+
+  const filteredUnits = useMemo(() => {
+    const q = unitSearch.trim().toLowerCase();
+    return units.filter((u) => {
+      if (unitStatusFilter === 'enabled' && !u.isActive) return false;
+      if (unitStatusFilter === 'disabled' && u.isActive) return false;
+      if (!q) return true;
+      return u.symbol.toLowerCase().includes(q) || u.name.toLowerCase().includes(q);
+    });
+  }, [units, unitSearch, unitStatusFilter]);
+
+  const totalUnitPages = Math.max(1, Math.ceil(filteredUnits.length / unitPageSize));
+  const safeUnitPage = Math.min(unitPage, totalUnitPages);
 
   useEffect(() => {
-    if (selectedEntity) {
-      loadMetadata(selectedEntity);
-    }
-  }, [selectedEntity]);
+    setUnitPage(1);
+  }, [unitSearch, unitStatusFilter, unitPageSize]);
 
   useEffect(() => {
-    if (activeTab === 'history') {
-      loadHistory();
-    }
-  }, [activeTab]);
+    if (unitPage > totalUnitPages) setUnitPage(totalUnitPages);
+  }, [unitPage, totalUnitPages]);
 
-  async function loadEntities() {
-    try {
-      setLoading(true);
-      const res = await apiFetch('/customization/entities');
-      setEntities(res || []);
-      if (res && res.length > 0 && !selectedEntity) {
-        setSelectedEntity(res[0].key);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  }
+  const paginatedUnits = useMemo(() => {
+    const start = (safeUnitPage - 1) * unitPageSize;
+    return filteredUnits.slice(start, start + unitPageSize);
+  }, [filteredUnits, safeUnitPage, unitPageSize]);
 
-  async function loadMetadata(entityKey: string) {
-    try {
-      const res = await apiFetch(`/customization/entities/${entityKey}`);
-      setMetadata(res);
-    } catch (err) {
-      console.error(err);
-    }
-  }
+  const chargeCounts = useMemo(() => {
+    const total = additionalCharges.length;
+    const enabled = additionalCharges.filter((c) => c.isActive).length;
+    return { total, enabled, disabled: total - enabled };
+  }, [additionalCharges]);
 
-  async function loadTemplates() {
-    try {
-      const res = await apiFetch('/customization/templates');
-      setTemplates(res || []);
-    } catch (err) {
-      console.error(err);
-    }
-  }
+  const filteredCharges = useMemo(() => {
+    const q = chargeSearch.trim().toLowerCase();
+    return additionalCharges.filter((c) => {
+      if (chargeStatusFilter === 'enabled' && !c.isActive) return false;
+      if (chargeStatusFilter === 'disabled' && c.isActive) return false;
+      if (!q) return true;
+      return c.name.toLowerCase().includes(q);
+    });
+  }, [additionalCharges, chargeSearch, chargeStatusFilter]);
 
-  async function loadHistory() {
-    try {
-      const res = await apiFetch('/customization/history');
-      setHistory(res || []);
-    } catch (err) {
-      console.error(err);
-    }
-  }
+  const totalChargePages = Math.max(1, Math.ceil(filteredCharges.length / chargePageSize));
+  const safeChargePage = Math.min(chargePage, totalChargePages);
 
-  async function handleCreateField() {
-    try {
-      await apiFetch('/customization/fields', {
-        method: 'POST',
-        body: JSON.stringify({
-          entityKey: selectedEntity,
-          ...newField,
-        }),
-      });
-      setIsAddFieldModalOpen(false);
-      setNewField({
-        fieldKey: '',
-        label: '',
-        datatype: 'text',
-        storage: 'jsonb',
-        required: false,
-        showInList: true,
-      });
-      loadMetadata(selectedEntity);
-    } catch (err: any) {
-      alert(err.message || 'Failed to create field');
-    }
-  }
+  useEffect(() => {
+    setChargePage(1);
+  }, [chargeSearch, chargeStatusFilter, chargePageSize]);
 
-  async function handleCreateEntity() {
-    try {
-      await apiFetch('/customization/entities', {
-        method: 'POST',
-        body: JSON.stringify(newEntity),
-      });
-      setIsCreateEntityModalOpen(false);
-      setNewEntity({ key: '', label: '', pluralLabel: '', icon: 'Layers' });
-      await loadEntities();
-      setSelectedEntity(newEntity.key);
-    } catch (err: any) {
-      alert(err.message || 'Failed to create custom entity');
-    }
-  }
+  useEffect(() => {
+    if (chargePage > totalChargePages) setChargePage(totalChargePages);
+  }, [chargePage, totalChargePages]);
 
-  async function handlePromoteField(fieldKey: string) {
-    if (!confirm(`Promote "${fieldKey}" to dedicated PostgreSQL physical column? This enables direct SQL indexing.`)) {
-      return;
-    }
-    try {
-      await apiFetch('/customization/fields/promote', {
-        method: 'POST',
-        body: JSON.stringify({ entityKey: selectedEntity, fieldKey }),
-      });
-      loadMetadata(selectedEntity);
-    } catch (err: any) {
-      alert(err.message || 'Promotion failed');
-    }
-  }
+  const paginatedCharges = useMemo(() => {
+    const start = (safeChargePage - 1) * chargePageSize;
+    return filteredCharges.slice(start, start + chargePageSize);
+  }, [filteredCharges, safeChargePage, chargePageSize]);
 
-  async function handlePreviewDatatype(fieldKey: string, targetType: string) {
-    try {
-      const preview = await apiFetch('/customization/fields/datatype/preview', {
-        method: 'POST',
-        body: JSON.stringify({ entityKey: selectedEntity, fieldKey, targetType }),
-      });
-      setImpactPreview(preview);
-      setIsImpactModalOpen(true);
-    } catch (err: any) {
-      alert(err.message || 'Impact analysis failed');
-    }
-  }
+  const unitColumns: DataTableColumn<UnitRecord>[] = [
+    {
+      key: 'symbol',
+      header: 'Symbol',
+      headerClassName: '!h-10 !py-2 w-32',
+      cellClassName: '!py-2.5',
+      render: (u) => (
+        <span className="inline-flex items-center rounded-md border border-border bg-surface-secondary/70 px-2 py-0.5 font-mono text-xs font-semibold text-accent">
+          {u.symbol}
+        </span>
+      ),
+    },
+    {
+      key: 'name',
+      header: 'Unit Name',
+      headerClassName: '!h-10 !py-2',
+      cellClassName: '!py-2.5',
+      render: (u) => (
+        <span className="break-words font-medium text-text-primary">{u.name}</span>
+      ),
+    },
+    {
+      key: 'decimalPlaces',
+      header: 'Decimal Places',
+      align: 'center',
+      numeric: true,
+      headerClassName: '!h-10 !py-2 w-36',
+      cellClassName: '!py-2.5 !text-center',
+      render: (u) => (
+        <span className="font-mono text-xs tabular-nums text-text-secondary">
+          {u.decimalPlaces}
+        </span>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      align: 'center',
+      headerClassName: '!h-10 !py-2 w-32',
+      cellClassName: '!py-2.5',
+      render: (u) => (
+        <Badge variant={u.isActive ? 'success' : 'neutral'} size="sm">
+          <span
+            aria-hidden="true"
+            className={`h-1.5 w-1.5 rounded-full ${
+              u.isActive ? 'bg-success' : 'bg-text-tertiary'
+            }`}
+          />
+          {u.isActive ? 'Enabled' : 'Disabled'}
+        </Badge>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      headerClassName: '!h-10 !py-2 w-36',
+      cellClassName: '!py-2.5',
+      render: (u) => (
+        <div className="inline-flex items-center justify-end gap-2">
+          <Switch
+            checked={Boolean(u.isActive)}
+            onChange={(val) => handleToggleUnit(u.id, val)}
+            className="!min-h-0"
+          />
+          <button
+            type="button"
+            onClick={() => handleDeleteUnit(u.id)}
+            aria-label={`Delete unit ${u.name}`}
+            title={`Delete ${u.name}`}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-text-tertiary transition-colors hover:bg-danger/10 hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ),
+    },
+  ];
 
-  async function handleApplyDatatypeChange() {
-    if (!impactPreview) return;
-    try {
-      await apiFetch('/customization/fields/datatype/apply', {
-        method: 'POST',
-        body: JSON.stringify({
-          entityKey: impactPreview.entityKey,
-          fieldKey: impactPreview.fieldKey,
-          targetType: impactPreview.targetType,
-        }),
-      });
-      setIsImpactModalOpen(false);
-      setImpactPreview(null);
-      loadMetadata(selectedEntity);
-    } catch (err: any) {
-      alert(err.message || 'Conversion failed');
-    }
-  }
-
-  async function handleApplyTemplate(code: string) {
-    if (!confirm(`Apply the "${code.toUpperCase()}" template attributes to your workspace?`)) return;
-    try {
-      await apiFetch(`/customization/templates/${code}/apply`, {
-        method: 'POST',
-      });
-      alert('Template applied successfully!');
-      loadMetadata(selectedEntity);
-    } catch (err: any) {
-      alert(err.message || 'Failed to apply template');
-    }
-  }
+  const chargeColumns: DataTableColumn<AdditionalChargeRecord>[] = [
+    {
+      key: 'name',
+      header: 'Charge Name',
+      headerClassName: '!h-10 !py-2',
+      cellClassName: '!py-2.5',
+      render: (c) => (
+        <span className="break-words font-medium text-text-primary">{c.name}</span>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      align: 'center',
+      headerClassName: '!h-10 !py-2 w-32',
+      cellClassName: '!py-2.5',
+      render: (c) => (
+        <Badge variant={c.isActive ? 'success' : 'neutral'} size="sm">
+          <span
+            aria-hidden="true"
+            className={`h-1.5 w-1.5 rounded-full ${
+              c.isActive ? 'bg-success' : 'bg-text-tertiary'
+            }`}
+          />
+          {c.isActive ? 'Enabled' : 'Disabled'}
+        </Badge>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      headerClassName: '!h-10 !py-2 w-36',
+      cellClassName: '!py-2.5',
+      render: (c) => (
+        <div className="inline-flex items-center justify-end gap-2">
+          <Switch
+            checked={Boolean(c.isActive)}
+            onChange={(val) => handleToggleAdditionalCharge(c.id, val)}
+            className="!min-h-0"
+          />
+          <button
+            type="button"
+            onClick={() => handleDeleteAdditionalCharge(c.id)}
+            aria-label={`Delete charge ${c.name}`}
+            title={`Delete ${c.name}`}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-text-tertiary transition-colors hover:bg-danger/10 hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ),
+    },
+  ];
 
   if (loading) {
     return (
       <div className="space-y-4">
-        <Skeleton className="h-8 w-64 rounded-md" />
-        <Skeleton className="h-12 w-full rounded-lg" />
+        <Skeleton className="h-9 w-64 rounded-lg" />
+        <Skeleton className="h-11 w-full max-w-lg rounded-xl" />
         <Skeleton className="h-96 w-full rounded-xl" />
       </div>
     );
   }
 
+  const unitsTabId = `${tabIdPrefix}-tab-units`;
+  const chargesTabId = `${tabIdPrefix}-tab-charges`;
+  const templatesTabId = `${tabIdPrefix}-tab-templates`;
+
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-5">
       {/* Page Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-[17px] font-semibold text-text-primary tracking-[-0.01em]">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold tracking-[-0.015em] text-text-primary [text-wrap:balance]">
             {activeTab === 'invoiceTemplates' ? 'Invoice Templates' : 'Settings'}
           </h2>
-          <p className="text-[12px] text-text-secondary mt-0.5">
-            {activeTab === 'invoiceTemplates'
-              ? 'Manage, import and customize the printing templates used across your business documents.'
-              : 'Configure active measurement units, custom fields, and workspace schema settings.'}
-          </p>
         </div>
 
-        {/* Action Buttons */}
-        {activeTab !== 'invoiceTemplates' && <div className="flex items-center gap-2.5">
+        {activeTab === 'units' && (
           <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setIsCreateEntityModalOpen(true)}
-            className="flex items-center gap-1.5"
-          >
-            <Plus className="w-3.5 h-3.5 stroke-[1.5]" />
-            <span>New Custom Table</span>
-          </Button>
-          <Button
-            size="sm"
+            type="button"
             variant="primary"
-            onClick={() => setIsAddFieldModalOpen(true)}
-            className="flex items-center gap-1.5"
+            size="sm"
+            onClick={openAddUnitModal}
+            icon={<Plus className="h-3.5 w-3.5" />}
+            className="self-start sm:self-auto"
           >
-            <Plus className="w-3.5 h-3.5 stroke-[1.5]" />
-            <span>Add Field</span>
+            Add Custom Unit
           </Button>
-        </div>}
+        )}
+
+        {activeTab === 'charges' && (
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            onClick={openAddChargeModal}
+            icon={<Plus className="h-3.5 w-3.5" />}
+            className="self-start sm:self-auto"
+          >
+            Add Custom Charge
+          </Button>
+        )}
       </div>
 
-      {/* Segmented Navigation Tabs */}
-      <div className="inline-flex flex-wrap p-1 rounded-lg bg-black/5 dark:bg-white/5 border border-border/60">
+      {/* Single-Row Scrollable Tab Navigation */}
+      <div
+        role="tablist"
+        aria-label="Settings sections"
+        className="flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-border bg-surface-secondary/70 p-1 [scrollbar-width:thin]"
+      >
         <button
+          id={unitsTabId}
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'units'}
           onClick={() => setActiveTab('units')}
-          className={`px-3 py-1.5 rounded-md text-[12px] font-medium transition-all flex items-center gap-1.5 ${
+          className={`relative shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
             activeTab === 'units'
-              ? 'bg-surface text-accent shadow-subtle'
-              : 'text-text-secondary hover:text-text-primary'
+              ? 'bg-surface text-accent shadow-subtle border border-border/70 after:absolute after:inset-x-3 after:bottom-0 after:border-b-2 after:border-accent'
+              : 'text-text-secondary hover:text-text-primary border border-transparent'
           }`}
         >
-          <Ruler className="w-3.5 h-3.5" />
-          Units of Measure ({units.filter((u) => u.isActive).length}/{units.length})
+          <Ruler className="h-3.5 w-3.5 shrink-0" />
+          <span>Units of Measure</span>
+          <span className="rounded-full bg-surface-secondary px-1.5 py-0.5 text-[11px] tabular-nums text-text-secondary">
+            {unitCounts.enabled}/{unitCounts.total}
+          </span>
         </button>
+
         <button
-          onClick={() => setActiveTab('taxes')}
-          className={`px-3 py-1.5 rounded-md text-[12px] font-medium transition-all flex items-center gap-1.5 ${
-            activeTab === 'taxes'
-              ? 'bg-surface text-accent shadow-subtle'
-              : 'text-text-secondary hover:text-text-primary'
-          }`}
-        >
-          <Percent className="w-3.5 h-3.5" />
-          Tax Rates ({taxRates.filter((taxRate) => taxRate.isActive).length}/{taxRates.length})
-        </button>
-        <button
+          id={chargesTabId}
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'charges'}
           onClick={() => setActiveTab('charges')}
-          className={`px-3 py-1.5 rounded-md text-[12px] font-medium transition-all flex items-center gap-1.5 ${
+          className={`relative shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
             activeTab === 'charges'
-              ? 'bg-surface text-accent shadow-subtle'
-              : 'text-text-secondary hover:text-text-primary'
+              ? 'bg-surface text-accent shadow-subtle border border-border/70 after:absolute after:inset-x-3 after:bottom-0 after:border-b-2 after:border-accent'
+              : 'text-text-secondary hover:text-text-primary border border-transparent'
           }`}
         >
-          <Receipt className="w-3.5 h-3.5" />
-          Additional Charges ({additionalCharges.filter((c) => c.isActive).length}/{additionalCharges.length})
+          <Receipt className="h-3.5 w-3.5 shrink-0" />
+          <span>Additional Charges</span>
+          <span className="rounded-full bg-surface-secondary px-1.5 py-0.5 text-[11px] tabular-nums text-text-secondary">
+            {chargeCounts.enabled}/{chargeCounts.total}
+          </span>
         </button>
+
         <button
-          onClick={() => setActiveTab('fields')}
-          className={`px-3 py-1.5 rounded-md text-[12px] font-medium transition-all ${
-            activeTab === 'fields'
-              ? 'bg-surface text-accent shadow-subtle'
-              : 'text-text-secondary hover:text-text-primary'
-          }`}
-        >
-          Fields & Attributes
-        </button>
-        <button
-          onClick={() => setActiveTab('entities')}
-          className={`px-3 py-1.5 rounded-md text-[12px] font-medium transition-all ${
-            activeTab === 'entities'
-              ? 'bg-surface text-accent shadow-subtle'
-              : 'text-text-secondary hover:text-text-primary'
-          }`}
-        >
-          Custom Tables ({entities.filter((e) => !e.isCore).length})
-        </button>
-        <button
-          onClick={() => setActiveTab('templates')}
-          className={`px-3 py-1.5 rounded-md text-[12px] font-medium transition-all ${
-            activeTab === 'templates'
-              ? 'bg-surface text-accent shadow-subtle'
-              : 'text-text-secondary hover:text-text-primary'
-          }`}
-        >
-          Industry Templates
-        </button>
-        <button
-          onClick={() => setActiveTab('history')}
-          className={`px-3 py-1.5 rounded-md text-[12px] font-medium transition-all ${
-            activeTab === 'history'
-              ? 'bg-surface text-accent shadow-subtle'
-              : 'text-text-secondary hover:text-text-primary'
-          }`}
-        >
-          Change History
-        </button>
-        <button
+          id={templatesTabId}
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'invoiceTemplates'}
           onClick={() => setActiveTab('invoiceTemplates')}
-          className={`px-3 py-1.5 rounded-md text-[12px] font-medium transition-all flex items-center gap-1.5 ${
+          className={`relative shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
             activeTab === 'invoiceTemplates'
-              ? 'bg-surface text-accent shadow-subtle'
-              : 'text-text-secondary hover:text-text-primary'
+              ? 'bg-surface text-accent shadow-subtle border border-border/70 after:absolute after:inset-x-3 after:bottom-0 after:border-b-2 after:border-accent'
+              : 'text-text-secondary hover:text-text-primary border border-transparent'
           }`}
         >
-          <FileText className="w-3.5 h-3.5" />
-          Invoice Templates
+          <FileText className="h-3.5 w-3.5 shrink-0" />
+          <span>Invoice Templates</span>
         </button>
       </div>
 
-      {/* TAB 0: UNITS OF MEASURE */}
+      {/* TAB 1: UNITS OF MEASURE */}
       {activeTab === 'units' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-          <div className="lg:col-span-2 bg-surface border border-border/80 rounded-xl p-5 space-y-4">
-            <div>
-              <h3 className="text-sm font-semibold text-text-primary">Measurement Units</h3>
-              <p className="text-xs text-text-secondary mt-0.5">
-                Enable or disable which units are available in Purchase Requests, Orders, GRNs, Invoices, and Products.
-              </p>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {units.map((u) => (
-                <div key={u.id} className="flex items-center justify-between p-3 rounded-lg border border-border/70 bg-surface-secondary/30">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-xs text-accent">{u.symbol}</span>
-                      <span className="text-xs font-medium text-text-primary">{u.name}</span>
+        <section
+          role="tabpanel"
+          aria-labelledby={unitsTabId}
+          className="min-w-0 space-y-4"
+        >
+          <CatalogToolbar
+            title="Measurement Units"
+            counts={unitCounts}
+            search={unitSearch}
+            onSearchChange={setUnitSearch}
+            searchPlaceholder="Search by symbol or unit name..."
+            searchAriaLabel="Search measurement units"
+            statusFilter={unitStatusFilter}
+            onStatusFilterChange={setUnitStatusFilter}
+            filterAriaLabel="Filter units by status"
+          />
+
+          <DataTable
+            columns={unitColumns}
+            data={paginatedUnits}
+            keyExtractor={(u) => u.id}
+            emptyTitle="No measurement units found"
+            emptyMessage={
+              unitSearch || unitStatusFilter !== 'all'
+                ? 'Try clearing your search or status filter.'
+                : 'Add a custom unit to get started.'
+            }
+            emptyAction={
+              unitSearch || unitStatusFilter !== 'all'
+                ? {
+                    label: 'Reset Filters',
+                    onClick: () => {
+                      setUnitSearch('');
+                      setUnitStatusFilter('all');
+                    },
+                  }
+                : {
+                    label: 'Add Custom Unit',
+                    onClick: openAddUnitModal,
+                    icon: <Plus className="h-3.5 w-3.5" />,
+                  }
+            }
+            renderMobileCard={(u) => (
+              <div className="space-y-3 rounded-xl border border-border bg-surface p-3.5 shadow-card">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center rounded-md border border-border bg-surface-secondary/70 px-2 py-0.5 font-mono text-xs font-semibold text-accent">
+                        {u.symbol}
+                      </span>
+                      <Badge variant={u.isActive ? 'success' : 'neutral'} size="sm">
+                        {u.isActive ? 'Enabled' : 'Disabled'}
+                      </Badge>
                     </div>
-                    <div className="text-[10px] text-text-tertiary mt-0.5">Decimals: {u.decimalPlaces}</div>
+                    <p className="break-words text-sm font-medium text-text-primary">{u.name}</p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Switch checked={u.isActive} onChange={(val) => handleToggleUnit(u.id, val)} />
-                    <button type="button" onClick={() => handleDeleteUnit(u.id)} className="text-danger p-1 hover:bg-danger/10 rounded">
-                      <Trash2 className="w-3.5 h-3.5" />
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Switch
+                      checked={Boolean(u.isActive)}
+                      onChange={(val) => handleToggleUnit(u.id, val)}
+                      className="!min-h-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteUnit(u.id)}
+                      aria-label={`Delete unit ${u.name}`}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-text-tertiary hover:bg-danger/10 hover:text-danger"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
-              ))}
-            </div>
-          </div>
 
-          <form onSubmit={handleCreateCustomUnit} className="bg-surface border border-border/80 rounded-xl p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-text-primary">Add Custom Unit</h3>
-            <p className="text-xs text-text-secondary">Define additional units specific to your business.</p>
-            <Input
-              label="Unit Symbol *"
-              placeholder="e.g. BUNDLE, DOZEN, SQFT"
-              value={newUnit.symbol}
-              onChange={(e) => setNewUnit({ ...newUnit, symbol: e.target.value })}
-              required
-            />
-            <Input
-              label="Unit Name *"
-              placeholder="e.g. Bundle, Dozen, Square Feet"
-              value={newUnit.name}
-              onChange={(e) => setNewUnit({ ...newUnit, name: e.target.value })}
-              required
-            />
-            <Input
-              label="Decimal Places"
-              type="number"
-              min="0"
-              max="3"
-              value={newUnit.decimalPlaces}
-              onChange={(e) => setNewUnit({ ...newUnit, decimalPlaces: e.target.value })}
-            />
-            <Button type="submit" variant="primary" size="sm" className="w-full" icon={<Plus className="w-3.5 h-3.5" />}>
+                <div className="flex items-center justify-between border-t border-border/60 pt-2 text-xs">
+                  <span className="text-text-secondary">Decimal Places</span>
+                  <span className="font-mono font-medium tabular-nums text-text-primary">
+                    {u.decimalPlaces}
+                  </span>
+                </div>
+              </div>
+            )}
+            pagination={{
+              page: safeUnitPage,
+              pageSize: unitPageSize,
+              total: filteredUnits.length,
+              onPageChange: setUnitPage,
+              onPageSizeChange: setUnitPageSize,
+              pageSizeOptions: [10, 20, 50],
+            }}
+          />
+        </section>
+      )}
+
+      {/* TAB 2: ADDITIONAL CHARGES */}
+      {activeTab === 'charges' && (
+        <section
+          role="tabpanel"
+          aria-labelledby={chargesTabId}
+          className="min-w-0 space-y-4"
+        >
+          <CatalogToolbar
+            title="Additional Charges"
+            counts={chargeCounts}
+            search={chargeSearch}
+            onSearchChange={setChargeSearch}
+            searchPlaceholder="Search by charge name..."
+            searchAriaLabel="Search additional charges"
+            statusFilter={chargeStatusFilter}
+            onStatusFilterChange={setChargeStatusFilter}
+            filterAriaLabel="Filter additional charges by status"
+          />
+
+          <DataTable
+            columns={chargeColumns}
+            data={paginatedCharges}
+            keyExtractor={(c) => c.id}
+            emptyTitle="No additional charges found"
+            emptyMessage={
+              chargeSearch || chargeStatusFilter !== 'all'
+                ? 'Try clearing your search or status filter.'
+                : 'Add a custom charge to get started.'
+            }
+            emptyAction={
+              chargeSearch || chargeStatusFilter !== 'all'
+                ? {
+                    label: 'Reset Filters',
+                    onClick: () => {
+                      setChargeSearch('');
+                      setChargeStatusFilter('all');
+                    },
+                  }
+                : {
+                    label: 'Add Custom Charge',
+                    onClick: openAddChargeModal,
+                    icon: <Plus className="h-3.5 w-3.5" />,
+                  }
+            }
+            renderMobileCard={(c) => (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 shadow-card">
+                <div className="min-w-0 space-y-1">
+                  <p className="break-words text-sm font-medium text-text-primary">{c.name}</p>
+                  <Badge variant={c.isActive ? 'success' : 'neutral'} size="sm">
+                    {c.isActive ? 'Enabled' : 'Disabled'}
+                  </Badge>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Switch
+                    checked={Boolean(c.isActive)}
+                    onChange={(val) => handleToggleAdditionalCharge(c.id, val)}
+                    className="!min-h-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteAdditionalCharge(c.id)}
+                    aria-label={`Delete charge ${c.name}`}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-text-tertiary hover:bg-danger/10 hover:text-danger"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+            pagination={{
+              page: safeChargePage,
+              pageSize: chargePageSize,
+              total: filteredCharges.length,
+              onPageChange: setChargePage,
+              onPageSizeChange: setChargePageSize,
+              pageSizeOptions: [10, 20, 50],
+            }}
+          />
+        </section>
+      )}
+
+      {/* TAB 3: INVOICE TEMPLATES */}
+      {activeTab === 'invoiceTemplates' && (
+        <section
+          role="tabpanel"
+          aria-labelledby={templatesTabId}
+          className="min-w-0"
+        >
+          <InvoiceTemplatesPanel />
+        </section>
+      )}
+
+      {/* ADD CUSTOM UNIT MODAL */}
+      <Modal
+        isOpen={isAddUnitOpen}
+        onClose={closeAddUnitModal}
+        title="Add Custom Unit"
+        description="Define an additional measurement unit specific to your business."
+        maxWidth="sm"
+      >
+        <form onSubmit={handleCreateCustomUnit} className="space-y-4">
+          {unitFormError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger"
+            >
+              {unitFormError}
+            </div>
+          )}
+
+          <Input
+            label="Unit Symbol *"
+            placeholder="e.g. BUNDLE, DOZEN, SQFT"
+            value={newUnit.symbol}
+            onChange={(e) => setNewUnit({ ...newUnit, symbol: e.target.value })}
+            className="!h-auto min-h-[2.5rem] py-2 !text-sm uppercase"
+            autoFocus
+            required
+          />
+
+          <Input
+            label="Unit Name *"
+            placeholder="e.g. Bundle, Dozen, Square Feet"
+            value={newUnit.name}
+            onChange={(e) => setNewUnit({ ...newUnit, name: e.target.value })}
+            className="!h-auto min-h-[2.5rem] py-2 !text-sm"
+            required
+          />
+
+          <Input
+            label="Decimal Places"
+            type="number"
+            min="0"
+            max="3"
+            value={newUnit.decimalPlaces}
+            onChange={(e) => setNewUnit({ ...newUnit, decimalPlaces: e.target.value })}
+            hint="Enter 0 for whole units, or up to 3 decimals."
+            className="!h-auto min-h-[2.5rem] py-2 !text-sm"
+          />
+
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/70 pt-4">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={closeAddUnitModal}
+              disabled={savingUnit}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              loading={savingUnit}
+              icon={<Plus className="h-3.5 w-3.5" />}
+            >
               Add Custom Unit
             </Button>
-          </form>
-        </div>
-      )}
-
-      {activeTab === 'taxes' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-          <div className="lg:col-span-2 bg-surface border border-border/80 rounded-xl p-5 space-y-4">
-            <div>
-              <h3 className="text-sm font-semibold text-text-primary">Tax Rates</h3>
-              <p className="text-xs text-text-secondary mt-0.5">
-                Manage the rates available in purchase order, invoice, and GRN tax dropdowns.
-              </p>
-              {taxRatesError && <p className="text-xs text-danger mt-2">{taxRatesError}</p>}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {taxRates.map((taxRate) => (
-                <div key={taxRate.id} className="rounded-lg border border-border/70 bg-surface-secondary/30 p-3 space-y-3">
-                  <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2">
-                    <Input
-                      label="Tax Name"
-                      value={taxRate.name}
-                      onChange={(e) => setTaxRates((prev) => prev.map((item) => item.id === taxRate.id ? { ...item, name: e.target.value } : item))}
-                    />
-                    <Input
-                      label="Rate (%)"
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="0.01"
-                      value={taxRate.rate}
-                      onChange={(e) => setTaxRates((prev) => prev.map((item) => item.id === taxRate.id ? { ...item, rate: e.target.value } : item))}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <Switch checked={taxRate.isActive} onChange={(isActive) => handleToggleTaxRate(taxRate.id, isActive)} />
-                    <div className="flex items-center gap-2">
-                      <Button type="button" size="sm" variant="secondary" onClick={() => handleUpdateTaxRate(taxRate)}>
-                        Save
-                      </Button>
-                      <button type="button" onClick={() => handleDeleteTaxRate(taxRate.id)} className="text-danger p-1 hover:bg-danger/10 rounded">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
           </div>
+        </form>
+      </Modal>
 
-          <form onSubmit={handleCreateTaxRate} className="bg-surface border border-border/80 rounded-xl p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-text-primary">Add Tax Rate</h3>
-            <p className="text-xs text-text-secondary">New rates become available in purchase tax dropdowns.</p>
-            <Input
-              label="Tax Name *"
-              placeholder="e.g. GST 5%"
-              value={newTaxRate.name}
-              onChange={(e) => setNewTaxRate({ ...newTaxRate, name: e.target.value })}
-              required
-            />
-            <Input
-              label="Rate (%) *"
-              type="number"
-              min="0"
-              max="100"
-              step="0.01"
-              value={newTaxRate.rate}
-              onChange={(e) => setNewTaxRate({ ...newTaxRate, rate: e.target.value })}
-              required
-            />
-            <Button type="submit" variant="primary" size="sm" className="w-full" icon={<Plus className="w-3.5 h-3.5" />}>
-              Add Tax Rate
+      {/* ADD CUSTOM CHARGE MODAL */}
+      <Modal
+        isOpen={isAddChargeOpen}
+        onClose={closeAddChargeModal}
+        title="Add Custom Charge"
+        description="Define an additional charge specific to your business."
+        maxWidth="sm"
+      >
+        <form onSubmit={handleCreateAdditionalCharge} className="space-y-4">
+          {chargeFormError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger"
+            >
+              {chargeFormError}
+            </div>
+          )}
+
+          <Input
+            label="Charge Name *"
+            placeholder="e.g. Packaging, Toll, Insurance"
+            value={newCharge.name}
+            onChange={(e) => setNewCharge({ name: e.target.value })}
+            className="!h-auto min-h-[2.5rem] py-2 !text-sm"
+            autoFocus
+            required
+          />
+
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/70 pt-4">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={closeAddChargeModal}
+              disabled={savingCharge}
+            >
+              Cancel
             </Button>
-          </form>
-        </div>
-      )}
-
-      {/* TAB 0B: ADDITIONAL CHARGES */}
-      {activeTab === 'charges' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-          <div className="lg:col-span-2 bg-surface border border-border/80 rounded-xl p-5 space-y-4">
-            <div>
-              <h3 className="text-sm font-semibold text-text-primary">Additional Charges</h3>
-              <p className="text-xs text-text-secondary mt-0.5">
-                Enable or disable which additional charges appear in the Add Charge dropdown on Sales and Purchase Invoices.
-              </p>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {additionalCharges.map((c) => (
-                <div key={c.id} className="flex items-center justify-between p-3 rounded-lg border border-border/70 bg-surface-secondary/30">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-medium text-text-primary">{c.name}</span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Switch checked={c.isActive} onChange={(val) => handleToggleAdditionalCharge(c.id, val)} />
-                    <button type="button" onClick={() => handleDeleteAdditionalCharge(c.id)} className="text-danger p-1 hover:bg-danger/10 rounded">
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <form onSubmit={handleCreateAdditionalCharge} className="bg-surface border border-border/80 rounded-xl p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-text-primary">Add Custom Charge</h3>
-            <p className="text-xs text-text-secondary">Define additional purchase charges specific to your business.</p>
-            <Input
-              label="Charge Name *"
-              placeholder="e.g. Packaging, Toll, Insurance"
-              value={newCharge.name}
-              onChange={(e) => setNewCharge({ ...newCharge, name: e.target.value })}
-              required
-            />
-            <Button type="submit" variant="primary" size="sm" className="w-full" icon={<Plus className="w-3.5 h-3.5" />}>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              loading={savingCharge}
+              icon={<Plus className="h-3.5 w-3.5" />}
+            >
               Add Custom Charge
             </Button>
-          </form>
-        </div>
-      )}
-
-      {/* TAB 1: FIELDS & ATTRIBUTES */}
-      {activeTab === 'fields' && (
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
-          {/* Left Column: Entity Selector */}
-          <div className="lg:col-span-1 space-y-2">
-            <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.04em] text-text-secondary">
-              Target Entity
-            </div>
-            <div className="space-y-1">
-              {entities.map((ent) => {
-                const isSelected = selectedEntity === ent.key;
-                return (
-                  <button
-                    key={ent.key}
-                    onClick={() => setSelectedEntity(ent.key)}
-                    className={`w-full text-left px-3 py-2 rounded-lg border transition-all text-[13px] flex items-center justify-between ${
-                      isSelected
-                        ? 'bg-accent/12 border-accent/30 text-accent font-medium'
-                        : 'bg-surface border-transparent text-text-primary hover:bg-black/5 dark:hover:bg-white/5'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 truncate">
-                      {ent.isCore ? (
-                        <Table className="w-3.5 h-3.5 text-text-secondary shrink-0 stroke-[1.5]" />
-                      ) : (
-                        <Layers className="w-3.5 h-3.5 text-accent shrink-0 stroke-[1.5]" />
-                      )}
-                      <span className="truncate">{ent.label}</span>
-                    </div>
-                    {ent.isCore ? (
-                      <span className="text-[10px] text-text-tertiary font-mono">Core</span>
-                    ) : (
-                      <span className="text-[10px] text-accent font-mono">ct_*</span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
           </div>
-
-          {/* Right Column: Custom Fields Table */}
-          <div className="lg:col-span-3 space-y-4">
-            <div className="p-4 rounded-xl bg-surface border border-border/80 shadow-card flex items-center justify-between">
-              <div>
-                <h3 className="text-[14px] font-semibold text-text-primary">
-                  {metadata?.entity?.label || selectedEntity} Attributes
-                </h3>
-                <p className="text-[12px] text-text-secondary mt-0.5">
-                  Storage mode: JSONB (safe, zero-downtime) or Promoted Physical Column (indexable).
-                </p>
-              </div>
-              <Badge size="sm" variant={metadata?.entity?.isCore ? 'neutral' : 'accent'}>
-                {metadata?.entity?.isCore ? 'Core Protected Table' : 'Custom Entity Table'}
-              </Badge>
-            </div>
-
-            {/* Fields List */}
-            <div className="bg-surface border border-border/80 rounded-xl overflow-hidden shadow-card">
-              <table className="w-full text-left text-[12px]">
-                <thead className="bg-surface-secondary/60 border-b border-border/70 text-text-secondary font-medium">
-                  <tr>
-                    <th className="py-2.5 px-4">Field Label</th>
-                    <th className="py-2.5 px-3 font-mono">Key</th>
-                    <th className="py-2.5 px-3">Datatype</th>
-                    <th className="py-2.5 px-3">Storage</th>
-                    <th className="py-2.5 px-3">Required</th>
-                    <th className="py-2.5 px-4 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {metadata?.fields && metadata.fields.length > 0 ? (
-                    metadata.fields.map((field: any) => (
-                      <tr key={field.id} className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors">
-                        <td className="py-2.5 px-4 font-medium text-text-primary">{field.label}</td>
-                        <td className="py-2.5 px-3 font-mono text-[11px] text-text-secondary">{field.field_key}</td>
-                        <td className="py-2.5 px-3">
-                          <span className="px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 font-mono text-[11px]">
-                            {field.datatype}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          {field.storage === 'column' ? (
-                            <Badge size="sm" variant="success">Physical Column</Badge>
-                          ) : (
-                            <Badge size="sm" variant="neutral">JSONB</Badge>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3">
-                          {field.required ? (
-                            <span className="text-danger font-semibold">Yes</span>
-                          ) : (
-                            <span className="text-text-tertiary">Optional</span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-4 text-right space-x-2">
-                          {field.storage === 'jsonb' && (
-                            <button
-                              onClick={() => handlePromoteField(field.field_key)}
-                              className="text-[11px] text-accent hover:underline font-medium"
-                              title="Promote to real PostgreSQL column for high-speed indexing"
-                            >
-                              Promote to Column
-                            </button>
-                          )}
-                          <button
-                            onClick={() => handlePreviewDatatype(field.field_key, 'long_text')}
-                            className="text-[11px] text-text-secondary hover:text-text-primary"
-                          >
-                            Change Type
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td colSpan={6} className="py-8 text-center text-text-tertiary">
-                        No custom fields declared on this entity yet. Click &quot;Add Field&quot; to create one.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: CUSTOM TABLES */}
-      {activeTab === 'entities' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {entities
-              .filter((e) => !e.isCore)
-              .map((ent) => (
-                <div key={ent.key} className="p-4 rounded-xl bg-surface border border-border/80 shadow-card space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="w-8 h-8 rounded-lg bg-accent/15 text-accent flex items-center justify-center">
-                      <Layers className="w-4 h-4 stroke-[1.5]" />
-                    </div>
-                    <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-black/5 dark:bg-white/10 text-text-secondary">
-                      {ent.tableName}
-                    </span>
-                  </div>
-                  <div>
-                    <h4 className="text-[14px] font-semibold text-text-primary">{ent.label}</h4>
-                    <p className="text-[12px] text-text-secondary mt-0.5">
-                      Plural: {ent.pluralLabel} • Version v{ent.version || 1}
-                    </p>
-                  </div>
-                  <div className="pt-2 border-t border-border/60 flex items-center justify-between text-[11px]">
-                    <span className="text-success font-medium">● Active Module</span>
-                    <button
-                      onClick={() => {
-                        setSelectedEntity(ent.key);
-                        setActiveTab('fields');
-                      }}
-                      className="text-accent hover:underline flex items-center gap-1 font-medium"
-                    >
-                      <span>Manage Fields</span>
-                      <ArrowRight className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: INDUSTRY TEMPLATES */}
-      {activeTab === 'templates' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {templates.map((tpl) => (
-            <div key={tpl.code} className="p-5 rounded-xl bg-surface border border-border/80 shadow-card space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-accent stroke-[1.5]" />
-                  <h4 className="text-[14px] font-semibold text-text-primary">{tpl.name}</h4>
-                </div>
-                <Badge size="sm" variant="accent">Target: {tpl.targetEntity}</Badge>
-              </div>
-              <p className="text-[12px] text-text-secondary">{tpl.description}</p>
-              <div className="space-y-1.5 pt-1">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
-                  Attributes Included ({tpl.fields.length}):
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {tpl.fields.map((f: any) => (
-                    <span key={f.fieldKey} className="px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 font-mono text-[11px] text-text-secondary">
-                      {f.label} ({f.datatype})
-                    </span>
-                  ))}
-                </div>
-              </div>
-              <div className="pt-3 border-t border-border/60">
-                <Button size="sm" variant="secondary" onClick={() => handleApplyTemplate(tpl.code)}>
-                  Apply Template Attributes
-                </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* TAB 4: CHANGE HISTORY */}
-      {activeTab === 'history' && (
-        <div className="bg-surface border border-border/80 rounded-xl overflow-hidden shadow-card">
-          <table className="w-full text-left text-[12px]">
-            <thead className="bg-surface-secondary/60 border-b border-border/70 text-text-secondary font-medium">
-              <tr>
-                <th className="py-2.5 px-4">Change Type</th>
-                <th className="py-2.5 px-3">Target</th>
-                <th className="py-2.5 px-3">Status</th>
-                <th className="py-2.5 px-3">DDL / Operation</th>
-                <th className="py-2.5 px-4">Applied At</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {history.map((h) => (
-                <tr key={h.id} className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02]">
-                  <td className="py-2.5 px-4 font-mono font-medium text-text-primary">{h.changeType}</td>
-                  <td className="py-2.5 px-3 font-mono text-accent">{h.target}</td>
-                  <td className="py-2.5 px-3">
-                    <Badge size="sm" variant={h.status === 'APPLIED' ? 'success' : 'danger'}>
-                      {h.status}
-                    </Badge>
-                  </td>
-                  <td className="py-2.5 px-3 font-mono text-[11px] text-text-secondary truncate max-w-xs">
-                    {h.ddlSql}
-                  </td>
-                  <td className="py-2.5 px-4 text-text-tertiary">
-                    {new Date(h.appliedAt).toLocaleString()}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {activeTab === 'invoiceTemplates' && <InvoiceTemplatesPanel />}
-
-      {/* MODAL 1: ADD CUSTOM FIELD */}
-      <Modal
-        isOpen={isAddFieldModalOpen}
-        onClose={() => setIsAddFieldModalOpen(false)}
-        title={`Add Custom Field to "${selectedEntity}"`}
-        description="Creates a typed attribute stored in JSONB or physical column."
-      >
-        <div className="space-y-4">
-          <div>
-            <label className="text-[12px] font-medium text-text-primary">Field Label</label>
-            <Input
-              placeholder="e.g. Fabric GSM, Material Grade"
-              value={newField.label}
-              onChange={(e) => {
-                const label = e.target.value;
-                const autoKey = label.toLowerCase().replace(/[^a-z0-9]/g, '_');
-                setNewField({ ...newField, label, fieldKey: `cf_${autoKey}` });
-              }}
-            />
-          </div>
-
-          <div>
-            <label className="text-[12px] font-medium text-text-primary">System Field Key (cf_*)</label>
-            <Input
-              value={newField.fieldKey}
-              onChange={(e) => setNewField({ ...newField, fieldKey: e.target.value })}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="text-[12px] font-medium text-text-primary">Datatype</label>
-              <Select
-                value={newField.datatype}
-                onChange={(e) => setNewField({ ...newField, datatype: e.target.value })}
-              >
-                <option value="text">Text (Single Line)</option>
-                <option value="long_text">Long Text (Multi-Line)</option>
-                <option value="integer">Integer Number</option>
-                <option value="decimal">Decimal Amount</option>
-                <option value="boolean">Boolean Switch</option>
-                <option value="date">Date</option>
-                <option value="datetime">Date & Time</option>
-                <option value="select">Dropdown Select</option>
-                <option value="currency">Currency (INR)</option>
-                <option value="email">Email</option>
-                <option value="phone">Phone</option>
-              </Select>
-            </div>
-
-            <div>
-              <label className="text-[12px] font-medium text-text-primary">Storage Architecture</label>
-              <Select
-                value={newField.storage}
-                onChange={(e) => setNewField({ ...newField, storage: e.target.value })}
-              >
-                <option value="jsonb">JSONB (Zero Downtime, Default)</option>
-                <option value="column">Direct Column (Indexable)</option>
-              </Select>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between pt-2">
-            <span className="text-[12px] text-text-primary">Mandatory / Required Field</span>
-            <Switch
-              checked={newField.required}
-              onChange={(c) => setNewField({ ...newField, required: c })}
-            />
-          </div>
-
-          <div className="pt-4 border-t border-border/70 flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setIsAddFieldModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="primary" onClick={handleCreateField}>
-              Create Field
-            </Button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* MODAL 2: CREATE CUSTOM ENTITY */}
-      <Modal
-        isOpen={isCreateEntityModalOpen}
-        onClose={() => setIsCreateEntityModalOpen(false)}
-        title="Create New Custom Table (ct_*)"
-        description="Provisions an isolated table with audited timestamps, branch scope, and permission matrix integration."
-      >
-        <div className="space-y-4">
-          <div>
-            <label className="text-[12px] font-medium text-text-primary">Entity Singular Label</label>
-            <Input
-              placeholder="e.g. Quality Check, Vehicle Log"
-              value={newEntity.label}
-              onChange={(e) => {
-                const label = e.target.value;
-                const autoKey = label.toLowerCase().replace(/[^a-z0-9]/g, '_');
-                setNewEntity({
-                  ...newEntity,
-                  label,
-                  key: autoKey,
-                  pluralLabel: `${label}s`,
-                });
-              }}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="text-[12px] font-medium text-text-primary">System Key</label>
-              <Input
-                value={newEntity.key}
-                onChange={(e) => setNewEntity({ ...newEntity, key: e.target.value })}
-              />
-            </div>
-            <div>
-              <label className="text-[12px] font-medium text-text-primary">Plural Label</label>
-              <Input
-                value={newEntity.pluralLabel}
-                onChange={(e) => setNewEntity({ ...newEntity, pluralLabel: e.target.value })}
-              />
-            </div>
-          </div>
-
-          <div className="p-3 rounded-lg bg-surface-secondary text-[11px] text-text-secondary space-y-1">
-            <p className="font-semibold text-text-primary">Base Table Invariant:</p>
-            <p>Will create table <code className="font-mono text-accent">ct_{newEntity.key || 'name'}</code> with: <code className="font-mono">id, created_at, updated_at, created_by, branch_id, is_deleted, custom_data</code>.</p>
-          </div>
-
-          <div className="pt-4 border-t border-border/70 flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setIsCreateEntityModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="primary" onClick={handleCreateEntity}>
-              Create Custom Table
-            </Button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* MODAL 3: IMPACT PREVIEW DIALOG */}
-      <Modal
-        isOpen={isImpactModalOpen}
-        onClose={() => setIsImpactModalOpen(false)}
-        title="Datatype Change Impact Analysis"
-        description="Dry-run impact evaluation across existing database rows."
-      >
-        {impactPreview && (
-          <div className="space-y-4">
-            <div className="p-3 rounded-lg bg-surface-secondary border border-border/60 flex items-center justify-between text-[12px]">
-              <div>
-                <span className="text-text-secondary">Conversion:</span>{' '}
-                <span className="font-mono font-medium text-text-primary">{impactPreview.currentType}</span>{' '}
-                → <span className="font-mono font-medium text-accent">{impactPreview.targetType}</span>
-              </div>
-              <Badge size="sm" variant={impactPreview.isLossless ? 'success' : 'warning'}>
-                {impactPreview.isLossless ? 'Lossless Widening' : 'Narrowing / Lossy'}
-              </Badge>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4 text-[12px]">
-              <div className="p-3 rounded-lg bg-surface border border-border/60">
-                <p className="text-text-secondary text-[11px]">Total Existing Rows</p>
-                <p className="text-[18px] font-semibold text-text-primary">{impactPreview.totalRowCount}</p>
-              </div>
-              <div className="p-3 rounded-lg bg-surface border border-border/60">
-                <p className="text-text-secondary text-[11px]">Incompatible Rows</p>
-                <p className={`text-[18px] font-semibold ${impactPreview.incompatibleRowCount > 0 ? 'text-danger' : 'text-success'}`}>
-                  {impactPreview.incompatibleRowCount}
-                </p>
-              </div>
-            </div>
-
-            {impactPreview.warnings && impactPreview.warnings.length > 0 && (
-              <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-700 dark:text-amber-400 space-y-1">
-                {impactPreview.warnings.map((w: string, i: number) => (
-                  <p key={i}>⚠️ {w}</p>
-                ))}
-              </div>
-            )}
-
-            {impactPreview.requiresShadowBackup && (
-              <div className="p-3 rounded-lg bg-surface-secondary text-[11px] text-text-secondary">
-                <p className="font-semibold text-text-primary">Reversible Shadow Backup:</p>
-                <p>A shadow column <code className="font-mono text-accent">{impactPreview.shadowBackupColumn}</code> will preserve existing data before swap.</p>
-              </div>
-            )}
-
-            <div className="pt-4 border-t border-border/70 flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setIsImpactModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                variant={impactPreview.canApplyDirectly ? 'primary' : 'danger'}
-                disabled={!impactPreview.canApplyDirectly}
-                onClick={handleApplyDatatypeChange}
-              >
-                {impactPreview.canApplyDirectly ? 'Confirm & Apply Change' : 'Blocked (Resolve Errors)'}
-              </Button>
-            </div>
-          </div>
-        )}
+        </form>
       </Modal>
     </div>
   );

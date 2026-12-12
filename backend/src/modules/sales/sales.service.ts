@@ -306,7 +306,7 @@ export class SalesService {
   async findAll(
     businessId: string,
     branchId: string | undefined,
-    params: PaginationParams & { shiftId?: string },
+    params: PaginationParams & { shiftId?: string; invoiceType?: string; invoiceTypes?: string[] },
   ) {
     const page = Math.max(1, Number(params.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(params.limit) || 50));
@@ -320,6 +320,8 @@ export class SalesService {
           equals: params.shiftId,
         },
       }),
+      ...(params.invoiceType ? { invoiceType: params.invoiceType } : {}),
+      ...(params.invoiceTypes?.length ? { invoiceType: { in: params.invoiceTypes } } : {}),
       ...(params.search && {
         OR: [
           { invoiceNumber: { contains: params.search, mode: "insensitive" } },

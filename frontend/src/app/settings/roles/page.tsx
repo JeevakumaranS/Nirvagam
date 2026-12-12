@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { apiFetch } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -11,6 +11,94 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/lib/auth-context';
 import { useToast } from '@/components/ui/toast';
 import { useI18n } from '@/lib/i18n';
+
+const POS_PERMISSION_ACTIONS = [
+  'manage_shift',
+  'manage_settings',
+  'checkout',
+  'hold_bill',
+  'customer_create',
+  'print_receipt',
+  'sales_history',
+  'process_return',
+];
+
+const ACCOUNTING_PERMISSION_LABELS: Record<string, string> = {
+  export_print: 'Export & Print',
+  account_create: 'Create Accounts',
+  financial_year_create: 'Create Financial Year',
+  entry_create: 'Create Entries',
+  payables_pay: 'Pay Payables',
+  entry_edit: 'Edit Entries',
+  entry_delete: 'Delete Entries',
+  entry_reverse: 'Reverse Entries',
+};
+const ACCOUNTING_PERMISSION_ACTIONS = [
+  'export_print', 'account_create', 'financial_year_create', 'entry_create',
+  'payables_pay', 'entry_edit', 'entry_delete', 'entry_reverse',
+];
+const INVENTORY_PERMISSION_LABELS: Record<string, string> = {
+  product_create: 'Create Products',
+  product_edit: 'Edit Products',
+  product_delete: 'Delete Products',
+  stock_adjust: 'Stock Movements',
+  stock_transfer: 'Transfer Stock',
+  stock_import_export: 'Import & Export Stock',
+};
+const INVENTORY_PERMISSION_ACTIONS = Object.keys(INVENTORY_PERMISSION_LABELS);
+const SALES_PERMISSION_LABELS: Record<string, string> = {
+  document_create: 'Create Sales Documents',
+  document_edit: 'Edit Sales Documents',
+  document_cancel: 'Cancel Sales Documents',
+  payment_record: 'Record Payments',
+  adjustment_process: 'Process Returns & Adjustments',
+  print_export: 'Print & Export',
+};
+const SALES_PERMISSION_ACTIONS = Object.keys(SALES_PERMISSION_LABELS);
+const PARTNERS_PERMISSION_LABELS: Record<string, string> = {
+  customers: 'Customer Creation',
+  vendors: 'Supplier Creation',
+  edit: 'Edit',
+  delete: 'Delete',
+};
+const PARTNERS_PERMISSION_ACTIONS = Object.keys(PARTNERS_PERMISSION_LABELS);
+const PURCHASES_PERMISSION_LABELS: Record<string, string> = {
+  direct_purchase_invoice: 'Direct Purchase Invoice',
+  purchase_request: 'Purchase Request',
+  purchase_order: 'Purchase Orders',
+  goods_received: 'Goods Received',
+  purchase_invoice: 'Purchase Invoice',
+  print_export: 'Print & Export',
+  edit: 'Edit',
+  cancel: 'Cancel',
+  reverse: 'Reverse',
+};
+const PURCHASES_PERMISSION_ACTIONS = Object.keys(PURCHASES_PERMISSION_LABELS);
+const SETTINGS_PERMISSION_LABELS: Record<string, string> = {
+  measurement_units: 'Measurement Units',
+  additional_charges: 'Additional Charges',
+  invoice_templates: 'Invoice Templates',
+};
+const SETTINGS_PERMISSION_ACTIONS = Object.keys(SETTINGS_PERMISSION_LABELS);
+const TEAM_PERMISSION_LABELS: Record<string, string> = {
+  member_create: 'Add Team Members',
+  member_edit: 'Edit Team Members',
+  member_delete: 'Remove Team Members',
+};
+const TEAM_PERMISSION_ACTIONS = Object.keys(TEAM_PERMISSION_LABELS);
+const BUSINESS_PROFILE_PERMISSION_LABELS: Record<string, string> = {
+  profile_edit: 'Edit Business Profile',
+  branch_create: 'Create Branches',
+  branch_edit: 'Edit Branches',
+};
+const BUSINESS_PROFILE_PERMISSION_ACTIONS = Object.keys(BUSINESS_PROFILE_PERMISSION_LABELS);
+const ROLE_ACCESS_PERMISSION_LABELS: Record<string, string> = {
+  role_create: 'Create Roles',
+  role_edit: 'Edit Roles',
+  permission_manage: 'Manage Permissions',
+  role_delete: 'Delete Roles',
+};
+const ROLE_ACCESS_PERMISSION_ACTIONS = Object.keys(ROLE_ACCESS_PERMISSION_LABELS);
 
 export default function RolesSettingsPage() {
   const { t } = useI18n();
@@ -27,6 +115,16 @@ export default function RolesSettingsPage() {
   const [roleFormSaving, setRoleFormSaving] = useState(false);
   const [roleForm, setRoleForm] = useState({ name: '', description: '' });
   const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({});
+  const [posExpanded, setPosExpanded] = useState(false);
+  const [accountingExpanded, setAccountingExpanded] = useState(false);
+  const [inventoryExpanded, setInventoryExpanded] = useState(false);
+  const [salesExpanded, setSalesExpanded] = useState(false);
+  const [partnersExpanded, setPartnersExpanded] = useState(false);
+  const [purchasesExpanded, setPurchasesExpanded] = useState(false);
+  const [settingsExpanded, setSettingsExpanded] = useState(false);
+  const [teamExpanded, setTeamExpanded] = useState(false);
+  const [businessProfileExpanded, setBusinessProfileExpanded] = useState(false);
+  const [roleAccessExpanded, setRoleAccessExpanded] = useState(false);
   const { user } = useAuth();
   const { toast } = useToast();
   const canManageRoles = Boolean(
@@ -43,6 +141,96 @@ export default function RolesSettingsPage() {
     );
   const canEditSelectedRole = canEditRole(selectedRole);
   const rolePermissionIds = new Set(editedPermissionIds);
+  const posPermissionActions = (permissions.pos || []).filter((permission) => POS_PERMISSION_ACTIONS.includes(permission.action));
+  const accessTerminalPermission = (permissions.pos || []).find((permission) => permission.action === 'access_terminal');
+  const posPermissionIds = posPermissionActions.map((permission) => permission.id);
+  const selectedPosCount = posPermissionIds.filter((id) => rolePermissionIds.has(id)).length;
+  const allPosSelected = posPermissionIds.length > 0 && selectedPosCount === posPermissionIds.length;
+  const posSelectAllRef = useRef<HTMLInputElement>(null);
+  const accountingSelectAllRef = useRef<HTMLInputElement>(null);
+  const inventorySelectAllRef = useRef<HTMLInputElement>(null);
+  const salesSelectAllRef = useRef<HTMLInputElement>(null);
+  const partnersSelectAllRef = useRef<HTMLInputElement>(null);
+  const purchasesSelectAllRef = useRef<HTMLInputElement>(null);
+  const settingsSelectAllRef = useRef<HTMLInputElement>(null);
+  const teamSelectAllRef = useRef<HTMLInputElement>(null);
+  const businessProfileSelectAllRef = useRef<HTMLInputElement>(null);
+  const roleAccessSelectAllRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (posSelectAllRef.current) posSelectAllRef.current.indeterminate = selectedPosCount > 0 && !allPosSelected;
+  }, [selectedPosCount, allPosSelected]);
+  const accountingPermissionActions = (permissions.accounting || []).filter((permission) => ACCOUNTING_PERMISSION_ACTIONS.includes(permission.action));
+  const accountingAccessPermission = (permissions.accounting || []).find((permission) => permission.action === 'access_accounting');
+  const accountingPermissionIds = accountingPermissionActions.map((permission) => permission.id);
+  const selectedAccountingCount = accountingPermissionIds.filter((id) => rolePermissionIds.has(id)).length;
+  const allAccountingSelected = accountingPermissionIds.length > 0 && selectedAccountingCount === accountingPermissionIds.length;
+  useEffect(() => {
+    if (accountingSelectAllRef.current) accountingSelectAllRef.current.indeterminate = selectedAccountingCount > 0 && !allAccountingSelected;
+  }, [selectedAccountingCount, allAccountingSelected]);
+  const inventoryPermissionActions = (permissions.inventory || []).filter((permission) => INVENTORY_PERMISSION_ACTIONS.includes(permission.action));
+  const inventoryAccessPermission = (permissions.inventory || []).find((permission) => permission.action === 'access_inventory');
+  const inventoryPermissionIds = inventoryPermissionActions.map((permission) => permission.id);
+  const selectedInventoryCount = inventoryPermissionIds.filter((id) => rolePermissionIds.has(id)).length;
+  const allInventorySelected = inventoryPermissionIds.length > 0 && selectedInventoryCount === inventoryPermissionIds.length;
+  useEffect(() => {
+    if (inventorySelectAllRef.current) inventorySelectAllRef.current.indeterminate = selectedInventoryCount > 0 && !allInventorySelected;
+  }, [selectedInventoryCount, allInventorySelected]);
+  const salesPermissionActions = (permissions.sales || []).filter((permission) => SALES_PERMISSION_ACTIONS.includes(permission.action));
+  const salesAccessPermission = (permissions.sales || []).find((permission) => permission.action === 'access_sales_billing');
+  const salesPermissionIds = salesPermissionActions.map((permission) => permission.id);
+  const selectedSalesCount = salesPermissionIds.filter((id) => rolePermissionIds.has(id)).length;
+  const allSalesSelected = salesPermissionIds.length > 0 && selectedSalesCount === salesPermissionIds.length;
+  useEffect(() => {
+    if (salesSelectAllRef.current) salesSelectAllRef.current.indeterminate = selectedSalesCount > 0 && !allSalesSelected;
+  }, [selectedSalesCount, allSalesSelected]);
+  const partnersPermissionActions = (permissions.partners || []).filter((permission) => PARTNERS_PERMISSION_ACTIONS.includes(permission.action));
+  const partnersAccessPermission = (permissions.partners || []).find((permission) => permission.action === 'access_customers_vendors');
+  const partnersPermissionIds = partnersPermissionActions.map((permission) => permission.id);
+  const selectedPartnersCount = partnersPermissionIds.filter((id) => rolePermissionIds.has(id)).length;
+  const allPartnersSelected = partnersPermissionIds.length > 0 && selectedPartnersCount === partnersPermissionIds.length;
+  useEffect(() => {
+    if (partnersSelectAllRef.current) partnersSelectAllRef.current.indeterminate = selectedPartnersCount > 0 && !allPartnersSelected;
+  }, [selectedPartnersCount, allPartnersSelected]);
+  const purchasesPermissionActions = (permissions.purchases || []).filter((permission) => PURCHASES_PERMISSION_ACTIONS.includes(permission.action));
+  const purchasesAccessPermission = (permissions.purchases || []).find((permission) => permission.action === 'access_purchases');
+  const purchasesPermissionIds = purchasesPermissionActions.map((permission) => permission.id);
+  const selectedPurchasesCount = purchasesPermissionIds.filter((id) => rolePermissionIds.has(id)).length;
+  const allPurchasesSelected = purchasesPermissionIds.length > 0 && selectedPurchasesCount === purchasesPermissionIds.length;
+  useEffect(() => {
+    if (purchasesSelectAllRef.current) purchasesSelectAllRef.current.indeterminate = selectedPurchasesCount > 0 && !allPurchasesSelected;
+  }, [selectedPurchasesCount, allPurchasesSelected]);
+  const settingsPermissionActions = (permissions.settings || []).filter((permission) => SETTINGS_PERMISSION_ACTIONS.includes(permission.action));
+  const settingsAccessPermission = (permissions.settings || []).find((permission) => permission.action === 'access_settings');
+  const settingsPermissionIds = settingsPermissionActions.map((permission) => permission.id);
+  const selectedSettingsCount = settingsPermissionIds.filter((id) => rolePermissionIds.has(id)).length;
+  const allSettingsSelected = settingsPermissionIds.length > 0 && selectedSettingsCount === settingsPermissionIds.length;
+  useEffect(() => {
+    if (settingsSelectAllRef.current) settingsSelectAllRef.current.indeterminate = selectedSettingsCount > 0 && !allSettingsSelected;
+  }, [selectedSettingsCount, allSettingsSelected]);
+  const teamPermissionActions = (permissions.team || []).filter((permission) => TEAM_PERMISSION_ACTIONS.includes(permission.action));
+  const teamAccessPermission = (permissions.team || []).find((permission) => permission.action === 'access_team_members');
+  const teamPermissionIds = teamPermissionActions.map((permission) => permission.id);
+  const selectedTeamCount = teamPermissionIds.filter((id) => rolePermissionIds.has(id)).length;
+  const allTeamSelected = teamPermissionIds.length > 0 && selectedTeamCount === teamPermissionIds.length;
+  useEffect(() => {
+    if (teamSelectAllRef.current) teamSelectAllRef.current.indeterminate = selectedTeamCount > 0 && !allTeamSelected;
+  }, [selectedTeamCount, allTeamSelected]);
+  const businessProfilePermissionActions = (permissions.business_profile || []).filter((permission) => BUSINESS_PROFILE_PERMISSION_ACTIONS.includes(permission.action));
+  const businessProfileAccessPermission = (permissions.business_profile || []).find((permission) => permission.action === 'access_business_profile');
+  const businessProfilePermissionIds = businessProfilePermissionActions.map((permission) => permission.id);
+  const selectedBusinessProfileCount = businessProfilePermissionIds.filter((id) => rolePermissionIds.has(id)).length;
+  const allBusinessProfileSelected = businessProfilePermissionIds.length > 0 && selectedBusinessProfileCount === businessProfilePermissionIds.length;
+  useEffect(() => {
+    if (businessProfileSelectAllRef.current) businessProfileSelectAllRef.current.indeterminate = selectedBusinessProfileCount > 0 && !allBusinessProfileSelected;
+  }, [selectedBusinessProfileCount, allBusinessProfileSelected]);
+  const roleAccessPermissionActions = (permissions.roles_access || []).filter((permission) => ROLE_ACCESS_PERMISSION_ACTIONS.includes(permission.action));
+  const roleAccessAccessPermission = (permissions.roles_access || []).find((permission) => permission.action === 'access_roles');
+  const roleAccessPermissionIds = roleAccessPermissionActions.map((permission) => permission.id);
+  const selectedRoleAccessCount = roleAccessPermissionIds.filter((id) => rolePermissionIds.has(id)).length;
+  const allRoleAccessSelected = roleAccessPermissionIds.length > 0 && selectedRoleAccessCount === roleAccessPermissionIds.length;
+  useEffect(() => {
+    if (roleAccessSelectAllRef.current) roleAccessSelectAllRef.current.indeterminate = selectedRoleAccessCount > 0 && !allRoleAccessSelected;
+  }, [selectedRoleAccessCount, allRoleAccessSelected]);
   const allPermissionIds = Object.values(permissions).flat().map((permission) => permission.id);
   const isAllAccess =
     allPermissionIds.length > 0 && allPermissionIds.every((permissionId) => rolePermissionIds.has(permissionId));
@@ -110,6 +298,224 @@ export default function RolesSettingsPage() {
         ? current.filter((id) => id !== permissionId)
         : [...current, permissionId]
     );
+  };
+
+  const togglePosPermission = (permission: any) => {
+    setEditedPermissionIds((current) => {
+      if (current.includes(permission.id)) {
+        const next = current.filter((id) => id !== permission.id);
+        return posPermissionIds.some((id) => next.includes(id)) || !accessTerminalPermission
+          ? next
+          : next.filter((id) => id !== accessTerminalPermission.id);
+      }
+      const next = [...current, permission.id];
+      return accessTerminalPermission && !next.includes(accessTerminalPermission.id)
+        ? [...next, accessTerminalPermission.id]
+        : next;
+    });
+  };
+
+  const toggleAllPosPermissions = () => {
+    setEditedPermissionIds((current) => {
+      const allPosIds = accessTerminalPermission
+        ? [...posPermissionIds, accessTerminalPermission.id]
+        : posPermissionIds;
+      return allPosSelected
+        ? current.filter((id) => !allPosIds.includes(id))
+        : Array.from(new Set([...current, ...allPosIds]));
+    });
+  };
+
+  const toggleAccountingPermission = (permissionId: string) => {
+    setEditedPermissionIds((current) => {
+      if (current.includes(permissionId)) {
+        const next = current.filter((id) => id !== permissionId);
+        return accountingPermissionIds.some((id) => next.includes(id)) || !accountingAccessPermission
+          ? next
+          : next.filter((id) => id !== accountingAccessPermission.id);
+      }
+      const next = [...current, permissionId];
+      return accountingAccessPermission && !next.includes(accountingAccessPermission.id)
+        ? [...next, accountingAccessPermission.id]
+        : next;
+    });
+  };
+
+  const toggleAllAccountingPermissions = () => {
+    setEditedPermissionIds((current) => {
+      const allAccountingIds = accountingAccessPermission
+        ? [...accountingPermissionIds, accountingAccessPermission.id]
+        : accountingPermissionIds;
+      return allAccountingSelected
+        ? current.filter((id) => !allAccountingIds.includes(id))
+        : Array.from(new Set([...current, ...allAccountingIds]));
+    });
+  };
+
+  const toggleInventoryPermission = (permissionId: string) => {
+    setEditedPermissionIds((current) => {
+      if (current.includes(permissionId)) {
+        const next = current.filter((id) => id !== permissionId);
+        return inventoryPermissionIds.some((id) => next.includes(id)) || !inventoryAccessPermission
+          ? next
+          : next.filter((id) => id !== inventoryAccessPermission.id);
+      }
+      const next = [...current, permissionId];
+      return inventoryAccessPermission && !next.includes(inventoryAccessPermission.id)
+        ? [...next, inventoryAccessPermission.id]
+        : next;
+    });
+  };
+
+  const toggleAllInventoryPermissions = () => {
+    setEditedPermissionIds((current) => {
+      const allIds = inventoryAccessPermission ? [...inventoryPermissionIds, inventoryAccessPermission.id] : inventoryPermissionIds;
+      return allInventorySelected ? current.filter((id) => !allIds.includes(id)) : Array.from(new Set([...current, ...allIds]));
+    });
+  };
+
+  const toggleSalesPermission = (permissionId: string) => {
+    setEditedPermissionIds((current) => {
+      if (current.includes(permissionId)) {
+        const next = current.filter((id) => id !== permissionId);
+        return salesPermissionIds.some((id) => next.includes(id)) || !salesAccessPermission ? next : next.filter((id) => id !== salesAccessPermission.id);
+      }
+      const next = [...current, permissionId];
+      return salesAccessPermission && !next.includes(salesAccessPermission.id) ? [...next, salesAccessPermission.id] : next;
+    });
+  };
+
+  const toggleAllSalesPermissions = () => {
+    setEditedPermissionIds((current) => {
+      const allIds = salesAccessPermission ? [...salesPermissionIds, salesAccessPermission.id] : salesPermissionIds;
+      return allSalesSelected ? current.filter((id) => !allIds.includes(id)) : Array.from(new Set([...current, ...allIds]));
+    });
+  };
+
+  const togglePartnersPermission = (permissionId: string) => {
+    setEditedPermissionIds((current) => {
+      if (current.includes(permissionId)) {
+        const next = current.filter((id) => id !== permissionId);
+        return partnersPermissionIds.some((id) => next.includes(id)) || !partnersAccessPermission ? next : next.filter((id) => id !== partnersAccessPermission.id);
+      }
+      const next = [...current, permissionId];
+      return partnersAccessPermission && !next.includes(partnersAccessPermission.id) ? [...next, partnersAccessPermission.id] : next;
+    });
+  };
+
+  const toggleAllPartnersPermissions = () => {
+    setEditedPermissionIds((current) => {
+      const allIds = partnersAccessPermission ? [...partnersPermissionIds, partnersAccessPermission.id] : partnersPermissionIds;
+      return allPartnersSelected ? current.filter((id) => !allIds.includes(id)) : Array.from(new Set([...current, ...allIds]));
+    });
+  };
+
+  const togglePurchasesPermission = (permissionId: string) => {
+    setEditedPermissionIds((current) => {
+      if (current.includes(permissionId)) {
+        const next = current.filter((id) => id !== permissionId);
+        return purchasesPermissionIds.some((id) => next.includes(id)) || !purchasesAccessPermission ? next : next.filter((id) => id !== purchasesAccessPermission.id);
+      }
+      const next = [...current, permissionId];
+      return purchasesAccessPermission && !next.includes(purchasesAccessPermission.id) ? [...next, purchasesAccessPermission.id] : next;
+    });
+  };
+
+  const toggleAllPurchasesPermissions = () => {
+    setEditedPermissionIds((current) => {
+      const allIds = purchasesAccessPermission ? [...purchasesPermissionIds, purchasesAccessPermission.id] : purchasesPermissionIds;
+      return allPurchasesSelected ? current.filter((id) => !allIds.includes(id)) : Array.from(new Set([...current, ...allIds]));
+    });
+  };
+
+  const toggleSettingsPermission = (permissionId: string) => {
+    setEditedPermissionIds((current) => {
+      if (current.includes(permissionId)) {
+        const next = current.filter((id) => id !== permissionId);
+        return settingsPermissionIds.some((id) => next.includes(id)) || !settingsAccessPermission
+          ? next
+          : next.filter((id) => id !== settingsAccessPermission.id);
+      }
+      const next = [...current, permissionId];
+      return settingsAccessPermission && !next.includes(settingsAccessPermission.id)
+        ? [...next, settingsAccessPermission.id]
+        : next;
+    });
+  };
+
+  const toggleAllSettingsPermissions = () => {
+    setEditedPermissionIds((current) => {
+      const allIds = settingsAccessPermission ? [...settingsPermissionIds, settingsAccessPermission.id] : settingsPermissionIds;
+      return allSettingsSelected
+        ? current.filter((id) => !allIds.includes(id))
+        : Array.from(new Set([...current, ...allIds]));
+    });
+  };
+
+  const toggleTeamPermission = (permissionId: string) => {
+    setEditedPermissionIds((current) => {
+      if (current.includes(permissionId)) {
+        const next = current.filter((id) => id !== permissionId);
+        return teamPermissionIds.some((id) => next.includes(id)) || !teamAccessPermission
+          ? next
+          : next.filter((id) => id !== teamAccessPermission.id);
+      }
+      const next = [...current, permissionId];
+      return teamAccessPermission && !next.includes(teamAccessPermission.id)
+        ? [...next, teamAccessPermission.id]
+        : next;
+    });
+  };
+
+  const toggleAllTeamPermissions = () => {
+    setEditedPermissionIds((current) => {
+      const allIds = teamAccessPermission ? [...teamPermissionIds, teamAccessPermission.id] : teamPermissionIds;
+      return allTeamSelected ? current.filter((id) => !allIds.includes(id)) : Array.from(new Set([...current, ...allIds]));
+    });
+  };
+
+  const toggleBusinessProfilePermission = (permissionId: string) => {
+    setEditedPermissionIds((current) => {
+      if (current.includes(permissionId)) {
+        const next = current.filter((id) => id !== permissionId);
+        return businessProfilePermissionIds.some((id) => next.includes(id)) || !businessProfileAccessPermission
+          ? next
+          : next.filter((id) => id !== businessProfileAccessPermission.id);
+      }
+      const next = [...current, permissionId];
+      return businessProfileAccessPermission && !next.includes(businessProfileAccessPermission.id)
+        ? [...next, businessProfileAccessPermission.id]
+        : next;
+    });
+  };
+
+  const toggleAllBusinessProfilePermissions = () => {
+    setEditedPermissionIds((current) => {
+      const allIds = businessProfileAccessPermission ? [...businessProfilePermissionIds, businessProfileAccessPermission.id] : businessProfilePermissionIds;
+      return allBusinessProfileSelected ? current.filter((id) => !allIds.includes(id)) : Array.from(new Set([...current, ...allIds]));
+    });
+  };
+
+  const toggleRoleAccessPermission = (permissionId: string) => {
+    setEditedPermissionIds((current) => {
+      if (current.includes(permissionId)) {
+        const next = current.filter((id) => id !== permissionId);
+        return roleAccessPermissionIds.some((id) => next.includes(id)) || !roleAccessAccessPermission
+          ? next
+          : next.filter((id) => id !== roleAccessAccessPermission.id);
+      }
+      const next = [...current, permissionId];
+      return roleAccessAccessPermission && !next.includes(roleAccessAccessPermission.id)
+        ? [...next, roleAccessAccessPermission.id]
+        : next;
+    });
+  };
+
+  const toggleAllRoleAccessPermissions = () => {
+    setEditedPermissionIds((current) => {
+      const allIds = roleAccessAccessPermission ? [...roleAccessPermissionIds, roleAccessAccessPermission.id] : roleAccessPermissionIds;
+      return allRoleAccessSelected ? current.filter((id) => !allIds.includes(id)) : Array.from(new Set([...current, ...allIds]));
+    });
   };
 
   const savePermissions = async () => {
@@ -359,7 +765,7 @@ export default function RolesSettingsPage() {
 
           {/* Collapsible Permission Category Cards */}
           <div className="flex-1 min-h-0 space-y-3 overflow-y-auto overscroll-contain pr-1">
-            {Object.entries(permissions).map(([resource, actions], catIdx) => {
+            {Object.entries(permissions).filter(() => false).map(([resource, actions], catIdx) => {
               const isExpanded = expandedCategories[resource] ?? false;
               const grantedCount = actions.filter(
                 (act) => rolePermissionIds.has(act.id)
@@ -441,6 +847,191 @@ export default function RolesSettingsPage() {
                 </div>
               );
             })}
+            <div className="bg-surface border border-border/80 rounded-[10px] shadow-card overflow-hidden transition-all duration-[200ms]">
+              <div className="w-full flex items-center justify-between px-4 py-3 bg-surface">
+                <button
+                  type="button"
+                  onClick={() => setPosExpanded((current) => !current)}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left select-none"
+                  aria-expanded={posExpanded}
+                >
+                  <ChevronRight className={`w-4 h-4 text-text-secondary stroke-[1.5] transition-transform duration-[200ms] ${posExpanded ? 'rotate-90' : ''}`} />
+                  <div className="min-w-0">
+                    <span className="block text-[13px] font-semibold text-text-primary uppercase tracking-[0.02em]">POS</span>
+                  </div>
+                </button>
+                <div className="flex shrink-0 items-center gap-3">
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 text-text-secondary">
+                    {selectedPosCount} / {posPermissionIds.length} granted
+                  </span>
+                  <label className="flex items-center gap-2 text-[12px] text-text-secondary whitespace-nowrap" onClick={(event) => event.stopPropagation()}>
+                    <input ref={posSelectAllRef} type="checkbox" checked={allPosSelected} disabled={!canEditSelectedRole || saving || posPermissionIds.length === 0} onChange={toggleAllPosPermissions} className="h-4 w-4 accent-[var(--accent)]" aria-label="Select all POS permissions" />
+                    Select All
+                  </label>
+                </div>
+              </div>
+              <div className="accordion-grid" data-expanded={posExpanded}>
+                <div className="overflow-hidden">
+                  <div className="p-4 pt-4 border-t border-border/60 space-y-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                      {POS_PERMISSION_ACTIONS.map((action) => posPermissionActions.find((permission) => permission.action === action)).filter(Boolean).map((permission: any) => {
+                        const checked = rolePermissionIds.has(permission.id);
+                        return <label key={permission.id} className={`w-full flex items-center gap-2 px-3 py-2 rounded-md text-[12px] border cursor-pointer ${checked ? 'bg-accent/10 text-accent border-accent/25 font-medium' : 'bg-black/[0.02] dark:bg-white/[0.02] text-text-secondary border-border/60'} ${!canEditSelectedRole || saving ? 'opacity-60 cursor-not-allowed' : ''}`}><input type="checkbox" checked={checked} disabled={!canEditSelectedRole || saving} onChange={() => togglePosPermission(permission)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /><span className="capitalize tracking-tight truncate">{permission.action.replace(/_/g, ' ')}</span></label>;
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="bg-surface border border-border/80 rounded-[10px] shadow-card overflow-hidden transition-all duration-[200ms]">
+              <div className="w-full flex items-center justify-between px-4 py-3 bg-surface"><button type="button" onClick={() => setPurchasesExpanded((current) => !current)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left select-none" aria-expanded={purchasesExpanded}><ChevronRight className={`w-4 h-4 text-text-secondary transition-transform ${purchasesExpanded ? 'rotate-90' : ''}`} /><span className="text-[13px] font-semibold text-text-primary uppercase tracking-[0.02em]">PURCHASES &amp; GRN</span></button><div className="flex shrink-0 items-center gap-3"><span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 text-text-secondary">{selectedPurchasesCount} / {purchasesPermissionIds.length} granted</span><label className="flex items-center gap-2 text-[12px] text-text-secondary whitespace-nowrap" onClick={(event) => event.stopPropagation()}><input ref={purchasesSelectAllRef} type="checkbox" checked={allPurchasesSelected} disabled={!canEditSelectedRole || saving || purchasesPermissionIds.length === 0} onChange={toggleAllPurchasesPermissions} className="h-4 w-4 accent-[var(--accent)]" />Select All</label></div></div>
+              <div className="accordion-grid" data-expanded={purchasesExpanded}><div className="overflow-hidden"><div className="p-4 border-t border-border/60 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">{PURCHASES_PERMISSION_ACTIONS.map((action) => purchasesPermissionActions.find((permission) => permission.action === action)).filter(Boolean).map((permission: any) => { const checked = rolePermissionIds.has(permission.id); return <label key={permission.id} className={`w-full flex items-center gap-2 px-3 py-2 rounded-md text-[12px] border cursor-pointer ${checked ? 'bg-accent/10 text-accent border-accent/25 font-medium' : 'bg-black/[0.02] dark:bg-white/[0.02] text-text-secondary border-border/60'} ${!canEditSelectedRole || saving ? 'opacity-60 cursor-not-allowed' : ''}`}><input type="checkbox" checked={checked} disabled={!canEditSelectedRole || saving} onChange={() => togglePurchasesPermission(permission.id)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /><span className="tracking-tight truncate">{PURCHASES_PERMISSION_LABELS[permission.action]}</span></label>; })}</div></div></div>
+            </div>
+            <div className="bg-surface border border-border/80 rounded-[10px] shadow-card overflow-hidden transition-all duration-[200ms]">
+              <div className="w-full flex items-center justify-between px-4 py-3 bg-surface"><button type="button" onClick={() => setPartnersExpanded((current) => !current)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left select-none" aria-expanded={partnersExpanded}><ChevronRight className={`w-4 h-4 text-text-secondary transition-transform ${partnersExpanded ? 'rotate-90' : ''}`} /><span className="text-[13px] font-semibold text-text-primary uppercase tracking-[0.02em]">CUSTOMERS &amp; VENDORS</span></button><div className="flex shrink-0 items-center gap-3"><span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 text-text-secondary">{selectedPartnersCount} / {partnersPermissionIds.length} granted</span><label className="flex items-center gap-2 text-[12px] text-text-secondary whitespace-nowrap" onClick={(event) => event.stopPropagation()}><input ref={partnersSelectAllRef} type="checkbox" checked={allPartnersSelected} disabled={!canEditSelectedRole || saving || partnersPermissionIds.length === 0} onChange={toggleAllPartnersPermissions} className="h-4 w-4 accent-[var(--accent)]" />Select All</label></div></div>
+              <div className="accordion-grid" data-expanded={partnersExpanded}><div className="overflow-hidden"><div className="p-4 border-t border-border/60 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">{PARTNERS_PERMISSION_ACTIONS.map((action) => partnersPermissionActions.find((permission) => permission.action === action)).filter(Boolean).map((permission: any) => { const checked = rolePermissionIds.has(permission.id); return <label key={permission.id} className={`w-full flex items-center gap-2 px-3 py-2 rounded-md text-[12px] border cursor-pointer ${checked ? 'bg-accent/10 text-accent border-accent/25 font-medium' : 'bg-black/[0.02] dark:bg-white/[0.02] text-text-secondary border-border/60'} ${!canEditSelectedRole || saving ? 'opacity-60 cursor-not-allowed' : ''}`}><input type="checkbox" checked={checked} disabled={!canEditSelectedRole || saving} onChange={() => togglePartnersPermission(permission.id)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /><span className="tracking-tight truncate">{PARTNERS_PERMISSION_LABELS[permission.action]}</span></label>; })}</div></div></div>
+            </div>
+            <div className="bg-surface border border-border/80 rounded-[10px] shadow-card overflow-hidden transition-all duration-[200ms]">
+              <div className="w-full flex items-center justify-between px-4 py-3 bg-surface"><button type="button" onClick={() => setSalesExpanded((current) => !current)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left select-none" aria-expanded={salesExpanded}><ChevronRight className={`w-4 h-4 text-text-secondary transition-transform ${salesExpanded ? 'rotate-90' : ''}`} /><span className="text-[13px] font-semibold text-text-primary uppercase tracking-[0.02em]">SALES &amp; BILLING</span></button><div className="flex shrink-0 items-center gap-3"><span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 text-text-secondary">{selectedSalesCount} / {salesPermissionIds.length} granted</span><label className="flex items-center gap-2 text-[12px] text-text-secondary whitespace-nowrap" onClick={(event) => event.stopPropagation()}><input ref={salesSelectAllRef} type="checkbox" checked={allSalesSelected} disabled={!canEditSelectedRole || saving || salesPermissionIds.length === 0} onChange={toggleAllSalesPermissions} className="h-4 w-4 accent-[var(--accent)]" />Select All</label></div></div>
+              <div className="accordion-grid" data-expanded={salesExpanded}><div className="overflow-hidden"><div className="p-4 border-t border-border/60 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">{SALES_PERMISSION_ACTIONS.map((action) => salesPermissionActions.find((permission) => permission.action === action)).filter(Boolean).map((permission: any) => { const checked = rolePermissionIds.has(permission.id); return <label key={permission.id} className={`w-full flex items-center gap-2 px-3 py-2 rounded-md text-[12px] border cursor-pointer ${checked ? 'bg-accent/10 text-accent border-accent/25 font-medium' : 'bg-black/[0.02] dark:bg-white/[0.02] text-text-secondary border-border/60'} ${!canEditSelectedRole || saving ? 'opacity-60 cursor-not-allowed' : ''}`}><input type="checkbox" checked={checked} disabled={!canEditSelectedRole || saving} onChange={() => toggleSalesPermission(permission.id)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /><span className="tracking-tight truncate">{SALES_PERMISSION_LABELS[permission.action]}</span></label>; })}</div></div></div>
+            </div>
+            <div className="bg-surface border border-border/80 rounded-[10px] shadow-card overflow-hidden transition-all duration-[200ms]">
+              <div className="w-full flex items-center justify-between px-4 py-3 bg-surface">
+                <button type="button" onClick={() => setInventoryExpanded((current) => !current)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left select-none" aria-expanded={inventoryExpanded}>
+                  <ChevronRight className={`w-4 h-4 text-text-secondary transition-transform ${inventoryExpanded ? 'rotate-90' : ''}`} />
+                  <span className="text-[13px] font-semibold text-text-primary uppercase tracking-[0.02em]">INVENTORY &amp; STOCK</span>
+                </button>
+                <div className="flex shrink-0 items-center gap-3"><span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 text-text-secondary">{selectedInventoryCount} / {inventoryPermissionIds.length} granted</span><label className="flex items-center gap-2 text-[12px] text-text-secondary whitespace-nowrap" onClick={(event) => event.stopPropagation()}><input ref={inventorySelectAllRef} type="checkbox" checked={allInventorySelected} disabled={!canEditSelectedRole || saving || inventoryPermissionIds.length === 0} onChange={toggleAllInventoryPermissions} className="h-4 w-4 accent-[var(--accent)]" />Select All</label></div>
+              </div>
+              <div className="accordion-grid" data-expanded={inventoryExpanded}><div className="overflow-hidden"><div className="p-4 border-t border-border/60 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                {INVENTORY_PERMISSION_ACTIONS.map((action) => inventoryPermissionActions.find((permission) => permission.action === action)).filter(Boolean).map((permission: any) => { const checked = rolePermissionIds.has(permission.id); return <label key={permission.id} className={`w-full flex items-center gap-2 px-3 py-2 rounded-md text-[12px] border cursor-pointer ${checked ? 'bg-accent/10 text-accent border-accent/25 font-medium' : 'bg-black/[0.02] dark:bg-white/[0.02] text-text-secondary border-border/60'} ${!canEditSelectedRole || saving ? 'opacity-60 cursor-not-allowed' : ''}`}><input type="checkbox" checked={checked} disabled={!canEditSelectedRole || saving} onChange={() => toggleInventoryPermission(permission.id)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /><span className="tracking-tight truncate">{INVENTORY_PERMISSION_LABELS[permission.action]}</span></label>; })}
+              </div></div></div>
+            </div>
+            <div className="bg-surface border border-border/80 rounded-[10px] shadow-card overflow-hidden transition-all duration-[200ms]">
+              <div className="w-full flex items-center justify-between px-4 py-3 bg-surface">
+                <button type="button" onClick={() => setAccountingExpanded((current) => !current)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left select-none" aria-expanded={accountingExpanded}>
+                  <ChevronRight className={`w-4 h-4 text-text-secondary stroke-[1.5] transition-transform duration-[200ms] ${accountingExpanded ? 'rotate-90' : ''}`} />
+                  <span className="text-[13px] font-semibold text-text-primary uppercase tracking-[0.02em]">ACCOUNTING</span>
+                </button>
+                <div className="flex shrink-0 items-center gap-3">
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 text-text-secondary">{selectedAccountingCount} / {accountingPermissionIds.length} granted</span>
+                  <label className="flex items-center gap-2 text-[12px] text-text-secondary whitespace-nowrap" onClick={(event) => event.stopPropagation()}>
+                    <input ref={accountingSelectAllRef} type="checkbox" checked={allAccountingSelected} disabled={!canEditSelectedRole || saving || accountingPermissionIds.length === 0} onChange={toggleAllAccountingPermissions} className="h-4 w-4 accent-[var(--accent)]" aria-label="Select all accounting permissions" />
+                    Select All
+                  </label>
+                </div>
+              </div>
+              <div className="accordion-grid" data-expanded={accountingExpanded}>
+                <div className="overflow-hidden">
+                  <div className="p-4 border-t border-border/60 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                    {ACCOUNTING_PERMISSION_ACTIONS.map((action) => accountingPermissionActions.find((permission) => permission.action === action)).filter(Boolean).map((permission: any) => {
+                      const checked = rolePermissionIds.has(permission.id);
+                      return <label key={permission.id} className={`w-full flex items-center gap-2 px-3 py-2 rounded-md text-[12px] border cursor-pointer ${checked ? 'bg-accent/10 text-accent border-accent/25 font-medium' : 'bg-black/[0.02] dark:bg-white/[0.02] text-text-secondary border-border/60'} ${!canEditSelectedRole || saving ? 'opacity-60 cursor-not-allowed' : ''}`}><input type="checkbox" checked={checked} disabled={!canEditSelectedRole || saving} onChange={() => toggleAccountingPermission(permission.id)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /><span className="tracking-tight truncate">{ACCOUNTING_PERMISSION_LABELS[permission.action]}</span></label>;
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="bg-surface border border-border/80 rounded-[10px] shadow-card overflow-hidden transition-all duration-[200ms]">
+              <div className="w-full flex items-center justify-between px-4 py-3 bg-surface">
+                <button type="button" onClick={() => setSettingsExpanded((current) => !current)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left select-none" aria-expanded={settingsExpanded}>
+                  <ChevronRight className={`w-4 h-4 text-text-secondary transition-transform ${settingsExpanded ? 'rotate-90' : ''}`} />
+                  <span className="text-[13px] font-semibold text-text-primary uppercase tracking-[0.02em]">SETTINGS</span>
+                </button>
+                <div className="flex shrink-0 items-center gap-3">
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 text-text-secondary">{selectedSettingsCount} / {settingsPermissionIds.length} granted</span>
+                  <label className="flex items-center gap-2 text-[12px] text-text-secondary whitespace-nowrap" onClick={(event) => event.stopPropagation()}>
+                    <input ref={settingsSelectAllRef} type="checkbox" checked={allSettingsSelected} disabled={!canEditSelectedRole || saving || settingsPermissionIds.length === 0} onChange={toggleAllSettingsPermissions} className="h-4 w-4 accent-[var(--accent)]" aria-label="Select all settings permissions" />
+                    Select All
+                  </label>
+                </div>
+              </div>
+              <div className="accordion-grid" data-expanded={settingsExpanded}>
+                <div className="overflow-hidden">
+                  <div className="p-4 border-t border-border/60 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                    {SETTINGS_PERMISSION_ACTIONS.map((action) => settingsPermissionActions.find((permission) => permission.action === action)).filter(Boolean).map((permission: any) => {
+                      const checked = rolePermissionIds.has(permission.id);
+                      return <label key={permission.id} className={`w-full flex items-center gap-2 px-3 py-2 rounded-md text-[12px] border cursor-pointer ${checked ? 'bg-accent/10 text-accent border-accent/25 font-medium' : 'bg-black/[0.02] dark:bg-white/[0.02] text-text-secondary border-border/60'} ${!canEditSelectedRole || saving ? 'opacity-60 cursor-not-allowed' : ''}`}><input type="checkbox" checked={checked} disabled={!canEditSelectedRole || saving} onChange={() => toggleSettingsPermission(permission.id)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /><span className="tracking-tight truncate">{SETTINGS_PERMISSION_LABELS[permission.action]}</span></label>;
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="bg-surface border border-border/80 rounded-[10px] shadow-card overflow-hidden transition-all duration-[200ms]">
+              <div className="w-full flex items-center justify-between px-4 py-3 bg-surface">
+                <button type="button" onClick={() => setTeamExpanded((current) => !current)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left select-none" aria-expanded={teamExpanded}>
+                  <ChevronRight className={`w-4 h-4 text-text-secondary transition-transform ${teamExpanded ? 'rotate-90' : ''}`} />
+                  <span className="text-[13px] font-semibold text-text-primary uppercase tracking-[0.02em]">TEAM MEMBERS</span>
+                </button>
+                <div className="flex shrink-0 items-center gap-3">
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 text-text-secondary">{selectedTeamCount} / {teamPermissionIds.length} granted</span>
+                  <label className="flex items-center gap-2 text-[12px] text-text-secondary whitespace-nowrap" onClick={(event) => event.stopPropagation()}>
+                    <input ref={teamSelectAllRef} type="checkbox" checked={allTeamSelected} disabled={!canEditSelectedRole || saving || teamPermissionIds.length === 0} onChange={toggleAllTeamPermissions} className="h-4 w-4 accent-[var(--accent)]" aria-label="Select all team member permissions" />
+                    Select All
+                  </label>
+                </div>
+              </div>
+              <div className="accordion-grid" data-expanded={teamExpanded}>
+                <div className="overflow-hidden">
+                  <div className="p-4 border-t border-border/60 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                    {TEAM_PERMISSION_ACTIONS.map((action) => teamPermissionActions.find((permission) => permission.action === action)).filter(Boolean).map((permission: any) => {
+                      const checked = rolePermissionIds.has(permission.id);
+                      return <label key={permission.id} className={`w-full flex items-center gap-2 px-3 py-2 rounded-md text-[12px] border cursor-pointer ${checked ? 'bg-accent/10 text-accent border-accent/25 font-medium' : 'bg-black/[0.02] dark:bg-white/[0.02] text-text-secondary border-border/60'} ${!canEditSelectedRole || saving ? 'opacity-60 cursor-not-allowed' : ''}`}><input type="checkbox" checked={checked} disabled={!canEditSelectedRole || saving} onChange={() => toggleTeamPermission(permission.id)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /><span className="tracking-tight truncate">{TEAM_PERMISSION_LABELS[permission.action]}</span></label>;
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="bg-surface border border-border/80 rounded-[10px] shadow-card overflow-hidden transition-all duration-[200ms]">
+              <div className="w-full flex items-center justify-between px-4 py-3 bg-surface">
+                <button type="button" onClick={() => setBusinessProfileExpanded((current) => !current)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left select-none" aria-expanded={businessProfileExpanded}>
+                  <ChevronRight className={`w-4 h-4 text-text-secondary transition-transform ${businessProfileExpanded ? 'rotate-90' : ''}`} />
+                  <span className="text-[13px] font-semibold text-text-primary uppercase tracking-[0.02em]">BUSINESS PROFILE</span>
+                </button>
+                <div className="flex shrink-0 items-center gap-3">
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 text-text-secondary">{selectedBusinessProfileCount} / {businessProfilePermissionIds.length} granted</span>
+                  <label className="flex items-center gap-2 text-[12px] text-text-secondary whitespace-nowrap" onClick={(event) => event.stopPropagation()}>
+                    <input ref={businessProfileSelectAllRef} type="checkbox" checked={allBusinessProfileSelected} disabled={!canEditSelectedRole || saving || businessProfilePermissionIds.length === 0} onChange={toggleAllBusinessProfilePermissions} className="h-4 w-4 accent-[var(--accent)]" aria-label="Select all business profile permissions" />
+                    Select All
+                  </label>
+                </div>
+              </div>
+              <div className="accordion-grid" data-expanded={businessProfileExpanded}>
+                <div className="overflow-hidden">
+                  <div className="p-4 border-t border-border/60 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                    {BUSINESS_PROFILE_PERMISSION_ACTIONS.map((action) => businessProfilePermissionActions.find((permission) => permission.action === action)).filter(Boolean).map((permission: any) => {
+                      const checked = rolePermissionIds.has(permission.id);
+                      return <label key={permission.id} className={`w-full flex items-center gap-2 px-3 py-2 rounded-md text-[12px] border cursor-pointer ${checked ? 'bg-accent/10 text-accent border-accent/25 font-medium' : 'bg-black/[0.02] dark:bg-white/[0.02] text-text-secondary border-border/60'} ${!canEditSelectedRole || saving ? 'opacity-60 cursor-not-allowed' : ''}`}><input type="checkbox" checked={checked} disabled={!canEditSelectedRole || saving} onChange={() => toggleBusinessProfilePermission(permission.id)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /><span className="tracking-tight truncate">{BUSINESS_PROFILE_PERMISSION_LABELS[permission.action]}</span></label>;
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="bg-surface border border-border/80 rounded-[10px] shadow-card overflow-hidden transition-all duration-[200ms]">
+              <div className="w-full flex items-center justify-between px-4 py-3 bg-surface">
+                <button type="button" onClick={() => setRoleAccessExpanded((current) => !current)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left select-none" aria-expanded={roleAccessExpanded}>
+                  <ChevronRight className={`w-4 h-4 text-text-secondary transition-transform ${roleAccessExpanded ? 'rotate-90' : ''}`} />
+                  <span className="text-[13px] font-semibold text-text-primary uppercase tracking-[0.02em]">ROLES &amp; ACCESS</span>
+                </button>
+                <div className="flex shrink-0 items-center gap-3">
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 text-text-secondary">{selectedRoleAccessCount} / {roleAccessPermissionIds.length} granted</span>
+                  <label className="flex items-center gap-2 text-[12px] text-text-secondary whitespace-nowrap" onClick={(event) => event.stopPropagation()}>
+                    <input ref={roleAccessSelectAllRef} type="checkbox" checked={allRoleAccessSelected} disabled={!canEditSelectedRole || saving || roleAccessPermissionIds.length === 0} onChange={toggleAllRoleAccessPermissions} className="h-4 w-4 accent-[var(--accent)]" aria-label="Select all roles and access permissions" />
+                    Select All
+                  </label>
+                </div>
+              </div>
+              <div className="accordion-grid" data-expanded={roleAccessExpanded}>
+                <div className="overflow-hidden">
+                  <div className="p-4 border-t border-border/60 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                    {ROLE_ACCESS_PERMISSION_ACTIONS.map((action) => roleAccessPermissionActions.find((permission) => permission.action === action)).filter(Boolean).map((permission: any) => {
+                      const checked = rolePermissionIds.has(permission.id);
+                      return <label key={permission.id} className={`w-full flex items-center gap-2 px-3 py-2 rounded-md text-[12px] border cursor-pointer ${checked ? 'bg-accent/10 text-accent border-accent/25 font-medium' : 'bg-black/[0.02] dark:bg-white/[0.02] text-text-secondary border-border/60'} ${!canEditSelectedRole || saving ? 'opacity-60 cursor-not-allowed' : ''}`}><input type="checkbox" checked={checked} disabled={!canEditSelectedRole || saving} onChange={() => toggleRoleAccessPermission(permission.id)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /><span className="tracking-tight truncate">{ROLE_ACCESS_PERMISSION_LABELS[permission.action]}</span></label>;
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>

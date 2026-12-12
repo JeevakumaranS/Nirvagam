@@ -301,7 +301,7 @@ export function PurchaseDebitNoteForm({ initialInvoiceId }: { initialInvoiceId?:
 
       toast({
         title: postImmediately ? "Purchase Debit Note Posted" : "Purchase Debit Note Draft Saved",
-        description: `${created?.returnNumber || "Debit Note"} (${formatInr(totals.total)})`,
+        message: `${created?.returnNumber || "Debit Note"} (${formatInr(totals.total)})`,
       });
       router.push("/purchases");
     } catch (err: any) {
@@ -374,7 +374,7 @@ export function PurchaseDebitNoteForm({ initialInvoiceId }: { initialInvoiceId?:
                 </label>
                 <SearchableSelect
                   value={purchaseInvoiceId}
-                  onValueChange={setPurchaseInvoiceId}
+                  onChange={setPurchaseInvoiceId}
                   options={invoiceOptions}
                   placeholder="Select posted purchase invoice..."
                 />
@@ -396,7 +396,7 @@ export function PurchaseDebitNoteForm({ initialInvoiceId }: { initialInvoiceId?:
                 <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
                   Debit Note Date <span className="text-rose-500">*</span>
                 </label>
-                <CalendarPicker value={returnDate} onChange={setReturnDate} />
+                <CalendarPicker mode="date" value={returnDate} onChange={setReturnDate} />
               </div>
 
               <div className="sm:col-span-6">
@@ -711,7 +711,7 @@ export function PurchaseDebitNoteForm({ initialInvoiceId }: { initialInvoiceId?:
                   <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
                     Dispatch Date
                   </label>
-                  <CalendarPicker value={dispatchDate} onChange={setDispatchDate} />
+                  <CalendarPicker mode="date" value={dispatchDate} onChange={setDispatchDate} />
                 </div>
                 <div className="sm:col-span-4">
                   <label className="mb-1.5 block text-[14px] font-medium text-text-primary">

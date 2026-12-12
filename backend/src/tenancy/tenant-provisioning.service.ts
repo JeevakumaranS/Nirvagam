@@ -17,6 +17,43 @@ const PERMISSION_RESOURCES = [
 const PERMISSION_ACTIONS = [
   'view', 'create', 'edit', 'delete', 'approve', 'cancel', 'export', 'print', 'access_reports',
 ];
+const POS_FEATURE_PERMISSIONS = [
+  'access_terminal', 'checkout', 'hold_bill', 'customer_create', 'barcode_scan',
+  'print_receipt', 'sales_history', 'process_return', 'manage_shift', 'manage_settings',
+];
+const ACCOUNTING_FEATURE_PERMISSIONS = [
+  'access_accounting', 'export_print', 'account_create', 'financial_year_create',
+  'entry_create', 'payables_pay', 'entry_edit', 'entry_delete', 'entry_reverse',
+  'entry_approve',
+];
+const INVENTORY_FEATURE_PERMISSIONS = [
+  'access_inventory', 'product_create', 'product_edit', 'product_delete',
+  'stock_adjust', 'stock_transfer', 'stock_import_export',
+];
+const SALES_FEATURE_PERMISSIONS = [
+  'access_sales_billing', 'document_create', 'document_edit', 'document_cancel',
+  'payment_record', 'adjustment_process', 'print_export',
+];
+const PARTNERS_FEATURE_PERMISSIONS = [
+  'access_customers_vendors', 'customers', 'vendors', 'edit', 'delete',
+];
+const PURCHASES_FEATURE_PERMISSIONS = [
+  'access_purchases', 'direct_purchase_invoice', 'purchase_request', 'purchase_order',
+  'goods_received', 'purchase_invoice', 'print_export', 'edit', 'cancel', 'reverse',
+];
+const SETTINGS_FEATURE_PERMISSIONS = [
+  'access_settings', 'measurement_units',
+  'additional_charges', 'invoice_templates',
+];
+const TEAM_FEATURE_PERMISSIONS = [
+  'access_team_members', 'member_create', 'member_edit', 'member_delete',
+];
+const BUSINESS_PROFILE_FEATURE_PERMISSIONS = [
+  'access_business_profile', 'profile_edit', 'branch_create', 'branch_edit',
+];
+const ROLE_ACCESS_FEATURE_PERMISSIONS = [
+  'access_roles', 'role_create', 'role_edit', 'permission_manage', 'role_delete',
+];
 
 @Injectable()
 export class TenantProvisioningService {
@@ -382,6 +419,76 @@ export class TenantProvisioningService {
            SET description = EXCLUDED.description
          RETURNING id;`,
         [PERMISSION_RESOURCES, PERMISSION_ACTIONS]
+      );
+      await client.query(
+        `INSERT INTO permissions (resource, action, description)
+         SELECT 'pos', feature, 'POS: ' || replace(feature, '_', ' ')
+         FROM unnest($1::text[]) AS features(feature)
+         ON CONFLICT (resource, action) DO UPDATE SET description = EXCLUDED.description;`,
+        [POS_FEATURE_PERMISSIONS]
+      );
+      await client.query(
+        `INSERT INTO permissions (resource, action, description)
+         SELECT 'accounting', feature, 'Accounting: ' || replace(feature, '_', ' ')
+         FROM unnest($1::text[]) AS features(feature)
+         ON CONFLICT (resource, action) DO UPDATE SET description = EXCLUDED.description;`,
+        [ACCOUNTING_FEATURE_PERMISSIONS]
+      );
+      await client.query(
+        `INSERT INTO permissions (resource, action, description)
+         SELECT 'inventory', feature, 'Inventory: ' || replace(feature, '_', ' ')
+         FROM unnest($1::text[]) AS features(feature)
+         ON CONFLICT (resource, action) DO UPDATE SET description = EXCLUDED.description;`,
+        [INVENTORY_FEATURE_PERMISSIONS]
+      );
+      await client.query(
+        `INSERT INTO permissions (resource, action, description)
+         SELECT 'sales', feature, 'Sales & Billing: ' || replace(feature, '_', ' ')
+         FROM unnest($1::text[]) AS features(feature)
+         ON CONFLICT (resource, action) DO UPDATE SET description = EXCLUDED.description;`,
+        [SALES_FEATURE_PERMISSIONS]
+      );
+      await client.query(
+        `INSERT INTO permissions (resource, action, description)
+         SELECT 'partners', feature, 'Customers & Vendors: ' || replace(feature, '_', ' ')
+         FROM unnest($1::text[]) AS features(feature)
+         ON CONFLICT (resource, action) DO UPDATE SET description = EXCLUDED.description;`,
+        [PARTNERS_FEATURE_PERMISSIONS]
+      );
+      await client.query(
+        `INSERT INTO permissions (resource, action, description)
+         SELECT 'purchases', feature, 'Purchases & GRN: ' || replace(feature, '_', ' ')
+         FROM unnest($1::text[]) AS features(feature)
+         ON CONFLICT (resource, action) DO UPDATE SET description = EXCLUDED.description;`,
+        [PURCHASES_FEATURE_PERMISSIONS]
+      );
+      await client.query(
+        `INSERT INTO permissions (resource, action, description)
+         SELECT 'settings', feature, 'Settings: ' || replace(feature, '_', ' ')
+         FROM unnest($1::text[]) AS features(feature)
+         ON CONFLICT (resource, action) DO UPDATE SET description = EXCLUDED.description;`,
+        [SETTINGS_FEATURE_PERMISSIONS]
+      );
+      await client.query(
+        `INSERT INTO permissions (resource, action, description)
+         SELECT 'team', feature, 'Team Members: ' || replace(feature, '_', ' ')
+         FROM unnest($1::text[]) AS features(feature)
+         ON CONFLICT (resource, action) DO UPDATE SET description = EXCLUDED.description;`,
+        [TEAM_FEATURE_PERMISSIONS]
+      );
+      await client.query(
+        `INSERT INTO permissions (resource, action, description)
+         SELECT 'business_profile', feature, 'Business Profile: ' || replace(feature, '_', ' ')
+         FROM unnest($1::text[]) AS features(feature)
+         ON CONFLICT (resource, action) DO UPDATE SET description = EXCLUDED.description;`,
+        [BUSINESS_PROFILE_FEATURE_PERMISSIONS]
+      );
+      await client.query(
+        `INSERT INTO permissions (resource, action, description)
+         SELECT 'roles_access', feature, 'Roles & Access: ' || replace(feature, '_', ' ')
+         FROM unnest($1::text[]) AS features(feature)
+         ON CONFLICT (resource, action) DO UPDATE SET description = EXCLUDED.description;`,
+        [ROLE_ACCESS_FEATURE_PERMISSIONS]
       );
       permissionCount = permissions.rowCount || 0;
       await client.query(

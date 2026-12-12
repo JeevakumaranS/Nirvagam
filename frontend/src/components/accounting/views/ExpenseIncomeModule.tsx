@@ -707,37 +707,37 @@ export function ExpenseIncomeModule({
     user &&
     (user.roles.includes("SUPER_ADMIN") ||
       user.roles.includes("BUSINESS_OWNER") ||
-      user.permissions.includes("accounting:create")),
+      user.permissions.includes("accounting:entry_create")),
   );
   const canEditTransactions = Boolean(
     user &&
     (user.roles.includes("SUPER_ADMIN") ||
       user.roles.includes("BUSINESS_OWNER") ||
-      user.permissions.includes("accounting:edit")),
+      user.permissions.includes("accounting:entry_edit")),
   );
   const canManageRecurringIncomes = Boolean(
     user &&
     (user.roles.includes("SUPER_ADMIN") ||
       user.roles.includes("BUSINESS_OWNER") ||
-      user.permissions.includes("accounting:create")),
+      user.permissions.includes("accounting:entry_create")),
   );
   const canCreateCategories = Boolean(
     user &&
     (user.roles.includes("SUPER_ADMIN") ||
       user.roles.includes("BUSINESS_OWNER") ||
-      user.permissions.includes("accounting:create")),
+      user.permissions.includes("accounting:account_create")),
   );
   const canEditCategories = Boolean(
     user &&
     (user.roles.includes("SUPER_ADMIN") ||
       user.roles.includes("BUSINESS_OWNER") ||
-      user.permissions.includes("accounting:edit")),
+      user.permissions.includes("accounting:entry_edit")),
   );
   const canDeleteCategories = Boolean(
     user &&
     (user.roles.includes("SUPER_ADMIN") ||
       user.roles.includes("BUSINESS_OWNER") ||
-      user.permissions.includes("accounting:edit")),
+      user.permissions.includes("accounting:entry_delete")),
   );
 
   const expenseRows = useMemo(
@@ -1294,7 +1294,7 @@ export function ExpenseIncomeModule({
   const isIncomeTransactions =
     kind === "INCOME" && incomeView === "TRANSACTIONS";
   const postingBlockReason = !canPost
-    ? "Posting requires accounting:create permission."
+    ? "Posting requires accounting:entry_create permission."
     : paymentOptions.length === 0
       ? "Business Bank or Cash on Hand is not configured in the Chart of Accounts."
       : availableCategoryOptions.length === 0
@@ -1848,7 +1848,7 @@ export function ExpenseIncomeModule({
                                   aria-label={`Edit ${kind.toLowerCase()}`}
                                   title={
                                     !canEditTransactions
-                                      ? "Requires accounting:edit permission"
+                                      ? "Requires accounting:entry_edit permission"
                                       : isEditableManualTransaction(row)
                                         ? "Edit transaction"
                                         : "Only manual transactions can be edited here"
@@ -1878,7 +1878,7 @@ export function ExpenseIncomeModule({
                                   aria-label={`Delete ${kind.toLowerCase()}`}
                                   title={
                                     !canEditTransactions
-                                      ? "Requires accounting:edit permission"
+                                      ? "Requires accounting:entry_edit permission"
                                       : isEditableManualTransaction(row)
                                         ? "Delete transaction"
                                         : "Only manual transactions can be deleted here"

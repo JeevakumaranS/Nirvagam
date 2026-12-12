@@ -23,6 +23,8 @@ interface CartProps {
   onHoldBill: () => void;
   onClearBill: () => void;
   onOpenPayment: () => void;
+  canHold?: boolean;
+  canCheckout?: boolean;
 }
 
 export function Cart({
@@ -42,6 +44,8 @@ export function Cart({
   onHoldBill,
   onClearBill,
   onOpenPayment,
+  canHold = true,
+  canCheckout = true,
 }: CartProps) {
   const [editingDiscountIdx, setEditingDiscountIdx] = useState<number | null>(null);
   const [gstExpanded, setGstExpanded] = useState(false);
@@ -464,7 +468,7 @@ export function Cart({
           <div className="grid grid-cols-4 gap-2">
             <button
               type="button"
-              disabled={items.length === 0}
+              disabled={items.length === 0 || !canHold}
               onClick={onHoldBill}
               className="col-span-1 min-h-[48px] px-2 rounded-xl border border-border bg-surface hover:bg-surface-secondary disabled:opacity-40 text-xs font-semibold text-text-primary flex flex-col items-center justify-center gap-0.5 transition-colors"
             >
@@ -473,7 +477,7 @@ export function Cart({
             </button>
             <button
               type="button"
-              disabled={items.length === 0}
+              disabled={items.length === 0 || !canCheckout}
               onClick={() => setConfirmClear(true)}
               className="col-span-1 min-h-[48px] px-2 rounded-xl border border-border bg-surface hover:bg-danger/10 disabled:opacity-40 text-xs font-semibold text-danger flex flex-col items-center justify-center gap-0.5 transition-colors"
             >

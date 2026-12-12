@@ -9,7 +9,7 @@ import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthUser, PaginationParams, UserRoleName } from '@nirvagam/shared';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { RequirePermissions } from '../../common/decorators/permissions.decorator';
+import { RequireAnyPermissions, RequirePermissions, RequirePosPermissions, RequireInventoryPermissions } from '../../common/decorators/permissions.decorator';
 
 @ApiTags('Products & Inventory')
 @ApiBearerAuth()
@@ -19,15 +19,21 @@ export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
 
   @Get()
-  @RequirePermissions('product:view')
+  @RequireInventoryPermissions('access_inventory')
   @ApiOperation({ summary: 'List all products with stock balances and valuation' })
   @ApiResponse({ status: 200, description: 'Paginated product list' })
   async findAll(@CurrentUser() user: AuthUser, @Query() query: PaginationParams) {
     return this.productsService.findAll(user.businessId, query);
   }
 
+  @Get('pos-catalog')
+  @RequirePosPermissions('access_terminal')
+  async posCatalog(@CurrentUser() user: AuthUser, @Query() query: PaginationParams) {
+    return this.productsService.findAll(user.businessId, query);
+  }
+
   @Post()
-  @RequirePermissions('product:create')
+  @RequireInventoryPermissions('product_create')
   @ApiOperation({ summary: 'Create product, default variant and opening stock' })
   @ApiResponse({ status: 201, description: 'Product created' })
   async create(@CurrentUser() user: AuthUser, @Body() dto: CreateProductDto) {
@@ -36,7 +42,7 @@ export class ProductsController {
       dto.openingStock > 0 &&
       !user.roles.includes(UserRoleName.SUPER_ADMIN)
     ) {
-      const requiredPermissions = ['inventory:edit', 'inventory:approve'];
+      const requiredPermissions = ['inventory:stock_adjust'];
       const userPermissions = user.permissions || [];
       const missingPermissions = requiredPermissions.filter(
         (permission) => !userPermissions.includes(permission)
@@ -52,91 +58,91 @@ export class ProductsController {
   }
 
   @Patch(':id')
-  @RequirePermissions('product:edit')
+  @RequireInventoryPermissions('product_edit')
   async update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: Partial<CreateProductDto>) {
     return this.productsService.updateProduct(user.businessId, id, dto);
   }
 
   @Delete(':id')
-  @RequirePermissions('product:delete')
+  @RequireInventoryPermissions('product_delete')
   async remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.productsService.removeProduct(user.businessId, id);
   }
 
   @Get('meta/units')
-  @RequirePermissions('product:view')
+  @RequireAnyPermissions('inventory:access_inventory', 'settings:measurement_units')
   @ApiOperation({ summary: 'Get measurement units' })
   async getUnits(@CurrentUser() user: AuthUser, @Query('activeOnly') activeOnly?: string) {
     return this.productsService.getUnits(user.businessId, activeOnly === 'true');
   }
 
   @Get('meta/categories')
-  @RequirePermissions('product:view')
+  @RequireInventoryPermissions('access_inventory')
   @ApiOperation({ summary: 'Get product categories' })
   async getCategories(@CurrentUser() user: AuthUser) {
     return this.productsService.getCategories(user.businessId);
   }
 
   @Post('meta/categories')
-  @RequirePermissions('product:create')
+  @RequireInventoryPermissions('product_create')
   async createCategory(@CurrentUser() user: AuthUser, @Body() dto: any) { return this.productsService.createCategory(user.businessId, dto); }
 
   @Post('meta/units')
-  @RequirePermissions('product:create')
+  @RequireAnyPermissions('inventory:product_create', 'settings:measurement_units')
   async createUnit(@CurrentUser() user: AuthUser, @Body() dto: CreateUnitDto) {
     return this.productsService.createUnit(user.businessId, dto);
   }
 
   @Patch('meta/units/:id')
-  @RequirePermissions('product:edit')
+  @RequireAnyPermissions('inventory:product_edit', 'settings:measurement_units')
   async updateUnit(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateUnitDto) {
     return this.productsService.updateUnit(user.businessId, id, dto);
   }
 
   @Delete('meta/units/:id')
-  @RequirePermissions('product:delete')
+  @RequireAnyPermissions('inventory:product_delete', 'settings:measurement_units')
   async deleteUnit(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.productsService.deleteUnit(user.businessId, id);
   }
 
   @Patch('meta/units/:id/toggle')
-  @RequirePermissions('product:edit')
+  @RequireAnyPermissions('inventory:product_edit', 'settings:measurement_units')
   @ApiOperation({ summary: 'Enable or disable a measurement unit for the tenant' })
   async toggleUnit(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: { isActive: boolean }) {
     return this.productsService.toggleUnit(user.businessId, id, Boolean(dto.isActive));
   }
 
   @Get('meta/tax-rates')
-  @RequirePermissions('product:view')
+  @RequireInventoryPermissions('access_inventory')
   @ApiOperation({ summary: 'Get configured tax rates' })
   async getTaxRates(@CurrentUser() user: AuthUser, @Query('activeOnly') activeOnly?: string) {
     return this.productsService.getTaxRates(user.businessId, activeOnly !== 'false');
   }
 
   @Get('inventory/overview')
-  @RequirePermissions('product:view')
+  @RequireInventoryPermissions('access_inventory')
   async overview(@CurrentUser() user: AuthUser) { return this.productsService.overview(user.businessId); }
 
   @Get('inventory/branches')
-  @RequirePermissions('product:view')
+  @RequireInventoryPermissions('access_inventory')
   async inventoryBranches(@CurrentUser() user: AuthUser) {
     return this.productsService.branches(user.businessId);
   }
 
   @Get('inventory/variants')
-  @RequirePermissions('product:view')
+  @RequireInventoryPermissions('access_inventory')
   async inventoryVariants(@CurrentUser() user: AuthUser) {
     return this.productsService.inventoryVariants(user.businessId);
   }
 
   @Get('inventory/balances')
-  @RequirePermissions('product:view')
+  @RequireInventoryPermissions('access_inventory')
   async balances(@CurrentUser() user: AuthUser, @Query() query: PaginationParams) {
     return this.productsService.balancesPage(user.businessId, query);
   }
 
   @Get('inventory/movements')
-  @RequirePermissions('product:view')
+  @RequireInventoryPermissions('access_inventory')
   async movements(
     @CurrentUser() user: AuthUser,
     @Query() query: PaginationParams,
@@ -146,10 +152,10 @@ export class ProductsController {
   }
 
   @Post('inventory/operations')
-  @RequirePermissions('inventory:edit')
+  @RequireInventoryPermissions('stock_adjust')
   async operation(@CurrentUser() user: AuthUser, @Body() dto: any) { return this.productsService.stockOperation(user.businessId, user.id, dto); }
 
   @Post('inventory/transfers')
-  @RequirePermissions('inventory:edit')
+  @RequireInventoryPermissions('stock_transfer')
   async transfer(@CurrentUser() user: AuthUser, @Body() dto: any) { return this.productsService.transfer(user.businessId, user.id, dto); }
 }

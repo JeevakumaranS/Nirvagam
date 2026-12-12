@@ -22,7 +22,9 @@ const GROUP_ORDER = [
   { key: "EXPENSE", label: "Expenses" },
 ];
 
-export function ChartOfAccountsScreen({ canEdit, onOpenLedger }: { canEdit: boolean; onOpenLedger: (accountId: string) => void }) {
+export function ChartOfAccountsScreen({ canCreate, canEdit, canDelete, canExportPrint = true, onOpenLedger }: { canCreate?: boolean; canEdit: boolean; canDelete?: boolean; canExportPrint?: boolean; onOpenLedger: (accountId: string) => void }) {
+  const allowCreate = canCreate ?? canEdit;
+  const allowDelete = canDelete ?? canEdit;
   const { toast } = useToast();
   const [accounts, setAccounts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -178,7 +180,7 @@ export function ChartOfAccountsScreen({ canEdit, onOpenLedger }: { canEdit: bool
           <Button size="sm" variant="secondary" onClick={loadAccounts} icon={<RefreshCw className="h-3.5 w-3.5" />}>
             Refresh
           </Button>
-          {canEdit && (
+          {allowCreate && (
             <Button size="sm" variant="primary" onClick={openAdd} icon={<Plus className="h-3.5 w-3.5" />}>
               Add Account
             </Button>
@@ -232,7 +234,7 @@ export function ChartOfAccountsScreen({ canEdit, onOpenLedger }: { canEdit: bool
                       <th className="px-4 py-2">Account Name</th>
                       <th className="w-32 px-4 py-2 text-right">Balance</th>
                       <th className="w-24 px-4 py-2 text-center">Status</th>
-                      {canEdit && <th className="w-32 px-4 py-2 text-right">Actions</th>}
+                      {(canEdit || canDelete) && <th className="w-32 px-4 py-2 text-right">Actions</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/50">
@@ -255,15 +257,15 @@ export function ChartOfAccountsScreen({ canEdit, onOpenLedger }: { canEdit: bool
                             {acc.isActive ? "Active" : "Inactive"}
                           </Badge>
                         </td>
-                        {canEdit && (
+                        {(canEdit || allowDelete) && (
                           <td className="px-4 py-2 text-right">
                             <div className="inline-flex items-center gap-1">
-                              <Button size="sm" variant="ghost" onClick={() => openEdit(acc)} className="h-7 w-7 p-0 text-accent hover:text-accent/80" title="Edit account" aria-label="Edit account">
+                              {canEdit && <Button size="sm" variant="ghost" onClick={() => openEdit(acc)} className="h-7 w-7 p-0 text-accent hover:text-accent/80" title="Edit account" aria-label="Edit account">
                                 <Pencil className="h-3.5 w-3.5 text-accent" />
-                              </Button>
-                              {!acc.isSystem && (
+                              </Button>}
+                              {canEdit && !acc.isSystem && (
                                 <>
-                                  <Button
+                                  {allowDelete && <Button
                                     size="sm"
                                     variant="ghost"
                                     onClick={() => toggleActive(acc)}
@@ -272,8 +274,8 @@ export function ChartOfAccountsScreen({ canEdit, onOpenLedger }: { canEdit: bool
                                     aria-label={acc.isActive ? "Deactivate account" : "Activate account"}
                                   >
                                     <Power className={`h-3.5 w-3.5 ${acc.isActive ? "text-amber-600" : "text-emerald-600"}`} />
-                                  </Button>
-                                  <Button
+                                  </Button>}
+                                  {allowDelete && <Button
                                     size="sm"
                                     variant="ghost"
                                     onClick={() => deleteAccount(acc)}
@@ -282,7 +284,7 @@ export function ChartOfAccountsScreen({ canEdit, onOpenLedger }: { canEdit: bool
                                     aria-label="Delete account"
                                   >
                                     <Trash2 className="h-3.5 w-3.5 text-rose-600" />
-                                  </Button>
+                                  </Button>}
                                 </>
                               )}
                             </div>
@@ -374,7 +376,7 @@ export function ChartOfAccountsScreen({ canEdit, onOpenLedger }: { canEdit: bool
   );
 }
 
-export function GeneralLedgerScreen({ initialAccountId }: { initialAccountId?: string } = {}) {
+export function GeneralLedgerScreen({ initialAccountId, canExportPrint = true }: { initialAccountId?: string; canExportPrint?: boolean } = {}) {
   const { toast } = useToast();
   const [accounts, setAccounts] = useState<any[]>([]);
   const [accountId, setAccountId] = useState("");
@@ -457,12 +459,12 @@ export function GeneralLedgerScreen({ initialAccountId }: { initialAccountId?: s
           <h2 className="text-base font-semibold text-text-primary">General Ledger</h2>
         </div>
         <div className="flex items-center gap-2">
-          <Button size="sm" variant="secondary" onClick={handleExport} icon={<Download className="h-3.5 w-3.5" />}>
+          {canExportPrint && <Button size="sm" variant="secondary" onClick={handleExport} icon={<Download className="h-3.5 w-3.5" />}>
             Export Excel
-          </Button>
-          <Button size="sm" variant="secondary" onClick={() => window.print()} icon={<Printer className="h-3.5 w-3.5" />}>
+          </Button>}
+          {canExportPrint && <Button size="sm" variant="secondary" onClick={() => window.print()} icon={<Printer className="h-3.5 w-3.5" />}>
             Print
-          </Button>
+          </Button>}
         </div>
       </div>
 
@@ -595,7 +597,7 @@ export function GeneralLedgerScreen({ initialAccountId }: { initialAccountId?: s
   );
 }
 
-export function CashBankBookScreen() {
+export function CashBankBookScreen({ canExportPrint = true }: { canExportPrint?: boolean }) {
   const { toast } = useToast();
   const [cashBankAccounts, setCashBankAccounts] = useState<any[]>([]);
   const [accountId, setAccountId] = useState("");
@@ -659,9 +661,9 @@ export function CashBankBookScreen() {
         <div>
           <h2 className="text-base font-semibold text-text-primary">Cash &amp; Bank Book</h2>
         </div>
-        <Button size="sm" variant="secondary" onClick={() => window.print()} icon={<Printer className="h-3.5 w-3.5" />}>
+        {canExportPrint && <Button size="sm" variant="secondary" onClick={() => window.print()} icon={<Printer className="h-3.5 w-3.5" />}>
           Print
-        </Button>
+        </Button>}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">

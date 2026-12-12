@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { apiFetch } from './api';
 
 export interface UserSession {
@@ -37,6 +37,14 @@ const TEXT_SIZE_PX: Record<TextSizePreference, string> = {
   large: '18px',
 };
 
+function accessSignature(profile: any): string {
+  const roles = (profile.userRoles || profile.roles || [])
+    .map((item: any) => item.role?.name || item.role || item)
+    .sort();
+  const permissions = [...(profile.permissions || [])].sort();
+  return JSON.stringify({ roles, permissions });
+}
+
 interface AuthContextType {
   user: UserSession | null;
   tenant: TenantSession | null;
@@ -61,6 +69,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState<boolean>(true);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [textSize, setTextSizeState] = useState<TextSizePreference>('medium');
+  const [accessChangeNotice, setAccessChangeNotice] = useState(false);
+  const accessSignatureRef = useRef<string | null>(null);
 
   const applyTextSize = (size: TextSizePreference) => {
     setTextSizeState(size);
@@ -82,44 +92,80 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       applyTextSize('medium');
     }
 
+    const applyProfile = (profile: any) => {
+      if (!profile) return;
+      const nextAccessSignature = accessSignature(profile);
+      if (
+        accessSignatureRef.current &&
+        accessSignatureRef.current !== nextAccessSignature
+      ) {
+        setAccessChangeNotice(true);
+        return;
+      }
+      accessSignatureRef.current = nextAccessSignature;
+      setUser({
+        id: profile.id,
+        email: profile.email,
+        firstName: profile.firstName,
+        lastName: profile.lastName,
+        roles: profile.userRoles?.map((ur: any) => ur.role?.name || ur.role || ur) || [],
+        permissions: profile.permissions || [],
+        platformAdmin: Boolean(profile.platformAdmin),
+        mustChangePassword: Boolean(profile.mustChangePassword),
+      });
+      const perUserSize = localStorage.getItem(
+        `nirvagam_text_size_${profile.id}`,
+      ) as TextSizePreference | null;
+      if (perUserSize && TEXT_SIZE_PX[perUserSize]) applyTextSize(perUserSize);
+      setTenant(profile.tenant || null);
+      if (profile.branchAssignments?.[0]?.branch) {
+        const b = profile.branchAssignments[0].branch;
+        setActiveBusiness({
+          id: b.business.id,
+          legalName: b.business.legalName,
+          tradeName: b.business.tradeName,
+          branchId: b.id,
+          branchName: b.name,
+        });
+      } else {
+        setActiveBusiness(null);
+      }
+    };
+
     // Check token and initialize profile
-    const storedToken = localStorage.getItem('nirvagam_access_token');
+    const storedToken = token || localStorage.getItem('nirvagam_access_token');
     if (storedToken) {
       setToken(storedToken);
-      apiFetch('/auth/me')
-        .then((profile) => {
-          if (profile) {
-            setUser({
-              id: profile.id,
-              email: profile.email,
-              firstName: profile.firstName,
-              lastName: profile.lastName,
-              roles: profile.userRoles?.map((ur: any) => ur.role?.name || ur.role || ur) || [],
-              permissions: profile.permissions || [],
-              platformAdmin: Boolean(profile.platformAdmin),
-              mustChangePassword: Boolean(profile.mustChangePassword),
-            });
-            const perUserSize = localStorage.getItem(
-              `nirvagam_text_size_${profile.id}`,
-            ) as TextSizePreference | null;
-            if (perUserSize && TEXT_SIZE_PX[perUserSize]) {
-              applyTextSize(perUserSize);
-            }
-            setTenant(profile.tenant || null);
-            if (profile.branchAssignments?.[0]?.branch) {
-              const b = profile.branchAssignments[0].branch;
-              setActiveBusiness({
-                id: b.business.id,
-                legalName: b.business.legalName,
-                tradeName: b.business.tradeName,
-                branchId: b.id,
-                branchName: b.name,
-              });
-            } else {
-              setActiveBusiness(null);
-            }
+      const refreshProfile = () => apiFetch('/auth/me').then(applyProfile);
+      const handleFocus = () => { void refreshProfile().catch(() => {}); };
+      const eventController = new AbortController();
+      const accessEventsUrl = `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1'}/auth/access-events`;
+      void fetch(accessEventsUrl, {
+        headers: {
+          Authorization: `Bearer ${storedToken}`,
+          Accept: 'text/event-stream',
+        },
+        cache: 'no-store',
+        signal: eventController.signal,
+      }).then(async (response) => {
+        if (!response.ok || !response.body) return;
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (!eventController.signal.aborted) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const events = buffer.split(/\r?\n\r?\n/);
+          buffer = events.pop() || '';
+          if (events.some((event) => event.includes('access_changed'))) {
+            setAccessChangeNotice(true);
+            break;
           }
-        })
+        }
+      }).catch(() => {});
+      window.addEventListener('focus', handleFocus);
+      refreshProfile()
         .catch(() => {
           localStorage.removeItem('nirvagam_access_token');
           localStorage.removeItem('nirvagam_refresh_token');
@@ -127,10 +173,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setUser(null);
         })
         .finally(() => setLoading(false));
+      return () => {
+        window.removeEventListener('focus', handleFocus);
+        eventController.abort();
+      };
     } else {
       setLoading(false);
     }
-  }, []);
+  }, [token]);
 
   const toggleTheme = () => {
     const nextTheme = theme === 'light' ? 'dark' : 'light';
@@ -161,6 +211,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('nirvagam_refresh_token', data.refreshToken);
     setToken(data.accessToken);
     setUser(data.user);
+    accessSignatureRef.current = accessSignature(data.user);
+    setAccessChangeNotice(false);
     setTenant(data.tenant);
     setActiveBusiness(data.activeBusiness);
     return data;
@@ -173,6 +225,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
     setTenant(null);
     setActiveBusiness(null);
+    accessSignatureRef.current = null;
+    setAccessChangeNotice(false);
     window.location.href = '/login';
   };
 
@@ -193,6 +247,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }}
     >
       {children}
+      {accessChangeNotice && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/45 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-surface p-6 text-center shadow-modal">
+            <h2 className="text-base font-semibold text-text-primary">Access updated</h2>
+            <p className="mt-2 text-sm leading-6 text-text-secondary">
+              Your role or permissions have changed. Please log in again to continue with the updated access.
+            </p>
+            <button
+              type="button"
+              onClick={logout}
+              className="mt-5 min-h-10 rounded-lg bg-accent px-4 text-sm font-semibold text-white hover:opacity-90"
+            >
+              Log in again
+            </button>
+          </div>
+        </div>
+      )}
     </AuthContext.Provider>
   );
 }

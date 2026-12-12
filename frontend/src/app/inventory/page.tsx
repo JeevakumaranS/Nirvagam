@@ -21,6 +21,7 @@ import {
   TableEmptyState,
 } from "@/components/ui/table";
 import { useToast } from "@/components/ui/toast";
+import { useAuth } from "@/lib/auth-context";
 import {
   AlertTriangle,
   Boxes,
@@ -88,6 +89,14 @@ const emptyVariant = (taxRateId = "") => ({
 });
 
 export default function InventoryPage() {
+  const { user } = useAuth();
+  const isInventoryAdmin = Boolean(user?.roles?.some((role) => ["SUPER_ADMIN", "BUSINESS_OWNER", "BUSINESS_ADMIN"].includes(role)));
+  const canCreateProducts = isInventoryAdmin || Boolean(user?.permissions?.includes("inventory:product_create"));
+  const canEditProducts = isInventoryAdmin || Boolean(user?.permissions?.includes("inventory:product_edit"));
+  const canDeleteProducts = isInventoryAdmin || Boolean(user?.permissions?.includes("inventory:product_delete"));
+  const canAdjustStock = isInventoryAdmin || Boolean(user?.permissions?.includes("inventory:stock_adjust"));
+  const canTransferStock = isInventoryAdmin || Boolean(user?.permissions?.includes("inventory:stock_transfer"));
+  const canImportExportStock = isInventoryAdmin || Boolean(user?.permissions?.includes("inventory:stock_import_export"));
   const { t } = useI18n();
   const [tab, setTab] = useState<Tab>("overview");
   const [products, setProducts] = useState<any[]>([]);
@@ -654,15 +663,15 @@ export default function InventoryPage() {
           </p>
         </div>
         <div className="flex shrink-0 gap-2 self-start sm:self-auto">
-          {tab === "products" && <ImportExportActions operation="catalog" canImport onComplete={load} />}
-          <Button
+          {tab === "products" && <ImportExportActions operation="catalog" canImport={canImportExportStock} onComplete={load} />}
+          {canCreateProducts && <Button
             size="sm"
             variant="secondary"
             onClick={load}
             icon={<RefreshCw className="h-3.5 w-3.5" />}
           >
             Refresh
-          </Button>
+          </Button>}
           <Button
             size="sm"
             variant="primary"
@@ -730,8 +739,7 @@ export default function InventoryPage() {
               }}
             />
           </div>
-          {(tab === "movements" || tab === "transfers") && (
-            <Button
+          {(tab === "movements" || tab === "transfers") && ((tab === "transfers" ? canTransferStock : canAdjustStock) && <Button
               size="sm"
               variant="primary"
               className="w-full shrink-0 sm:w-auto"
@@ -746,8 +754,7 @@ export default function InventoryPage() {
               icon={<Plus className="h-3.5 w-3.5" />}
             >
               {tab === "transfers" ? "Transfer stock" : "Record movement"}
-            </Button>
-          )}
+            </Button>)}
         </div>
       )}
 
@@ -1044,9 +1051,11 @@ export default function InventoryPage() {
                 });
                 setModal("product");
               }}
+              canCreate={canCreateProducts}
+              canEdit={canEditProducts}
               onViewProduct={(product) => setSelectedProduct(product)}
               onEditProduct={(product) => openEditProduct(product)}
-              onDeleteProduct={handleDeleteProduct}
+              onDeleteProduct={canDeleteProducts ? handleDeleteProduct : undefined}
               onViewStockLevels={(q) => {
                 setSearch(q);
                 setTab("levels");
@@ -1162,7 +1171,7 @@ export default function InventoryPage() {
       <ProductDetailsModal
         product={selectedProduct}
         close={() => setSelectedProduct(null)}
-        edit={openEditProduct}
+        edit={canEditProducts ? openEditProduct : undefined}
       />
       <OperationModal
         open={modal === "operation"}
@@ -1172,6 +1181,7 @@ export default function InventoryPage() {
         variants={variants}
         branches={branches}
         submit={(event: any) => {
+          if (!canAdjustStock) return;
           event.preventDefault();
           submit(
             "/products/inventory/operations",
@@ -1189,6 +1199,7 @@ export default function InventoryPage() {
         variants={variants}
         branches={branches}
         submit={(event: any) => {
+          if (!canTransferStock) return;
           event.preventDefault();
           submit(
             "/products/inventory/transfers",

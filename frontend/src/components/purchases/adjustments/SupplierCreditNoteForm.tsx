@@ -243,7 +243,7 @@ export function SupplierCreditNoteForm({ initialInvoiceId }: { initialInvoiceId?
         title: postImmediately
           ? "Supplier Credit Note Posted"
           : "Supplier Credit Note Draft Saved",
-        description: `${created?.returnNumber || supplierNoteNumber} (${formatInr(totals.total)})`,
+        message: `${created?.returnNumber || supplierNoteNumber} (${formatInr(totals.total)})`,
       });
       router.push("/purchases");
     } catch (err: any) {
@@ -314,7 +314,7 @@ export function SupplierCreditNoteForm({ initialInvoiceId }: { initialInvoiceId?
                 </label>
                 <SearchableSelect
                   value={purchaseInvoiceId}
-                  onValueChange={setPurchaseInvoiceId}
+                  onChange={setPurchaseInvoiceId}
                   options={invoiceOptions}
                   placeholder="Select posted purchase invoice..."
                 />
@@ -337,7 +337,7 @@ export function SupplierCreditNoteForm({ initialInvoiceId }: { initialInvoiceId?
                 <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
                   Supplier Note Date <span className="text-rose-500">*</span>
                 </label>
-                <CalendarPicker value={supplierNoteDate} onChange={setSupplierNoteDate} />
+                <CalendarPicker mode="date" value={supplierNoteDate} onChange={setSupplierNoteDate} />
               </div>
 
               <div className="sm:col-span-6">

@@ -54,6 +54,8 @@ interface ProductsCatalogViewProps {
   onPageSizeChange: (size: number) => void;
   onRetry: () => void;
   onAddProduct: () => void;
+  canCreate?: boolean;
+  canEdit?: boolean;
   onViewProduct: (product: any) => void;
   onEditProduct: (product: any) => void;
   onDeleteProduct?: (product: any) => void;
@@ -188,6 +190,8 @@ export function ProductsCatalogView({
   onPageSizeChange,
   onRetry,
   onAddProduct,
+  canCreate = true,
+  canEdit = true,
   onViewProduct,
   onEditProduct,
   onDeleteProduct,
@@ -419,7 +423,7 @@ export function ProductsCatalogView({
     const isOpen = openMenuId === `p-${product.id}`;
     return (
       <div className="relative inline-flex items-center justify-end gap-1">
-        <Button
+        {canEdit && <Button
           size="sm"
           variant="secondary"
           onClick={() => onEditProduct(product)}
@@ -427,7 +431,7 @@ export function ProductsCatalogView({
         >
           <Pencil className="mr-1 h-3 w-3" />
           Edit
-        </Button>
+        </Button>}
         <button
           type="button"
           onClick={(e) => {
@@ -470,7 +474,7 @@ export function ProductsCatalogView({
               }}
               className="fixed z-[9999] w-48 rounded-lg border border-border bg-white p-1 shadow-xl dark:bg-surface"
             >
-              <button
+              {canEdit && <button
                 type="button"
                 onClick={() => {
                   setOpenMenuId(null);
@@ -480,7 +484,7 @@ export function ProductsCatalogView({
               >
                 <Eye className="h-3.5 w-3.5 text-text-secondary" />
                 View Product
-              </button>
+              </button>}
               <button
                 type="button"
                 onClick={() => {
@@ -733,14 +737,14 @@ export function ProductsCatalogView({
                 Clear Filters
               </Button>
             )}
-            <Button
+            {canCreate && <Button
               size="sm"
               variant="primary"
               onClick={onAddProduct}
               icon={<Plus className="h-3.5 w-3.5" />}
             >
               Add Product
-            </Button>
+            </Button>}
           </div>
         </div>
       ) : (
