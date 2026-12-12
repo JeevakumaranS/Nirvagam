@@ -4,7 +4,11 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ChevronRight } from "lucide-react";
-import { InvoiceType } from "@nirvagam/shared";
+import {
+  InvoiceType,
+  roundQuantity,
+  validateCreditNoteRemainingQuantity,
+} from "@nirvagam/shared";
 import { apiFetch } from "@/lib/api";
 import { INDIAN_STATES } from "@/lib/indian-states";
 import { Button } from "@/components/ui/button";
@@ -115,6 +119,9 @@ export function SalesCreditNoteForm({ initialInvoiceId }: { initialInvoiceId?: s
           list.filter(
             (i: any) =>
               i.documentStatus === "POSTED" &&
+              i.status !== "CANCELLED" &&
+              !i.cancelledAt &&
+              !i.isDeleted &&
               [
                 InvoiceType.TAX_INVOICE,
                 InvoiceType.BILL_OF_SUPPLY,
@@ -246,6 +253,18 @@ export function SalesCreditNoteForm({ initialInvoiceId }: { initialInvoiceId?: s
     return [];
   }, [accounts, settlementMethod]);
 
+  const creditNoteRemainingCheck = useMemo(() => {
+    if (adjustmentMode !== "ITEMS" || lines.length === 0) return null;
+    return validateCreditNoteRemainingQuantity(
+      lines.map((l) => ({
+        id: l.variantId,
+        invoicedQty: l.originalQty,
+        previouslyCreditedQty: l.previouslyCreditedQty,
+        currentCreditQty: Math.max(0, Number(l.creditQtyInput) || 0),
+      })),
+    );
+  }, [adjustmentMode, lines]);
+
   const handleSubmit = async (saveAsDraft: boolean) => {
     if (!orig) {
       toast({ type: "warning", title: "Original Invoice Required", message: "Select a posted original invoice." });
@@ -253,6 +272,14 @@ export function SalesCreditNoteForm({ initialInvoiceId }: { initialInvoiceId?: s
     }
     if (totals.grandTotal <= 0) {
       toast({ type: "warning", title: "Credit Amount Required", message: "Enter at least one credit quantity or value-only amount." });
+      return;
+    }
+    if (creditNoteRemainingCheck && !creditNoteRemainingCheck.valid) {
+      toast({
+        type: "warning",
+        title: "Full Invoice Credit Blocked",
+        message: creditNoteRemainingCheck.error || "Cannot credit all items on the invoice.",
+      });
       return;
     }
     if (totals.grandTotal > Number(summary?.remainingAdjustableAmount || 0) + 0.01) {
@@ -534,7 +561,12 @@ export function SalesCreditNoteForm({ initialInvoiceId }: { initialInvoiceId?: s
                           </td>
                           <td className="p-2.5 text-right tabular-nums">{row.originalQty} {row.unitName}</td>
                           <td className="p-2.5 text-right tabular-nums text-text-secondary">{row.previouslyCreditedQty}</td>
-                          <td className="p-2.5 text-right tabular-nums font-medium">{row.availableCreditQty}</td>
+                          <td className="p-2.5 text-right tabular-nums font-medium">
+                            <div>{row.availableCreditQty}</div>
+                            <div className="text-[11px] text-emerald-700">
+                              Rem: {roundQuantity(Math.max(0, row.availableCreditQty - row.creditQty), 3)}
+                            </div>
+                          </td>
                           <td className="p-2.5">
                             <input
                               type="number"
@@ -558,6 +590,23 @@ export function SalesCreditNoteForm({ initialInvoiceId }: { initialInvoiceId?: s
                       ))}
                     </tbody>
                   </table>
+                </div>
+              )}
+
+              {creditNoteRemainingCheck && !creditNoteRemainingCheck.valid && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-[13px] text-amber-900"
+                >
+                  <span>{creditNoteRemainingCheck.error}</span>
+                  {originalInvoiceId && (
+                    <Link
+                      href={`/sales/${originalInvoiceId}`}
+                      className="shrink-0 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-[12px] font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      Cancel Invoice instead →
+                    </Link>
+                  )}
                 </div>
               )}
             </section>
@@ -697,10 +746,23 @@ export function SalesCreditNoteForm({ initialInvoiceId }: { initialInvoiceId?: s
               <div className="flex justify-between text-[13px]"><span className="text-text-secondary">Remaining Unsettled</span><span className="tabular-nums font-medium text-amber-700">{formatInr(remainingUnsettled)}</span></div>
             </div>
             <div className="pt-3 space-y-2">
-              <Button type="button" variant="primary" className="w-full" loading={submitting} onClick={() => void handleSubmit(false)}>
+              <Button
+                type="button"
+                variant="primary"
+                className="w-full"
+                loading={submitting}
+                disabled={Boolean(creditNoteRemainingCheck && !creditNoteRemainingCheck.valid)}
+                onClick={() => void handleSubmit(false)}
+              >
                 Post Credit Note
               </Button>
-              <Button type="button" variant="secondary" className="w-full" disabled={submitting} onClick={() => void handleSubmit(true)}>
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full"
+                disabled={submitting || Boolean(creditNoteRemainingCheck && !creditNoteRemainingCheck.valid)}
+                onClick={() => void handleSubmit(true)}
+              >
                 Save Draft
               </Button>
               <Button type="button" variant="ghost" className="w-full" onClick={() => router.back()}>

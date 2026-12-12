@@ -494,10 +494,18 @@ export function computePrintDocumentData(invoice: any, seller?: PrintSellerInfo)
     Number(invoice.grandTotal ?? Math.round(rawTotal)),
   );
   const roundOff = roundHalfUp(grandTotal - rawTotal);
+  const isCancelled =
+    invoice.documentStatus === 'CANCELLED' ||
+    invoice.status === 'CANCELLED' ||
+    Boolean(invoice.cancelledAt);
   const paidAmount = roundHalfUp(Number(invoice.paidAmount || 0));
-  const balanceDue = roundHalfUp(Math.max(0, grandTotal - paidAmount));
+  const balanceDue = isCancelled
+    ? 0
+    : roundHalfUp(Math.max(0, grandTotal - paidAmount));
   const requestedAdvance = roundHalfUp(Number(invoice.requestedAdvance || 0));
-  const balanceAfterAdvance = roundHalfUp(Math.max(0, grandTotal - paidAmount));
+  const balanceAfterAdvance = isCancelled
+    ? 0
+    : roundHalfUp(Math.max(0, grandTotal - paidAmount));
 
   // Screen-only validation warnings (never printed)
   const validationWarnings: string[] = [];

@@ -27,6 +27,8 @@ import {
   PaymentMode,
   RecurrenceFrequency,
   calculateGstInvoice,
+  roundQuantity,
+  validateCreditNoteRemainingQuantity,
 } from "@nirvagam/shared";
 import { apiFetch } from "@/lib/api";
 import {
@@ -1707,6 +1709,24 @@ export function SalesDocumentForm({
     invoiceType === InvoiceType.BILL_OF_SUPPLY &&
     sellerRegistrationType === "REGULAR";
 
+  const creditNoteRemainingCheck = useMemo(() => {
+    if (
+      invoiceType !== InvoiceType.CREDIT_NOTE ||
+      adjustmentType === "Amount Only" ||
+      items.length === 0
+    ) {
+      return null;
+    }
+    return validateCreditNoteRemainingQuantity(
+      items.map((item) => ({
+        id: item.variantId,
+        invoicedQty: item.orderedQty ?? item.quantity,
+        previouslyCreditedQty: item.prevDeliveredQty ?? 0,
+        currentCreditQty: item.quantity,
+      })),
+    );
+  }, [invoiceType, adjustmentType, items]);
+
   // Related invoice loader (Proforma, Challan, Return, Credit/Debit Note)
   const handleRelatedInvoiceSelect = async (id: string) => {
     setRelatedInvoiceId(id);
@@ -1854,30 +1874,37 @@ export function SalesDocumentForm({
       if (originalInvoice.placeOfSupplyCode) {
         setPlaceOfSupplyCode(String(originalInvoice.placeOfSupplyCode));
       }
-      if (Number(originalInvoice.discountAmount || 0) > 0) {
-        setInvoiceDiscountInputMode("amount");
-        setInvoiceDiscount(Number(originalInvoice.discountAmount));
-        setInvoiceDiscountAmountInput(String(originalInvoice.discountAmount));
-        setDiscountOpen(true);
-      }
-      if (
-        Array.isArray(originalInvoice.additionalChargeLines) &&
-        originalInvoice.additionalChargeLines.length > 0
-      ) {
-        setCharges(
-          originalInvoice.additionalChargeLines.map((c: any) =>
-            normalizeSalesExtraCharge(c),
-          ),
-        );
-        setDiscountOpen(true);
-      } else if (Number(originalInvoice.additionalCharges || 0) > 0) {
-        setCharges([
-          normalizeSalesExtraCharge({
-            name: "Extra Charge",
-            amount: String(originalInvoice.additionalCharges),
-          }),
-        ]);
-        setDiscountOpen(true);
+      if (adjustmentDocumentTypes.has(invoiceType)) {
+        setInvoiceDiscount(0);
+        setInvoiceDiscountPercentInput("0");
+        setInvoiceDiscountAmountInput("0");
+        setCharges([]);
+      } else {
+        if (Number(originalInvoice.discountAmount || 0) > 0) {
+          setInvoiceDiscountInputMode("amount");
+          setInvoiceDiscount(Number(originalInvoice.discountAmount));
+          setInvoiceDiscountAmountInput(String(originalInvoice.discountAmount));
+          setDiscountOpen(true);
+        }
+        if (
+          Array.isArray(originalInvoice.additionalChargeLines) &&
+          originalInvoice.additionalChargeLines.length > 0
+        ) {
+          setCharges(
+            originalInvoice.additionalChargeLines.map((c: any) =>
+              normalizeSalesExtraCharge(c),
+            ),
+          );
+          setDiscountOpen(true);
+        } else if (Number(originalInvoice.additionalCharges || 0) > 0) {
+          setCharges([
+            normalizeSalesExtraCharge({
+              name: "Extra Charge",
+              amount: String(originalInvoice.additionalCharges),
+            }),
+          ]);
+          setDiscountOpen(true);
+        }
       }
       if (originalInvoice.notes) setNotes(originalInvoice.notes);
       if (originalInvoice.terms) setTerms(originalInvoice.terms);
@@ -2067,29 +2094,72 @@ export function SalesDocumentForm({
       });
       return;
     }
-    if (
-      items.some((i) => !Number.isFinite(i.quantity) || i.quantity <= 0) &&
-      !(
-        invoiceType === InvoiceType.CREDIT_NOTE &&
-        adjustmentType === "Amount Only"
-      ) &&
-      !(
-        invoiceType === InvoiceType.DEBIT_NOTE &&
-        debitAdjustmentType === "Amount Only"
-      )
-    ) {
-      toast({
-        type: "warning",
-        title: "Invalid Quantity",
-        message: "Enter a quantity greater than 0 for every item.",
-      });
-      setTimeout(scrollToFirstError, 20);
-      return;
+    const isCreditQtyMode =
+      invoiceType === InvoiceType.CREDIT_NOTE ||
+      invoiceType === InvoiceType.SALES_RETURN;
+    const isAmountOnlyAdjustment =
+      (invoiceType === InvoiceType.CREDIT_NOTE &&
+        adjustmentType === "Amount Only") ||
+      (invoiceType === InvoiceType.DEBIT_NOTE &&
+        debitAdjustmentType === "Amount Only");
+
+    if (!isAmountOnlyAdjustment) {
+      if (isCreditQtyMode) {
+        const hasPositiveCreditQty = items.some(
+          (i) => Number.isFinite(i.quantity) && i.quantity > 0,
+        );
+        if (!hasPositiveCreditQty) {
+          toast({
+            type: "warning",
+            title: "Credit Quantity Required",
+            message: "Enter a Credit Qty greater than 0 for at least one item.",
+          });
+          setTimeout(scrollToFirstError, 20);
+          return;
+        }
+        const exceededItem = items.find((i) => {
+          const maxQty = i.remainingQty ?? i.orderedQty;
+          return maxQty !== undefined && i.quantity > maxQty + 0.0001;
+        });
+        if (exceededItem) {
+          const maxQty = exceededItem.remainingQty ?? exceededItem.orderedQty ?? 0;
+          toast({
+            type: "warning",
+            title: "Quantity Exceeds Ordered",
+            message: `Credit Qty for ${exceededItem.name} cannot exceed ${maxQty}.`,
+          });
+          setTimeout(scrollToFirstError, 20);
+          return;
+        }
+        if (creditNoteRemainingCheck && !creditNoteRemainingCheck.valid) {
+          toast({
+            type: "warning",
+            title: "Full Invoice Credit Blocked",
+            message:
+              creditNoteRemainingCheck.error ||
+              "A credit note cannot cover all items on the invoice. Please cancel the invoice instead.",
+          });
+          setTimeout(scrollToFirstError, 20);
+          return;
+        }
+      } else if (
+        items.some((i) => !Number.isFinite(i.quantity) || i.quantity <= 0)
+      ) {
+        toast({
+          type: "warning",
+          title: "Invalid Quantity",
+          message: "Enter a quantity greater than 0 for every item.",
+        });
+        setTimeout(scrollToFirstError, 20);
+        return;
+      }
     }
     if (
       invoiceType !== InvoiceType.DELIVERY_CHALLAN &&
       invoiceType !== InvoiceType.DEBIT_NOTE &&
-      items.some((i) => i.unitPrice <= 0)
+      (isCreditQtyMode ? items.filter((i) => i.quantity > 0) : items).some(
+        (i) => i.unitPrice <= 0,
+      )
     ) {
       toast({
         type: "warning",
@@ -2298,7 +2368,10 @@ export function SalesDocumentForm({
                 .filter(Boolean)
                 .join(" | ") || undefined
             : terms.trim() || undefined,
-        items: items.map((i) => ({
+        items: (isCreditQtyMode
+          ? items.filter((i) => i.quantity > 0)
+          : items
+        ).map((i) => ({
           variantId: i.variantId,
           quantity: i.quantity,
           unitPrice:
@@ -2726,7 +2799,21 @@ export function SalesDocumentForm({
                       },
                       ...invoices
                         .filter((inv) => {
-                          if (inv.status === "CANCELLED") return false;
+                          if (
+                            inv.status === "CANCELLED" ||
+                            inv.documentStatus === "CANCELLED" ||
+                            inv.cancelledAt ||
+                            inv.isDeleted
+                          ) {
+                            return false;
+                          }
+                          if (
+                            (invoiceType === InvoiceType.CREDIT_NOTE ||
+                              invoiceType === InvoiceType.DEBIT_NOTE) &&
+                            inv.documentStatus !== "POSTED"
+                          ) {
+                            return false;
+                          }
                           if (invoiceType === InvoiceType.PROFORMA) {
                             return (
                               inv.invoiceType === InvoiceType.QUOTATION ||
@@ -3011,6 +3098,26 @@ export function SalesDocumentForm({
                       className={INPUT_BASE_CLS}
                     />
                   </div>
+                </div>
+              )}
+
+              {creditNoteRemainingCheck && !creditNoteRemainingCheck.valid && (
+                <div
+                  role="alert"
+                  className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-[13px] text-amber-900"
+                >
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
+                    <span>{creditNoteRemainingCheck.error}</span>
+                  </div>
+                  {relatedInvoiceId && (
+                    <Link
+                      href={`/sales/${relatedInvoiceId}`}
+                      className="shrink-0 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-[12px] font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      Cancel Invoice instead →
+                    </Link>
+                  )}
                 </div>
               )}
             </section>
@@ -3507,9 +3614,25 @@ export function SalesDocumentForm({
               ) : (
                 <div>
                   {/* Desktop shared grid header (>= 660px container width) */}
-                  <div className="sales-items-grid border-b border-border pb-2.5 text-[13px] font-semibold text-text-secondary">
+                  <div
+                    className={`${
+                      invoiceType === InvoiceType.CREDIT_NOTE ||
+                      invoiceType === InvoiceType.SALES_RETURN
+                        ? "sales-items-grid-credit"
+                        : "sales-items-grid"
+                    } border-b border-border pb-2.5 text-[13px] font-semibold text-text-secondary`}
+                  >
                     <div className="min-w-0 text-left">Item</div>
-                    <div className="min-w-0 pr-[69px] text-right">Qty</div>
+                    {(invoiceType === InvoiceType.CREDIT_NOTE ||
+                      invoiceType === InvoiceType.SALES_RETURN) && (
+                      <div className="min-w-0 pr-1 text-right">Orig Qty</div>
+                    )}
+                    <div className="min-w-0 pr-[42px] text-right">
+                      {invoiceType === InvoiceType.CREDIT_NOTE ||
+                      invoiceType === InvoiceType.SALES_RETURN
+                        ? "Credit Qty"
+                        : "Qty"}
+                    </div>
                     <div className="min-w-0 pr-2 text-right">Rate (₹)</div>
                     <div className="min-w-0 pr-2 text-right">Disc %</div>
                     <div className="min-w-0 text-right">GST %</div>
@@ -3525,6 +3648,16 @@ export function SalesDocumentForm({
                   {/* Rows (Container-queried grid >= 660px, stacked cards < 660px) */}
                   <div className="divide-y divide-border/70">
                     {items.map((item, idx) => {
+                      const isCreditQtyMode =
+                        invoiceType === InvoiceType.CREDIT_NOTE ||
+                        invoiceType === InvoiceType.SALES_RETURN;
+                      const maxCreditQty = isCreditQtyMode
+                        ? (item.remainingQty ?? item.orderedQty)
+                        : undefined;
+                      const creditQtyExceeded =
+                        isCreditQtyMode &&
+                        maxCreditQty !== undefined &&
+                        item.quantity > maxCreditQty + 0.0001;
                       const calcItem = gstCalculation.items[idx];
                       const lineAmount =
                         calcItem?.totalAmount ?? item.quantity * item.unitPrice;
@@ -3542,6 +3675,7 @@ export function SalesDocumentForm({
                       const rateInvalid =
                         invoiceType !== InvoiceType.DELIVERY_CHALLAN &&
                         invoiceType !== InvoiceType.DEBIT_NOTE &&
+                        (!isCreditQtyMode || item.quantity > 0) &&
                         item.unitPrice <= 0 &&
                         (touchedFields[`rate-${idx}`] || submitAttempted);
 
@@ -3551,7 +3685,13 @@ export function SalesDocumentForm({
                           className="flex min-h-[88px] items-center py-3"
                         >
                           {/* Desktop row (>= 760px container width) */}
-                          <div className="sales-items-grid min-h-[64px] w-full">
+                          <div
+                            className={`${
+                              isCreditQtyMode
+                                ? "sales-items-grid-credit"
+                                : "sales-items-grid"
+                            } min-h-[64px] w-full`}
+                          >
                             <div className="flex min-w-0 flex-col justify-center pr-1">
                               <div
                                 className="text-[15px] font-semibold text-text-primary leading-snug line-clamp-2"
@@ -3591,25 +3731,67 @@ export function SalesDocumentForm({
                               )}
                             </div>
 
+                            {isCreditQtyMode && (
+                              <div className="min-w-0 pr-1 text-right">
+                                <div className="text-[14px] font-semibold tabular-nums text-text-primary">
+                                  {item.orderedQty ?? item.quantity}{" "}
+                                  <span className="text-[12px] font-normal text-text-secondary">
+                                    {item.unitName || "PCS"}
+                                  </span>
+                                </div>
+                                {item.prevDeliveredQty !== undefined &&
+                                  item.prevDeliveredQty > 0 && (
+                                    <div className="text-[11px] tabular-nums text-text-secondary">
+                                      Avail: {item.remainingQty ?? 0}
+                                    </div>
+                                  )}
+                                <div className="text-[11px] tabular-nums text-emerald-700">
+                                  Rem:{" "}
+                                  {roundQuantity(
+                                    Math.max(
+                                      0,
+                                      (item.remainingQty ??
+                                        item.orderedQty ??
+                                        item.quantity) - item.quantity,
+                                    ),
+                                    3,
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
                             <div className="min-w-0">
                               <div
-                                className={
-                                  SALES_ITEM_QUANTITY_INPUT_WRAPPER_CLS
-                                }
+                                className={`${SALES_ITEM_QUANTITY_INPUT_WRAPPER_CLS} ${
+                                  creditQtyExceeded ? "border-rose-500 bg-rose-50/40" : ""
+                                }`}
                               >
                                 <input
                                   ref={(el) => {
                                     qtyInputRefs.current[idx] = el;
                                   }}
-                                  aria-label={`Quantity for ${item.name}`}
+                                  aria-label={`${isCreditQtyMode ? "Credit quantity" : "Quantity"} for ${item.name}`}
                                   type="text"
                                   inputMode="decimal"
                                   value={item.quantityInput}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const raw = e.target.value;
+                                    const parsed = parseNumericInput(raw);
+                                    if (
+                                      isCreditQtyMode &&
+                                      maxCreditQty !== undefined &&
+                                      Number.isFinite(parsed) &&
+                                      parsed > maxCreditQty
+                                    ) {
+                                      updateLine(idx, {
+                                        quantityInput: String(maxCreditQty),
+                                      });
+                                      return;
+                                    }
                                     updateLine(idx, {
-                                      quantityInput: e.target.value,
-                                    })
-                                  }
+                                      quantityInput: raw,
+                                    });
+                                  }}
                                   className={SALES_ITEM_INPUT_CLS}
                                 />
                                 <span
@@ -3733,23 +3915,38 @@ export function SalesDocumentForm({
                             <div className="grid grid-cols-2 gap-3">
                               <div>
                                 <label className="mb-1 block text-[13px] font-medium text-text-secondary">
-                                  Qty ({item.unitName || "PCS"})
+                                  {isCreditQtyMode
+                                    ? `Credit Qty (Orig: ${item.orderedQty ?? item.quantity} ${item.unitName || "PCS"})`
+                                    : `Qty (${item.unitName || "PCS"})`}
                                 </label>
                                 <div
-                                  className={
-                                    SALES_ITEM_QUANTITY_INPUT_WRAPPER_CLS
-                                  }
+                                  className={`${SALES_ITEM_QUANTITY_INPUT_WRAPPER_CLS} ${
+                                    creditQtyExceeded ? "border-rose-500 bg-rose-50/40" : ""
+                                  }`}
                                 >
                                   <input
-                                    aria-label={`Quantity for ${item.name}`}
+                                    aria-label={`${isCreditQtyMode ? "Credit quantity" : "Quantity"} for ${item.name}`}
                                     type="text"
                                     inputMode="decimal"
                                     value={item.quantityInput}
-                                    onChange={(e) =>
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      const parsed = parseNumericInput(raw);
+                                      if (
+                                        isCreditQtyMode &&
+                                        maxCreditQty !== undefined &&
+                                        Number.isFinite(parsed) &&
+                                        parsed > maxCreditQty
+                                      ) {
+                                        updateLine(idx, {
+                                          quantityInput: String(maxCreditQty),
+                                        });
+                                        return;
+                                      }
                                       updateLine(idx, {
-                                        quantityInput: e.target.value,
-                                      })
-                                    }
+                                        quantityInput: raw,
+                                      });
+                                    }}
                                     className={SALES_ITEM_INPUT_CLS}
                                   />
                                   <span
@@ -3836,6 +4033,26 @@ export function SalesDocumentForm({
                       );
                     })}
                   </div>
+                </div>
+              )}
+
+              {creditNoteRemainingCheck && !creditNoteRemainingCheck.valid && (
+                <div
+                  role="alert"
+                  className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-[13px] text-amber-900"
+                >
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
+                    <span>{creditNoteRemainingCheck.error}</span>
+                  </div>
+                  {relatedInvoiceId && (
+                    <Link
+                      href={`/sales/${relatedInvoiceId}`}
+                      className="shrink-0 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-[12px] font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      Cancel Invoice instead →
+                    </Link>
+                  )}
                 </div>
               )}
             </section>
@@ -4197,7 +4414,7 @@ export function SalesDocumentForm({
                         onClick={() => {
                           if (paymentMode === "CREDIT")
                             setPaymentMode(PaymentMode.CASH);
-                          setPaymentAmountManuallyChanged(true);
+                          setPaymentAmountManuallyChanged(false);
                           setAmountReceivedInput(grandTotal.toFixed(2));
                         }}
                       >
@@ -4214,6 +4431,26 @@ export function SalesDocumentForm({
                       </p>
                     )}
                   </div>
+                </div>
+              )}
+
+              {creditNoteRemainingCheck && !creditNoteRemainingCheck.valid && (
+                <div
+                  role="alert"
+                  className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-[13px] text-amber-900"
+                >
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
+                    <span>{creditNoteRemainingCheck.error}</span>
+                  </div>
+                  {relatedInvoiceId && (
+                    <Link
+                      href={`/sales/${relatedInvoiceId}`}
+                      className="shrink-0 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-[12px] font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      Cancel Invoice instead →
+                    </Link>
+                  )}
                 </div>
               )}
             </section>

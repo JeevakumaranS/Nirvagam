@@ -7,6 +7,7 @@ import { amountInWordsINR } from '@/lib/indian-states';
 import { AlertTriangle, Download, Printer, QrCode } from 'lucide-react';
 import { InvoiceTemplatePrintRoot } from '@/components/invoice-templates/invoice-template-renderer';
 import { useInvoiceTemplate } from '@/components/invoice-templates/use-invoice-template';
+import { PosReceiptPrintView } from './PosReceiptPrintView';
 import {
   computePrintDocumentData,
   DOCUMENT_NUMBER_LABELS,
@@ -229,7 +230,14 @@ export function TaxInvoicePdfModal({
     );
   };
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
+    try {
+      if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
+        await (document as any).fonts.ready;
+      }
+    } catch {
+      // ignore font readiness errors
+    }
     window.print();
   };
 
@@ -242,18 +250,25 @@ export function TaxInvoicePdfModal({
       isOpen={isOpen}
       onClose={onClose}
       title={`${FRIENDLY_DOC_NAMES[data.invoiceType] || docTitle} — ${displayDocNumber}`}
-      maxWidth={isPosReceipt ? '3xl' : '5xl'}
+      maxWidth={isPosReceipt ? 'md' : '5xl'}
       bodyClassName={
         isPosReceipt
-          ? undefined
+          ? 'bg-slate-100/75 p-4 print:bg-white print:p-0'
           : 'bg-slate-100/75 p-4 sm:p-6 print:bg-white print:p-0'
       }
     >
-      {!isPosReceipt && templateLoading ? (
+      {isPosReceipt ? (
+        <PosReceiptPrintView
+          data={data}
+          invoice={invoice}
+          seller={seller}
+          onPrint={handlePrint}
+        />
+      ) : templateLoading ? (
         <div className="py-16 text-center text-xs text-text-secondary bg-white rounded-lg border border-slate-200">
           Loading saved invoice template...
         </div>
-      ) : !isPosReceipt && templateError ? (
+      ) : templateError ? (
         <div
           role="alert"
           className="py-8 px-4 text-center text-sm text-danger bg-white rounded-lg border border-danger/30"

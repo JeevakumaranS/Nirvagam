@@ -309,6 +309,90 @@
       color: #000000 !important;
     }
 
+    @page pos-80mm {
+      size: 80mm auto;
+      margin: 0;
+    }
+
+    html:has(.pos-modal-print-root),
+    body:has(.pos-modal-print-root) {
+      margin: 0 !important;
+      padding: 0 !important;
+      width: 80mm !important;
+      height: auto !important;
+      overflow: visible !important;
+      background: #ffffff !important;
+    }
+
+    body:has(.pos-modal-print-root) > *:not(:has(.pos-modal-print-root)) {
+      display: none !important;
+    }
+
+    body:has(.pos-modal-print-root) div:has(> [role="dialog"]) {
+      position: static !important;
+      inset: auto !important;
+      display: block !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      background: transparent !important;
+    }
+
+    body:has(.pos-modal-print-root) [role="dialog"] {
+      position: static !important;
+      width: 80mm !important;
+      max-width: 80mm !important;
+      max-height: none !important;
+      overflow: visible !important;
+      border: none !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+      background: #ffffff !important;
+      transform: none !important;
+    }
+
+    body:has(.pos-modal-print-root) [role="dialog"] > div:first-child {
+      display: none !important;
+    }
+
+    body:has(.pos-modal-print-root) [role="dialog"] > div:last-child {
+      overflow: visible !important;
+      padding: 0 !important;
+    }
+
+    .pos-modal-print-root,
+    .pos-modal-print-root * {
+      visibility: visible !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+
+    .pos-modal-print-root {
+      page: pos-80mm;
+      width: 80mm !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #ffffff !important;
+    }
+
+    .pos-modal-print-root .pos-receipt-printable {
+      position: static !important;
+      width: 80mm !important;
+      max-width: 80mm !important;
+      margin: 0 !important;
+      padding: 4mm 3mm !important;
+      border: none !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+      background: #ffffff !important;
+      color: #000000 !important;
+    }
+
+    .pos-modal-print-root .pos-receipt-row,
+    .pos-modal-print-root .pos-receipt-totals {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
     @page invoice-a4 {
       size: A4 portrait;
       margin: 0;
@@ -717,7 +801,8 @@
     container-type: inline-size;
   }
 
-  .sales-items-grid {
+  .sales-items-grid,
+  .sales-items-grid-credit {
     display: none;
   }
 
@@ -730,6 +815,13 @@
       display: grid;
       grid-template-columns: minmax(0, 1fr) 128px 104px 72px 56px 120px 40px;
       column-gap: 12px;
+      align-items: center;
+    }
+
+    .sales-items-grid-credit {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 82px 116px 96px 68px 52px 110px 40px;
+      column-gap: 10px;
       align-items: center;
     }
 

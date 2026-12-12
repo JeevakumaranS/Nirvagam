@@ -217,6 +217,7 @@ export interface GstTaxableChargeInput {
   discountAmount?: number;
   gstRate: number;
   isCompositeSupply?: boolean;
+  isTaxInclusive?: boolean;
   cessRate?: number;
 }
 
@@ -240,6 +241,16 @@ export interface GstCalculationResult {
   totalTax: number;
   roundOffAmount: number;
   netTotal: number;
+  productTaxable: number;
+  productCgst: number;
+  productSgst: number;
+  productIgst: number;
+  productTotalTax: number;
+  freightTaxable: number;
+  freightCgst: number;
+  freightSgst: number;
+  freightIgst: number;
+  freightTotalTax: number;
   slabSummary: GstSlabSummaryRow[];
   items: Array<
     GstTaxCalculationItem & {
@@ -392,6 +403,12 @@ export function calculateGstInvoice(
     },
   );
 
+  const productTaxable = roundMoney(totalTaxable);
+  const productCgst = roundMoney(totalCgst);
+  const productSgst = roundMoney(totalSgst);
+  const productIgst = roundMoney(totalIgst);
+  const productTotalTax = roundMoney(productCgst + productSgst + productIgst);
+
   let taxableChargeAmount = 0;
   let chargeCgst = 0;
   let chargeSgst = 0;
@@ -399,16 +416,21 @@ export function calculateGstInvoice(
   let chargeCess = 0;
   if (sellerRegistered && options.taxMode !== "NONE") {
     for (const charge of options.taxableCharges || []) {
-      const amount = roundMoney(
+      const rawAmount = roundMoney(
         Math.max(0, (charge.amount || 0) - (charge.discountAmount || 0)),
       );
       const rate = charge.isCompositeSupply
         ? principalSupplyRate
         : Math.max(0, charge.gstRate || 0);
-      if (amount <= 0) continue;
+      if (rawAmount <= 0) continue;
       if (rate <= 0 && !charge.isCompositeSupply && (charge.cessRate || 0) <= 0) {
         continue;
       }
+
+      const amount =
+        charge.isTaxInclusive && rate > 0
+          ? roundMoney(rawAmount / (1 + rate / 100))
+          : rawAmount;
 
       const cgstAmount = isInterState
         ? 0
@@ -464,6 +486,16 @@ export function calculateGstInvoice(
     totalTax: roundMoney(totalCgst + totalSgst + totalIgst),
     roundOffAmount,
     netTotal: roundedNetTotal,
+    productTaxable,
+    productCgst,
+    productSgst,
+    productIgst,
+    productTotalTax,
+    freightTaxable: taxableChargeAmount,
+    freightCgst: chargeCgst,
+    freightSgst: chargeSgst,
+    freightIgst: chargeIgst,
+    freightTotalTax: roundMoney(chargeCgst + chargeSgst + chargeIgst),
     slabSummary,
     items: calculatedItems,
   };
@@ -932,5 +964,96 @@ export function formatUnitQuantity(
     .toFixed(maxDecimals)
     .replace(/\.?0+$/, "");
 }
+
+export const CREDIT_NOTE_FULL_REVERSAL_ERROR =
+  "A credit note cannot cover all items on the invoice. At least one item must remain. To reverse the entire invoice, please cancel the invoice instead.";
+
+export interface CreditNoteQtyLineInput {
+  id: string;
+  invoicedQty: number;
+  previouslyCreditedQty?: number;
+  currentCreditQty?: number;
+}
+
+export interface CreditNoteQtyValidationResult {
+  valid: boolean;
+  error: string | null;
+  totalRemainingQty: number;
+  perLine: Array<{
+    id: string;
+    invoicedQty: number;
+    previouslyCreditedQty: number;
+    currentCreditQty: number;
+    availableQty: number;
+    remainingQty: number;
+    exceedsAvailable: boolean;
+  }>;
+}
+
+export function validateCreditNoteRemainingQuantity(
+  lines: CreditNoteQtyLineInput[],
+): CreditNoteQtyValidationResult {
+  const perLine = lines.map((line) => {
+    const invoicedQty = roundQuantity(Math.max(0, Number(line.invoicedQty || 0)), 3);
+    const previouslyCreditedQty = roundQuantity(
+      Math.max(0, Number(line.previouslyCreditedQty || 0)),
+      3,
+    );
+    const currentCreditQty = roundQuantity(
+      Math.max(0, Number(line.currentCreditQty || 0)),
+      3,
+    );
+    const availableQty = roundQuantity(
+      Math.max(0, invoicedQty - previouslyCreditedQty),
+      3,
+    );
+    const exceedsAvailable = currentCreditQty > availableQty + 1e-6;
+    const remainingQty = roundQuantity(
+      Math.max(0, availableQty - currentCreditQty),
+      3,
+    );
+    return {
+      id: line.id,
+      invoicedQty,
+      previouslyCreditedQty,
+      currentCreditQty,
+      availableQty,
+      remainingQty,
+      exceedsAvailable,
+    };
+  });
+
+  const totalRemainingQty = roundQuantity(
+    perLine.reduce((sum, l) => sum + l.remainingQty, 0),
+    3,
+  );
+
+  if (perLine.some((l) => l.exceedsAvailable)) {
+    return {
+      valid: false,
+      error:
+        "Returned quantity exceeds the unreturned quantity on the original invoice",
+      totalRemainingQty,
+      perLine,
+    };
+  }
+
+  if (perLine.length > 0 && totalRemainingQty <= 1e-6) {
+    return {
+      valid: false,
+      error: CREDIT_NOTE_FULL_REVERSAL_ERROR,
+      totalRemainingQty,
+      perLine,
+    };
+  }
+
+  return {
+    valid: true,
+    error: null,
+    totalRemainingQty,
+    perLine,
+  };
+}
+
 
 

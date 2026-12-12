@@ -549,7 +549,7 @@ export function GeneralLedgerScreen({ initialAccountId }: { initialAccountId?: s
         isOpen={Boolean(selectedVoucher)}
         onClose={() => setSelectedVoucher(null)}
         title={`Source Transaction · ${selectedVoucher?.entryNumber || ""}`}
-        maxWidth="lg"
+        maxWidth={selectedVoucher?.inventoryBreakdown?.items?.length ? "3xl" : "lg"}
       >
         {selectedVoucher && (
           <div className="space-y-3 text-xs">
@@ -588,6 +588,78 @@ export function GeneralLedgerScreen({ initialAccountId }: { initialAccountId?: s
               const totals = getJournalTotals(selectedVoucher.lines || []);
               return <Badge size="sm" variant={totals.isBalanced ? "success" : "danger"}>{totals.isBalanced ? "Journal Balanced" : "Journal Unbalanced"}</Badge>;
             })()}
+
+            {selectedVoucher.inventoryBreakdown?.items?.length > 0 && (
+              <div className="mt-4 space-y-2 border-t border-border pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold text-text-primary">
+                    Inventory Stock &amp; Cost Breakdown · {selectedVoucher.inventoryBreakdown.documentNumber}
+                  </div>
+                  <div className="text-[11px] text-text-secondary">
+                    Total Qty:{" "}
+                    <strong className="font-mono text-text-primary">
+                      {selectedVoucher.inventoryBreakdown.totalQty}
+                    </strong>{" "}
+                    · Total Stock Cost:{" "}
+                    <strong className="font-mono text-text-primary">
+                      {formatINR(selectedVoucher.inventoryBreakdown.totalCost)}
+                    </strong>
+                  </div>
+                </div>
+                <div className="overflow-x-auto rounded border border-border">
+                  <table className="w-full text-xs">
+                    <thead className="border-b border-border bg-slate-50 text-[11px] uppercase text-text-secondary dark:bg-surface-secondary">
+                      <tr>
+                        <th className="px-3 py-2 text-left">Product / SKU</th>
+                        <th className="px-3 py-2 text-left">Branch</th>
+                        <th className="px-3 py-2 text-right">Qty</th>
+                        <th className="px-3 py-2 text-right">Unit Cost</th>
+                        <th className="px-3 py-2 text-right">Stock Cost</th>
+                        <th className="px-3 py-2 text-right">Remaining</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/50">
+                      {selectedVoucher.inventoryBreakdown.items.map((item: any, idx: number) => {
+                        const isReturn = String(item.movementType || "").includes("RETURN") || String(item.movementType || "").startsWith("IN_");
+                        return (
+                          <tr key={`${item.sku}-${idx}`}>
+                            <td className="px-3 py-2">
+                              <div className="font-medium text-text-primary">{item.productName}</div>
+                              <div className="font-mono text-[11px] text-text-tertiary">{item.sku}</div>
+                            </td>
+                            <td className="px-3 py-2 text-text-secondary">{item.branchName}</td>
+                            <td className="px-3 py-2 text-right font-mono">
+                              {isReturn ? `+${item.quantity}` : `−${item.quantity}`}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono">{formatINR(item.unitCost)}</td>
+                            <td className="px-3 py-2 text-right font-mono font-medium text-text-primary">
+                              {formatINR(item.totalCost)}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono text-text-secondary">
+                              <div>{item.remainingQty}</div>
+                              <div className="text-[11px] text-text-tertiary">
+                                {formatINR(item.remainingValue)}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      <tr className="border-t border-border bg-surface-secondary/50 font-semibold">
+                        <td className="px-3 py-2" colSpan={2}>Total</td>
+                        <td className="px-3 py-2 text-right font-mono">
+                          {selectedVoucher.inventoryBreakdown.totalQty}
+                        </td>
+                        <td className="px-3 py-2" />
+                        <td className="px-3 py-2 text-right font-mono">
+                          {formatINR(selectedVoucher.inventoryBreakdown.totalCost)}
+                        </td>
+                        <td className="px-3 py-2" />
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </Modal>
@@ -759,7 +831,7 @@ export function CashBankBookScreen() {
         isOpen={Boolean(selectedVoucher)}
         onClose={() => setSelectedVoucher(null)}
         title={`Source Transaction · ${selectedVoucher?.entryNumber || ""}`}
-        maxWidth="lg"
+        maxWidth={selectedVoucher?.inventoryBreakdown?.items?.length ? "3xl" : "lg"}
       >
         {selectedVoucher && (() => {
           const totals = getJournalTotals(selectedVoucher.lines || []);

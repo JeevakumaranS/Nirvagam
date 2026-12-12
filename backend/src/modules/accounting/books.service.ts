@@ -1010,6 +1010,140 @@ export class BooksService {
       },
     });
     if (!entry) throw new NotFoundException('Voucher not found');
-    return entry;
+
+    let inventoryBreakdown: {
+      documentNumber: string;
+      documentType: string;
+      totalQty: number;
+      totalCost: number;
+      items: Array<{
+        productName: string;
+        sku: string;
+        branchName: string;
+        movementType: string;
+        quantity: number;
+        unitCost: number;
+        totalCost: number;
+        remainingQty: number;
+        remainingValue: number;
+      }>;
+    } | null = null;
+
+    const round2 = (n: number) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+
+    // 1. Check Sales Invoice linked to this journal entry
+    const salesInv = await this.prisma.salesInvoice.findFirst({
+      where: {
+        OR: [
+          { journalEntryId: entry.id },
+          ...(entry.sourceId ? [{ id: entry.sourceId }] : []),
+        ],
+        branch: { businessId },
+      },
+      include: {
+        items: {
+          include: {
+            variant: { include: { product: true } },
+          },
+        },
+      },
+    });
+
+    if (salesInv && salesInv.items.length > 0) {
+      const variantIds = Array.from(new Set(salesInv.items.map((i) => i.variantId)));
+      const [movements, balances] = await Promise.all([
+        this.prisma.stockMovement.findMany({
+          where: {
+            variantId: { in: variantIds },
+            branch: { businessId },
+            notes: { contains: salesInv.invoiceNumber, mode: 'insensitive' },
+          },
+          include: {
+            branch: { select: { id: true, name: true } },
+            variant: { include: { product: { select: { name: true } } } },
+          },
+          orderBy: { createdAt: 'asc' },
+        }),
+        this.prisma.stockBalance.findMany({
+          where: {
+            variantId: { in: variantIds },
+            branch: { businessId },
+          },
+          include: { branch: { select: { id: true, name: true } } },
+        }),
+      ]);
+
+      const balanceMap = new Map<string, { qty: number; avgCost: number; branchName: string }>();
+      for (const b of balances) {
+        balanceMap.set(`${b.branchId}:${b.variantId}`, {
+          qty: Number(b.quantity || 0),
+          avgCost: Number(b.averageCost || 0),
+          branchName: b.branch?.name || '—',
+        });
+      }
+
+      if (movements.length > 0) {
+        const rows = movements.map((m) => {
+          const bal = balanceMap.get(`${m.branchId}:${m.variantId}`);
+          const qty = Number(m.quantity || 0);
+          const unitCost = round2(Number(m.unitCost || bal?.avgCost || 0));
+          const totalCost = round2(Number(m.totalCost || qty * unitCost));
+          const remainingQty = bal ? bal.qty : 0;
+          const remainingValue = round2(remainingQty * (bal?.avgCost ?? unitCost));
+          return {
+            productName: m.variant?.product?.name || 'Item',
+            sku: m.variant?.sku || '—',
+            branchName: m.branch?.name || bal?.branchName || '—',
+            movementType: m.type,
+            quantity: qty,
+            unitCost,
+            totalCost,
+            remainingQty,
+            remainingValue,
+          };
+        });
+        inventoryBreakdown = {
+          documentNumber: salesInv.invoiceNumber,
+          documentType: salesInv.invoiceType,
+          totalQty: Number(rows.reduce((s, r) => s + r.quantity, 0).toFixed(3)),
+          totalCost: round2(rows.reduce((s, r) => s + r.totalCost, 0)),
+          items: rows,
+        };
+      } else {
+        const rows = salesInv.items.map((item) => {
+          const bal =
+            balanceMap.get(`${salesInv.branchId}:${item.variantId}`) ||
+            balances.find((b) => b.variantId === item.variantId && Number(b.averageCost || 0) > 0);
+          const qty = Number(item.quantity || 0);
+          const avgCost = Number((bal as any)?.avgCost ?? (bal as any)?.averageCost ?? item.variant?.purchasePrice ?? 0);
+          const unitCost = round2(avgCost);
+          const totalCost = round2(qty * unitCost);
+          const remainingQty = Number((bal as any)?.qty ?? (bal as any)?.quantity ?? 0);
+          return {
+            productName: item.variant?.product?.name || 'Item',
+            sku: item.variant?.sku || '—',
+            branchName: (bal as any)?.branchName || (bal as any)?.branch?.name || '—',
+            movementType: 'OUT_SALE',
+            quantity: qty,
+            unitCost,
+            totalCost,
+            remainingQty,
+            remainingValue: round2(remainingQty * unitCost),
+          };
+        });
+        inventoryBreakdown = {
+          documentNumber: salesInv.invoiceNumber,
+          documentType: salesInv.invoiceType,
+          totalQty: Number(rows.reduce((s, r) => s + r.quantity, 0).toFixed(3)),
+          totalCost: round2(rows.reduce((s, r) => s + r.totalCost, 0)),
+          items: rows,
+        };
+      }
+    }
+
+    return {
+      ...entry,
+      inventoryBreakdown,
+    };
   }
 }

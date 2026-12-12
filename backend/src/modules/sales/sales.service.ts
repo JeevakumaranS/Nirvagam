@@ -23,6 +23,7 @@ import {
   calculateGstInvoice,
   roundQuantity,
   validateUnitQuantity,
+  validateCreditNoteRemainingQuantity,
 } from "@nirvagam/shared";
 
 const DRAFT_DOCUMENT_TYPES = new Set<string>([
@@ -698,6 +699,7 @@ export class SalesService {
               in: [InvoiceType.SALES_RETURN, InvoiceType.CREDIT_NOTE],
             },
             documentStatus: { not: DocumentStatus.CANCELLED },
+            cancelledAt: null,
           },
           select: {
             invoiceType: true,
@@ -751,19 +753,35 @@ export class SalesService {
             ),
           );
         });
+        const currentCreditQuantities = new Map<string, number>();
         for (const item of dto.items) {
-          const available =
-            (sourceQuantities.get(item.variantId) || 0) -
-            (returnedQuantities.get(item.variantId) || 0);
-          if (item.quantity > available) {
+          const prevCredited = returnedQuantities.get(item.variantId) || 0;
+          const currCredited =
+            (currentCreditQuantities.get(item.variantId) || 0) +
+            Number(item.quantity || 0);
+          const available = (sourceQuantities.get(item.variantId) || 0) - prevCredited;
+          if (currCredited > available + 1e-6) {
             throw new BadRequestException(
               "Returned quantity exceeds the unreturned quantity on the original invoice",
             );
           }
-          returnedQuantities.set(
-            item.variantId,
-            (returnedQuantities.get(item.variantId) || 0) + item.quantity,
+          currentCreditQuantities.set(item.variantId, currCredited);
+        }
+
+        if (String(invoiceType) === InvoiceType.CREDIT_NOTE) {
+          const validationLines = Array.from(sourceQuantities.entries()).map(
+            ([variantId, invoicedQty]) => ({
+              id: variantId,
+              invoicedQty,
+              previouslyCreditedQty: returnedQuantities.get(variantId) || 0,
+              currentCreditQty: currentCreditQuantities.get(variantId) || 0,
+            }),
           );
+          const remainingCheck =
+            validateCreditNoteRemainingQuantity(validationLines);
+          if (!remainingCheck.valid) {
+            throw new BadRequestException(remainingCheck.error);
+          }
         }
       }
     }
@@ -908,6 +926,7 @@ export class SalesService {
             relatedInvoiceId: relatedInvoice.id,
             invoiceType: InvoiceType.DELIVERY_CHALLAN,
             documentStatus: { not: DocumentStatus.CANCELLED },
+            cancelledAt: null,
           },
           include: { items: { select: { variantId: true, quantity: true } } },
         }),
@@ -1056,19 +1075,35 @@ export class SalesService {
             ),
           ),
         );
+        const currentCreditQuantities = new Map<string, number>();
         for (const item of dto.items) {
-          const available =
-            (sourceQuantities.get(item.variantId) || 0) -
-            (returnedQuantities.get(item.variantId) || 0);
-          if (item.quantity > available) {
+          const prevCredited = returnedQuantities.get(item.variantId) || 0;
+          const currCredited =
+            (currentCreditQuantities.get(item.variantId) || 0) +
+            Number(item.quantity || 0);
+          const available = (sourceQuantities.get(item.variantId) || 0) - prevCredited;
+          if (currCredited > available + 1e-6) {
             throw new BadRequestException(
               "Returned quantity exceeds the unreturned quantity on the original invoice",
             );
           }
-          returnedQuantities.set(
-            item.variantId,
-            (returnedQuantities.get(item.variantId) || 0) + item.quantity,
+          currentCreditQuantities.set(item.variantId, currCredited);
+        }
+
+        if (String(invoiceType) === InvoiceType.CREDIT_NOTE) {
+          const validationLines = Array.from(sourceQuantities.entries()).map(
+            ([variantId, invoicedQty]) => ({
+              id: variantId,
+              invoicedQty,
+              previouslyCreditedQty: returnedQuantities.get(variantId) || 0,
+              currentCreditQty: currentCreditQuantities.get(variantId) || 0,
+            }),
           );
+          const remainingCheck =
+            validateCreditNoteRemainingQuantity(validationLines);
+          if (!remainingCheck.valid) {
+            throw new BadRequestException(remainingCheck.error);
+          }
         }
       }
 
@@ -1242,6 +1277,10 @@ export class SalesService {
           sgstAmount: gstCalculation.totalSgst * (isCreditDocument ? -1 : 1),
           igstAmount: gstCalculation.totalIgst * (isCreditDocument ? -1 : 1),
           totalTax: gstCalculation.totalTax * (isCreditDocument ? -1 : 1),
+          productGstAmount:
+            gstCalculation.productTotalTax * (isCreditDocument ? -1 : 1),
+          freightGstAmount:
+            gstCalculation.freightTotalTax * (isCreditDocument ? -1 : 1),
           discountAmount:
             (dto.discountAmount || 0) * (isCreditDocument ? -1 : 1),
           additionalCharges: additionalCharges * (isCreditDocument ? -1 : 1),
@@ -1879,6 +1918,8 @@ export class SalesService {
           sgstAmount: gstCalculation.totalSgst,
           igstAmount: gstCalculation.totalIgst,
           totalTax: gstCalculation.totalTax,
+          productGstAmount: gstCalculation.productTotalTax,
+          freightGstAmount: gstCalculation.freightTotalTax,
           discountAmount: dto.discountAmount || 0,
           additionalCharges,
           additionalChargeLines: additionalChargeLines
