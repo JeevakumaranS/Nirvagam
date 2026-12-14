@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -389,6 +390,7 @@ export function GeneralLedgerScreen({ initialAccountId, canExportPrint = true }:
   const [ledger, setLedger] = useState<any | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedVoucher, setSelectedVoucher] = useState<any | null>(null);
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
 
   useEffect(() => {
     apiFetch("/accounting/chart-of-accounts", {
@@ -425,6 +427,10 @@ export function GeneralLedgerScreen({ initialAccountId, canExportPrint = true }:
     if (accountId) loadLedger(accountId);
   }, [accountId, from, to]);
 
+  useAutoRefresh(() => {
+    if (accountId) return loadLedger(accountId);
+  }, { enabled: Boolean(accountId) });
+
   const openVoucher = async (voucherId: string) => {
     try {
       const v = await apiFetch(`/books/vouchers/${voucherId}`);
@@ -434,12 +440,17 @@ export function GeneralLedgerScreen({ initialAccountId, canExportPrint = true }:
     }
   };
 
+  const sortedEntries = useMemo(() => {
+    const entries = ledger?.entries || [];
+    return sortOrder === "oldest" ? [...entries].reverse() : entries;
+  }, [ledger?.entries, sortOrder]);
+
   const handleExport = () => {
-    if (!ledger?.entries?.length) return;
+    if (!sortedEntries.length) return;
     exportToExcel(
       `general-ledger-${ledger.account?.code || "account"}.xlsx`,
       ["Date", "Voucher", "Type", "Narration", "Source Doc", "Debit", "Credit", "Running Balance"],
-      ledger.entries.map((e: any) => [
+      sortedEntries.map((e: any) => [
         e.date,
         e.voucherNumber,
         e.voucherType,
@@ -468,7 +479,7 @@ export function GeneralLedgerScreen({ initialAccountId, canExportPrint = true }:
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
         <div className="sm:col-span-2">
           <label className="mb-1 block text-xs font-medium text-text-secondary">Account</label>
           <AccountSelect
@@ -481,6 +492,15 @@ export function GeneralLedgerScreen({ initialAccountId, canExportPrint = true }:
         </div>
         <CalendarPicker mode="date" label="From Date" value={from} onChange={setFrom} className="h-9" />
         <CalendarPicker mode="date" label="To Date" value={to} onChange={setTo} className="h-9" />
+        <Select
+          label="Sort"
+          value={sortOrder}
+          onChange={(e) => setSortOrder(e.target.value as "newest" | "oldest")}
+          options={[
+            { value: "newest", label: "Newest to Oldest" },
+            { value: "oldest", label: "Oldest to Newest" },
+          ]}
+        />
       </div>
 
       {ledger && (
@@ -516,14 +536,14 @@ export function GeneralLedgerScreen({ initialAccountId, canExportPrint = true }:
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
-              {!ledger?.entries?.length ? (
+              {!sortedEntries.length ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-text-tertiary">
                     No ledger entries found for the selected account and date range.
                   </td>
                 </tr>
               ) : (
-                ledger.entries.map((row: any) => (
+                sortedEntries.map((row: any) => (
                   <tr key={row.id} className="hover:bg-slate-50/60 dark:hover:bg-surface-secondary/20">
                     <td className="px-4 py-2 whitespace-nowrap">{new Date(row.date).toLocaleDateString()}</td>
                     <td className="px-4 py-2 whitespace-nowrap font-mono">
@@ -692,6 +712,7 @@ export function CashBankBookScreen({ canExportPrint = true }: { canExportPrint?:
   const [ledger, setLedger] = useState<any | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedVoucher, setSelectedVoucher] = useState<any | null>(null);
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
 
   useEffect(() => {
     apiFetch("/accounting/chart-of-accounts")
@@ -705,7 +726,7 @@ export function CashBankBookScreen({ canExportPrint = true }: { canExportPrint?:
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
+  const loadCashBankLedger = () => {
     if (!accountId) return;
     setLoading(true);
     apiFetch("/accounting/general-ledger", { params: { accountId, from, to } })
@@ -714,7 +735,13 @@ export function CashBankBookScreen({ canExportPrint = true }: { canExportPrint?:
         toast({ type: "error", title: "Failed to load Cash & Bank Book", message: err.message }),
       )
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadCashBankLedger();
   }, [accountId, from, to]);
+
+  useAutoRefresh(loadCashBankLedger, { enabled: Boolean(accountId) });
 
   const openVoucher = async (voucherId: string) => {
     try {
@@ -724,6 +751,11 @@ export function CashBankBookScreen({ canExportPrint = true }: { canExportPrint?:
       toast({ type: "error", title: "Unable to load voucher", message: err.message });
     }
   };
+
+  const sortedEntries = useMemo(() => {
+    const entries = ledger?.entries || [];
+    return sortOrder === "oldest" ? [...entries].reverse() : entries;
+  }, [ledger?.entries, sortOrder]);
 
   const totals = useMemo(() => {
     const entries = ledger?.entries || [];
@@ -748,7 +780,7 @@ export function CashBankBookScreen({ canExportPrint = true }: { canExportPrint?:
         </Button>}
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
         <div className="sm:col-span-2">
           <Select
             label="Cash / Bank Account"
@@ -762,6 +794,15 @@ export function CashBankBookScreen({ canExportPrint = true }: { canExportPrint?:
         </div>
         <CalendarPicker mode="date" label="From Date" value={from} onChange={setFrom} className="h-9" />
         <CalendarPicker mode="date" label="To Date" value={to} onChange={setTo} className="h-9" />
+        <Select
+          label="Sort"
+          value={sortOrder}
+          onChange={(e) => setSortOrder(e.target.value as "newest" | "oldest")}
+          options={[
+            { value: "newest", label: "Newest to Oldest" },
+            { value: "oldest", label: "Oldest to Newest" },
+          ]}
+        />
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -803,14 +844,14 @@ export function CashBankBookScreen({ canExportPrint = true }: { canExportPrint?:
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
-              {!ledger?.entries?.length ? (
+              {!sortedEntries.length ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-text-tertiary">
                     No cash/bank entries for the selected period.
                   </td>
                 </tr>
               ) : (
-                ledger.entries.map((row: any) => (
+                sortedEntries.map((row: any) => (
                   <tr key={row.id} className="hover:bg-slate-50/60 dark:hover:bg-surface-secondary/20">
                     <td className="px-4 py-2 whitespace-nowrap">{new Date(row.date).toLocaleDateString()}</td>
                     <td className="px-4 py-2 whitespace-nowrap font-mono">

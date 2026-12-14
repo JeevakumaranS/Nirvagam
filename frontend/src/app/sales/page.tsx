@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { BarcodeScannerModal } from "@/components/pos/BarcodeScannerModal";
 import { playPosBeep } from "@/services/pos/hardware";
 import { apiFetch } from "@/lib/api";
+import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -498,6 +499,8 @@ export default function SalesPage() {
   useEffect(() => {
     loadData();
   }, [search]);
+
+  useAutoRefresh(loadData, { enabled: !isDrawerOpen });
 
   useEffect(() => {
     if (!isDrawerOpen) return;

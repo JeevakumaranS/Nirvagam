@@ -3,6 +3,7 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
+import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { useI18n } from "@/lib/i18n";
 import { formatSupplierDisplayName } from "@/lib/formatters";
 import { Button } from "@/components/ui/button";
@@ -169,6 +170,8 @@ function PurchasesPageInner() {
   useEffect(() => {
     loadTabList();
   }, [loadTabList]);
+
+  useAutoRefresh(loadTabList);
 
   useEffect(() => {
     setPage(1);

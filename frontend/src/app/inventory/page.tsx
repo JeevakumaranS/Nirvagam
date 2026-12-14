@@ -1,6 +1,7 @@
 "use client";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { formatUnitQuantity, isUnitDecimalAllowed } from "@nirvagam/shared";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
@@ -297,6 +298,8 @@ export default function InventoryPage() {
     const timer = setTimeout(() => setDebouncedSearch(trimmed), 150);
     return () => clearTimeout(timer);
   }, [search, tab, pages.products, productPageSize]);
+  useAutoRefresh(load);
+
   useEffect(() => {
     if (!hasLoadedRef.current) {
       hasLoadedRef.current = true;

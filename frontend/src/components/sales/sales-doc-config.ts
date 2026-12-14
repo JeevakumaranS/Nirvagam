@@ -69,12 +69,6 @@ export const DEBIT_NOTE_REASON_OPTIONS: Array<{
     description: "Debit only the GST rate difference on original invoice lines.",
     requiresOriginalInvoice: true,
   },
-  {
-    value: DebitNoteReasonCode.OTHER,
-    label: "Other",
-    description: "Custom debit adjustment to a chosen Income account.",
-    requiresOriginalInvoice: false,
-  },
 ];
 
 export const DEBIT_NOTE_CHARGE_CHIPS = ["Freight", "Packing", "Late fee"] as const;

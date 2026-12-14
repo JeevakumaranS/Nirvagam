@@ -42,6 +42,7 @@ export function VouchersView({
   const { toast } = useToast();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<VoucherStatus | 'ALL'>('ALL');
+  const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
   const [page, setPage] = useState(1);
   const [serverRows, setServerRows] = useState<Voucher[]>(state.vouchers);
   const [serverTotalPages, setServerTotalPages] = useState(1);
@@ -84,8 +85,9 @@ export function VouchersView({
   }, [branchId, page, pageSize, retryKey, search, sourceTypes, statusFilter]);
 
   const filtered = useMemo(() => {
-    return serverRows.filter((v) => !allowedTypes || allowedTypes.includes(v.voucherType));
-  }, [allowedTypes, serverRows]);
+    const list = serverRows.filter((v) => !allowedTypes || allowedTypes.includes(v.voucherType));
+    return sortOrder === 'oldest' ? [...list].reverse() : list;
+  }, [allowedTypes, serverRows, sortOrder]);
 
   const totalPages = serverTotalPages;
   const paged = filtered;
@@ -184,6 +186,15 @@ export function VouchersView({
           <option value="DRAFT">Draft</option>
           <option value="PENDING_APPROVAL">Pending approval</option>
           <option value="REVERSED">Reversed</option>
+        </select>
+        <select
+          aria-label="Sort vouchers"
+          value={sortOrder}
+          onChange={(e) => setSortOrder(e.target.value as 'newest' | 'oldest')}
+          className="accounting-native-select rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-primary"
+        >
+          <option value="newest">Newest to Oldest</option>
+          <option value="oldest">Oldest to Newest</option>
         </select>
       </div>
 

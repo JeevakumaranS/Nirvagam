@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -39,7 +40,13 @@ export function ReceiptsScreen({
   const [customerFilter, setCustomerFilter] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
   const [selectedIncome, setSelectedIncome] = useState<any | null>(null);
+
+  const sortedRows = useMemo(
+    () => (sortOrder === "oldest" ? [...rows].reverse() : rows),
+    [rows, sortOrder],
+  );
 
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -103,6 +110,8 @@ export function ReceiptsScreen({
   useEffect(() => {
     loadData();
   }, [search, from, to, customerFilter, modeFilter]);
+
+  useAutoRefresh(loadData);
 
   useEffect(() => {
     if (prefillCustomerId && canCreate) {
@@ -198,7 +207,7 @@ export function ReceiptsScreen({
               exportToExcel(
                 "income.xlsx",
                 ["Income No", "Date", "Received From", "Account", "Mode", "Amount", "Status"],
-                rows.map((r) => [
+                sortedRows.map((r) => [
                   r.voucherNo,
                   new Date(r.date).toLocaleDateString(),
                   r.partyName,
@@ -226,12 +235,13 @@ export function ReceiptsScreen({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border/70 bg-surface-secondary/30 p-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border/70 bg-surface-secondary/30 p-3 sm:grid-cols-2 xl:grid-cols-6">
         <div className="min-w-0"><label className="mb-1 block text-xs font-medium text-text-secondary">Search</label><Input placeholder="Income # or notes..." value={search} onChange={(e) => setSearch(e.target.value)} /></div>
         <div className="min-w-0"><label className="mb-1 block text-xs font-medium text-text-secondary">Customer</label><Select value={customerFilter} onChange={(e) => setCustomerFilter(e.target.value)} options={[{ value: "", label: "All Customers" }, ...customers.map((c) => ({ value: c.id, label: c.name }))]} /></div>
         <div className="min-w-0"><label className="mb-1 block text-xs font-medium text-text-secondary">Mode</label><Select value={modeFilter} onChange={(e) => setModeFilter(e.target.value)} options={[{ value: "ALL", label: "All Modes" }, { value: "CASH", label: "Cash" }, { value: "BANK", label: "Bank" }]} /></div>
         <CalendarPicker mode="date" label="From Date" value={from} onChange={setFrom} className="h-9" />
         <CalendarPicker mode="date" label="To Date" value={to} onChange={setTo} className="h-9" />
+        <div className="min-w-0"><label className="mb-1 block text-xs font-medium text-text-secondary">Sort</label><Select value={sortOrder} onChange={(e) => setSortOrder(e.target.value as "newest" | "oldest")} options={[{ value: "newest", label: "Newest to Oldest" }, { value: "oldest", label: "Oldest to Newest" }]} /></div>
       </div>
 
       {loading ? (
@@ -261,7 +271,7 @@ export function ReceiptsScreen({
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
-              {rows.map((r) => (
+              {sortedRows.map((r) => (
                 <tr key={r.id} className="hover:bg-slate-50/60 dark:hover:bg-surface-secondary/20">
                   <td className="px-4 py-3 font-mono">
                     <button
@@ -519,6 +529,12 @@ export function PaymentsScreen({
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
+
+  const sortedRows = useMemo(
+    () => (sortOrder === "oldest" ? [...rows].reverse() : rows),
+    [rows, sortOrder],
+  );
 
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -583,6 +599,8 @@ export function PaymentsScreen({
   useEffect(() => {
     loadData();
   }, [search, from, to, typeFilter]);
+
+  useAutoRefresh(loadData);
 
   useEffect(() => {
     if (prefillSupplierId && canCreate) {
@@ -688,7 +706,7 @@ export function PaymentsScreen({
               exportToExcel(
                 "payments.xlsx",
                 ["Payment No", "Date", "Type", "Paid To", "Paid From", "Amount", "Status"],
-                rows.map((r) => [
+                sortedRows.map((r) => [
                   r.voucherNo,
                   new Date(r.date).toLocaleDateString(),
                   r.paymentType,
@@ -711,11 +729,12 @@ export function PaymentsScreen({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border/70 bg-surface-secondary/30 p-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border/70 bg-surface-secondary/30 p-3 sm:grid-cols-2 xl:grid-cols-5">
         <div className="min-w-0"><label className="mb-1 block text-xs font-medium text-text-secondary">Search</label><Input placeholder="Payment # or notes..." value={search} onChange={(e) => setSearch(e.target.value)} /></div>
         <div className="min-w-0"><label className="mb-1 block text-xs font-medium text-text-secondary">Payment type</label><Select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} options={[{ value: "ALL", label: "All Types" }, { value: "SUPPLIER_PAYMENT", label: "Supplier Payment" }, { value: "EXPENSE", label: "Expense" }, { value: "FUND_TRANSFER", label: "Fund Transfer" }, { value: "OTHER", label: "Other" }]} /></div>
         <CalendarPicker mode="date" label="From Date" value={from} onChange={setFrom} className="h-9" />
         <CalendarPicker mode="date" label="To Date" value={to} onChange={setTo} className="h-9" />
+        <div className="min-w-0"><label className="mb-1 block text-xs font-medium text-text-secondary">Sort</label><Select value={sortOrder} onChange={(e) => setSortOrder(e.target.value as "newest" | "oldest")} options={[{ value: "newest", label: "Newest to Oldest" }, { value: "oldest", label: "Oldest to Newest" }]} /></div>
       </div>
 
       {loading ? (
@@ -745,7 +764,7 @@ export function PaymentsScreen({
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
-              {rows.map((r) => (
+              {sortedRows.map((r) => (
                 <tr key={r.id} className="hover:bg-slate-50/60 dark:hover:bg-surface-secondary/20">
                   <td className="px-4 py-3 font-mono">
                     <button
@@ -1008,6 +1027,12 @@ export function JournalEntriesScreen({ canEdit, canCreate = canEdit, canReverse 
   const [saving, setSaving] = useState(false);
   const [selectedJournal, setSelectedJournal] = useState<any | null>(null);
   const [loadingJournal, setLoadingJournal] = useState(false);
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
+
+  const sortedJournals = useMemo(
+    () => (sortOrder === "oldest" ? [...journals].reverse() : journals),
+    [journals, sortOrder],
+  );
   const [date, setDate] = useState(today());
   const [narration, setNarration] = useState("");
   const [lines, setLines] = useState([
@@ -1034,6 +1059,8 @@ export function JournalEntriesScreen({ canEdit, canCreate = canEdit, canReverse 
   useEffect(() => {
     loadData();
   }, []);
+
+  useAutoRefresh(loadData);
 
   const totalDebit = lines.reduce((s, l) => s + Number(l.debit || 0), 0);
   const totalCredit = lines.reduce((s, l) => s + Number(l.credit || 0), 0);
@@ -1109,11 +1136,23 @@ export function JournalEntriesScreen({ canEdit, canCreate = canEdit, canReverse 
             <Badge size="sm" variant="warning">Advanced</Badge>
           </div>
         </div>
-        {canCreate && (
-          <Button size="sm" variant="primary" onClick={() => setModalOpen(true)} icon={<Plus className="h-3.5 w-3.5" />}>
-            New Journal Entry
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          <div className="w-44">
+            <Select
+              value={sortOrder}
+              onChange={(e) => setSortOrder(e.target.value as "newest" | "oldest")}
+              options={[
+                { value: "newest", label: "Newest to Oldest" },
+                { value: "oldest", label: "Oldest to Newest" },
+              ]}
+            />
+          </div>
+          {canCreate && (
+            <Button size="sm" variant="primary" onClick={() => setModalOpen(true)} icon={<Plus className="h-3.5 w-3.5" />}>
+              New Journal Entry
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-300">
@@ -1143,7 +1182,7 @@ export function JournalEntriesScreen({ canEdit, canCreate = canEdit, canReverse 
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
-              {journals.map((j) => {
+              {sortedJournals.map((j) => {
                 const amt = (j.lines || []).reduce((s: number, l: any) => s + Number(l.debit || 0), 0);
                 return (
                   <tr key={j.id} className="hover:bg-slate-50/60 dark:hover:bg-surface-secondary/20">

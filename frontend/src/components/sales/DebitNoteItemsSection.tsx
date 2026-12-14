@@ -1,9 +1,11 @@
 "use client";
 
 import React from "react";
-import { AlertTriangle, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Plus } from "lucide-react";
 import { DebitNoteReasonCode } from "@nirvagam/shared";
 import { ALLOWED_GST_RATES } from "@/lib/indian-states";
+import { BillChargeRow } from "@/components/shared/DiscountChargesCard";
+import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { DebitNoteReason } from "./sales-doc-config";
 import { formatInr } from "./SalesSummaryCard";
@@ -106,17 +108,6 @@ const sanitizeDecimal = (value: string) => {
 
 const round2 = (n: number) =>
   Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
-
-const STANDARD_CHARGE_TYPES = [
-  "Freight",
-  "Delivery",
-  "Installation",
-  "Service",
-  "Packing",
-  "Late fee",
-  "Interest",
-  "Misc",
-];
 
 export function DebitNoteItemsSection({
   hasOriginalInvoice,
@@ -278,185 +269,160 @@ export function DebitNoteItemsSection({
   }
 
   if (reason === DebitNoteReasonCode.ADDITIONAL_CHARGES) {
-    const mergedChargeNames = Array.from(
-      new Set([...availableAdditionalCharges, ...STANDARD_CHARGE_TYPES]),
-    );
+    const addChargeDisabled =
+      additionalChargesLoading ||
+      Boolean(additionalChargesError) ||
+      availableAdditionalCharges.length === 0;
+
     const addChargeLine = () => {
+      const defaultName = availableAdditionalCharges[0] || "";
       onChangeChargeLines([
         ...chargeLines,
         {
           id: `dc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          chargeType: "",
-          description: "",
+          chargeType: defaultName,
+          description: defaultName,
           amountInput: "",
-          gstRate: 18,
+          gstRate: 0,
         },
       ]);
     };
 
+    const chargeNotice = additionalChargesError ? (
+      <p className="text-[13px] text-rose-600" role="alert">
+        Unable to load additional charges: {additionalChargesError}
+      </p>
+    ) : additionalChargesLoading ? (
+      <p className="text-[13px] text-text-tertiary">
+        Loading additional charges...
+      </p>
+    ) : availableAdditionalCharges.length === 0 ? (
+      <p className="text-[13px] text-text-tertiary">
+        No active additional charges are configured. Add them in Settings &gt;
+        Customization.
+      </p>
+    ) : null;
+
     return (
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[13px] text-text-secondary">
-            Freight/Delivery credits <strong>4030 Freight Charges</strong>; Installation/Service credits <strong>4020 Service Income</strong>; Late fee/Interest/Misc credits <strong>4050 Other Income</strong>.
-          </p>
-          <button
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-sm font-medium text-text-primary">
+            Extra Charges (Freight, Packing, etc.)
+          </h3>
+          <Button
             type="button"
+            size="sm"
+            variant="secondary"
             onClick={addChargeLine}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-[13px] font-medium text-text-primary hover:bg-surface-secondary"
+            disabled={addChargeDisabled}
+            icon={<Plus className="h-3.5 w-3.5" />}
           >
-            <Plus className="h-3.5 w-3.5" />
             Add charge
-          </button>
+          </Button>
         </div>
 
-        {additionalChargesError && (
-          <p className="text-[13px] text-amber-700" role="alert">
-            Note: Settings additional charges could not be loaded ({additionalChargesError}); using standard charge types.
-          </p>
-        )}
-        {additionalChargesLoading && (
-          <p className="text-[13px] text-text-tertiary">
-            Loading additional charges from Settings...
-          </p>
-        )}
+        {chargeNotice}
 
-        {chargeLines.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-border bg-surface-secondary/20 p-6 text-center text-[13px] text-text-secondary">
-            Click &ldquo;Add charge&rdquo; to add a row and select a charge type from the dropdown.
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {chargeLines.map((line, idx) => {
-              const chargeOptions = mergedChargeNames.map((name) => ({
-                value: name,
-                label: name,
-              }));
-              return (
-                <div
-                  key={line.id}
-                  className="grid grid-cols-1 gap-2.5 rounded-lg border border-border bg-surface p-3 sm:grid-cols-12 sm:items-center"
-                >
-                  <div className="sm:col-span-4">
-                    <label className="mb-1 block text-[11px] font-medium uppercase text-text-secondary sm:hidden">
-                      Charge Type
-                    </label>
-                    <SearchableSelect
-                      aria-label={`Charge type ${idx + 1}`}
-                      value={line.chargeType}
-                      placeholder="Select charge type..."
-                      searchPlaceholder="Search additional charges..."
-                      options={chargeOptions}
-                      onChange={(val) =>
-                        onChangeChargeLines(
-                          chargeLines.map((c, i) =>
-                            i === idx
-                              ? {
-                                  ...c,
-                                  chargeType: val,
-                                  description: c.description || val,
-                                }
-                              : c,
-                          ),
-                        )
-                      }
-                      className="h-[44px] min-h-[44px] w-full rounded-lg text-[14px]"
-                    />
-                  </div>
+        {chargeLines.map((line, index) => {
+          const updateCharge = (changes: Partial<DebitChargeLine>) =>
+            onChangeChargeLines(
+              chargeLines.map((item, itemIndex) =>
+                itemIndex === index ? { ...item, ...changes } : item,
+              ),
+            );
+          const chargeOptions = [
+            ...(line.chargeType &&
+            !availableAdditionalCharges.includes(line.chargeType)
+              ? [{ value: line.chargeType, label: line.chargeType }]
+              : []),
+            ...availableAdditionalCharges.map((name) => ({
+              value: name,
+              label: name,
+            })),
+          ];
+          const typeControl = (
+            <SearchableSelect
+              id={`debit-charge-type-${index}`}
+              aria-label={`Charge type ${index + 1}`}
+              value={line.chargeType}
+              placeholder="Select charge type..."
+              searchPlaceholder="Search additional charges..."
+              onChange={(name) =>
+                updateCharge({ chargeType: name, description: name })
+              }
+              options={chargeOptions}
+              disabled={addChargeDisabled}
+              className="h-[44px] min-h-[44px] w-full rounded-lg text-md"
+            />
+          );
+          const amountControl = (
+            <div
+              data-charge-amount-wrapper={index}
+              className="flex h-[44px] w-full min-w-0 items-center rounded-lg border border-border bg-surface focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/40"
+            >
+              <span className="shrink-0 pl-3 text-[15px] text-text-secondary">
+                ₹
+              </span>
+              <input
+                id={`debit-charge-amount-${index}`}
+                aria-label={`Charge amount ${index + 1}`}
+                type="text"
+                inputMode="decimal"
+                placeholder="0.00"
+                value={line.amountInput}
+                onFocus={(event) => event.currentTarget.select()}
+                onChange={(event) =>
+                  updateCharge({
+                    amountInput: sanitizeDecimal(event.target.value),
+                  })
+                }
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Enter" &&
+                    index === chargeLines.length - 1
+                  ) {
+                    event.preventDefault();
+                    addChargeLine();
+                  }
+                }}
+                className="h-full min-w-0 flex-1 border-0 bg-transparent pl-1 pr-3 text-right font-sans tabular-nums text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-0"
+              />
+            </div>
+          );
+          const gstControl = (
+            <select
+              id={`debit-charge-gst-rate-${index}`}
+              aria-label={`GST rate for charge ${index + 1}`}
+              value={String(line.gstRate || 0)}
+              onChange={(event) =>
+                updateCharge({ gstRate: Number(event.target.value) })
+              }
+              className="h-[44px] w-full rounded-lg border border-border bg-surface px-3 text-md text-text-primary focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/40"
+            >
+              {ALLOWED_GST_RATES.map((rate) => (
+                <option key={rate} value={rate}>
+                  GST {rate}%
+                </option>
+              ))}
+            </select>
+          );
 
-                  <div className="sm:col-span-3">
-                    <label className="mb-1 block text-[11px] font-medium uppercase text-text-secondary sm:hidden">
-                      Description
-                    </label>
-                    <input
-                      type="text"
-                      aria-label={`Charge description ${idx + 1}`}
-                      value={line.description}
-                      onChange={(e) =>
-                        onChangeChargeLines(
-                          chargeLines.map((c, i) =>
-                            i === idx ? { ...c, description: e.target.value } : c,
-                          ),
-                        )
-                      }
-                      placeholder="Description..."
-                      className="h-[44px] w-full rounded-lg border border-border bg-surface px-2.5 text-[14px] text-text-primary"
-                    />
-                  </div>
+          return (
+            <BillChargeRow
+              key={line.id}
+              typeControl={typeControl}
+              amountControl={amountControl}
+              gstControl={gstControl}
+              onRemove={() =>
+                onChangeChargeLines(
+                  chargeLines.filter((_, itemIndex) => itemIndex !== index),
+                )
+              }
+              removeLabel={`Remove charge ${index + 1}`}
+            />
+          );
+        })}
 
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-[11px] font-medium uppercase text-text-secondary sm:hidden">
-                      Amount (₹)
-                    </label>
-                    <div className="flex h-[44px] w-full items-center rounded-lg border border-border bg-surface focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/40">
-                      <span className="shrink-0 pl-2.5 text-[14px] text-text-secondary">
-                        ₹
-                      </span>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        aria-label={`Charge amount ${idx + 1}`}
-                        value={line.amountInput}
-                        onChange={(e) =>
-                          onChangeChargeLines(
-                            chargeLines.map((c, i) =>
-                              i === idx
-                                ? { ...c, amountInput: sanitizeDecimal(e.target.value) }
-                                : c,
-                            ),
-                          )
-                        }
-                        placeholder="0.00"
-                        className="h-full w-full min-w-0 bg-transparent px-2 text-right text-[14px] tabular-nums text-text-primary focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-[11px] font-medium uppercase text-text-secondary sm:hidden">
-                      GST %
-                    </label>
-                    <select
-                      aria-label={`Charge GST % ${idx + 1}`}
-                      value={line.gstRate}
-                      onChange={(e) =>
-                        onChangeChargeLines(
-                          chargeLines.map((c, i) =>
-                            i === idx
-                              ? { ...c, gstRate: Number(e.target.value) }
-                              : c,
-                          ),
-                        )
-                      }
-                      className="h-[44px] w-full rounded-lg border border-border bg-surface px-2.5 text-[14px] tabular-nums text-text-primary"
-                    >
-                      {ALLOWED_GST_RATES.map((rate) => (
-                        <option key={rate} value={rate}>
-                          GST {rate}%
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="flex items-center justify-end sm:col-span-1">
-                    <button
-                      type="button"
-                      aria-label={`Remove charge line ${idx + 1}`}
-                      onClick={() =>
-                        onChangeChargeLines(
-                          chargeLines.filter((_, i) => i !== idx),
-                        )
-                      }
-                      className="inline-flex h-[40px] w-[40px] items-center justify-center rounded-lg text-text-tertiary hover:bg-rose-50 hover:text-rose-600"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
         {showErrors && itemsError && (
           <p className="text-[13px] text-rose-600">{itemsError}</p>
         )}

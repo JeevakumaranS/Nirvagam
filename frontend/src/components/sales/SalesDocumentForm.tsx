@@ -1963,10 +1963,18 @@ export function SalesDocumentForm({
       0,
       Number(selectedOriginalInvoice?.discountAmount || 0),
     );
-    const origNetTaxable = Math.max(
+    const origCharges = Math.max(
+      0,
+      Number(selectedOriginalInvoice?.additionalCharges || 0),
+    );
+    const origNetTaxableRaw = Math.max(
       0,
       Number(selectedOriginalInvoice?.taxableAmount || 0),
     );
+    const origNetTaxable =
+      origNetTaxableRaw >= origCharges
+        ? origNetTaxableRaw - origCharges
+        : origNetTaxableRaw;
     const origTaxableBeforeBillDisc = origNetTaxable + origBillDisc;
     const proportionalBillDiscount =
       origBillDisc > 0 && origTaxableBeforeBillDisc > 0
@@ -3467,6 +3475,7 @@ export function SalesDocumentForm({
       });
 
       const targetId = savedDoc?.id || draftDoc?.id;
+      router.refresh();
       if (targetId) {
         router.push(
           printAfterSave ? `/sales/${targetId}?print=1` : `/sales/${targetId}`,
@@ -3495,6 +3504,7 @@ export function SalesDocumentForm({
       return;
     }
     isDirtyRef.current = false;
+    router.refresh();
     router.push("/sales");
   };
 

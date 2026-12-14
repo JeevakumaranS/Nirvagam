@@ -1919,7 +1919,7 @@ export class AccountingService {
     };
     const [before, rows] = await Promise.all([
       this.prisma.journalLine.findMany({ where: { ...where, journalEntry: { ...where.journalEntry, date: { lt: from } } }, include: { journalEntry: true }, orderBy: { journalEntry: { date: 'asc' } } }),
-      this.prisma.journalLine.findMany({ where: { ...where, journalEntry: { ...where.journalEntry, date: { gte: from, lte: to } } }, include: { journalEntry: true }, orderBy: [{ journalEntry: { date: 'asc' } }, { id: 'asc' }] }),
+      this.prisma.journalLine.findMany({ where: { ...where, journalEntry: { ...where.journalEntry, date: { gte: from, lte: to } } }, include: { journalEntry: true }, orderBy: [{ journalEntry: { date: 'asc' } }, { journalEntry: { createdAt: 'asc' } }, { id: 'asc' }] }),
     ]);
     const openingRaw = before.reduce((sum, line) => sum.add(this.decimal(line.debit).sub(this.decimal(line.credit))), this.decimal(0));
     const opening = this.normalBalance(account.group, openingRaw, this.decimal(0));
@@ -2016,16 +2016,28 @@ export class AccountingService {
             : {};
         const refunded = this.decimal(meta.refundedAmount ?? meta.refundAmount ?? 0);
         const adjusted = this.decimal(meta.adjustedAmount ?? 0);
+        const customerAdvance = this.decimal(
+          meta.customerCreditAmount ?? meta.customerAdvanceAmount ?? 0,
+        );
         const remainingCredit = this.decimal(invoice.grandTotal)
           .abs()
           .sub(refunded)
-          .sub(adjusted);
+          .sub(adjusted)
+          .sub(customerAdvance);
         const netNeg = remainingCredit.gt(0.005) ? remainingCredit.neg() : this.decimal(0);
         return { invoice, total: netNeg, paid: this.decimal(0), balance: netNeg };
       }
-      const paid = invoice.allocations
+      const totalAllocatedAllTime = invoice.allocations.reduce(
+        (sum, allocation) => sum.add(this.decimal(allocation.amount)),
+        this.decimal(0),
+      );
+      const allocatedAsOf = invoice.allocations
         .filter((allocation) => allocation.payment.paymentDate <= asOf)
         .reduce((sum, allocation) => sum.add(this.decimal(allocation.amount)), this.decimal(0));
+      const creditAdjusted = this.decimal(invoice.paidAmount || 0).sub(totalAllocatedAllTime);
+      const paid = creditAdjusted.gt(0.005)
+        ? allocatedAsOf.add(creditAdjusted)
+        : allocatedAsOf;
       const total = this.decimal(invoice.grandTotal);
       return { invoice, total, paid, balance: total.sub(paid) };
     });
@@ -2339,7 +2351,7 @@ export class AccountingService {
     };
     const [openingLines, lines, customerPayments] = await Promise.all([
       this.prisma.journalLine.findMany({ where: { ...baseWhere, journalEntry: { ...baseWhere.journalEntry, date: { lt: from } } }, include: { journalEntry: true, account: { select: { isCash: true, isBank: true } } } }),
-      this.prisma.journalLine.findMany({ where: { ...baseWhere, journalEntry: { ...baseWhere.journalEntry, date: { gte: from, lte: to } } }, include: { journalEntry: true, account: { select: { isCash: true, isBank: true } } }, orderBy: [{ journalEntry: { date: 'asc' } }, { id: 'asc' }] }),
+      this.prisma.journalLine.findMany({ where: { ...baseWhere, journalEntry: { ...baseWhere.journalEntry, date: { gte: from, lte: to } } }, include: { journalEntry: true, account: { select: { isCash: true, isBank: true } } }, orderBy: [{ journalEntry: { date: 'asc' } }, { journalEntry: { createdAt: 'asc' } }, { id: 'asc' }] }),
       partyType === 'CUSTOMER'
         ? this.prisma.payment.findMany({
             where: {

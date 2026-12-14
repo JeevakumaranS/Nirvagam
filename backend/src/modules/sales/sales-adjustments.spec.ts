@@ -1077,6 +1077,80 @@ describe("Sales Credit Note & Debit Note Adjustment Workflows", () => {
         expect(mockTx.journalLine.createMany).not.toHaveBeenCalled();
         expect(mockTx.stockMovement.createMany).not.toHaveBeenCalled();
       });
+
+      it("7. DEBIT_NOTE blocks Due Date earlier than Issue Date", async () => {
+        const { service } = setupPostedDebitHarness();
+        await expect(
+          service.create("biz-1", "br-1", {
+            customerId: "cust-1",
+            invoiceType: InvoiceType.DEBIT_NOTE,
+            relatedInvoiceId: "inv-orig",
+            invoiceDate: "2026-12-10",
+            dueDate: "2026-12-05",
+            placeOfSupplyCode: "33",
+            reasonCode: DebitNoteReasonCode.PRICE_INCREASE,
+            items: [
+              {
+                variantId: "var-1",
+                quantity: 1,
+                unitPrice: 100,
+                gstRate: 18,
+                discountAmount: 0,
+              },
+            ],
+          } as any),
+        ).rejects.toThrow(/Due Date cannot be earlier than Issue Date/i);
+      });
+
+      it("8. Cancelling a QUANTITY_SHORTFALL Debit Note restores deducted OUT_SALE stock", async () => {
+        const { service, mockTx, accounting } = setupPostedDebitHarness({
+          perpetual: true,
+        });
+        (service as any).prisma.salesInvoice.findFirst.mockResolvedValueOnce({
+          id: "dn-1",
+          invoiceNumber: "DN-1001",
+          invoiceType: InvoiceType.DEBIT_NOTE,
+          documentStatus: DocumentStatus.POSTED,
+          paidAmount: 0,
+          settledAmount: 0,
+          branchId: "br-1",
+          journalEntryId: "je-dn-1",
+          journalEntry: { status: "POSTED" },
+          items: [{ variantId: "var-1", quantity: 3, unitPrice: 100, totalAmount: 354 }],
+          branch: { businessId: "biz-1", business: { tenantId: "ten-1" } },
+        });
+        mockTx.stockMovement.findMany = jest.fn().mockResolvedValueOnce([
+          {
+            id: "mov-1",
+            branchId: "br-1",
+            variantId: "var-1",
+            quantity: 3,
+            unitCost: 60,
+            totalCost: 180,
+          },
+        ]);
+        mockTx.stockBalance.updateMany = jest.fn().mockResolvedValue({ count: 1 });
+        mockTx.auditLog = { create: jest.fn().mockResolvedValue({ id: "aud-1" }) };
+        accounting.reverseJournal = jest.fn().mockResolvedValue("je-rev-1");
+
+        await service.cancelInvoice("dn-1", "biz-1", "br-1", "user-1", "Duplicate debit note");
+
+        expect(accounting.reverseJournal).toHaveBeenCalledTimes(1);
+        expect(mockTx.stockBalance.updateMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { branchId: "br-1", variantId: "var-1" },
+            data: { quantity: { increment: 3 } },
+          }),
+        );
+        expect(mockTx.stockMovement.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              type: "RETURN_IN_CREDIT_NOTE",
+              quantity: 3,
+            }),
+          }),
+        );
+      });
     });
 
     describe("Section 6 Sales Return & GST Credit Note Tests", () => {
@@ -1460,6 +1534,297 @@ describe("Sales Credit Note & Debit Note Adjustment Workflows", () => {
         expect(mockTx.journalEntry.create).not.toHaveBeenCalled();
         expect(mockTx.journalLine.createMany).not.toHaveBeenCalled();
         expect(mockTx.stockMovement.create).not.toHaveBeenCalled();
+      });
+
+      it("9. CREDIT_TO_ACCOUNT updates original invoice paidAmount/paymentStatus and marks return ADJUSTED", async () => {
+        const { service, mockTx } = setupSalesReturnHarness({
+          origQty: 10,
+          origTaxable: 5000,
+          origGrandTotal: 5900,
+          customerOutstanding: 5900,
+        });
+        await service.create("biz-1", "br-1", {
+          customerId: "cust-1",
+          invoiceType: InvoiceType.SALES_RETURN,
+          relatedInvoiceId: "inv-orig",
+          invoiceDate: "2026-12-10",
+          placeOfSupplyCode: "33",
+          reasonCode: SalesReturnReasonCode.QUALITY_ISSUE,
+          settlementMethod: SalesReturnSettlementMethod.CREDIT_TO_ACCOUNT,
+          items: [
+            {
+              variantId: "var-1",
+              quantity: 2,
+              unitPrice: 500,
+              gstRate: 18,
+              discountAmount: 0,
+              itemCondition: SalesReturnItemCondition.RESALABLE,
+            },
+          ],
+        } as any);
+
+        expect(mockTx.salesInvoice.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { id: "inv-orig" },
+            data: expect.objectContaining({
+              paidAmount: 1180,
+            }),
+          }),
+        );
+        expect(mockTx.salesInvoice.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { id: "cn-new" },
+            data: expect.objectContaining({
+              settledAmount: 1180,
+              settlementStatus: "ADJUSTED",
+              deliveryMetadata: expect.objectContaining({
+                adjustedAmount: 1180,
+              }),
+            }),
+          }),
+        );
+      });
+
+      it("10. REFUND_CASH blocks when Cash on Hand balance is insufficient", async () => {
+        const { service, mockTx } = setupSalesReturnHarness({
+          origGrandTotal: 5900,
+          customerOutstanding: 0,
+        });
+        mockTx.journalLine.findMany = jest
+          .fn()
+          .mockResolvedValueOnce([{ debit: 500, credit: 0 }]);
+
+        await expect(
+          service.create("biz-1", "br-1", {
+            customerId: "cust-1",
+            invoiceType: InvoiceType.SALES_RETURN,
+            relatedInvoiceId: "inv-orig",
+            invoiceDate: "2026-12-10",
+            placeOfSupplyCode: "33",
+            reasonCode: SalesReturnReasonCode.CUSTOMER_CANCELLED,
+            settlementMethod: SalesReturnSettlementMethod.REFUND_CASH,
+            items: [
+              {
+                variantId: "var-1",
+                quantity: 2,
+                unitPrice: 500,
+                gstRate: 18,
+                discountAmount: 0,
+                itemCondition: SalesReturnItemCondition.RESALABLE,
+              },
+            ],
+          } as any),
+        ).rejects.toThrow(/Insufficient Cash on Hand/i);
+      });
+
+      it("11. Rejects Sales Return dated earlier than the original invoice date", async () => {
+        const { service } = setupSalesReturnHarness();
+        await expect(
+          service.create("biz-1", "br-1", {
+            customerId: "cust-1",
+            invoiceType: InvoiceType.SALES_RETURN,
+            relatedInvoiceId: "inv-orig",
+            invoiceDate: "2026-11-30",
+            placeOfSupplyCode: "33",
+            reasonCode: SalesReturnReasonCode.QUALITY_ISSUE,
+            settlementMethod: SalesReturnSettlementMethod.CREDIT_TO_ACCOUNT,
+            items: [
+              {
+                variantId: "var-1",
+                quantity: 2,
+                unitPrice: 500,
+                gstRate: 18,
+                discountAmount: 0,
+                itemCondition: SalesReturnItemCondition.RESALABLE,
+              },
+            ],
+          } as any),
+        ).rejects.toThrow(/earlier than the original invoice date/i);
+      });
+
+      it("12. Rejects Return Reason OTHER without at least 10 characters of remarks", async () => {
+        const { service } = setupSalesReturnHarness();
+        await expect(
+          service.create("biz-1", "br-1", {
+            customerId: "cust-1",
+            invoiceType: InvoiceType.SALES_RETURN,
+            relatedInvoiceId: "inv-orig",
+            invoiceDate: "2026-12-10",
+            placeOfSupplyCode: "33",
+            reasonCode: SalesReturnReasonCode.OTHER,
+            settlementMethod: SalesReturnSettlementMethod.CREDIT_TO_ACCOUNT,
+            notes: "short",
+            items: [
+              {
+                variantId: "var-1",
+                quantity: 2,
+                unitPrice: 500,
+                gstRate: 18,
+                discountAmount: 0,
+                itemCondition: SalesReturnItemCondition.RESALABLE,
+              },
+            ],
+          } as any),
+        ).rejects.toThrow(/minimum 10 characters/i);
+      });
+
+      it("13. Mixed RESALABLE + DAMAGED return splits COGS between 1020 Inventory and 5060 Write-off", async () => {
+        const { service, mockTx } = setupSalesReturnHarness({
+          origQty: 10,
+          origOutUnitCost: 300,
+          customerOutstanding: 5900,
+        });
+        await service.create("biz-1", "br-1", {
+          customerId: "cust-1",
+          invoiceType: InvoiceType.SALES_RETURN,
+          relatedInvoiceId: "inv-orig",
+          invoiceDate: "2026-12-10",
+          placeOfSupplyCode: "33",
+          reasonCode: SalesReturnReasonCode.DAMAGED_DEFECTIVE,
+          settlementMethod: SalesReturnSettlementMethod.CREDIT_TO_ACCOUNT,
+          items: [
+            {
+              variantId: "var-1",
+              quantity: 1,
+              unitPrice: 500,
+              gstRate: 18,
+              discountAmount: 0,
+              itemCondition: SalesReturnItemCondition.RESALABLE,
+            },
+            {
+              variantId: "var-1",
+              quantity: 1,
+              unitPrice: 500,
+              gstRate: 18,
+              discountAmount: 0,
+              itemCondition: SalesReturnItemCondition.DAMAGED,
+            },
+          ],
+        } as any);
+
+        const lines = mockTx.journalLine.createMany.mock.calls[0][0].data;
+        assertBalanced(lines);
+        expect(lines).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ accountId: "acc-INVENTORY", debit: 300, credit: 0 }),
+            expect.objectContaining({ accountId: "acc-INVENTORY_WRITE_OFF", debit: 300, credit: 0 }),
+            expect.objectContaining({ accountId: "acc-COGS", debit: 0, credit: 300 }),
+          ]),
+        );
+        expect(mockTx.stockBalance.update).toHaveBeenCalledTimes(1);
+        expect(mockTx.stockBalance.update).toHaveBeenCalledWith(
+          expect.objectContaining({ data: { quantity: { increment: 1 } } }),
+        );
+      });
+
+      it("14. Bill-level discount excludes original freight charges from proportional base", async () => {
+        // Original: 10 x 500 = 5,000 items + 1,000 freight - 500 bill discount => taxableAmount = 5,500, additionalCharges = 1,000
+        // Item taxable after bill discount = 4,500; before bill discount = 5,000.
+        // Returning 2 x 500 = 1,000 -> proportional discount = (500 * 1000) / 5000 = 100 -> taxable = 900
+        const { service, mockTx } = setupSalesReturnHarness({
+          origQty: 10,
+          origBillDiscount: 500,
+          origTaxable: 5500,
+          origGrandTotal: 6490,
+          customerOutstanding: 6490,
+        });
+        mockTx.salesInvoice.findFirst.mockResolvedValueOnce({
+          id: "inv-orig",
+          invoiceNumber: "TAXINVOICE-1001",
+          invoiceDate: new Date("2026-12-05"),
+          grandTotal: 6490,
+          paidAmount: 0,
+          discountAmount: 500,
+          taxableAmount: 5500,
+          additionalCharges: 1000,
+          invoiceType: InvoiceType.TAX_INVOICE,
+          documentStatus: DocumentStatus.POSTED,
+          customer: { billingStateCode: "33", shippingStateCode: "33" },
+        });
+        await service.create("biz-1", "br-1", {
+          customerId: "cust-1",
+          invoiceType: InvoiceType.SALES_RETURN,
+          relatedInvoiceId: "inv-orig",
+          invoiceDate: "2026-12-10",
+          placeOfSupplyCode: "33",
+          reasonCode: SalesReturnReasonCode.QUALITY_ISSUE,
+          settlementMethod: SalesReturnSettlementMethod.CREDIT_TO_ACCOUNT,
+          items: [
+            {
+              variantId: "var-1",
+              quantity: 2,
+              unitPrice: 500,
+              gstRate: 18,
+              discountAmount: 0,
+              itemCondition: SalesReturnItemCondition.RESALABLE,
+            },
+          ],
+        } as any);
+
+        const lines = mockTx.journalLine.createMany.mock.calls[0][0].data;
+        assertBalanced(lines);
+        expect(lines).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ accountId: "acc-SALES_RETURN", debit: 900, credit: 0 }),
+          ]),
+        );
+      });
+
+      it("15. Credit Note Amount Only blocks exceeding remaining credit on original invoice", async () => {
+        const { service, mockTx } = setupSalesReturnHarness({
+          origGrandTotal: 1180,
+          customerOutstanding: 1180,
+        });
+        mockTx.salesInvoice.aggregate.mockResolvedValueOnce({
+          _sum: { grandTotal: -500 },
+        });
+
+        await expect(
+          service.create("biz-1", "br-1", {
+            customerId: "cust-1",
+            invoiceType: InvoiceType.CREDIT_NOTE,
+            relatedInvoiceId: "inv-orig",
+            invoiceDate: "2026-12-10",
+            placeOfSupplyCode: "33",
+            deliveryMetadata: { adjustmentType: "Amount Only" },
+            items: [
+              {
+                variantId: "var-1",
+                quantity: 1,
+                unitPrice: 1000,
+                gstRate: 0,
+                discountAmount: 0,
+              },
+            ],
+          } as any),
+        ).rejects.toThrow(/exceeds the remaining amount/i);
+      });
+
+      it("16. settleCreditNote CASH_REFUND blocks when Cash on Hand balance is insufficient", async () => {
+        const { service, mockTx } = setupSalesReturnHarness();
+        mockTx.salesInvoice.findFirst.mockResolvedValueOnce({
+          id: "cn-1",
+          invoiceNumber: "CN-1001",
+          invoiceType: InvoiceType.CREDIT_NOTE,
+          documentStatus: DocumentStatus.POSTED,
+          grandTotal: -1180,
+          settledAmount: 0,
+          branchId: "br-1",
+          customerId: "cust-1",
+          customer: { name: "Test Customer" },
+          branch: { business: { id: "biz-1" } },
+          deliveryMetadata: {},
+        });
+        mockTx.journalLine.findMany = jest
+          .fn()
+          .mockResolvedValueOnce([{ debit: 200, credit: 0 }]);
+
+        await expect(
+          service.settleCreditNote("cn-1", "biz-1", "br-1", {
+            settlementMethod: "CASH_REFUND",
+            amount: 500,
+          } as any),
+        ).rejects.toThrow(/Insufficient Cash on Hand/i);
       });
     });
   });

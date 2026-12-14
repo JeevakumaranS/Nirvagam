@@ -1,3 +1,5 @@
+import { emitDataMutation } from '@/hooks/useAutoRefresh';
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 
 export interface RequestOptions extends RequestInit { params?: Record<string, any>; }
@@ -68,6 +70,10 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestOption
   try {
     const response = await request(endpoint, options);
     if (!response.ok) throw new Error(await errorMessage(response));
+    const method = (options.method || 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD') {
+      emitDataMutation(endpoint, method);
+    }
     const data = await response.json().catch(() => null);
     if (data?.meta !== undefined && data?.data !== undefined) return data;
     return data?.data !== undefined ? data.data : data;

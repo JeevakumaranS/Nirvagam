@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import {
   AccountingRole,
   Voucher,
@@ -170,6 +171,8 @@ export default function AccountingPage() {
       setLoadError(error instanceof Error ? error.message : 'Unable to load Accounting data.');
     }
   };
+
+  useAutoRefresh(refresh);
 
   useEffect(() => {
     void refresh();

@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { apiFetch } from "@/lib/api";
+import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -655,6 +656,8 @@ function PartyBalanceScreen({
   const [asOf, setAsOf] = useState(today());
   const [statementParty, setStatementParty] = useState<any | null>(null);
   const [statementRows, setStatementRows] = useState<any[]>([]);
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
+  const [statementSortOrder, setStatementSortOrder] = useState<"newest" | "oldest">("newest");
 
   const isCustomer = mode === "CUSTOMER";
   const showAction = !isCustomer && Boolean(onActionClick);
@@ -677,6 +680,8 @@ function PartyBalanceScreen({
     loadData();
   }, [asOf, mode]);
 
+  useAutoRefresh(loadData);
+
   const groupedParties = useMemo(() => {
     const map = new Map<
       string,
@@ -688,6 +693,7 @@ function PartyBalanceScreen({
         outstanding: number;
         overdueAmount: number;
         oldestDueDate: string | null;
+        latestDate: string;
       }
     >();
 
@@ -701,11 +707,16 @@ function PartyBalanceScreen({
         outstanding: 0,
         overdueAmount: 0,
         oldestDueDate: null,
+        latestDate: "",
       };
       const bal = Number(r.balance || 0);
       existing.totalInvoiced += Number(r.total || 0);
       existing.totalSettled += Number(r.paid || 0);
       existing.outstanding += bal;
+      const docDate = String(r.invoiceDate || r.billDate || r.date || r.dueDate || "").slice(0, 10);
+      if (docDate && (!existing.latestDate || docDate > existing.latestDate)) {
+        existing.latestDate = docDate;
+      }
       if (bal > 0 && Number(r.overdueDays || 0) > 0) {
         existing.overdueAmount += bal;
       }
@@ -719,13 +730,24 @@ function PartyBalanceScreen({
     });
 
     const q = search.trim().toLowerCase();
-    return Array.from(map.values()).filter((p) => {
-      if (p.outstanding <= 0.005) return false;
-      if (overdueOnly && p.overdueAmount <= 0) return false;
-      if (q && !p.partyName.toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [rows, search, overdueOnly, isCustomer]);
+    return Array.from(map.values())
+      .filter((p) => {
+        if (p.outstanding <= 0.005) return false;
+        if (overdueOnly && p.overdueAmount <= 0) return false;
+        if (q && !p.partyName.toLowerCase().includes(q)) return false;
+        return true;
+      })
+      .sort((a, b) =>
+        sortOrder === "oldest"
+          ? a.latestDate.localeCompare(b.latestDate)
+          : b.latestDate.localeCompare(a.latestDate),
+      );
+  }, [rows, search, overdueOnly, isCustomer, sortOrder]);
+
+  const sortedStatementRows = useMemo(
+    () => (statementSortOrder === "oldest" ? [...statementRows].reverse() : statementRows),
+    [statementRows, statementSortOrder],
+  );
 
   const summary = useMemo(() => {
     return groupedParties.reduce(
@@ -796,9 +818,20 @@ function PartyBalanceScreen({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border/70 bg-surface-secondary/30 p-3 sm:grid-cols-[minmax(0,1fr)_220px_auto]">
+      <div className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border/70 bg-surface-secondary/30 p-3 sm:grid-cols-[minmax(0,1fr)_220px_180px_auto]">
         <div className="min-w-0"><label className="mb-1 block text-xs font-medium text-text-secondary">Search</label><Input placeholder={`Search ${isCustomer ? "customer" : "supplier"}...`} value={search} onChange={(e) => setSearch(e.target.value)} /></div>
         <CalendarPicker mode="date" label="As of Date" value={asOf} onChange={setAsOf} className="h-9" />
+        <div className="min-w-0">
+          <label className="mb-1 block text-xs font-medium text-text-secondary">Sort</label>
+          <select
+            value={sortOrder}
+            onChange={(e) => setSortOrder(e.target.value as "newest" | "oldest")}
+            className="h-9 w-full rounded-lg border border-border bg-surface px-3 text-xs text-text-primary focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/40"
+          >
+            <option value="newest">Newest to Oldest</option>
+            <option value="oldest">Oldest to Newest</option>
+          </select>
+        </div>
         <label className="flex h-9 items-center gap-2 whitespace-nowrap rounded-lg border border-border bg-surface px-3 text-xs font-medium text-text-secondary"><input type="checkbox" checked={overdueOnly} onChange={(e) => setOverdueOnly(e.target.checked)} /><span>Overdue only</span></label>
       </div>
 
@@ -867,7 +900,16 @@ function PartyBalanceScreen({
       >
         <div className="accounting-print-root space-y-3">
           <h2 className="hidden text-base font-semibold text-black print:block">{isCustomer ? "Customer" : "Supplier"} Statement · {statementParty?.partyName || ""}</h2>
-          <div className="accounting-print-controls flex justify-end gap-2">
+          <div className="accounting-print-controls flex items-center justify-end gap-2">
+            <select
+              aria-label="Sort statement entries"
+              value={statementSortOrder}
+              onChange={(e) => setStatementSortOrder(e.target.value as "newest" | "oldest")}
+              className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs text-text-primary focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/40"
+            >
+              <option value="newest">Newest to Oldest</option>
+              <option value="oldest">Oldest to Newest</option>
+            </select>
             {canExportPrint && <Button size="sm" variant="secondary" onClick={() => window.print()} icon={<Printer className="h-3.5 w-3.5" />}>
               Print / PDF
             </Button>}
@@ -884,14 +926,14 @@ function PartyBalanceScreen({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/50">
-                {statementRows.length === 0 ? (
+                {sortedStatementRows.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="px-3 py-6 text-center text-text-tertiary">
                       No statement entries found.
                     </td>
                   </tr>
                 ) : (
-                  statementRows.map((row: any, i: number) => (
+                  sortedStatementRows.map((row: any, i: number) => (
                     <tr key={row.id || i}>
                       <td className="px-3 py-2">{new Date(row.date).toLocaleDateString()}</td>
                       <td className="px-3 py-2 font-mono">{row.voucherNumber || row.narration}</td>

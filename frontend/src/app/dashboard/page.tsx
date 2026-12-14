@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -239,6 +240,8 @@ export default function DashboardPage() {
   useEffect(() => {
     void loadDashboard();
   }, [loadDashboard]);
+
+  useAutoRefresh(loadDashboard);
 
   const primaryKpis = useMemo(() => {
     if (!dashboard?.kpis) return [];

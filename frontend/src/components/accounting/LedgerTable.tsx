@@ -24,11 +24,13 @@ export function LedgerTable({
   onSelectVoucherId,
 }: LedgerTableProps) {
   const [search, setSearch] = useState('');
+  const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
   const [page, setPage] = useState(1);
   const pageSize = 15;
 
   const q = search.trim().toLowerCase();
-  const filtered = entries.filter(
+  const orderedEntries = sortOrder === 'oldest' ? [...entries].reverse() : entries;
+  const filtered = orderedEntries.filter(
     (e) =>
       !q ||
       e.voucherNumber.toLowerCase().includes(q) ||
@@ -104,6 +106,18 @@ export function LedgerTable({
           />
         </div>
         <div className="flex items-center gap-2">
+          <select
+            aria-label="Sort entries"
+            value={sortOrder}
+            onChange={(e) => {
+              setSortOrder(e.target.value as 'newest' | 'oldest');
+              setPage(1);
+            }}
+            className="h-9 rounded-lg border border-border bg-surface px-2.5 text-xs text-text-primary focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/40"
+          >
+            <option value="newest">Newest to Oldest</option>
+            <option value="oldest">Oldest to Newest</option>
+          </select>
           <Button type="button" variant="outline" size="sm" onClick={handleExcel}>
             <Download className="mr-1.5 h-4 w-4" /> Export Excel
           </Button>
