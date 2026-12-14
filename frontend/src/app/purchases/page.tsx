@@ -129,7 +129,6 @@ function PurchasesPageInner() {
     }
   }, [tab, search, toast]);
 
-  const [viewingRequest, setViewingRequest] = useState<any | null>(null);
   const [viewingInvoiceAdj, setViewingInvoiceAdj] = useState<{
     invoice: any;
     summary: any | null;

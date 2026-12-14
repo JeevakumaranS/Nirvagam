@@ -300,6 +300,7 @@ export function PurchaseDebitNoteForm({ initialInvoiceId }: { initialInvoiceId?:
       }
 
       toast({
+        type: "success",
         title: postImmediately ? "Purchase Debit Note Posted" : "Purchase Debit Note Draft Saved",
         message: `${created?.returnNumber || "Debit Note"} (${formatInr(totals.total)})`,
       });

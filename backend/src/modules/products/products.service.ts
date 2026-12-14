@@ -1509,17 +1509,42 @@ export class ProductsService {
     };
   }
 
+  private buildVariantSearchFilter(
+    search?: string,
+  ): Prisma.ProductVariantWhereInput | undefined {
+    const term = search?.trim();
+    if (!term) return undefined;
+    return {
+      OR: [
+        { sku: { contains: term, mode: "insensitive" } },
+        { barcode: { contains: term, mode: "insensitive" } },
+        { attributeSearch: { contains: term, mode: "insensitive" } },
+        {
+          product: {
+            OR: [
+              { name: { contains: term, mode: "insensitive" } },
+              { sku: { contains: term, mode: "insensitive" } },
+              { barcode: { contains: term, mode: "insensitive" } },
+              { hsnCode: { contains: term, mode: "insensitive" } },
+            ],
+          },
+        },
+      ],
+    };
+  }
+
   async balancesPage(businessId: string, params: PaginationParams) {
     const { page, limit, skip } = this.getPagination(params);
+    const term = params.search?.trim();
+    const variantSearch = this.buildVariantSearchFilter(term);
     const where: Prisma.StockBalanceWhereInput = {
       branch: { businessId },
-      ...(params.search
+      ...(term && variantSearch
         ? {
-            variant: {
-              product: {
-                name: { contains: params.search, mode: "insensitive" },
-              },
-            },
+            OR: [
+              { variant: variantSearch },
+              { branch: { name: { contains: term, mode: "insensitive" } } },
+            ],
           }
         : {}),
     };
@@ -1547,15 +1572,18 @@ export class ProductsService {
     transfersOnly = false,
   ) {
     const { page, limit, skip } = this.getPagination(params);
+    const term = params.search?.trim();
+    const variantSearch = this.buildVariantSearchFilter(term);
     const where: Prisma.StockMovementWhereInput = {
       branch: { businessId },
-      ...(params.search
+      ...(term && variantSearch
         ? {
-            variant: {
-              product: {
-                name: { contains: params.search, mode: "insensitive" },
-              },
-            },
+            OR: [
+              { variant: variantSearch },
+              { branch: { name: { contains: term, mode: "insensitive" } } },
+              { reason: { contains: term, mode: "insensitive" } },
+              { notes: { contains: term, mode: "insensitive" } },
+            ],
           }
         : {}),
       ...(transfersOnly
@@ -1583,14 +1611,17 @@ export class ProductsService {
   }
 
   async balances(businessId: string, search?: string) {
+    const term = search?.trim();
+    const variantSearch = this.buildVariantSearchFilter(term);
     return this.prisma.stockBalance.findMany({
       where: {
         branch: { businessId },
-        ...(search
+        ...(term && variantSearch
           ? {
-              variant: {
-                product: { name: { contains: search, mode: "insensitive" } },
-              },
+              OR: [
+                { variant: variantSearch },
+                { branch: { name: { contains: term, mode: "insensitive" } } },
+              ],
             }
           : {}),
       },
@@ -1605,14 +1636,19 @@ export class ProductsService {
   }
 
   async movements(businessId: string, search?: string) {
+    const term = search?.trim();
+    const variantSearch = this.buildVariantSearchFilter(term);
     return this.prisma.stockMovement.findMany({
       where: {
         branch: { businessId },
-        ...(search
+        ...(term && variantSearch
           ? {
-              variant: {
-                product: { name: { contains: search, mode: "insensitive" } },
-              },
+              OR: [
+                { variant: variantSearch },
+                { branch: { name: { contains: term, mode: "insensitive" } } },
+                { reason: { contains: term, mode: "insensitive" } },
+                { notes: { contains: term, mode: "insensitive" } },
+              ],
             }
           : {}),
       },

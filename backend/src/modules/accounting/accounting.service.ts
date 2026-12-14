@@ -44,14 +44,17 @@ const ESSENTIAL_SYSTEM_ACCOUNTS = [
   { key: 'AP_CONTROL', code: '2010', name: 'Accounts Payable', group: 'LIABILITY', subGroup: 'AP' },
   { key: 'INVENTORY', code: '1020', name: 'Inventory', group: 'ASSET', subGroup: 'Inventory' },
   { key: 'SALES_REVENUE', code: '4010', name: 'Sales Revenue', group: 'INCOME', subGroup: 'Sales' },
+  { key: 'SALES_RETURN', code: '4015', name: 'Sales Returns & Allowances', group: 'INCOME', subGroup: 'Sales Returns & Allowances' },
   { key: 'SERVICE_INCOME', code: '4020', name: 'Service Income', group: 'INCOME', subGroup: 'Service Income' },
   { key: 'COGS', code: '5010', name: 'Cost of Goods Sold (COGS)', group: 'EXPENSE', subGroup: 'COGS' },
   { key: 'PURCHASES', code: '5020', name: 'Purchase Expenses', group: 'EXPENSE', subGroup: 'Purchases' },
   { key: 'FREIGHT_CHARGES', code: '4030', name: 'Freight Charges', group: 'INCOME', subGroup: 'Other Income' },
-  { key: 'SALES_RETURN', code: '4040', name: 'Sales Return', group: 'INCOME', subGroup: 'Sales Return' },
+  { key: 'OTHER_INCOME', code: '4040', name: 'Other Income', group: 'INCOME', subGroup: 'Other Income' },
+  { key: 'INVENTORY_WRITE_OFF', code: '5060', name: 'Inventory Write-off / Damaged Stock Loss', group: 'EXPENSE', subGroup: 'Inventory Write-off' },
   { key: 'PURCHASE_RETURN', code: '5030', name: 'Purchase Return', group: 'EXPENSE', subGroup: 'Purchase Return' },
   { key: 'PURCHASE_DISCOUNT', code: '5040', name: 'Purchase Discount', group: 'EXPENSE', subGroup: 'Purchase Discount' },
-  { key: 'CUSTOMER_CREDIT_BALANCE', code: '2030', name: 'Customer Credit Balance', group: 'LIABILITY', subGroup: 'Customer Credits' },
+  { key: 'ROUNDING', code: '5090', name: 'Round-off Account', group: 'EXPENSE', subGroup: 'Rounding' },
+  { key: 'CUSTOMER_CREDIT_BALANCE', code: '2030', name: 'Customer Advances / Credit Balance', group: 'LIABILITY', subGroup: 'Customer Credits' },
   { key: 'INPUT_CGST', code: '1051', name: 'Input CGST', group: 'ASSET', subGroup: 'Input GST' },
   { key: 'INPUT_SGST', code: '1052', name: 'Input SGST', group: 'ASSET', subGroup: 'Input GST' },
   { key: 'INPUT_IGST', code: '1053', name: 'Input IGST', group: 'ASSET', subGroup: 'Input GST' },
@@ -2003,6 +2006,23 @@ export class AccountingService {
     // grouped by customer, so the exact invoice assignment is less important
     // than ensuring the summed customer balance matches the statement.
     const invoiceRows = invoices.map((invoice) => {
+      const isCreditDoc =
+        invoice.invoiceType === InvoiceType.CREDIT_NOTE ||
+        invoice.invoiceType === InvoiceType.SALES_RETURN;
+      if (isCreditDoc) {
+        const meta =
+          invoice.deliveryMetadata && typeof invoice.deliveryMetadata === 'object'
+            ? (invoice.deliveryMetadata as Record<string, any>)
+            : {};
+        const refunded = this.decimal(meta.refundedAmount ?? meta.refundAmount ?? 0);
+        const adjusted = this.decimal(meta.adjustedAmount ?? 0);
+        const remainingCredit = this.decimal(invoice.grandTotal)
+          .abs()
+          .sub(refunded)
+          .sub(adjusted);
+        const netNeg = remainingCredit.gt(0.005) ? remainingCredit.neg() : this.decimal(0);
+        return { invoice, total: netNeg, paid: this.decimal(0), balance: netNeg };
+      }
       const paid = invoice.allocations
         .filter((allocation) => allocation.payment.paymentDate <= asOf)
         .reduce((sum, allocation) => sum.add(this.decimal(allocation.amount)), this.decimal(0));
@@ -2036,9 +2056,9 @@ export class AccountingService {
         paid: this.money(paid),
         balance: this.money(balance),
         overdueDays: Math.max(0, Math.floor((asOf.getTime() - invoice.dueDate.getTime()) / 86400000)),
-        status: balance.lte(0) ? 'PAID' : paid.gt(0) ? 'PARTIALLY_PAID' : 'UNPAID',
+        status: balance.lt(0) ? 'CUSTOMER_CREDIT' : balance.lte(0) ? 'PAID' : paid.gt(0) ? 'PARTIALLY_PAID' : 'UNPAID',
       };
-    }).filter((invoice) => this.decimal(invoice.balance).gt(0.005));
+    }).filter((invoice) => this.decimal(invoice.balance).abs().gt(0.005));
   }
 
   async getPayables(businessId: string, query: any = {}) {

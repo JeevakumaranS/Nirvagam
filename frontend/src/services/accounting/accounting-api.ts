@@ -112,7 +112,7 @@ export async function loadAccountingSnapshot(): Promise<AccountingState> {
   state.customers = customers.map((party) => ({ id: party.id, name: party.name, phone: party.phone || '', gstin: party.gstin || undefined }));
   state.suppliers = suppliers.map((party) => ({ id: party.id, name: party.name, phone: party.phone || '', gstin: party.gstin || undefined }));
   state.openBills = [...receivables, ...payables]
-    .filter((bill) => Number(bill.total) - Number(bill.paid) > 0)
+    .filter((bill) => Math.abs(Number(bill.total) - Number(bill.paid)) > 0.005)
     .map((bill) => ({
       id: bill.id, billNumber: bill.billNumber,
       date: new Date(bill.date).toISOString().slice(0, 10),

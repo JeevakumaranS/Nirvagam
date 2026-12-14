@@ -54,7 +54,12 @@ export class PartnersService {
                 ],
               },
             },
-            select: { grandTotal: true, paidAmount: true },
+            select: {
+              invoiceType: true,
+              grandTotal: true,
+              paidAmount: true,
+              deliveryMetadata: true,
+            },
           },
         },
         orderBy: { createdAt: 'desc' },
@@ -65,8 +70,25 @@ export class PartnersService {
       let totalBilled = 0;
       let totalPaid = 0;
       c.salesInvoices.forEach((inv) => {
-        totalBilled += Number(inv.grandTotal || 0);
-        totalPaid += Number(inv.paidAmount || 0);
+        if (
+          inv.invoiceType === InvoiceType.CREDIT_NOTE ||
+          inv.invoiceType === InvoiceType.SALES_RETURN
+        ) {
+          const meta =
+            inv.deliveryMetadata && typeof inv.deliveryMetadata === 'object'
+              ? (inv.deliveryMetadata as Record<string, any>)
+              : {};
+          const refunded = Number(meta.refundedAmount ?? meta.refundAmount ?? 0);
+          const adjusted = Number(meta.adjustedAmount ?? 0);
+          const remainingCredit = Math.max(
+            0,
+            Math.abs(Number(inv.grandTotal || 0)) - refunded - adjusted,
+          );
+          totalBilled -= remainingCredit;
+        } else {
+          totalBilled += Number(inv.grandTotal || 0);
+          totalPaid += Number(inv.paidAmount || 0);
+        }
       });
       const outstandingBalance = Number(c.openingBalance || 0) + (totalBilled - totalPaid);
 

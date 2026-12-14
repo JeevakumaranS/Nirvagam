@@ -19,10 +19,17 @@ import {
   DocumentStatus,
   PaymentStatus,
   InvoiceType,
+  DebitNoteReasonCode,
+  SalesReturnReasonCode,
+  SalesReturnItemCondition,
+  SalesReturnSettlementMethod,
   PaymentMode,
   calculateGstInvoice,
+  computeRoundOff,
+  getGstCreditNoteDeadline,
   roundQuantity,
   validateUnitQuantity,
+  validateCreditNoteRemainingQuantity,
 } from "@nirvagam/shared";
 
 const DRAFT_DOCUMENT_TYPES = new Set<string>([
@@ -55,6 +62,71 @@ const ALLOWED_SALES_GST_RATES = new Set([0, 0.1, 0.25, 3, 5, 12, 18, 28]);
 
 const roundMoney = (value: number) =>
   Math.round((value + Number.EPSILON) * 100) / 100;
+
+const normalizeSalesReturnReason = (
+  raw?: unknown,
+): SalesReturnReasonCode | undefined => {
+  const v = String(raw || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[\s/-]+/g, "_");
+  if (v === "DAMAGED_DEFECTIVE" || v === "DAMAGED" || v === "DEFECTIVE") {
+    return SalesReturnReasonCode.DAMAGED_DEFECTIVE;
+  }
+  if (v === "WRONG_ITEM_SUPPLIED" || v === "WRONG_ITEM") {
+    return SalesReturnReasonCode.WRONG_ITEM_SUPPLIED;
+  }
+  if (v === "QUALITY_ISSUE") return SalesReturnReasonCode.QUALITY_ISSUE;
+  if (v === "EXCESS_SUPPLY") return SalesReturnReasonCode.EXCESS_SUPPLY;
+  if (v === "CUSTOMER_CANCELLED") return SalesReturnReasonCode.CUSTOMER_CANCELLED;
+  if (v === "OTHER") return SalesReturnReasonCode.OTHER;
+  return undefined;
+};
+
+const normalizeSalesReturnSettlement = (
+  raw?: unknown,
+): SalesReturnSettlementMethod | undefined => {
+  const v = String(raw || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, "_");
+  if (v === "CREDIT_TO_ACCOUNT" || v === "ADJUST_OUTSTANDING") {
+    return SalesReturnSettlementMethod.CREDIT_TO_ACCOUNT;
+  }
+  if (v === "REFUND_BANK" || v === "BANK_REFUND") {
+    return SalesReturnSettlementMethod.REFUND_BANK;
+  }
+  if (v === "REFUND_CASH" || v === "CASH_REFUND") {
+    return SalesReturnSettlementMethod.REFUND_CASH;
+  }
+  if (v === "KEEP_AS_CUSTOMER_CREDIT" || v === "CREDIT_BALANCE") {
+    return SalesReturnSettlementMethod.KEEP_AS_CUSTOMER_CREDIT;
+  }
+  return undefined;
+};
+
+const normalizeDebitNoteReason = (raw?: unknown): DebitNoteReasonCode | undefined => {
+  const v = String(raw || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, "_");
+  if (v === "PRICE_INCREASE" || v === "PRICE_DIFFERENCE") {
+    return DebitNoteReasonCode.PRICE_INCREASE;
+  }
+  if (v === "ADDITIONAL_CHARGES") {
+    return DebitNoteReasonCode.ADDITIONAL_CHARGES;
+  }
+  if (v === "QUANTITY_SHORTFALL" || v === "QUANTITY_SHORTFALL_BILLED") {
+    return DebitNoteReasonCode.QUANTITY_SHORTFALL;
+  }
+  if (v === "TAX_RATE_CORRECTION") {
+    return DebitNoteReasonCode.TAX_RATE_CORRECTION;
+  }
+  if (v === "OTHER") {
+    return DebitNoteReasonCode.OTHER;
+  }
+  return undefined;
+};
 
 const resolveSalesInventoryUnitCost = (
   balance: { averageCost?: unknown } | null | undefined,
@@ -158,25 +230,87 @@ const calculatePaymentStatus = (
   return PaymentStatus.UNPAID;
 };
 
-const computeCreditNoteSettlementStatus = (
+const roundMoney2 = (v: number) =>
+  Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
+
+const extractCreditNoteSettlementSummary = (
   grandTotal: number,
   deliveryMetadata: unknown,
+  settledAmount?: unknown,
+  settlementStatus?: unknown,
 ) => {
   const meta =
     deliveryMetadata && typeof deliveryMetadata === "object"
       ? (deliveryMetadata as Record<string, any>)
       : {};
-  const refundAmt = Math.max(0, Number(meta.refundAmount || 0));
-  const absTotal = Math.abs(grandTotal);
-  if (absTotal > 0 && refundAmt >= absTotal - 0.005) return "REFUNDED";
-  if (
-    meta.adjustAgainstFutureInvoice ||
-    meta.settlementMethod === "Adjust Against Future Invoice"
-  ) {
-    return "ADJUSTED";
+  const creditAmount = roundMoney2(Math.abs(grandTotal));
+  const refundedAmount = roundMoney2(
+    Math.max(0, Number(meta.refundedAmount ?? meta.refundAmount ?? 0)),
+  );
+  const adjustedAmount = roundMoney2(
+    Math.max(0, Number(meta.adjustedAmount ?? 0)),
+  );
+  const customerCreditAmount = roundMoney2(
+    Math.max(0, Number(meta.customerCreditAmount ?? 0)),
+  );
+  const dbSettled = roundMoney2(Math.max(0, Number(settledAmount || 0)));
+  const trackedSum = roundMoney2(
+    refundedAmount + adjustedAmount + customerCreditAmount,
+  );
+  const totalSettled = Math.max(dbSettled, trackedSum);
+  const remainingCredit = roundMoney2(Math.max(0, creditAmount - totalSettled));
+
+  let status = "REFUND_PENDING";
+  if (creditAmount > 0 && remainingCredit <= 0.005) {
+    if (
+      refundedAmount > 0.005 &&
+      adjustedAmount <= 0.005 &&
+      customerCreditAmount <= 0.005
+    ) {
+      status = "REFUNDED";
+    } else if (
+      adjustedAmount > 0.005 ||
+      meta.adjustAgainstFutureInvoice ||
+      meta.settlementMethod === "Adjust Against Future Invoice"
+    ) {
+      status = "ADJUSTED";
+    } else if (
+      customerCreditAmount > 0.005 ||
+      settlementStatus === "UNAPPLIED" ||
+      settlementStatus === "CREDIT_BALANCE"
+    ) {
+      status = "CUSTOMER_CREDIT";
+    } else {
+      status = "REFUNDED";
+    }
+  } else if (totalSettled > 0.005 && remainingCredit > 0.005) {
+    status = "PARTIALLY_SETTLED";
   }
-  if (refundAmt > 0.005) return "PARTIALLY_REFUNDED";
-  return "REFUND_PENDING";
+
+  return {
+    creditAmount,
+    refundedAmount,
+    adjustedAmount,
+    customerCreditAmount,
+    totalSettled,
+    remainingCredit,
+    status,
+    history: Array.isArray(meta.settlementHistory) ? meta.settlementHistory : [],
+  };
+};
+
+const computeCreditNoteSettlementStatus = (
+  grandTotal: number,
+  deliveryMetadata: unknown,
+  settledAmount?: unknown,
+  settlementStatus?: unknown,
+) => {
+  return extractCreditNoteSettlementSummary(
+    grandTotal,
+    deliveryMetadata,
+    settledAmount,
+    settlementStatus,
+  ).status;
 };
 
 const enrichInvoiceStatuses = <T extends Record<string, any>>(
@@ -200,11 +334,19 @@ const enrichInvoiceStatuses = <T extends Record<string, any>>(
     isPaymentDoc &&
     outstandingAmount > 0.005 &&
     isPastDue(new Date(invoice.dueDate), now);
-  const creditNoteSettlementStatus =
-    invoice.invoiceType === InvoiceType.CREDIT_NOTE &&
-    invoice.documentStatus === DocumentStatus.POSTED
-      ? computeCreditNoteSettlementStatus(grandTotal, invoice.deliveryMetadata)
+  const isCreditNoteType =
+    invoice.invoiceType === InvoiceType.CREDIT_NOTE ||
+    invoice.invoiceType === InvoiceType.SALES_RETURN;
+  const creditNoteSummary =
+    isCreditNoteType && invoice.documentStatus === DocumentStatus.POSTED
+      ? extractCreditNoteSettlementSummary(
+          grandTotal,
+          invoice.deliveryMetadata,
+          invoice.settledAmount,
+          invoice.settlementStatus,
+        )
       : null;
+  const creditNoteSettlementStatus = creditNoteSummary?.status ?? null;
 
   return {
     ...invoice,
@@ -213,6 +355,9 @@ const enrichInvoiceStatuses = <T extends Record<string, any>>(
     outstandingAmount,
     isOverdue,
     creditNoteSettlementStatus,
+    ...(creditNoteSummary
+      ? { creditNoteSettlementSummary: creditNoteSummary }
+      : {}),
   };
 };
 
@@ -406,6 +551,16 @@ export class SalesService {
         customer: true,
         branch: { include: { business: true } },
         incomeAccount: { select: { id: true, code: true, name: true } },
+        relatedInvoice: {
+          select: {
+            id: true,
+            invoiceNumber: true,
+            invoiceDate: true,
+            grandTotal: true,
+            paidAmount: true,
+            paymentStatus: true,
+          },
+        },
         adjustments: {
           where: { documentStatus: { not: DocumentStatus.CANCELLED } },
           select: {
@@ -443,7 +598,14 @@ export class SalesService {
     dto: CreateInvoiceDto,
     _canUseManualInvoiceNumber = false,
   ) {
-    if (!dto.items || dto.items.length === 0) {
+    const hasAdditionalCharges =
+      (Array.isArray(dto.additionalChargeLines) &&
+        dto.additionalChargeLines.length > 0) ||
+      Number(dto.additionalCharges || 0) > 0;
+    if (
+      (!dto.items || dto.items.length === 0) &&
+      !(dto.invoiceType === InvoiceType.DEBIT_NOTE && hasAdditionalCharges)
+    ) {
       throw new BadRequestException("Invoice must contain at least one item");
     }
     if (!dto.customerId) {
@@ -531,12 +693,29 @@ export class SalesService {
       invoiceType === InvoiceType.SALES_RETURN;
     const shouldPostAccounting =
       !isDraftDocument && ACCOUNTING_DOCUMENT_TYPES.has(invoiceType);
+    const isDebitNote = invoiceType === InvoiceType.DEBIT_NOTE;
+    const debitMetaInput = (dto.deliveryMetadata || {}) as Record<string, any>;
+    const normalizedDebitReason = isDebitNote
+      ? normalizeDebitNoteReason(
+          dto.reasonCode || debitMetaInput?.debitNoteReason,
+        )
+      : undefined;
+    if (isDebitNote && !normalizedDebitReason) {
+      throw new BadRequestException(
+        "A valid Debit Note reason is required (PRICE_INCREASE, ADDITIONAL_CHARGES, QUANTITY_SHORTFALL, TAX_RATE_CORRECTION, OTHER)",
+      );
+    }
+    const debitRequiresOriginalInvoice =
+      isDebitNote &&
+      (normalizedDebitReason === DebitNoteReasonCode.PRICE_INCREASE ||
+        normalizedDebitReason === DebitNoteReasonCode.QUANTITY_SHORTFALL ||
+        normalizedDebitReason === DebitNoteReasonCode.TAX_RATE_CORRECTION);
+
     if (
-      [
-        InvoiceType.CREDIT_NOTE,
-        InvoiceType.DEBIT_NOTE,
-        InvoiceType.SALES_RETURN,
-      ].includes(invoiceType) &&
+      ([InvoiceType.CREDIT_NOTE, InvoiceType.SALES_RETURN].includes(
+        invoiceType,
+      ) ||
+        debitRequiresOriginalInvoice) &&
       !dto.relatedInvoiceId
     ) {
       throw new BadRequestException(
@@ -546,8 +725,15 @@ export class SalesService {
 
     let relatedInvoice: {
       id: string;
+      invoiceNumber?: string;
       grandTotal: unknown;
+      paidAmount?: unknown;
+      discountAmount?: unknown;
+      taxableAmount?: unknown;
+      placeOfSupplyCode?: string | null;
+      customer?: { billingStateCode?: string | null; shippingStateCode?: string | null } | null;
       invoiceType: string;
+      invoiceDate?: Date | string | null;
     } | null = null;
     if (dto.relatedInvoiceId) {
       const allowedRelatedTypes = [
@@ -583,7 +769,19 @@ export class SalesService {
             ? DocumentStatus.POSTED
             : { notIn: [DocumentStatus.CANCELLED] },
         },
-        select: { id: true, grandTotal: true, invoiceType: true },
+        select: {
+          id: true,
+          invoiceNumber: true,
+          grandTotal: true,
+          paidAmount: true,
+          discountAmount: true,
+          taxableAmount: true,
+          invoiceType: true,
+          invoiceDate: true,
+          customer: {
+            select: { billingStateCode: true, shippingStateCode: true },
+          },
+        },
       });
       if (!relatedInvoice) {
         throw new NotFoundException(
@@ -613,10 +811,57 @@ export class SalesService {
           : creditMeta.adjustmentType !== "Amount Only";
     const creditStockDisposition =
       dto.stockDisposition || creditMeta.stockDisposition || "RESTOCK_SELLABLE";
+    const isSalesReturn = invoiceType === InvoiceType.SALES_RETURN;
+    const normalizedReturnReason = isSalesReturn
+      ? normalizeSalesReturnReason(
+          dto.reasonCode || creditMeta?.returnReason,
+        )
+      : undefined;
+    const normalizedReturnSettlement = isSalesReturn
+      ? normalizeSalesReturnSettlement(
+          dto.settlementMethod || creditMeta?.settlementMethod,
+        )
+      : undefined;
+    if (isSalesReturn) {
+      if (!normalizedReturnReason) {
+        throw new BadRequestException("Reason for Return is required");
+      }
+      if (normalizedReturnReason === SalesReturnReasonCode.OTHER) {
+        const remarks = String(
+          dto.notes || creditMeta?.customerRemarks || creditMeta?.remarks || "",
+        ).trim();
+        if (remarks.length < 10) {
+          throw new BadRequestException(
+            "Remarks (minimum 10 characters) are required when Return Reason is Other",
+          );
+        }
+      }
+      if (!normalizedReturnSettlement) {
+        throw new BadRequestException("Settlement Method is required for Sales Return");
+      }
+      const effectiveReturnDateStr = dto.invoiceDate || dto.returnDate;
+      if (effectiveReturnDateStr) {
+        const retDay = new Date(effectiveReturnDateStr);
+        const nowDay = new Date();
+        const retUtc = Date.UTC(retDay.getUTCFullYear(), retDay.getUTCMonth(), retDay.getUTCDate());
+        const todayUtc = Date.UTC(nowDay.getUTCFullYear(), nowDay.getUTCMonth(), nowDay.getUTCDate());
+        if (retUtc > todayUtc) {
+          throw new BadRequestException("Return date cannot be a future date");
+        }
+      }
+    }
+
+    const isDebitStockOut =
+      isDebitNote &&
+      ((normalizedDebitReason === DebitNoteReasonCode.QUANTITY_SHORTFALL &&
+        !Boolean(creditMeta.stockAlreadyMoved)) ||
+        (normalizedDebitReason === DebitNoteReasonCode.OTHER &&
+          Boolean(creditMeta.enableInventoryImpact)));
     const shouldUpdateStock =
       !isDraftDocument &&
       !billedFromDeliveryChallan &&
       (STOCK_OUT_DOCUMENT_TYPES.has(invoiceType) ||
+        isDebitStockOut ||
         (STOCK_IN_DOCUMENT_TYPES.has(invoiceType) &&
           (invoiceType === InvoiceType.CREDIT_NOTE
             ? isCreditPhysicalReturn && creditStockDisposition === "RESTOCK_SELLABLE"
@@ -700,6 +945,7 @@ export class SalesService {
               in: [InvoiceType.SALES_RETURN, InvoiceType.CREDIT_NOTE],
             },
             documentStatus: { not: DocumentStatus.CANCELLED },
+            cancelledAt: null,
           },
           select: {
             invoiceType: true,
@@ -708,6 +954,25 @@ export class SalesService {
           },
         }),
       ]);
+      if (isCreditDocument && dto.invoiceDate && relatedInvoice.invoiceDate) {
+        const cnDay = new Date(dto.invoiceDate);
+        const origDay = new Date(relatedInvoice.invoiceDate);
+        const cnUtc = Date.UTC(
+          cnDay.getUTCFullYear(),
+          cnDay.getUTCMonth(),
+          cnDay.getUTCDate(),
+        );
+        const origUtc = Date.UTC(
+          origDay.getUTCFullYear(),
+          origDay.getUTCMonth(),
+          origDay.getUTCDate(),
+        );
+        if (cnUtc < origUtc) {
+          throw new BadRequestException(
+            "Credit note date cannot be earlier than the original invoice date",
+          );
+        }
+      }
       if (
         !(
           invoiceType === InvoiceType.CREDIT_NOTE &&
@@ -753,20 +1018,75 @@ export class SalesService {
             ),
           );
         });
+        const currentCreditQuantities = new Map<string, number>();
         for (const item of dto.items) {
-          const available =
-            (sourceQuantities.get(item.variantId) || 0) -
-            (returnedQuantities.get(item.variantId) || 0);
-          if (item.quantity > available) {
+          const prevCredited = returnedQuantities.get(item.variantId) || 0;
+          const currCredited =
+            (currentCreditQuantities.get(item.variantId) || 0) +
+            Number(item.quantity || 0);
+          const available = (sourceQuantities.get(item.variantId) || 0) - prevCredited;
+          if (currCredited > available + 1e-6) {
             throw new BadRequestException(
               "Returned quantity exceeds the unreturned quantity on the original invoice",
             );
           }
-          returnedQuantities.set(
-            item.variantId,
-            (returnedQuantities.get(item.variantId) || 0) + item.quantity,
-          );
+          currentCreditQuantities.set(item.variantId, currCredited);
         }
+
+        if (String(invoiceType) === InvoiceType.CREDIT_NOTE) {
+          const validationLines = Array.from(sourceQuantities.entries()).map(
+            ([variantId, invoicedQty]) => ({
+              id: variantId,
+              invoicedQty,
+              previouslyCreditedQty: returnedQuantities.get(variantId) || 0,
+              currentCreditQty: currentCreditQuantities.get(variantId) || 0,
+            }),
+          );
+          const remainingCheck =
+            validateCreditNoteRemainingQuantity(validationLines);
+          if (!remainingCheck.valid) {
+            throw new BadRequestException(remainingCheck.error);
+          }
+        }
+      }
+    }
+
+    if (isDebitNote && relatedInvoice && dto.invoiceDate && relatedInvoice.invoiceDate) {
+      const dnDay = new Date(dto.invoiceDate);
+      const origDay = new Date(relatedInvoice.invoiceDate);
+      const dnUtc = Date.UTC(
+        dnDay.getUTCFullYear(),
+        dnDay.getUTCMonth(),
+        dnDay.getUTCDate(),
+      );
+      const origUtc = Date.UTC(
+        origDay.getUTCFullYear(),
+        origDay.getUTCMonth(),
+        origDay.getUTCDate(),
+      );
+      if (dnUtc < origUtc) {
+        throw new BadRequestException(
+          "Debit note date must be on or after the original invoice date",
+        );
+      }
+    }
+
+    if (isDebitNote && normalizedDebitReason === DebitNoteReasonCode.OTHER) {
+      const remarksText = String(
+        dto.notes ||
+          creditMeta.remarks ||
+          creditMeta.adjustmentDescription ||
+          "",
+      ).trim();
+      if (remarksText.length < 10) {
+        throw new BadRequestException(
+          "Remarks (minimum 10 characters) are required for Other debit notes",
+        );
+      }
+      if (!dto.incomeAccountId) {
+        throw new BadRequestException(
+          "Select an Income account for Other debit notes",
+        );
       }
     }
 
@@ -800,10 +1120,26 @@ export class SalesService {
     }
     const businessStateCode = branch.stateCode;
     const customerStateCode =
+      (isSalesReturn &&
+        (relatedInvoice?.customer?.shippingStateCode ||
+          relatedInvoice?.customer?.billingStateCode)) ||
       dto.placeOfSupplyCode ||
       customer.shippingStateCode ||
       customer.billingStateCode ||
       businessStateCode;
+
+    let gstTimeLimitWarning: string | undefined;
+    if (isSalesReturn && relatedInvoice?.invoiceDate) {
+      const deadlineStr = getGstCreditNoteDeadline(relatedInvoice.invoiceDate);
+      const effectiveReturnStr = (
+        dto.invoiceDate ||
+        dto.returnDate ||
+        new Date().toISOString().slice(0, 10)
+      ).slice(0, 10);
+      if (deadlineStr && effectiveReturnStr > deadlineStr) {
+        gstTimeLimitWarning = `Return date (${effectiveReturnStr}) is after the GST Section 34 deadline (${deadlineStr}); output GST reversal may not be allowed.`;
+      }
+    }
     const additionalChargeLines = dto.additionalChargeLines;
     const additionalCharges = additionalChargeLines
       ? additionalChargeLines.reduce((total, charge) => total + charge.amount, 0)
@@ -850,13 +1186,37 @@ export class SalesService {
           : lineAfterItemDiscount;
       return total + taxableBase;
     }, 0);
-    if ((dto.discountAmount || 0) > discountableSubtotal) {
+    const origBillDiscount =
+      isSalesReturn && relatedInvoice
+        ? Math.max(0, Number(relatedInvoice.discountAmount || 0))
+        : 0;
+    const origNetTaxable =
+      isSalesReturn && relatedInvoice
+        ? Math.max(0, Number(relatedInvoice.taxableAmount || 0))
+        : 0;
+    const origTaxableBeforeBillDisc = origNetTaxable + origBillDiscount;
+    const proportionalBillDiscount =
+      isSalesReturn && origBillDiscount > 0 && origTaxableBeforeBillDisc > 0
+        ? roundMoney(
+            Math.min(
+              origBillDiscount,
+              (origBillDiscount * discountableSubtotal) /
+                origTaxableBeforeBillDisc,
+            ),
+          )
+        : 0;
+    const effectiveInvoiceDiscount =
+      isSalesReturn && (dto.discountAmount === undefined || dto.discountAmount === 0)
+        ? proportionalBillDiscount
+        : dto.discountAmount || 0;
+
+    if (effectiveInvoiceDiscount > discountableSubtotal) {
       throw new BadRequestException(
         "Invoice discount cannot exceed the taxable subtotal",
       );
     }
 
-    const gstCalculation = calculateGstInvoice(
+    const rawGstCalculation = calculateGstInvoice(
       businessStateCode,
       customerStateCode,
       dto.items.map((i) => ({
@@ -868,7 +1228,7 @@ export class SalesService {
         gstRate: i.gstRate,
         isTaxInclusive: resolveItemTaxInclusive(i),
       })),
-      dto.discountAmount || 0,
+      effectiveInvoiceDiscount,
       {
         pricesIncludeTax:
           invoiceType === InvoiceType.BILL_OF_SUPPLY
@@ -883,6 +1243,114 @@ export class SalesService {
         taxMode: invoiceType === InvoiceType.BILL_OF_SUPPLY ? "NONE" : "GST",
       },
     );
+
+    const debitMeta = (dto.deliveryMetadata || {}) as Record<string, any>;
+    const isTaxCorrectionDebitNote =
+      isDebitNote &&
+      normalizedDebitReason === DebitNoteReasonCode.TAX_RATE_CORRECTION &&
+      Array.isArray(debitMeta?.taxCorrectionLines) &&
+      debitMeta.taxCorrectionLines.length > 0;
+
+    if (
+      isDebitNote &&
+      relatedInvoice &&
+      normalizedDebitReason === DebitNoteReasonCode.PRICE_INCREASE &&
+      typeof this.prisma.salesInvoiceItem?.findMany === "function"
+    ) {
+      const origItems = await this.prisma.salesInvoiceItem.findMany({
+        where: { salesInvoiceId: relatedInvoice.id },
+        select: { variantId: true, quantity: true },
+      });
+      const origQtyMap = new Map<string, number>();
+      for (const oi of origItems) {
+        origQtyMap.set(
+          oi.variantId,
+          (origQtyMap.get(oi.variantId) || 0) + Number(oi.quantity || 0),
+        );
+      }
+      for (const item of dto.items) {
+        const maxQty = origQtyMap.get(item.variantId);
+        if (maxQty !== undefined && Number(item.quantity || 0) > maxQty + 1e-6) {
+          throw new BadRequestException(
+            `Debit quantity (${item.quantity}) exceeds original invoiced quantity (${maxQty})`,
+          );
+        }
+      }
+    }
+
+    const gstCalculation = isTaxCorrectionDebitNote
+      ? (() => {
+          const taxLines = debitMeta.taxCorrectionLines as Array<{
+            variantId: string;
+            taxableBase: number;
+            originalGstRate: number;
+            correctedGstRate: number;
+            taxDiff?: number;
+          }>;
+          const totalTaxDiff = roundMoney(
+            taxLines.reduce((sum, l) => {
+              const diff =
+                l.taxDiff !== undefined
+                  ? Number(l.taxDiff)
+                  : roundMoney(
+                      (Number(l.taxableBase || 0) *
+                        Math.max(
+                          0,
+                          Number(l.correctedGstRate || 0) -
+                            Number(l.originalGstRate || 0),
+                        )) /
+                        100,
+                    );
+              return sum + Math.max(0, diff);
+            }, 0),
+          );
+          const isInter = rawGstCalculation.isInterState;
+          const totalCgst = isInter ? 0 : roundMoney(totalTaxDiff / 2);
+          const totalSgst = isInter ? 0 : roundMoney(totalTaxDiff - totalCgst);
+          const totalIgst = isInter ? totalTaxDiff : 0;
+          const { roundOffAmount, netTotal } = computeRoundOff(totalTaxDiff);
+          const updatedItems = rawGstCalculation.items.map((item, idx) => {
+            const tl = taxLines[idx];
+            const diff = tl
+              ? roundMoney(
+                  tl.taxDiff !== undefined
+                    ? Number(tl.taxDiff)
+                    : (Number(tl.taxableBase || 0) *
+                        Math.max(
+                          0,
+                          Number(tl.correctedGstRate || 0) -
+                            Number(tl.originalGstRate || 0),
+                        )) /
+                        100,
+                )
+              : 0;
+            const cgst = isInter ? 0 : roundMoney(diff / 2);
+            const sgst = isInter ? 0 : roundMoney(diff - cgst);
+            const igst = isInter ? diff : 0;
+            return {
+              ...item,
+              taxableValue: 0,
+              cgstAmount: cgst,
+              sgstAmount: sgst,
+              igstAmount: igst,
+              totalAmount: diff,
+            };
+          });
+          return {
+            ...rawGstCalculation,
+            items: updatedItems,
+            totalTaxable: 0,
+            totalCgst,
+            totalSgst,
+            totalIgst,
+            totalTax: totalTaxDiff,
+            productTotalTax: totalTaxDiff,
+            freightTotalTax: 0,
+            roundOffAmount,
+            netTotal,
+          };
+        })()
+      : rawGstCalculation;
     const salesChargeBreakdown = getSalesChargeBreakdown(
       invoiceType,
       additionalCharges,
@@ -910,6 +1378,7 @@ export class SalesService {
             relatedInvoiceId: relatedInvoice.id,
             invoiceType: InvoiceType.DELIVERY_CHALLAN,
             documentStatus: { not: DocumentStatus.CANCELLED },
+            cancelledAt: null,
           },
           include: { items: { select: { variantId: true, quantity: true } } },
         }),
@@ -992,8 +1461,11 @@ export class SalesService {
             tx.salesInvoice.findMany({
               where: {
                 relatedInvoiceId: relatedInvoice.id,
-                invoiceType: InvoiceType.SALES_RETURN,
+                invoiceType: {
+                  in: [InvoiceType.SALES_RETURN, InvoiceType.CREDIT_NOTE],
+                },
                 documentStatus: { not: DocumentStatus.CANCELLED },
+                cancelledAt: null,
               },
               include: {
                 items: { select: { variantId: true, quantity: true } },
@@ -1058,48 +1530,69 @@ export class SalesService {
             ),
           ),
         );
+        const currentCreditQuantities = new Map<string, number>();
         for (const item of dto.items) {
-          const available =
-            (sourceQuantities.get(item.variantId) || 0) -
-            (returnedQuantities.get(item.variantId) || 0);
-          if (item.quantity > available) {
+          const prevCredited = returnedQuantities.get(item.variantId) || 0;
+          const currCredited =
+            (currentCreditQuantities.get(item.variantId) || 0) +
+            Number(item.quantity || 0);
+          const available = (sourceQuantities.get(item.variantId) || 0) - prevCredited;
+          if (currCredited > available + 1e-6) {
             throw new BadRequestException(
               "Returned quantity exceeds the unreturned quantity on the original invoice",
             );
           }
-          returnedQuantities.set(
-            item.variantId,
-            (returnedQuantities.get(item.variantId) || 0) + item.quantity,
+          currentCreditQuantities.set(item.variantId, currCredited);
+        }
+
+        if (String(invoiceType) === InvoiceType.CREDIT_NOTE) {
+          const validationLines = Array.from(sourceQuantities.entries()).map(
+            ([variantId, invoicedQty]) => ({
+              id: variantId,
+              invoicedQty,
+              previouslyCreditedQty: returnedQuantities.get(variantId) || 0,
+              currentCreditQty: currentCreditQuantities.get(variantId) || 0,
+            }),
           );
+          const remainingCheck =
+            validateCreditNoteRemainingQuantity(validationLines);
+          if (!remainingCheck.valid) {
+            throw new BadRequestException(remainingCheck.error);
+          }
         }
       }
 
+      const sequenceDocType =
+        invoiceType === InvoiceType.SALES_RETURN
+          ? InvoiceType.CREDIT_NOTE
+          : invoiceType;
+      const sequenceYear = (
+        dto.invoiceDate ? new Date(dto.invoiceDate) : new Date()
+      ).getUTCFullYear();
       const sequence = await tx.documentSequence.upsert({
         where: {
           businessId_branchId_documentType: {
             businessId,
             branchId,
-            documentType: invoiceType,
+            documentType: sequenceDocType,
           },
         },
         create: {
           businessId,
           branchId,
-          documentType: invoiceType,
+          documentType: sequenceDocType,
           prefix:
-            invoiceType === InvoiceType.PROFORMA
+            sequenceDocType === InvoiceType.PROFORMA
               ? "PI-"
-              : invoiceType === InvoiceType.DELIVERY_CHALLAN
+              : sequenceDocType === InvoiceType.DELIVERY_CHALLAN
                 ? "DC-"
-                : invoiceType === InvoiceType.SALES_RETURN
-                  ? "SR-"
-                  : invoiceType === InvoiceType.CREDIT_NOTE
-                    ? "CN-"
-                    : invoiceType === InvoiceType.DEBIT_NOTE
-                      ? "DN-"
-                      : invoiceType === InvoiceType.BILL_OF_SUPPLY
-                        ? "BOS-"
-                        : `${invoiceType.replace(/_/g, "")}-`,
+                : sequenceDocType === InvoiceType.CREDIT_NOTE
+                  ? `CN-${sequenceYear}-`
+                  : sequenceDocType === InvoiceType.DEBIT_NOTE
+                    ? "DN-"
+                    : sequenceDocType === InvoiceType.BILL_OF_SUPPLY
+                      ? "BOS-"
+                      : `${sequenceDocType.replace(/_/g, "")}-`,
           nextNumber: 1002,
         },
         update: { nextNumber: { increment: 1 } },
@@ -1150,42 +1643,168 @@ export class SalesService {
         );
       }
 
-      const stockResult = shouldUpdateStock
-        ? await this.applySalesStockUpdates(tx, {
-            businessId,
-            preferredBranchId: resolvedBranchId,
-            invoiceType,
-            invoiceNumber,
-            items: gstCalculation.items.map((item) => ({
-              variantId: item.id,
-              name: item.name,
-              quantity: item.quantity,
-              purchasePrice: variantPurchasePriceMap.get(item.id) || 0,
-            })),
-          })
-        : {
-            totalCogs: billedFromDeliveryChallan
-              ? await this.computeDeliveryChallanCogs(
-                  tx,
-                  relatedInvoice!.id,
-                  resolvedBranchId,
-                  gstCalculation.items.map((item) => ({
-                    variantId: item.id,
-                    quantity: item.quantity,
-                    purchasePrice: variantPurchasePriceMap.get(item.id) || 0,
-                  })),
-                )
-              : 0,
-            movements: [] as Array<{
-              branchId: string;
-              variantId: string;
-              type: StockMovementType;
-              quantity: number;
-              unitCost: number;
-              totalCost: number;
-              notes: string;
-            }>,
-          };
+      let salesReturnResalableCogs = 0;
+      let salesReturnWriteOffCogs = 0;
+      let stockResult: {
+        totalCogs: number;
+        movements: Array<{
+          branchId: string;
+          variantId: string;
+          type: StockMovementType;
+          quantity: number;
+          unitCost: number;
+          totalCost: number;
+          notes: string;
+        }>;
+      };
+
+      if (isSalesReturn && !isDraftDocument) {
+        const origOutMovements =
+          relatedInvoice && typeof tx.stockMovement?.findMany === "function"
+            ? await tx.stockMovement.findMany({
+                where: {
+                  referenceId: relatedInvoice.id,
+                  type: StockMovementType.OUT_SALE,
+                },
+                select: { variantId: true, quantity: true, totalCost: true },
+              })
+            : [];
+        const origCostMap = new Map<string, number>();
+        const origQtySumMap = new Map<string, number>();
+        const origCostSumMap = new Map<string, number>();
+        for (const mov of origOutMovements || []) {
+          origQtySumMap.set(
+            mov.variantId,
+            (origQtySumMap.get(mov.variantId) || 0) + Number(mov.quantity || 0),
+          );
+          origCostSumMap.set(
+            mov.variantId,
+            (origCostSumMap.get(mov.variantId) || 0) + Number(mov.totalCost || 0),
+          );
+        }
+        for (const [vid, qtySum] of origQtySumMap.entries()) {
+          if (qtySum > 0) {
+            origCostMap.set(vid, roundMoney((origCostSumMap.get(vid) || 0) / qtySum));
+          }
+        }
+
+        const returnBranch = dto.returnBranchId || resolvedBranchId;
+        const movements: typeof stockResult.movements = [];
+        for (let idx = 0; idx < gstCalculation.items.length; idx++) {
+          const calcItem = gstCalculation.items[idx];
+          const dtoItem = dto.items[idx];
+          const cond =
+            (dtoItem?.itemCondition as SalesReturnItemCondition | undefined) ||
+            (stockTreatment === "Damaged"
+              ? SalesReturnItemCondition.DAMAGED
+              : SalesReturnItemCondition.RESALABLE);
+          const qty = roundQuantity(Number(calcItem.quantity || 0));
+          if (qty <= 0) continue;
+
+          let unitCost = origCostMap.get(calcItem.id);
+          if (unitCost === undefined) {
+            const bal = await tx.stockBalance.findUnique({
+              where: {
+                branchId_variantId: {
+                  branchId: returnBranch,
+                  variantId: calcItem.id,
+                },
+              },
+            });
+            unitCost = roundMoney(
+              resolveSalesInventoryUnitCost(
+                bal,
+                variantPurchasePriceMap.get(calcItem.id) || 0,
+              ),
+            );
+          }
+          const lineCost = roundMoney(qty * unitCost);
+
+          if (cond === SalesReturnItemCondition.RESALABLE) {
+            salesReturnResalableCogs = roundMoney(
+              salesReturnResalableCogs + lineCost,
+            );
+            const balance = await tx.stockBalance.findUnique({
+              where: {
+                branchId_variantId: {
+                  branchId: returnBranch,
+                  variantId: calcItem.id,
+                },
+              },
+            });
+            if (balance) {
+              await tx.stockBalance.update({
+                where: { id: balance.id },
+                data: { quantity: { increment: qty } },
+              });
+            } else {
+              await tx.stockBalance.create({
+                data: {
+                  branchId: returnBranch,
+                  variantId: calcItem.id,
+                  quantity: qty,
+                  averageCost: unitCost,
+                },
+              });
+            }
+            movements.push({
+              branchId: returnBranch,
+              variantId: calcItem.id,
+              type: StockMovementType.RETURN_IN_CREDIT_NOTE,
+              quantity: qty,
+              unitCost,
+              totalCost: lineCost,
+              notes: `Resalable return against ${invoiceNumber}`,
+            });
+          } else {
+            salesReturnWriteOffCogs = roundMoney(
+              salesReturnWriteOffCogs + lineCost,
+            );
+          }
+        }
+        stockResult = {
+          totalCogs: roundMoney(salesReturnResalableCogs + salesReturnWriteOffCogs),
+          movements,
+        };
+      } else {
+        stockResult = shouldUpdateStock
+          ? await this.applySalesStockUpdates(tx, {
+              businessId,
+              preferredBranchId: resolvedBranchId,
+              invoiceType,
+              invoiceNumber,
+              isStockOutOverride: isDebitStockOut,
+              items: gstCalculation.items.map((item) => ({
+                variantId: item.id,
+                name: item.name,
+                quantity: item.quantity,
+                purchasePrice: variantPurchasePriceMap.get(item.id) || 0,
+              })),
+            })
+          : {
+              totalCogs: billedFromDeliveryChallan
+                ? await this.computeDeliveryChallanCogs(
+                    tx,
+                    relatedInvoice!.id,
+                    resolvedBranchId,
+                    gstCalculation.items.map((item) => ({
+                      variantId: item.id,
+                      quantity: item.quantity,
+                      purchasePrice: variantPurchasePriceMap.get(item.id) || 0,
+                    })),
+                  )
+                : 0,
+              movements: [] as Array<{
+                branchId: string;
+                variantId: string;
+                type: StockMovementType;
+                quantity: number;
+                unitCost: number;
+                totalCost: number;
+                notes: string;
+              }>,
+            };
+      }
 
       let journalEntryId: string | null = null;
       if (shouldPostAccounting) {
@@ -1206,7 +1825,12 @@ export class SalesService {
           netTotal: gstCalculation.netTotal,
           isInterState: gstCalculation.isInterState,
           chargeBreakdown: salesChargeBreakdown,
-          cogsAmount: stockResult.totalCogs,
+          cogsAmount: isSalesReturn
+            ? salesReturnResalableCogs
+            : stockResult.totalCogs,
+          writeOffCogsAmount: isSalesReturn ? salesReturnWriteOffCogs : 0,
+          debitNoteReason: normalizedDebitReason,
+          additionalChargeLines: additionalChargeLines || [],
         });
       }
 
@@ -1244,8 +1868,12 @@ export class SalesService {
           sgstAmount: gstCalculation.totalSgst * (isCreditDocument ? -1 : 1),
           igstAmount: gstCalculation.totalIgst * (isCreditDocument ? -1 : 1),
           totalTax: gstCalculation.totalTax * (isCreditDocument ? -1 : 1),
+          productGstAmount:
+            gstCalculation.productTotalTax * (isCreditDocument ? -1 : 1),
+          freightGstAmount:
+            gstCalculation.freightTotalTax * (isCreditDocument ? -1 : 1),
           discountAmount:
-            (dto.discountAmount || 0) * (isCreditDocument ? -1 : 1),
+            effectiveInvoiceDiscount * (isCreditDocument ? -1 : 1),
           additionalCharges: additionalCharges * (isCreditDocument ? -1 : 1),
           additionalChargeLines: additionalChargeLines
             ? (additionalChargeLines.map((charge) => ({
@@ -1265,22 +1893,32 @@ export class SalesService {
               : 0,
           billingAddress: dto.billingAddress || undefined,
           reasonCode:
+            normalizedReturnReason ||
+            normalizedDebitReason ||
             dto.reasonCode ||
             (dto.deliveryMetadata as any)?.creditNoteReason ||
+            (dto.deliveryMetadata as any)?.debitNoteReason ||
             undefined,
           physicalReturn:
-            invoiceType === InvoiceType.CREDIT_NOTE ? isCreditPhysicalReturn : false,
+            invoiceType === InvoiceType.CREDIT_NOTE
+              ? isCreditPhysicalReturn
+              : isSalesReturn,
           stockDisposition:
             invoiceType === InvoiceType.CREDIT_NOTE ? creditStockDisposition : undefined,
           returnBranchId: dto.returnBranchId || undefined,
           returnDate: dto.returnDate ? new Date(dto.returnDate) : undefined,
           gstAdjustmentEligible: dto.gstAdjustmentEligible !== false,
-          settlementMethod: dto.settlementMethod || undefined,
+          settlementMethod:
+            normalizedReturnSettlement || dto.settlementMethod || undefined,
           settlementStatus: isCreditDocument ? "UNSETTLED" : undefined,
           settledAmount: 0,
-          deliveryMetadata: dto.deliveryMetadata
-            ? (dto.deliveryMetadata as Prisma.InputJsonValue)
-            : undefined,
+          deliveryMetadata:
+            dto.deliveryMetadata || gstTimeLimitWarning
+              ? ({
+                  ...(dto.deliveryMetadata || {}),
+                  ...(gstTimeLimitWarning ? { gstTimeLimitWarning } : {}),
+                } as Prisma.InputJsonValue)
+              : undefined,
           notes: dto.notes,
           terms: dto.terms,
         },
@@ -1364,16 +2002,16 @@ export class SalesService {
       }
 
       // 5. Create Line Items and Record Inventory Movements
-      for (const item of gstCalculation.items) {
+      for (let idx = 0; idx < gstCalculation.items.length; idx++) {
+        const item = gstCalculation.items[idx];
+        const dtoLine = dto.items[idx] || dto.items.find((line) => line.variantId === item.id);
         await tx.salesInvoiceItem.create({
           data: {
             salesInvoiceId: invoice.id,
             variantId: item.id,
-            description:
-              dto.items.find((line) => line.variantId === item.id)?.description?.trim() ||
-              undefined,
-            unitName: dto.items.find((line) => line.variantId === item.id)
-              ?.unitName,
+            description: dtoLine?.description?.trim() || undefined,
+            unitName: dtoLine?.unitName,
+            itemCondition: dtoLine?.itemCondition || undefined,
             quantity: item.quantity,
             unitPrice: item.unitPrice,
             discountAmount: item.discountAmount || 0,
@@ -1393,6 +2031,220 @@ export class SalesService {
             referenceId: invoice.id,
           },
         });
+      }
+
+      if (isSalesReturn && !isDraftDocument && normalizedReturnSettlement) {
+        const creditValue = roundMoney(gstCalculation.netTotal);
+        // Compute customer's unpaid receivable before this return
+        const openInvoices =
+          typeof tx.salesInvoice?.findMany === "function"
+            ? await tx.salesInvoice.findMany({
+                where: {
+                  customerId: customer.id,
+                  branch: { businessId },
+                  id: { not: invoice.id },
+                  documentStatus: DocumentStatus.POSTED,
+                  cancelledAt: null,
+                  invoiceType: {
+                    in: [
+                      InvoiceType.TAX_INVOICE,
+                      InvoiceType.BILL_OF_SUPPLY,
+                      InvoiceType.NON_GST,
+                      InvoiceType.POS_RECEIPT,
+                      InvoiceType.DEBIT_NOTE,
+                    ],
+                  },
+                },
+                select: { id: true, grandTotal: true, paidAmount: true },
+              })
+            : [];
+        const customerOutstandingBefore = roundMoney(
+          openInvoices.reduce(
+            (sum: number, inv: any) =>
+              sum + Math.max(0, Number(inv.grandTotal || 0) - Number(inv.paidAmount || 0)),
+            0,
+          ),
+        );
+
+        if (
+          normalizedReturnSettlement ===
+          SalesReturnSettlementMethod.CREDIT_TO_ACCOUNT
+        ) {
+          if (creditValue > customerOutstandingBefore + 0.005) {
+            throw new BadRequestException(
+              `Credit note value (₹${creditValue.toFixed(2)}) exceeds customer's unpaid balance (₹${customerOutstandingBefore.toFixed(2)}). Choose Bank Refund, Cash Refund, or Keep as Customer Credit for the excess.`,
+            );
+          }
+        } else if (
+          normalizedReturnSettlement === SalesReturnSettlementMethod.REFUND_BANK ||
+          normalizedReturnSettlement === SalesReturnSettlementMethod.REFUND_CASH
+        ) {
+          const isCash =
+            normalizedReturnSettlement === SalesReturnSettlementMethod.REFUND_CASH;
+          const arAcc = await this.accounting.resolveSystemAccount(
+            tx,
+            businessId,
+            "AR_CONTROL",
+            "1030",
+          );
+          const settleAcc = await this.accounting.resolveSettlementAccount(
+            tx,
+            businessId,
+            isCash ? PaymentMode.CASH : PaymentMode.BANK_TRANSFER,
+          );
+          if (!settleAcc) {
+            throw new BadRequestException(
+              `Default ${isCash ? "Cash" : "Bank"} account must be configured for refund`,
+            );
+          }
+          if (isCash && typeof tx.journalLine?.findMany === "function") {
+            const cashLines = await tx.journalLine.findMany({
+              where: {
+                accountId: settleAcc.id,
+                journalEntry: { isPosted: true },
+              },
+              select: { debit: true, credit: true },
+            });
+            const cashBalance = roundMoney(
+              (cashLines || []).reduce(
+                (s: number, l: any) => s + Number(l.debit || 0) - Number(l.credit || 0),
+                0,
+              ),
+            );
+            if (cashBalance + 0.005 < creditValue) {
+              throw new BadRequestException(
+                `Insufficient Cash on Hand balance (₹${cashBalance.toFixed(2)}) for refund of ₹${creditValue.toFixed(2)}`,
+              );
+            }
+          }
+          await this.accounting.createBalancedJournal(tx, {
+            businessId,
+            entryNumber: `JRN-REF-${invoiceNumber}`,
+            date: dto.invoiceDate ? new Date(dto.invoiceDate) : new Date(),
+            branchId: resolvedBranchId,
+            narration: `Sales return refund for ${invoiceNumber}`,
+            reference: invoiceNumber,
+            sourceType: "CUSTOMER_REFUND",
+            sourceId: invoice.id,
+            idempotencyKey: `sales-return-refund:${invoice.id}`,
+            lines: [
+              {
+                accountId: arAcc.id,
+                debit: creditValue,
+                credit: 0,
+                partyType: "CUSTOMER",
+                partyId: customer.id,
+                notes: `Refund to ${customer.name}`,
+              },
+              {
+                accountId: settleAcc.id,
+                debit: 0,
+                credit: creditValue,
+                notes: `Refund via ${isCash ? "Cash" : "Bank"}`,
+              },
+            ],
+          });
+          await tx.salesInvoice.update({
+            where: { id: invoice.id },
+            data: {
+              settledAmount: creditValue,
+              settlementStatus: "SETTLED",
+            },
+          });
+        } else if (
+          normalizedReturnSettlement ===
+          SalesReturnSettlementMethod.KEEP_AS_CUSTOMER_CREDIT
+        ) {
+          const excessCredit = roundMoney(
+            Math.max(0, creditValue - Math.max(0, customerOutstandingBefore)),
+          );
+          if (excessCredit > 0.005) {
+            const arAcc = await this.accounting.resolveSystemAccount(
+              tx,
+              businessId,
+              "AR_CONTROL",
+              "1030",
+            );
+            const custCreditAcc = await this.accounting.resolveSystemAccount(
+              tx,
+              businessId,
+              "CUSTOMER_CREDIT_BALANCE",
+              "2030",
+            );
+            await this.accounting.createBalancedJournal(tx, {
+              businessId,
+              entryNumber: `JRN-CRD-${invoiceNumber}`,
+              date: dto.invoiceDate ? new Date(dto.invoiceDate) : new Date(),
+              branchId: resolvedBranchId,
+              narration: `Customer credit advance from ${invoiceNumber}`,
+              reference: invoiceNumber,
+              sourceType: "CUSTOMER_CREDIT",
+              sourceId: invoice.id,
+              idempotencyKey: `sales-return-credit:${invoice.id}`,
+              lines: [
+                {
+                  accountId: arAcc.id,
+                  debit: excessCredit,
+                  credit: 0,
+                  partyType: "CUSTOMER",
+                  partyId: customer.id,
+                  notes: `Excess credit moved to Customer Advances`,
+                },
+                {
+                  accountId: custCreditAcc.id,
+                  debit: 0,
+                  credit: excessCredit,
+                  partyType: "CUSTOMER",
+                  partyId: customer.id,
+                  notes: `Available customer advance`,
+                },
+              ],
+            });
+          }
+          await tx.salesInvoice.update({
+            where: { id: invoice.id },
+            data: {
+              settledAmount: creditValue,
+              settlementStatus: "CUSTOMER_CREDIT",
+            },
+          });
+        }
+
+        // Update original invoice returnedQuantity counters and returnStatus
+        if (relatedInvoice && typeof tx.salesInvoiceItem?.updateMany === "function") {
+          for (const retItem of gstCalculation.items) {
+            await tx.salesInvoiceItem.updateMany({
+              where: {
+                salesInvoiceId: relatedInvoice.id,
+                variantId: retItem.id,
+              },
+              data: { returnedQuantity: { increment: retItem.quantity } },
+            });
+          }
+          const updatedOrigItems = await tx.salesInvoiceItem.findMany({
+            where: { salesInvoiceId: relatedInvoice.id },
+            select: { quantity: true, returnedQuantity: true },
+          });
+          const totalInvoicedQty = updatedOrigItems.reduce(
+            (s: number, it: any) => s + Number(it.quantity || 0),
+            0,
+          );
+          const totalReturnedQty = updatedOrigItems.reduce(
+            (s: number, it: any) => s + Number(it.returnedQuantity || 0),
+            0,
+          );
+          if (totalInvoicedQty > 0 && totalReturnedQty > 0) {
+            await tx.salesInvoice.update({
+              where: { id: relatedInvoice.id },
+              data: {
+                returnStatus:
+                  totalReturnedQty >= totalInvoicedQty - 0.0001
+                    ? "FULLY_RETURNED"
+                    : "PARTIALLY_RETURNED",
+              },
+            });
+          }
+        }
       }
 
       if (
@@ -1881,6 +2733,8 @@ export class SalesService {
           sgstAmount: gstCalculation.totalSgst,
           igstAmount: gstCalculation.totalIgst,
           totalTax: gstCalculation.totalTax,
+          productGstAmount: gstCalculation.productTotalTax,
+          freightGstAmount: gstCalculation.freightTotalTax,
           discountAmount: dto.discountAmount || 0,
           additionalCharges,
           additionalChargeLines: additionalChargeLines
@@ -2323,6 +3177,15 @@ export class SalesService {
         "Refund or reverse recorded payments before cancelling this document",
       );
     }
+    if (
+      (invoice.invoiceType === InvoiceType.CREDIT_NOTE ||
+        invoice.invoiceType === InvoiceType.SALES_RETURN) &&
+      Number(invoice.settledAmount || 0) > 0.005
+    ) {
+      throw new BadRequestException(
+        "Reverse or unapply credit note settlements before cancelling this credit note",
+      );
+    }
 
     const wasPosted = invoice.documentStatus === DocumentStatus.POSTED;
     const stockTreatment =
@@ -2332,8 +3195,11 @@ export class SalesService {
       wasPosted &&
       (STOCK_OUT_DOCUMENT_TYPES.has(invoice.invoiceType) ||
         (STOCK_IN_DOCUMENT_TYPES.has(invoice.invoiceType) &&
-          (invoice.invoiceType !== InvoiceType.SALES_RETURN ||
-            stockTreatment === "Restock")));
+          (invoice.invoiceType === InvoiceType.CREDIT_NOTE
+            ? Boolean(invoice.physicalReturn) &&
+              invoice.stockDisposition === "RESTOCK_SELLABLE"
+            : invoice.invoiceType !== InvoiceType.SALES_RETURN ||
+              stockTreatment === "Restock")));
 
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.salesInvoice.update({
@@ -2525,6 +3391,7 @@ export class SalesService {
       preferredBranchId: string;
       invoiceType: string;
       invoiceNumber: string;
+      isStockOutOverride?: boolean;
       items: Array<{
         variantId: string;
         name?: string;
@@ -2533,8 +3400,16 @@ export class SalesService {
       }>;
     },
   ) {
-    const { businessId, preferredBranchId, invoiceType, invoiceNumber, items } = params;
-    const isStockOut = STOCK_OUT_DOCUMENT_TYPES.has(invoiceType);
+    const {
+      businessId,
+      preferredBranchId,
+      invoiceType,
+      invoiceNumber,
+      isStockOutOverride,
+      items,
+    } = params;
+    const isStockOut =
+      Boolean(isStockOutOverride) || STOCK_OUT_DOCUMENT_TYPES.has(invoiceType);
     const movements: Array<{
       branchId: string;
       variantId: string;
@@ -2700,6 +3575,14 @@ export class SalesService {
       isInterState: boolean;
       chargeBreakdown: ReturnType<typeof getSalesChargeBreakdown>;
       cogsAmount?: number;
+      writeOffCogsAmount?: number;
+      debitNoteReason?: DebitNoteReasonCode;
+      additionalChargeLines?: Array<{
+        type?: string;
+        name?: string;
+        amount: number;
+        gstRate?: number;
+      }>;
     },
   ): Promise<string | null> {
     const {
@@ -2722,55 +3605,110 @@ export class SalesService {
       isInterState,
       chargeBreakdown,
       cogsAmount,
+      writeOffCogsAmount,
+      debitNoteReason,
+      additionalChargeLines = [],
     } = params;
 
     const effectiveCogsAmount = roundMoney(Math.max(0, Number(cogsAmount || 0)));
-    const shouldPostPerpetualCogs =
-      effectiveCogsAmount > 0 && (await this.isPerpetualInventory(tx, businessId));
+    const effectiveWriteOffCogs = roundMoney(
+      Math.max(0, Number(writeOffCogsAmount || 0)),
+    );
+    const isPerpetual =
+      (effectiveCogsAmount > 0 || effectiveWriteOffCogs > 0) &&
+      (await this.isPerpetualInventory(tx, businessId));
+    const shouldPostPerpetualCogs = effectiveCogsAmount > 0 && isPerpetual;
+    const shouldPostWriteOffCogs = effectiveWriteOffCogs > 0 && isPerpetual;
 
-    const [arAcc, salesAcc, freightAcc, cgstAcc, sgstAcc, igstAcc, roundAcc, cogsAcc, inventoryAcc] =
-      await Promise.all([
-        this.accounting.resolveSystemAccount(
-          tx,
-          businessId,
-          "AR_CONTROL",
-          "1030",
-        ),
-        incomeAccountId
-          ? tx.chartOfAccount.findFirst({ where: { id: incomeAccountId, businessId, isActive: true } })
-          : isCreditDocument && typeof this.accounting.findSystemAccount === "function"
-            ? this.accounting
-                .findSystemAccount(tx, businessId, "SALES_RETURN", "4040")
-                .then(
-                  (acc) =>
-                    acc ||
-                    this.accounting.resolveSystemAccount(
-                      tx,
-                      businessId,
-                      "SALES_REVENUE",
-                      "4010",
-                    ),
-                )
-            : this.accounting.resolveSystemAccount(
-                tx,
-                businessId,
-                "SALES_REVENUE",
-                "4010",
-              ),
-        chargeBreakdown.freightChargeBase > 0
-          ? this.accounting.findSystemAccount(tx, businessId, "FREIGHT_CHARGES", "4030")
-          : Promise.resolve(null),
-        this.accounting.findSystemAccount(tx, businessId, "OUTPUT_CGST", "2021"),
-        this.accounting.findSystemAccount(tx, businessId, "OUTPUT_SGST", "2022"),
-        this.accounting.findSystemAccount(tx, businessId, "OUTPUT_IGST", "2023"),
-        this.accounting.findSystemAccount(tx, businessId, "ROUNDING", "5090"),
-        shouldPostPerpetualCogs
-          ? this.accounting.findSystemAccount(tx, businessId, "COGS", "5010")
-          : Promise.resolve(null),
-        shouldPostPerpetualCogs
-          ? this.accounting.findSystemAccount(tx, businessId, "INVENTORY", "1020")
-          : Promise.resolve(null),
-      ]);
+    const [
+      arAcc,
+      salesAcc,
+      freightAcc,
+      serviceAcc,
+      otherIncomeAcc,
+      cgstAcc,
+      sgstAcc,
+      igstAcc,
+      roundAcc,
+      cogsAcc,
+      inventoryAcc,
+      writeOffAcc,
+    ] = await Promise.all([
+      this.accounting.resolveSystemAccount(
+        tx,
+        businessId,
+        "AR_CONTROL",
+        "1030",
+      ),
+      incomeAccountId
+        ? tx.chartOfAccount.findFirst({
+            where: { id: incomeAccountId, businessId, isActive: true },
+          })
+        : isCreditDocument
+          ? this.accounting.resolveSystemAccount(
+              tx,
+              businessId,
+              "SALES_RETURN",
+              "4015",
+            )
+          : this.accounting.resolveSystemAccount(
+              tx,
+              businessId,
+              "SALES_REVENUE",
+              "4010",
+            ),
+      chargeBreakdown.freightChargeBase > 0
+        ? this.accounting.resolveSystemAccount(
+            tx,
+            businessId,
+            "FREIGHT_CHARGES",
+            "4030",
+          )
+        : Promise.resolve(null),
+      invoiceType === InvoiceType.DEBIT_NOTE &&
+      debitNoteReason === DebitNoteReasonCode.ADDITIONAL_CHARGES
+        ? this.accounting.resolveSystemAccount(
+            tx,
+            businessId,
+            "SERVICE_INCOME",
+            "4020",
+          )
+        : Promise.resolve(null),
+      invoiceType === InvoiceType.DEBIT_NOTE &&
+      debitNoteReason === DebitNoteReasonCode.ADDITIONAL_CHARGES
+        ? this.accounting.resolveSystemAccount(
+            tx,
+            businessId,
+            "OTHER_INCOME",
+            "4040",
+          )
+        : Promise.resolve(null),
+      this.accounting.findSystemAccount(tx, businessId, "OUTPUT_CGST", "2021"),
+      this.accounting.findSystemAccount(tx, businessId, "OUTPUT_SGST", "2022"),
+      this.accounting.findSystemAccount(tx, businessId, "OUTPUT_IGST", "2023"),
+      roundOffAmount !== 0
+        ? this.accounting.resolveSystemAccount(
+            tx,
+            businessId,
+            "ROUNDING",
+            "5090",
+          )
+        : this.accounting.findSystemAccount(tx, businessId, "ROUNDING", "5090"),
+      shouldPostPerpetualCogs || shouldPostWriteOffCogs
+        ? this.accounting.resolveSystemAccount(tx, businessId, "COGS", "5010")
+        : Promise.resolve(null),
+      shouldPostPerpetualCogs
+        ? this.accounting.resolveSystemAccount(tx, businessId, "INVENTORY", "1020")
+        : Promise.resolve(null),
+      shouldPostWriteOffCogs
+        ? this.accounting.resolveSystemAccount(
+            tx,
+            businessId,
+            "INVENTORY_WRITE_OFF",
+            "5060",
+          )
+        : Promise.resolve(null),
+    ]);
     if (!arAcc || !salesAcc) {
       throw new BadRequestException(
         "Accounts receivable and sales revenue accounts must be configured",
@@ -2796,9 +3734,25 @@ export class SalesService {
       targetSalesAccountId = exemptSalesAcc.id;
     }
 
-    const itemsTaxable = roundMoney(
-      Math.max(0, totalTaxable - chargeBreakdown.taxableChargeBase),
-    );
+    const isDebitOtherCustomIncome =
+      invoiceType === InvoiceType.DEBIT_NOTE &&
+      debitNoteReason === DebitNoteReasonCode.OTHER &&
+      Boolean(incomeAccountId);
+    const itemsTaxable = isDebitOtherCustomIncome
+      ? roundMoney(
+          Math.max(
+            0,
+            totalTaxable -
+              chargeBreakdown.taxableChargeBase +
+              chargeBreakdown.freightChargeBase,
+          ),
+        )
+      : roundMoney(
+          Math.max(0, totalTaxable - chargeBreakdown.taxableChargeBase),
+        );
+    const effectiveFreightChargeBase = isDebitOtherCustomIncome
+      ? 0
+      : chargeBreakdown.freightChargeBase;
     const invoiceArTotal = roundMoney(netTotal);
 
     const lines: Array<{
@@ -2820,7 +3774,9 @@ export class SalesService {
         narration:
           invoiceType === InvoiceType.BILL_OF_SUPPLY
             ? `Bill of Supply ${invoiceNumber} issued to ${customer.name}`
-            : `Sales Invoice ${invoiceNumber} issued to ${customer.name}`,
+            : invoiceType === InvoiceType.DEBIT_NOTE
+              ? `Debit Note ${invoiceNumber} issued to ${customer.name}`
+              : `Sales Invoice ${invoiceNumber} issued to ${customer.name}`,
         reference: invoiceNumber,
         sourceType: "SALES_INVOICE",
         ...(sourceId ? { sourceId } : {}),
@@ -2863,21 +3819,78 @@ export class SalesService {
       });
     }
 
-    if (chargeBreakdown.freightChargeBase > 0) {
-      if (!freightAcc) {
-        throw new BadRequestException(
-          "Freight Charges account must be configured",
-        );
+    if (effectiveFreightChargeBase > 0) {
+      if (
+        invoiceType === InvoiceType.DEBIT_NOTE &&
+        debitNoteReason === DebitNoteReasonCode.ADDITIONAL_CHARGES &&
+        additionalChargeLines.length > 0
+      ) {
+        const groupedCredits = new Map<
+          string,
+          { accountId: string; amount: number; label: string }
+        >();
+        for (const ch of additionalChargeLines) {
+          const amt = roundMoney(Number(ch.amount || 0));
+          if (amt <= 0) continue;
+          const labelKey = `${ch.type || ""} ${ch.name || ""}`.toLowerCase();
+          let targetAcc = otherIncomeAcc || freightAcc;
+          let label = "Other Income billed to customer";
+          if (
+            labelKey.includes("freight") ||
+            labelKey.includes("delivery")
+          ) {
+            targetAcc = freightAcc;
+            label = "Freight Charges billed to customer";
+          } else if (
+            labelKey.includes("installation") ||
+            labelKey.includes("service")
+          ) {
+            targetAcc = serviceAcc || otherIncomeAcc || freightAcc;
+            label = "Service Income billed to customer";
+          }
+          if (!targetAcc) {
+            throw new BadRequestException(
+              "Income account for additional charges must be configured",
+            );
+          }
+          const existing = groupedCredits.get(targetAcc.id);
+          if (existing) {
+            existing.amount = roundMoney(existing.amount + amt);
+          } else {
+            groupedCredits.set(targetAcc.id, {
+              accountId: targetAcc.id,
+              amount: amt,
+              label,
+            });
+          }
+        }
+        for (const entry of groupedCredits.values()) {
+          if (entry.amount > 0) {
+            lines.push({
+              journalEntryId: journal.id,
+              accountId: entry.accountId,
+              debit: 0,
+              credit: entry.amount,
+              notes: entry.label,
+            });
+          }
+        }
+      } else {
+        if (!freightAcc) {
+          throw new BadRequestException(
+            "Freight Charges account must be configured",
+          );
+        }
+        lines.push({
+          journalEntryId: journal.id,
+          accountId: freightAcc.id,
+          debit: isCreditDocument ? chargeBreakdown.freightChargeBase : 0,
+          credit: isCreditDocument ? 0 : chargeBreakdown.freightChargeBase,
+          notes: isCreditDocument
+            ? "Freight Charges reversal"
+            : "Freight Charges billed to customer",
+        });
       }
-      lines.push({
-        journalEntryId: journal.id,
-        accountId: freightAcc.id,
-        debit: isCreditDocument ? chargeBreakdown.freightChargeBase : 0,
-        credit: isCreditDocument ? 0 : chargeBreakdown.freightChargeBase,
-        notes: isCreditDocument
-          ? "Freight Charges reversal"
-          : "Freight Charges billed to customer",
-      });
     }
 
     if (isInterState && igstAcc && totalIgst > 0) {
@@ -2937,6 +3950,23 @@ export class SalesService {
         debit: isCreditDocument ? effectiveCogsAmount : 0,
         credit: isCreditDocument ? 0 : effectiveCogsAmount,
         notes: isCreditDocument ? "Inventory restocked on sales return" : "Inventory reduction on sale",
+      });
+    }
+
+    if (shouldPostWriteOffCogs && cogsAcc && writeOffAcc) {
+      lines.push({
+        journalEntryId: journal.id,
+        accountId: writeOffAcc.id,
+        debit: effectiveWriteOffCogs,
+        credit: 0,
+        notes: "Damaged / scrap stock write-off on sales return",
+      });
+      lines.push({
+        journalEntryId: journal.id,
+        accountId: cogsAcc.id,
+        debit: 0,
+        credit: effectiveWriteOffCogs,
+        notes: "COGS reversal for damaged / scrap return",
       });
     }
 
@@ -3453,6 +4483,7 @@ export class SalesService {
         );
       }
 
+      let targetInvoiceNumber: string | undefined;
       if (dto.settlementMethod === "ADJUST_OUTSTANDING") {
         const targetId = dto.allocateToInvoiceId || creditNote.relatedInvoiceId;
         if (!targetId) {
@@ -3471,6 +4502,7 @@ export class SalesService {
         if (!targetInvoice) {
           throw new NotFoundException("Target invoice for adjustment not found");
         }
+        targetInvoiceNumber = targetInvoice.invoiceNumber;
         const targetBalance = roundMoney(
           Math.max(
             0,
@@ -3494,9 +4526,11 @@ export class SalesService {
         });
       } else if (
         dto.settlementMethod === "CASH_REFUND" ||
-        dto.settlementMethod === "BANK_REFUND"
+        dto.settlementMethod === "BANK_REFUND" ||
+        dto.settlementMethod === "UPI_REFUND"
       ) {
         const isCash = dto.settlementMethod === "CASH_REFUND";
+        const isUpi = dto.settlementMethod === "UPI_REFUND";
         const arAcc = await this.accounting.resolveSystemAccount(
           tx,
           businessId,
@@ -3510,7 +4544,11 @@ export class SalesService {
           : await this.accounting.resolveSettlementAccount(
               tx,
               businessId,
-              isCash ? PaymentMode.CASH : PaymentMode.BANK_TRANSFER,
+              isCash
+                ? PaymentMode.CASH
+                : isUpi
+                  ? PaymentMode.UPI
+                  : PaymentMode.BANK_TRANSFER,
             );
         if (!settleAcc) {
           throw new BadRequestException("Selected refund account was not found");
@@ -3543,16 +4581,138 @@ export class SalesService {
               accountId: settleAcc.id,
               debit: "0.00",
               credit: amount.toFixed(2),
-              notes: dto.reference || `Refund via ${isCash ? "Cash" : "Bank"}`,
+              notes:
+                dto.reference ||
+                `Refund via ${isCash ? "Cash" : isUpi ? "UPI" : "Bank"}`,
             },
           ],
         });
+      } else if (dto.settlementMethod === "CREDIT_BALANCE") {
+        const arAcc = await this.accounting.resolveSystemAccount(
+          tx,
+          businessId,
+          "AR_CONTROL",
+          "1030",
+        );
+        const custCreditAcc = await this.accounting.resolveSystemAccount(
+          tx,
+          businessId,
+          "CUSTOMER_CREDIT_BALANCE",
+          "2030",
+        );
+        if (arAcc && custCreditAcc) {
+          const entryNumber = `JRN-CRD-${creditNote.invoiceNumber}-${Date.now().toString().slice(-4)}`;
+          await this.accounting.createBalancedJournal(tx, {
+            businessId,
+            entryNumber,
+            date: dto.settlementDate ? new Date(dto.settlementDate) : new Date(),
+            branchId: creditNote.branchId,
+            narration: `Customer credit balance retained from ${creditNote.invoiceNumber}`,
+            reference: dto.reference || creditNote.invoiceNumber,
+            sourceType: "CUSTOMER_CREDIT",
+            sourceId: creditNote.id,
+            idempotencyKey: `sales-cn-credit-bal:${creditNote.id}:${alreadySettled}:${amount}`,
+            createdById: userId,
+            lines: [
+              {
+                accountId: arAcc.id,
+                debit: amount.toFixed(2),
+                credit: "0.00",
+                partyType: "CUSTOMER",
+                partyId: creditNote.customerId,
+                notes: `Retained credit for ${creditNote.customer?.name || "Customer"}`,
+              },
+              {
+                accountId: custCreditAcc.id,
+                debit: "0.00",
+                credit: amount.toFixed(2),
+                partyType: "CUSTOMER",
+                partyId: creditNote.customerId,
+                notes: "Available customer credit balance",
+              },
+            ],
+          });
+        }
       }
+
+      const prevMeta =
+        creditNote.deliveryMetadata &&
+        typeof creditNote.deliveryMetadata === "object"
+          ? ({ ...(creditNote.deliveryMetadata as Record<string, any>) } as Record<
+              string,
+              any
+            >)
+          : {};
+      const isRefundType =
+        dto.settlementMethod === "CASH_REFUND" ||
+        dto.settlementMethod === "BANK_REFUND" ||
+        dto.settlementMethod === "UPI_REFUND";
+      const prevRefunded = roundMoney(
+        Number(prevMeta.refundedAmount ?? prevMeta.refundAmount ?? 0),
+      );
+      const prevAdjusted = roundMoney(Number(prevMeta.adjustedAmount ?? 0));
+      const prevCustCredit = roundMoney(
+        Number(prevMeta.customerCreditAmount ?? 0),
+      );
+      const nextRefunded = isRefundType
+        ? roundMoney(prevRefunded + amount)
+        : prevRefunded;
+      const nextAdjusted =
+        dto.settlementMethod === "ADJUST_OUTSTANDING"
+          ? roundMoney(prevAdjusted + amount)
+          : prevAdjusted;
+      const nextCustCredit =
+        dto.settlementMethod === "CREDIT_BALANCE"
+          ? roundMoney(prevCustCredit + amount)
+          : prevCustCredit;
+
+      let actorName = "User";
+      if (userId && typeof (tx as any).user?.findUnique === "function") {
+        const actor = await (tx as any).user.findUnique({
+          where: { id: userId },
+          select: { firstName: true, lastName: true, email: true },
+        });
+        const fullName = [actor?.firstName, actor?.lastName]
+          .filter(Boolean)
+          .join(" ")
+          .trim();
+        actorName = fullName || actor?.email || actorName;
+      }
+
+      const historyEntry = {
+        id: `stl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        date: dto.settlementDate || new Date().toISOString().slice(0, 10),
+        type: dto.settlementMethod,
+        amount,
+        reference: dto.reference || "",
+        targetInvoiceId:
+          dto.settlementMethod === "ADJUST_OUTSTANDING"
+            ? dto.allocateToInvoiceId || creditNote.relatedInvoiceId || null
+            : null,
+        targetInvoiceNumber: targetInvoiceNumber || null,
+        userId: userId || null,
+        userName: actorName,
+        createdAt: new Date().toISOString(),
+      };
+
+      const nextMeta = {
+        ...prevMeta,
+        refundedAmount: nextRefunded,
+        refundAmount: nextRefunded,
+        adjustedAmount: nextAdjusted,
+        customerCreditAmount: nextCustCredit,
+        settlementHistory: [
+          ...(Array.isArray(prevMeta.settlementHistory)
+            ? prevMeta.settlementHistory
+            : []),
+          historyEntry,
+        ],
+      };
 
       const nextSettled = roundMoney(alreadySettled + amount);
       const nextStatus =
-        dto.settlementMethod === "CREDIT_BALANCE"
-          ? "UNAPPLIED"
+        dto.settlementMethod === "CREDIT_BALANCE" && nextSettled >= totalCredit - 0.005
+          ? "CUSTOMER_CREDIT"
           : nextSettled >= totalCredit - 0.005
             ? "SETTLED"
             : "PARTIAL";
@@ -3563,10 +4723,11 @@ export class SalesService {
           settlementMethod: dto.settlementMethod,
           settledAmount: nextSettled,
           settlementStatus: nextStatus,
+          deliveryMetadata: nextMeta as Prisma.InputJsonValue,
         },
       });
 
-      return updated;
+      return enrichInvoiceStatuses(updated);
     });
   }
 }

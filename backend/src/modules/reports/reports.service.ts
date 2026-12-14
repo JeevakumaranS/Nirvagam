@@ -716,6 +716,7 @@ export class ReportsService {
       stockSaleMovements,
       receivablesAsOfRaw,
       payablesAsOfRaw,
+      postedCreditNotesRaw,
     ] = await Promise.all([
       this.prisma.expense?.findMany
         ? this.prisma.expense.findMany({
@@ -908,6 +909,19 @@ export class ReportsService {
         },
         _sum: { balanceAmount: true },
       }),
+      this.prisma.salesInvoice?.findMany
+        ? this.prisma.salesInvoice.findMany({
+            where: {
+              ...salesWhere,
+              invoiceType: { in: [InvoiceType.CREDIT_NOTE, InvoiceType.SALES_RETURN] },
+            },
+            select: {
+              invoiceDate: true,
+              grandTotal: true,
+              deliveryMetadata: true,
+            },
+          })
+        : Promise.resolve([]),
     ]);
 
     // 1. Period Sales & Net Sales (Ex-GST)
@@ -1065,15 +1079,38 @@ export class ReportsService {
     const customerOpening = Number(customers._sum.openingBalance || 0);
     const supplierOpening = Number(suppliers._sum.openingBalance || 0);
 
+    let settledCreditAddBackAllTime = 0;
+    let settledCreditAddBackAsOf = 0;
+    for (const cn of postedCreditNotesRaw || []) {
+      const meta =
+        cn.deliveryMetadata && typeof cn.deliveryMetadata === 'object'
+          ? (cn.deliveryMetadata as Record<string, any>)
+          : {};
+      const refunded = Number(meta.refundedAmount ?? meta.refundAmount ?? 0);
+      const adjusted = Number(meta.adjustedAmount ?? 0);
+      const addBack = Math.min(
+        Math.abs(Number(cn.grandTotal || 0)),
+        Math.max(0, refunded + adjusted),
+      );
+      settledCreditAddBackAllTime += addBack;
+      if (!cn.invoiceDate || new Date(cn.invoiceDate).getTime() <= endDate.getTime()) {
+        settledCreditAddBackAsOf += addBack;
+      }
+    }
+
     const totalReceivables =
-      allTimeSalesTotal - Number(allTimeSales._sum.paidAmount || 0) + customerOpening;
+      allTimeSalesTotal -
+      Number(allTimeSales._sum.paidAmount || 0) +
+      customerOpening +
+      settledCreditAddBackAllTime;
     const totalPayables =
       allTimePurchasesTotal - Number(allTimePurchases._sum.paidAmount || 0) + supplierOpening;
 
     const customerOutstandingAsOf =
       Number(receivablesAsOfRaw._sum.grandTotal || 0) -
       Number(receivablesAsOfRaw._sum.paidAmount || 0) +
-      customerOpening;
+      customerOpening +
+      settledCreditAddBackAsOf;
     const supplierOutstandingAsOf =
       Number(payablesAsOfRaw._sum.balanceAmount || 0) + supplierOpening;
 
@@ -1731,6 +1768,8 @@ export class ReportsService {
         sgst,
         igst,
         totalTax: roundMoney(cgst + sgst + igst),
+        productGstAmount: roundMoney(Number(inv.productGstAmount || 0)),
+        freightGstAmount: roundMoney(Number(inv.freightGstAmount || 0)),
         invoiceValue: total,
         items: itemBreakdowns,
       };

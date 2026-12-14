@@ -7,6 +7,7 @@ import { amountInWordsINR } from '@/lib/indian-states';
 import { AlertTriangle, Download, Printer, QrCode } from 'lucide-react';
 import { InvoiceTemplatePrintRoot } from '@/components/invoice-templates/invoice-template-renderer';
 import { useInvoiceTemplate } from '@/components/invoice-templates/use-invoice-template';
+import { PosReceiptPrintView } from './PosReceiptPrintView';
 import {
   computePrintDocumentData,
   DOCUMENT_NUMBER_LABELS,
@@ -76,6 +77,13 @@ export function TaxInvoicePdfModal({
 
   const {
     config,
+    isCreditNote,
+    isDebitNote,
+    adjustmentReason,
+    originalInvoiceNumber,
+    originalInvoiceDateFormatted,
+    settledAmount,
+    availableCreditBalance,
     docTitle,
     displayDocNumber,
     dueDateFormatted,
@@ -229,7 +237,14 @@ export function TaxInvoicePdfModal({
     );
   };
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
+    try {
+      if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
+        await (document as any).fonts.ready;
+      }
+    } catch {
+      // ignore font readiness errors
+    }
     window.print();
   };
 
@@ -242,18 +257,25 @@ export function TaxInvoicePdfModal({
       isOpen={isOpen}
       onClose={onClose}
       title={`${FRIENDLY_DOC_NAMES[data.invoiceType] || docTitle} — ${displayDocNumber}`}
-      maxWidth={isPosReceipt ? '3xl' : '5xl'}
+      maxWidth={isPosReceipt ? 'md' : '5xl'}
       bodyClassName={
         isPosReceipt
-          ? undefined
+          ? 'bg-slate-100/75 p-4 print:bg-white print:p-0'
           : 'bg-slate-100/75 p-4 sm:p-6 print:bg-white print:p-0'
       }
     >
-      {!isPosReceipt && templateLoading ? (
+      {isPosReceipt ? (
+        <PosReceiptPrintView
+          data={data}
+          invoice={invoice}
+          seller={seller}
+          onPrint={handlePrint}
+        />
+      ) : templateLoading ? (
         <div className="py-16 text-center text-xs text-text-secondary bg-white rounded-lg border border-slate-200">
           Loading saved invoice template...
         </div>
-      ) : !isPosReceipt && templateError ? (
+      ) : templateError ? (
         <div
           role="alert"
           className="py-8 px-4 text-center text-sm text-danger bg-white rounded-lg border border-danger/30"
@@ -379,6 +401,27 @@ export function TaxInvoicePdfModal({
                         {displayDocNumber}
                       </strong>
                     </div>
+                    {(isCreditNote || isDebitNote) && originalInvoiceNumber && (
+                      <div>
+                        <span className={SECTION_LABEL_CLS}>Original Invoice: </span>
+                        <strong className="font-mono text-slate-900">
+                          {originalInvoiceNumber}
+                        </strong>
+                        {originalInvoiceDateFormatted && (
+                          <span className="text-slate-600">
+                            {' '}({originalInvoiceDateFormatted})
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {(isCreditNote || isDebitNote) && adjustmentReason && (
+                      <div>
+                        <span className={SECTION_LABEL_CLS}>Reason: </span>
+                        <span className="font-medium text-slate-900">
+                          {adjustmentReason}
+                        </span>
+                      </div>
+                    )}
                     <div>
                       <span className={SECTION_LABEL_CLS}>Date: </span>
                       <span className="tabular-nums font-medium">
@@ -856,7 +899,8 @@ export function TaxInvoicePdfModal({
                     <div>
                       <div className={SECTION_LABEL_CLS}>Amount in Words</div>
                       <div className="mt-0.5 text-[10.5px] font-semibold text-slate-900">
-                        {amountInWordsINR(grandTotal)}
+                        {amountInWordsINR(Math.abs(grandTotal))}
+                        {isCreditNote ? ' (Credit)' : ''}
                       </div>
                     </div>
 
@@ -1023,7 +1067,7 @@ export function TaxInvoicePdfModal({
                     {config.showTaxColumns && !isInterState && (
                       <>
                         {taxSlabs
-                          .filter((s) => s.cgst > 0)
+                          .filter((s) => Math.abs(s.cgst) > 0.001)
                           .map((s) => (
                             <div
                               key={`cgst-${s.gstRate}`}
@@ -1044,7 +1088,7 @@ export function TaxInvoicePdfModal({
                           </span>
                         </div>
                         {taxSlabs
-                          .filter((s) => s.sgst > 0)
+                          .filter((s) => Math.abs(s.sgst) > 0.001)
                           .map((s) => (
                             <div
                               key={`sgst-${s.gstRate}`}
@@ -1070,7 +1114,7 @@ export function TaxInvoicePdfModal({
                     {config.showTaxColumns && isInterState && (
                       <>
                         {taxSlabs
-                          .filter((s) => s.igst > 0)
+                          .filter((s) => Math.abs(s.igst) > 0.001)
                           .map((s) => (
                             <div
                               key={`igst-${s.gstRate}`}
@@ -1148,7 +1192,24 @@ export function TaxInvoicePdfModal({
                       </>
                     )}
 
-                    {config.showPaymentBlock && (
+                    {config.showPaymentBlock && isCreditNote && (
+                      <>
+                        <div className="flex justify-between gap-4 text-slate-600">
+                          <span>Credit Applied / Settled</span>
+                          <span className="tabular-nums whitespace-nowrap">
+                            {fmtINR(settledAmount)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-4 font-bold text-slate-900">
+                          <span>AVAILABLE CREDIT BALANCE</span>
+                          <span className="tabular-nums whitespace-nowrap">
+                            {fmtINR(availableCreditBalance)}
+                          </span>
+                        </div>
+                      </>
+                    )}
+
+                    {config.showPaymentBlock && !isCreditNote && (
                       <>
                         <div className="flex justify-between gap-4 text-slate-600">
                           <span>Paid</span>

@@ -23,10 +23,18 @@ import {
   X,
 } from "lucide-react";
 import {
+  DebitNoteReasonCode,
   InvoiceType,
   PaymentMode,
   RecurrenceFrequency,
+  SalesReturnItemCondition,
+  SalesReturnReasonCode,
+  SalesReturnSettlementMethod,
   calculateGstInvoice,
+  computeRoundOff,
+  getGstCreditNoteDeadline,
+  roundQuantity,
+  validateCreditNoteRemainingQuantity,
 } from "@nirvagam/shared";
 import { apiFetch } from "@/lib/api";
 import {
@@ -58,6 +66,25 @@ import {
   INDIAN_STATE_GROUPED_OPTIONS,
   SALES_DOC_TYPE_GROUPED_OPTIONS,
 } from "./sales-combobox-options";
+import {
+  DEBIT_NOTE_REASON_OPTIONS,
+  DebitNoteReason,
+  SALES_RETURN_REASON_OPTIONS,
+  SALES_RETURN_SETTLEMENT_OPTIONS,
+  getSalesDocTypeConfig,
+} from "./sales-doc-config";
+import {
+  SalesReturnItemsSection,
+  SalesReturnLineItem,
+} from "./SalesReturnItemsSection";
+import {
+  DebitChargeLine,
+  DebitNoteItemsSection,
+  DebitPriceIncreaseRow,
+  DebitShortfallRow,
+  DebitTaxCorrectionRow,
+  IncomeAccountOption,
+} from "./DebitNoteItemsSection";
 
 export interface SalesLineItem {
   variantId: string;
@@ -417,7 +444,59 @@ export function SalesDocumentForm({
   const [creditNoteSourceItems, setCreditNoteSourceItems] = useState<
     SalesLineItem[]
   >([]);
-  const [debitNoteReason, setDebitNoteReason] = useState("Price Difference");
+  const [debitNoteReason, setDebitNoteReason] = useState<DebitNoteReason | "">(
+    () =>
+      ((draftDoc?.reasonCode ||
+        draftDoc?.deliveryMetadata?.debitNoteReason ||
+        "") as DebitNoteReason | ""),
+  );
+  const [selectedOriginalInvoice, setSelectedOriginalInvoice] = useState<any | null>(null);
+  const [debitPriceIncreaseRows, setDebitPriceIncreaseRows] = useState<
+    DebitPriceIncreaseRow[]
+  >([]);
+  const [debitShortfallRows, setDebitShortfallRows] = useState<
+    DebitShortfallRow[]
+  >([]);
+  const [debitTaxCorrectionRows, setDebitTaxCorrectionRows] = useState<
+    DebitTaxCorrectionRow[]
+  >([]);
+  const [debitChargeLines, setDebitChargeLines] = useState<DebitChargeLine[]>([]);
+  const [debitStockAlreadyMoved, setDebitStockAlreadyMoved] = useState(false);
+  const [debitOtherIncomeAccountId, setDebitOtherIncomeAccountId] = useState(
+    () => draftDoc?.incomeAccountId || "",
+  );
+  const [debitOtherTaxable, setDebitOtherTaxable] = useState(false);
+  const [debitOtherGstRate, setDebitOtherGstRate] = useState(18);
+  const [debitOtherAmountInput, setDebitOtherAmountInput] = useState("");
+  const [debitOtherRemarks, setDebitOtherRemarks] = useState(
+    () => draftDoc?.notes || "",
+  );
+  const [debitEnableInventoryImpact, setDebitEnableInventoryImpact] =
+    useState(false);
+  const [incomeAccounts, setIncomeAccounts] = useState<IncomeAccountOption[]>(
+    [],
+  );
+  const [salesReturnItems, setSalesReturnItems] = useState<
+    SalesReturnLineItem[]
+  >([]);
+  const [salesReturnReason, setSalesReturnReason] = useState<
+    SalesReturnReasonCode | ""
+  >(() => (draftDoc?.reasonCode as SalesReturnReasonCode | "") || "");
+  const [salesReturnSettlement, setSalesReturnSettlement] = useState<
+    SalesReturnSettlementMethod | ""
+  >(
+    () =>
+      (draftDoc?.settlementMethod as SalesReturnSettlementMethod | "") || "",
+  );
+  const [salesReturnRemarks, setSalesReturnRemarks] = useState(
+    () => draftDoc?.notes || "",
+  );
+  const [salesReturnWarehouseId, setSalesReturnWarehouseId] = useState(
+    () => draftDoc?.returnBranchId || "",
+  );
+  const [branches, setBranches] = useState<Array<{ id: string; name: string }>>(
+    [],
+  );
   const [debitAdjustmentType, setDebitAdjustmentType] = useState<
     "Selected Items" | "Amount Only"
   >("Selected Items");
@@ -715,6 +794,59 @@ export function SalesDocumentForm({
     };
   }, [toast]);
 
+  // Fetch Income accounts for Debit Note "OTHER" reason
+  useEffect(() => {
+    if (invoiceType !== InvoiceType.DEBIT_NOTE) return;
+    let cancelled = false;
+    apiFetch<any>("/accounting/accounts")
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res) ? res : res?.data || [];
+        const incomeList = list
+          .filter(
+            (a: any) =>
+              String(a.group || "").toUpperCase() === "INCOME" &&
+              a.isActive !== false,
+          )
+          .map((a: any) => ({
+            id: a.id,
+            code: String(a.code || ""),
+            name: String(a.name || ""),
+          }));
+        setIncomeAccounts(incomeList);
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [invoiceType]);
+
+  // Fetch branches for Sales Return warehouse selection
+  useEffect(() => {
+    if (invoiceType !== InvoiceType.SALES_RETURN) return;
+    let cancelled = false;
+    apiFetch<any>("/branches")
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res) ? res : res?.data || [];
+        const mapped = list
+          .filter((b: any) => b.isActive !== false)
+          .map((b: any) => ({ id: b.id, name: b.name || "Branch" }));
+        setBranches(mapped);
+        if (!salesReturnWarehouseId && mapped[0]?.id) {
+          setSalesReturnWarehouseId(mapped[0].id);
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [invoiceType, salesReturnWarehouseId]);
+
   // Customer search debounce
   useEffect(() => {
     let active = true;
@@ -887,6 +1019,12 @@ export function SalesDocumentForm({
     notes,
     terms,
     localDraftKey,
+    relatedInvoiceId,
+    debitNoteReason,
+    debitPriceIncreaseRows,
+    debitShortfallRows,
+    debitTaxCorrectionRows,
+    debitChargeLines,
   ]);
 
   // Warn on browser close / tab refresh when dirty
@@ -1071,6 +1209,10 @@ export function SalesDocumentForm({
               proformaDays > 0 ? proformaDays : 7,
             ),
           );
+        }
+      } else if (invoiceType === InvoiceType.DEBIT_NOTE) {
+        if (!dueDateManuallyChanged) {
+          setDueDate(invoiceDate || todayIso());
         }
       } else {
         const creditDays = Number(customer.creditPeriodDays ?? 30);
@@ -1556,33 +1698,359 @@ export function SalesDocumentForm({
     taxContext.stateCode ||
     "33";
 
-  const gstCalculation = calculateGstInvoice(
-    taxContext.stateCode || selectedCustomer?.billingStateCode || "33",
-    effectiveCustomerStateCode,
-    items.map((item) => ({
-      id: item.variantId,
-      name: item.name,
-      quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      discountAmount: item.discountAmount,
-      gstRate: getEffectiveGstRate(item),
-      isTaxInclusive:
-        invoiceType === InvoiceType.BILL_OF_SUPPLY
-          ? false
-          : item.isTaxInclusive,
-    })),
-    appliedInvoiceDiscount,
-    {
-      pricesIncludeTax: false,
-      sellerRegisteredForGst: previewSellerRegistered,
-      otherCharges: additionalChargesTotal,
-      taxableCharges: charges.map((charge) => ({
-        amount: Math.max(0, Number(charge.amount || 0)),
-        gstRate: Number(charge.gstRate || 0),
-      })),
-      taxMode: invoiceType === InvoiceType.BILL_OF_SUPPLY ? "NONE" : "GST",
-    },
+  const docConfig = useMemo(
+    () => getSalesDocTypeConfig(invoiceType, { isEditing }),
+    [invoiceType, isEditing],
   );
+  const isDebitNoteMode = docConfig.isDebitNote;
+  const isSalesReturnMode = invoiceType === InvoiceType.SALES_RETURN;
+
+  const debitRequiresOriginalInvoice =
+    debitNoteReason === DebitNoteReasonCode.PRICE_INCREASE ||
+    debitNoteReason === DebitNoteReasonCode.QUANTITY_SHORTFALL ||
+    debitNoteReason === DebitNoteReasonCode.TAX_RATE_CORRECTION;
+
+  const debitDerivedCalculation = useMemo(() => {
+    const businessState =
+      taxContext.stateCode || selectedCustomer?.billingStateCode || "33";
+    const isInter =
+      businessState.trim().toUpperCase() !==
+      effectiveCustomerStateCode.trim().toUpperCase();
+    const round2 = (v: number) =>
+      Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
+
+    if (
+      !isDebitNoteMode ||
+      !debitNoteReason ||
+      (debitRequiresOriginalInvoice && !relatedInvoiceId)
+    ) {
+      return {
+        gstCalc: calculateGstInvoice(businessState, effectiveCustomerStateCode, [], 0, {
+          sellerRegisteredForGst: previewSellerRegistered,
+        }),
+        activeLineCount: 0,
+        hasQtyError: false,
+      };
+    }
+
+    if (debitNoteReason === DebitNoteReasonCode.PRICE_INCREASE) {
+      const hasQtyError = debitPriceIncreaseRows.some((r) => {
+        const q = Number(r.qtyInput || 0);
+        return q < 0 || q > r.invoicedQty + 1e-6;
+      });
+      const activeLines = debitPriceIncreaseRows
+        .filter((r) => {
+          const q = Number(r.qtyInput || 0);
+          const nr = Number(r.newRateInput || 0);
+          return q > 0 && q <= r.invoicedQty + 1e-6 && nr > r.originalRate;
+        })
+        .map((r) => ({
+          id: r.variantId,
+          name: r.name,
+          quantity: Number(r.qtyInput || 0),
+          unitPrice: round2(Number(r.newRateInput || 0) - r.originalRate),
+          discountAmount: 0,
+          gstRate: r.gstRate,
+          isTaxInclusive: r.isTaxInclusive,
+        }));
+      return {
+        gstCalc: calculateGstInvoice(
+          businessState,
+          effectiveCustomerStateCode,
+          activeLines,
+          0,
+          {
+            pricesIncludeTax: false,
+            sellerRegisteredForGst: previewSellerRegistered,
+            taxMode: "GST",
+          },
+        ),
+        activeLineCount: activeLines.length,
+        hasQtyError,
+      };
+    }
+
+    if (debitNoteReason === DebitNoteReasonCode.QUANTITY_SHORTFALL) {
+      const hasLowStock =
+        !debitStockAlreadyMoved &&
+        debitShortfallRows.some((r) => {
+          const extra = r.selected
+            ? Math.max(0, round2(Number(r.actualQtyInput || 0) - r.billedQty))
+            : 0;
+          return (
+            r.selected &&
+            extra > 0 &&
+            r.availableStock !== undefined &&
+            extra > r.availableStock
+          );
+        });
+      const activeLines = debitShortfallRows
+        .filter(
+          (r) =>
+            r.selected &&
+            round2(Number(r.actualQtyInput || 0) - r.billedQty) > 0,
+        )
+        .map((r) => ({
+          id: r.variantId,
+          name: r.name,
+          quantity: round2(Number(r.actualQtyInput || 0) - r.billedQty),
+          unitPrice: r.rate,
+          discountAmount: 0,
+          gstRate: r.gstRate,
+          isTaxInclusive: r.isTaxInclusive,
+        }));
+      return {
+        gstCalc: calculateGstInvoice(
+          businessState,
+          effectiveCustomerStateCode,
+          activeLines,
+          0,
+          {
+            pricesIncludeTax: false,
+            sellerRegisteredForGst: previewSellerRegistered,
+            taxMode: "GST",
+          },
+        ),
+        activeLineCount: activeLines.length,
+        hasQtyError: hasLowStock,
+      };
+    }
+
+    if (debitNoteReason === DebitNoteReasonCode.ADDITIONAL_CHARGES) {
+      const activeCharges = debitChargeLines.filter(
+        (c) => Number(c.amountInput || 0) > 0,
+      );
+      const totalChargeBase = round2(
+        activeCharges.reduce((s, c) => s + Number(c.amountInput || 0), 0),
+      );
+      return {
+        gstCalc: calculateGstInvoice(businessState, effectiveCustomerStateCode, [], 0, {
+          pricesIncludeTax: false,
+          sellerRegisteredForGst: previewSellerRegistered,
+          otherCharges: totalChargeBase,
+          taxableCharges: activeCharges.map((c) => ({
+            amount: Number(c.amountInput || 0),
+            gstRate: Number(c.gstRate || 0),
+          })),
+          taxMode: "GST",
+        }),
+        activeLineCount: activeCharges.length,
+        hasQtyError: false,
+      };
+    }
+
+    if (debitNoteReason === DebitNoteReasonCode.OTHER) {
+      const amt = round2(Number(debitOtherAmountInput || 0));
+      const gst = debitOtherTaxable ? debitOtherGstRate : 0;
+      const validOther =
+        amt > 0 &&
+        Boolean(debitOtherIncomeAccountId) &&
+        debitOtherRemarks.trim().length >= 10;
+      return {
+        gstCalc: calculateGstInvoice(businessState, effectiveCustomerStateCode, [], 0, {
+          pricesIncludeTax: false,
+          sellerRegisteredForGst: previewSellerRegistered,
+          otherCharges: amt > 0 ? amt : 0,
+          taxableCharges: amt > 0 ? [{ amount: amt, gstRate: gst }] : [],
+          taxMode: debitOtherTaxable ? "GST" : "NONE",
+        }),
+        activeLineCount: validOther ? 1 : 0,
+        hasQtyError: false,
+      };
+    }
+
+    // TAX_RATE_CORRECTION: debit only the positive GST difference
+    const activeTaxRows = debitTaxCorrectionRows.filter(
+      (r) => r.correctedGstRate > r.originalGstRate && r.taxableBase > 0,
+    );
+    const totalTaxDiff = round2(
+      activeTaxRows.reduce(
+        (s, r) =>
+          s +
+          round2(
+            (r.taxableBase * (r.correctedGstRate - r.originalGstRate)) / 100,
+          ),
+        0,
+      ),
+    );
+    const totalCgst = isInter ? 0 : round2(totalTaxDiff / 2);
+    const totalSgst = isInter ? 0 : round2(totalTaxDiff - totalCgst);
+    const totalIgst = isInter ? totalTaxDiff : 0;
+    const { roundOffAmount, netTotal } = computeRoundOff(totalTaxDiff);
+    const baseCalc = calculateGstInvoice(
+      businessState,
+      effectiveCustomerStateCode,
+      [],
+      0,
+      { sellerRegisteredForGst: previewSellerRegistered },
+    );
+    return {
+      gstCalc: {
+        ...baseCalc,
+        totalTaxable: 0,
+        totalCgst,
+        totalSgst,
+        totalIgst,
+        totalTax: totalTaxDiff,
+        roundOffAmount,
+        netTotal,
+        isInterState: isInter,
+      },
+      activeLineCount: activeTaxRows.length,
+      hasQtyError: false,
+    };
+  }, [
+    isDebitNoteMode,
+    debitRequiresOriginalInvoice,
+    relatedInvoiceId,
+    debitNoteReason,
+    debitPriceIncreaseRows,
+    debitShortfallRows,
+    debitStockAlreadyMoved,
+    debitChargeLines,
+    debitTaxCorrectionRows,
+    debitOtherAmountInput,
+    debitOtherTaxable,
+    debitOtherGstRate,
+    debitOtherIncomeAccountId,
+    debitOtherRemarks,
+    taxContext.stateCode,
+    selectedCustomer?.billingStateCode,
+    effectiveCustomerStateCode,
+    previewSellerRegistered,
+  ]);
+
+  const salesReturnDerived = useMemo(() => {
+    const businessState =
+      taxContext.stateCode || selectedCustomer?.billingStateCode || "33";
+    const posCode =
+      selectedOriginalInvoice?.placeOfSupplyCode || effectiveCustomerStateCode;
+    const round2 = (v: number) =>
+      Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
+
+    if (!isSalesReturnMode || !relatedInvoiceId) {
+      return {
+        gstCalc: calculateGstInvoice(businessState, posCode, [], 0, {
+          sellerRegisteredForGst: previewSellerRegistered,
+        }),
+        proportionalBillDiscount: 0,
+        activeCount: 0,
+        hasQtyExceeded: false,
+        hasResalableLine: false,
+      };
+    }
+
+    const activeLines = salesReturnItems.filter((r) => r.returnQty > 0);
+    const hasQtyExceeded = salesReturnItems.some(
+      (r) =>
+        r.returnQty >
+        Math.max(0, round2(r.invoicedQty - r.alreadyReturnedQty)) + 1e-6,
+    );
+    const hasResalableLine = activeLines.some(
+      (r) => r.itemCondition === SalesReturnItemCondition.RESALABLE,
+    );
+
+    const returnedTaxableBeforeBillDisc = activeLines.reduce((sum, r) => {
+      const gross = Math.max(0, r.returnQty * r.unitPrice - r.discountAmount);
+      const base =
+        r.isTaxInclusive && previewSellerRegistered && r.gstRate > 0
+          ? gross / (1 + r.gstRate / 100)
+          : gross;
+      return sum + base;
+    }, 0);
+
+    const origBillDisc = Math.max(
+      0,
+      Number(selectedOriginalInvoice?.discountAmount || 0),
+    );
+    const origNetTaxable = Math.max(
+      0,
+      Number(selectedOriginalInvoice?.taxableAmount || 0),
+    );
+    const origTaxableBeforeBillDisc = origNetTaxable + origBillDisc;
+    const proportionalBillDiscount =
+      origBillDisc > 0 && origTaxableBeforeBillDisc > 0
+        ? round2(
+            Math.min(
+              origBillDisc,
+              (origBillDisc * returnedTaxableBeforeBillDisc) /
+                origTaxableBeforeBillDisc,
+            ),
+          )
+        : 0;
+
+    const gstCalc = calculateGstInvoice(
+      businessState,
+      posCode,
+      activeLines.map((r) => ({
+        id: r.variantId,
+        name: r.name,
+        quantity: r.returnQty,
+        unitPrice: r.unitPrice,
+        discountAmount: r.discountAmount,
+        gstRate: r.gstRate,
+        isTaxInclusive: r.isTaxInclusive,
+      })),
+      proportionalBillDiscount,
+      {
+        pricesIncludeTax: false,
+        sellerRegisteredForGst: previewSellerRegistered,
+        taxMode:
+          selectedOriginalInvoice?.invoiceType === InvoiceType.BILL_OF_SUPPLY
+            ? "NONE"
+            : "GST",
+      },
+    );
+
+    return {
+      gstCalc,
+      proportionalBillDiscount,
+      activeCount: activeLines.length,
+      hasQtyExceeded,
+      hasResalableLine,
+    };
+  }, [
+    isSalesReturnMode,
+    relatedInvoiceId,
+    salesReturnItems,
+    selectedOriginalInvoice,
+    taxContext.stateCode,
+    selectedCustomer?.billingStateCode,
+    effectiveCustomerStateCode,
+    previewSellerRegistered,
+  ]);
+
+  const gstCalculation = isDebitNoteMode
+    ? debitDerivedCalculation.gstCalc
+    : isSalesReturnMode
+      ? salesReturnDerived.gstCalc
+      : calculateGstInvoice(
+        taxContext.stateCode || selectedCustomer?.billingStateCode || "33",
+        effectiveCustomerStateCode,
+        items.map((item) => ({
+          id: item.variantId,
+          name: item.name,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          discountAmount: item.discountAmount,
+          gstRate: getEffectiveGstRate(item),
+          isTaxInclusive:
+            invoiceType === InvoiceType.BILL_OF_SUPPLY
+              ? false
+              : item.isTaxInclusive,
+        })),
+        appliedInvoiceDiscount,
+        {
+          pricesIncludeTax: false,
+          sellerRegisteredForGst: previewSellerRegistered,
+          otherCharges: additionalChargesTotal,
+          taxableCharges: charges.map((charge) => ({
+            amount: Math.max(0, Number(charge.amount || 0)),
+            gstRate: Number(charge.gstRate || 0),
+          })),
+          taxMode: invoiceType === InvoiceType.BILL_OF_SUPPLY ? "NONE" : "GST",
+        },
+      );
 
   const {
     totalTaxable,
@@ -1600,22 +2068,26 @@ export function SalesDocumentForm({
     items.length > 0 &&
     items.every((item) => item.isTaxInclusive);
 
-  const subtotal = items.reduce((sum, i) => {
-    const line = i.quantity * i.unitPrice;
-    const rate = getEffectiveGstRate(i);
-    if (
-      !allItemsTaxInclusive &&
-      i.isTaxInclusive &&
-      previewSellerRegistered &&
-      rate > 0
-    ) {
-      return sum + line / (1 + rate / 100);
-    }
-    return sum + line;
-  }, 0);
-  const totalDiscount =
-    items.reduce((sum, i) => sum + i.discountAmount, 0) +
-    appliedInvoiceDiscount;
+  const subtotal = isSalesReturnMode
+    ? salesReturnItems.reduce((sum, r) => sum + r.returnQty * r.unitPrice, 0)
+    : items.reduce((sum, i) => {
+        const line = i.quantity * i.unitPrice;
+        const rate = getEffectiveGstRate(i);
+        if (
+          !allItemsTaxInclusive &&
+          i.isTaxInclusive &&
+          previewSellerRegistered &&
+          rate > 0
+        ) {
+          return sum + line / (1 + rate / 100);
+        }
+        return sum + line;
+      }, 0);
+  const totalDiscount = isSalesReturnMode
+    ? salesReturnItems.reduce((sum, r) => sum + r.discountAmount, 0) +
+      salesReturnDerived.proportionalBillDiscount
+    : items.reduce((sum, i) => sum + i.discountAmount, 0) +
+      appliedInvoiceDiscount;
 
   const rawRequestedAdvanceInput =
     requestedAdvanceMode === "percent"
@@ -1707,9 +2179,41 @@ export function SalesDocumentForm({
     invoiceType === InvoiceType.BILL_OF_SUPPLY &&
     sellerRegistrationType === "REGULAR";
 
+  const creditNoteRemainingCheck = useMemo(() => {
+    if (
+      invoiceType !== InvoiceType.CREDIT_NOTE ||
+      adjustmentType === "Amount Only" ||
+      items.length === 0
+    ) {
+      return null;
+    }
+    return validateCreditNoteRemainingQuantity(
+      items.map((item) => ({
+        id: item.variantId,
+        invoicedQty: item.orderedQty ?? item.quantity,
+        previouslyCreditedQty: item.prevDeliveredQty ?? 0,
+        currentCreditQty: item.quantity,
+      })),
+    );
+  }, [invoiceType, adjustmentType, items]);
+
   // Related invoice loader (Proforma, Challan, Return, Credit/Debit Note)
   const handleRelatedInvoiceSelect = async (id: string) => {
     setRelatedInvoiceId(id);
+    if (invoiceType === InvoiceType.DEBIT_NOTE) {
+      setSelectedOriginalInvoice(null);
+      setDebitPriceIncreaseRows([]);
+      setDebitShortfallRows([]);
+      setDebitTaxCorrectionRows([]);
+      setDebitChargeLines([]);
+      setDebitNoteSourceItems([]);
+      setItems([]);
+      setCustomerId("");
+      setBillingAddressId("");
+      setPlaceOfSupplyCode("");
+      setOriginalInvoiceDate("");
+      setReferenceInvoiceNumber("");
+    }
     if (!id) return;
     try {
       const response = await apiFetch(`/sales/invoices/${id}`);
@@ -1834,11 +2338,134 @@ export function SalesDocumentForm({
         },
       );
 
+      if (invoiceType === InvoiceType.SALES_RETURN) {
+        setSelectedOriginalInvoice(originalInvoice);
+        setSalesReturnItems(
+          (originalInvoice.items || []).map((item: any) => {
+            const invoicedQty = Number(item.quantity || 0);
+            const alreadyReturnedQty = prevDispatchedMap.get(item.variantId) || 0;
+            return {
+              variantId: item.variantId,
+              name:
+                item.variant?.product?.name || item.description || "Invoice item",
+              sku: item.variant?.sku || "",
+              barcode: item.variant?.barcode || "",
+              hsnCode: item.variant?.product?.hsnCode || "",
+              unitName:
+                item.unitName || item.variant?.product?.unit?.symbol || "PCS",
+              invoicedQty,
+              alreadyReturnedQty,
+              returnQty: 0,
+              returnQtyInput: "0",
+              unitPrice: Number(item.unitPrice || 0),
+              origDiscount: Number(item.discountAmount || 0),
+              discountAmount: 0,
+              gstRate: Number(item.gstRate || 0),
+              isTaxInclusive: Boolean(
+                item.variant?.isTaxInclusive ??
+                item.variant?.product?.isTaxInclusive ??
+                originalInvoice.pricesIncludeTax,
+              ),
+              itemCondition: SalesReturnItemCondition.RESALABLE,
+            };
+          }),
+        );
+      }
       if (invoiceType === InvoiceType.CREDIT_NOTE)
         setCreditNoteSourceItems(mappedItems);
-      if (invoiceType === InvoiceType.DEBIT_NOTE)
+      if (invoiceType === InvoiceType.DEBIT_NOTE) {
+        setSelectedOriginalInvoice(originalInvoice);
+        const origItems = Array.isArray(originalInvoice.items)
+          ? originalInvoice.items
+          : [];
+        setDebitPriceIncreaseRows(
+          origItems.map((item: any) => {
+            const q = Number(item.quantity || 0);
+            const r = Number(item.unitPrice || 0);
+            return {
+              variantId: item.variantId,
+              name:
+                item.variant?.product?.name || item.description || "Invoice item",
+              sku: item.variant?.sku || "",
+              hsnCode: item.variant?.product?.hsnCode || "",
+              unitName:
+                item.unitName || item.variant?.product?.unit?.symbol || "PCS",
+              invoicedQty: q,
+              qtyInput: formatNumericInput(q),
+              originalRate: r,
+              newRateInput: formatNumericInput(r),
+              gstRate: Number(item.gstRate || 0),
+              isTaxInclusive: Boolean(
+                item.variant?.isTaxInclusive ??
+                item.variant?.product?.isTaxInclusive ??
+                originalInvoice.pricesIncludeTax,
+              ),
+            };
+          }),
+        );
+        setDebitShortfallRows(
+          origItems.map((item: any) => {
+            const q = Number(item.quantity || 0);
+            const r = Number(item.unitPrice || 0);
+            return {
+              variantId: item.variantId,
+              name:
+                item.variant?.product?.name || item.description || "Invoice item",
+              sku: item.variant?.sku || "",
+              hsnCode: item.variant?.product?.hsnCode || "",
+              unitName:
+                item.unitName || item.variant?.product?.unit?.symbol || "PCS",
+              billedQty: q,
+              selected: false,
+              actualQtyInput: "",
+              rate: r,
+              gstRate: Number(item.gstRate || 0),
+              isTaxInclusive: Boolean(
+                item.variant?.isTaxInclusive ??
+                item.variant?.product?.isTaxInclusive ??
+                originalInvoice.pricesIncludeTax,
+              ),
+              availableStock:
+                item.variant?.totalStock !== undefined
+                  ? Number(item.variant.totalStock)
+                  : undefined,
+            };
+          }),
+        );
+        setDebitTaxCorrectionRows(
+          origItems.map((item: any) => {
+            const q = Number(item.quantity || 0);
+            const r = Number(item.unitPrice || 0);
+            const taxableBase = Number(item.taxableValue ?? q * r);
+            return {
+              variantId: item.variantId,
+              name:
+                item.variant?.product?.name || item.description || "Invoice item",
+              sku: item.variant?.sku || "",
+              hsnCode: item.variant?.product?.hsnCode || "",
+              unitName:
+                item.unitName || item.variant?.product?.unit?.symbol || "PCS",
+              quantity: q,
+              rate: r,
+              taxableBase,
+              originalGstRate: Number(item.gstRate || 0),
+              correctedGstRate: Number(item.gstRate || 0),
+              isTaxInclusive: Boolean(
+                item.variant?.isTaxInclusive ??
+                item.variant?.product?.isTaxInclusive ??
+                originalInvoice.pricesIncludeTax,
+              ),
+            };
+          }),
+        );
         setDebitNoteSourceItems(mappedItems);
-      setItems(mappedItems);
+        setItems([]);
+        if (!dueDateManuallyChanged) {
+          setDueDate(invoiceDate || todayIso());
+        }
+      } else {
+        setItems(mappedItems);
+      }
 
       if (originalInvoice.billingAddress && !challanDeliveryAddress) {
         setChallanDeliveryAddress(originalInvoice.billingAddress);
@@ -1854,30 +2481,37 @@ export function SalesDocumentForm({
       if (originalInvoice.placeOfSupplyCode) {
         setPlaceOfSupplyCode(String(originalInvoice.placeOfSupplyCode));
       }
-      if (Number(originalInvoice.discountAmount || 0) > 0) {
-        setInvoiceDiscountInputMode("amount");
-        setInvoiceDiscount(Number(originalInvoice.discountAmount));
-        setInvoiceDiscountAmountInput(String(originalInvoice.discountAmount));
-        setDiscountOpen(true);
-      }
-      if (
-        Array.isArray(originalInvoice.additionalChargeLines) &&
-        originalInvoice.additionalChargeLines.length > 0
-      ) {
-        setCharges(
-          originalInvoice.additionalChargeLines.map((c: any) =>
-            normalizeSalesExtraCharge(c),
-          ),
-        );
-        setDiscountOpen(true);
-      } else if (Number(originalInvoice.additionalCharges || 0) > 0) {
-        setCharges([
-          normalizeSalesExtraCharge({
-            name: "Extra Charge",
-            amount: String(originalInvoice.additionalCharges),
-          }),
-        ]);
-        setDiscountOpen(true);
+      if (adjustmentDocumentTypes.has(invoiceType)) {
+        setInvoiceDiscount(0);
+        setInvoiceDiscountPercentInput("0");
+        setInvoiceDiscountAmountInput("0");
+        setCharges([]);
+      } else {
+        if (Number(originalInvoice.discountAmount || 0) > 0) {
+          setInvoiceDiscountInputMode("amount");
+          setInvoiceDiscount(Number(originalInvoice.discountAmount));
+          setInvoiceDiscountAmountInput(String(originalInvoice.discountAmount));
+          setDiscountOpen(true);
+        }
+        if (
+          Array.isArray(originalInvoice.additionalChargeLines) &&
+          originalInvoice.additionalChargeLines.length > 0
+        ) {
+          setCharges(
+            originalInvoice.additionalChargeLines.map((c: any) =>
+              normalizeSalesExtraCharge(c),
+            ),
+          );
+          setDiscountOpen(true);
+        } else if (Number(originalInvoice.additionalCharges || 0) > 0) {
+          setCharges([
+            normalizeSalesExtraCharge({
+              name: "Extra Charge",
+              amount: String(originalInvoice.additionalCharges),
+            }),
+          ]);
+          setDiscountOpen(true);
+        }
       }
       if (originalInvoice.notes) setNotes(originalInvoice.notes);
       if (originalInvoice.terms) setTerms(originalInvoice.terms);
@@ -1898,9 +2532,165 @@ export function SalesDocumentForm({
     }
   }, [sourceInvoiceId, draftDoc]);
 
+  const resetDebitReasonFields = (nextReason: DebitNoteReason | "") => {
+    setDebitNoteReason(nextReason);
+    setDebitPriceIncreaseRows((rows) =>
+      rows.map((r) => ({
+        ...r,
+        qtyInput: formatNumericInput(r.invoicedQty),
+        newRateInput: formatNumericInput(r.originalRate),
+      })),
+    );
+    setDebitShortfallRows((rows) =>
+      rows.map((r) => ({ ...r, selected: false, actualQtyInput: "" })),
+    );
+    setDebitTaxCorrectionRows((rows) =>
+      rows.map((r) => ({ ...r, correctedGstRate: r.originalGstRate })),
+    );
+    setDebitChargeLines([]);
+    setDebitStockAlreadyMoved(false);
+    setDebitOtherIncomeAccountId("");
+    setDebitOtherTaxable(false);
+    setDebitOtherGstRate(18);
+    setDebitOtherAmountInput("");
+    setDebitOtherRemarks("");
+    setDebitEnableInventoryImpact(false);
+  };
+
+  const debitDateBeforeInvoiceWarning =
+    isDebitNoteMode &&
+    Boolean(relatedInvoiceId) &&
+    Boolean(originalInvoiceDate) &&
+    Boolean(invoiceDate) &&
+    invoiceDate < originalInvoiceDate
+      ? `Debit note date must be on or after the original invoice date (${originalInvoiceDate}).`
+      : "";
+
+  const salesReturnGstDeadlineWarning =
+    isSalesReturnMode &&
+    Boolean(originalInvoiceDate) &&
+    Boolean(invoiceDate) &&
+    (() => {
+      const deadline = getGstCreditNoteDeadline(originalInvoiceDate);
+      return deadline && invoiceDate > deadline
+        ? `Return date is past the GST Sec 34 deadline (${deadline}); output GST reversal may not be allowed.`
+        : "";
+    })();
+
+  const salesReturnDateError =
+    isSalesReturnMode && Boolean(invoiceDate)
+      ? invoiceDate > todayIso()
+        ? "Return date cannot be a future date."
+        : originalInvoiceDate && invoiceDate < originalInvoiceDate
+          ? `Return date cannot be earlier than the original invoice date (${originalInvoiceDate}).`
+          : ""
+      : "";
+
+  const salesReturnPrimaryDisabled =
+    isSalesReturnMode &&
+    (!relatedInvoiceId ||
+      !salesReturnReason ||
+      !salesReturnSettlement ||
+      Boolean(salesReturnDateError) ||
+      (salesReturnReason === SalesReturnReasonCode.OTHER &&
+        salesReturnRemarks.trim().length < 10) ||
+      (salesReturnDerived.hasResalableLine &&
+        branches.length > 1 &&
+        !salesReturnWarehouseId) ||
+      salesReturnDerived.activeCount === 0 ||
+      salesReturnDerived.hasQtyExceeded ||
+      grandTotal <= 0);
+
+  const debitPrimaryDisabled =
+    isDebitNoteMode &&
+    ((debitRequiresOriginalInvoice && !relatedInvoiceId) ||
+      !customerId ||
+      !debitNoteReason ||
+      Boolean(debitDateBeforeInvoiceWarning) ||
+      debitDerivedCalculation.activeLineCount === 0 ||
+      grandTotal <= 0 ||
+      debitDerivedCalculation.hasQtyError);
+
   // Inline validation errors
   const fieldErrors = useMemo(() => {
     const errs: Record<string, string> = {};
+    if (isSalesReturnMode) {
+      if (!relatedInvoiceId) {
+        errs.relatedInvoiceId = "Select an original posted invoice.";
+      }
+      if (salesReturnDateError) {
+        errs.invoiceDate = salesReturnDateError;
+      }
+      if (!salesReturnReason) {
+        errs.salesReturnReason = "Select a reason for return.";
+      }
+      if (!salesReturnSettlement) {
+        errs.salesReturnSettlement = "Select a settlement method.";
+      }
+      if (
+        salesReturnReason === SalesReturnReasonCode.OTHER &&
+        salesReturnRemarks.trim().length < 10
+      ) {
+        errs.salesReturnRemarks =
+          "Remarks (minimum 10 characters) are required for Other.";
+      }
+      if (
+        salesReturnDerived.hasResalableLine &&
+        branches.length > 1 &&
+        !salesReturnWarehouseId
+      ) {
+        errs.salesReturnWarehouseId = "Select a return warehouse.";
+      }
+      if (salesReturnDerived.hasQtyExceeded) {
+        errs.items =
+          "Return quantity cannot exceed (Invoiced Qty − Already Returned Qty).";
+      } else if (salesReturnDerived.activeCount === 0 || grandTotal <= 0) {
+        errs.items = "Enter a Return Qty > 0 for at least one item.";
+      }
+      return errs;
+    }
+    if (isDebitNoteMode) {
+      if (debitRequiresOriginalInvoice && !relatedInvoiceId) {
+        errs.relatedInvoiceId = "Select an original posted tax invoice.";
+      }
+      if (!customerId) {
+        errs.customerId = "Select a customer.";
+      }
+      if (!placeOfSupplyCode) {
+        errs.placeOfSupplyCode = "Select Place of Supply.";
+      }
+      if (!debitNoteReason) {
+        errs.debitNoteReason = "Select a debit note reason.";
+      }
+      if (debitDateBeforeInvoiceWarning) {
+        errs.invoiceDate = debitDateBeforeInvoiceWarning;
+      }
+      if (debitDerivedCalculation.hasQtyError) {
+        errs.items =
+          debitNoteReason === DebitNoteReasonCode.QUANTITY_SHORTFALL
+            ? "Insufficient stock on hand for the extra quantity."
+            : "Quantity cannot exceed the original invoiced quantity.";
+      } else if (
+        debitNoteReason === DebitNoteReasonCode.OTHER &&
+        debitOtherRemarks.trim().length < 10
+      ) {
+        errs.items = "Remarks (minimum 10 characters) are required for Other debit notes.";
+      } else if (
+        debitNoteReason === DebitNoteReasonCode.OTHER &&
+        !debitOtherIncomeAccountId
+      ) {
+        errs.items = "Select an Income account to credit.";
+      } else if (
+        debitDerivedCalculation.activeLineCount === 0 ||
+        grandTotal <= 0
+      ) {
+        errs.items = "Add at least one debit line with a positive amount.";
+      }
+      if (dueDate && invoiceDate && dueDate < invoiceDate) {
+        errs.dueDate = "Due Date cannot be earlier than Issue Date.";
+      }
+      return errs;
+    }
     if (!customerId) errs.customerId = "Select a customer or Walk-in customer.";
     if (
       customerId &&
@@ -1940,6 +2730,13 @@ export function SalesDocumentForm({
     invoiceDate,
     items.length,
     hasExcessivePayment,
+    isDebitNoteMode,
+    relatedInvoiceId,
+    debitNoteReason,
+    debitDerivedCalculation.hasQtyError,
+    debitDerivedCalculation.activeLineCount,
+    grandTotal,
+    requestedAdvanceInputError,
   ]);
 
   const scrollToFirstError = () => {
@@ -2048,7 +2845,125 @@ export function SalesDocumentForm({
         return;
       }
     }
-    if (items.length === 0) {
+    if (isSalesReturnMode) {
+      if (!relatedInvoiceId) {
+        toast({
+          type: "warning",
+          title: "Original Invoice Required",
+          message: "Select an original posted invoice for this Sales Return.",
+        });
+        setTimeout(scrollToFirstError, 20);
+        return;
+      }
+      if (salesReturnDateError) {
+        toast({
+          type: "warning",
+          title: "Invalid Return Date",
+          message: salesReturnDateError,
+        });
+        setTimeout(scrollToFirstError, 20);
+        return;
+      }
+      if (!salesReturnReason) {
+        toast({
+          type: "warning",
+          title: "Reason Required",
+          message: "Select a Reason for Return.",
+        });
+        setTimeout(scrollToFirstError, 20);
+        return;
+      }
+      if (
+        salesReturnReason === SalesReturnReasonCode.OTHER &&
+        salesReturnRemarks.trim().length < 10
+      ) {
+        toast({
+          type: "warning",
+          title: "Remarks Required",
+          message: "Enter remarks (minimum 10 characters) when Reason is Other.",
+        });
+        setTimeout(scrollToFirstError, 20);
+        return;
+      }
+      if (!salesReturnSettlement) {
+        toast({
+          type: "warning",
+          title: "Settlement Method Required",
+          message: "Select a Settlement Method for this Sales Return.",
+        });
+        setTimeout(scrollToFirstError, 20);
+        return;
+      }
+      if (salesReturnDerived.hasQtyExceeded) {
+        toast({
+          type: "warning",
+          title: "Invalid Return Quantity",
+          message:
+            "Return quantity cannot exceed (Invoiced Qty − Already Returned Qty).",
+        });
+        setTimeout(scrollToFirstError, 20);
+        return;
+      }
+      if (salesReturnDerived.activeCount === 0 || grandTotal <= 0) {
+        toast({
+          type: "warning",
+          title: "Return Quantity Required",
+          message: "Enter a Return Qty greater than 0 for at least one item.",
+        });
+        setTimeout(scrollToFirstError, 20);
+        return;
+      }
+    } else if (isDebitNoteMode) {
+      if (debitRequiresOriginalInvoice && !relatedInvoiceId) {
+        toast({
+          type: "warning",
+          title: "Original Invoice Required",
+          message: "Select a posted Tax Invoice for this Debit Note reason.",
+        });
+        setTimeout(scrollToFirstError, 20);
+        return;
+      }
+      if (debitDateBeforeInvoiceWarning) {
+        toast({
+          type: "warning",
+          title: "Invalid Debit Note Date",
+          message: debitDateBeforeInvoiceWarning,
+        });
+        setTimeout(scrollToFirstError, 20);
+        return;
+      }
+      if (!debitNoteReason) {
+        toast({
+          type: "warning",
+          title: "Reason Required",
+          message: "Select a reason for this Debit Note.",
+        });
+        setTimeout(scrollToFirstError, 20);
+        return;
+      }
+      if (debitDerivedCalculation.hasQtyError) {
+        toast({
+          type: "warning",
+          title: "Invalid Quantity / Stock",
+          message:
+            fieldErrors.items ||
+            "Debit quantity cannot exceed available limits.",
+        });
+        setTimeout(scrollToFirstError, 20);
+        return;
+      }
+      if (debitDerivedCalculation.activeLineCount === 0 || grandTotal <= 0) {
+        toast({
+          type: "warning",
+          title: "Debit Lines Required",
+          message:
+            fieldErrors.items ||
+            "Add at least one debit line with a positive total.",
+        });
+        setTimeout(scrollToFirstError, 20);
+        return;
+      }
+    } else if (items.length === 0) {
       toast({
         type: "warning",
         title: "Items Required",
@@ -2067,29 +2982,72 @@ export function SalesDocumentForm({
       });
       return;
     }
-    if (
-      items.some((i) => !Number.isFinite(i.quantity) || i.quantity <= 0) &&
-      !(
-        invoiceType === InvoiceType.CREDIT_NOTE &&
-        adjustmentType === "Amount Only"
-      ) &&
-      !(
-        invoiceType === InvoiceType.DEBIT_NOTE &&
-        debitAdjustmentType === "Amount Only"
-      )
-    ) {
-      toast({
-        type: "warning",
-        title: "Invalid Quantity",
-        message: "Enter a quantity greater than 0 for every item.",
-      });
-      setTimeout(scrollToFirstError, 20);
-      return;
+    const isCreditQtyMode =
+      invoiceType === InvoiceType.CREDIT_NOTE ||
+      invoiceType === InvoiceType.SALES_RETURN;
+    const isAmountOnlyAdjustment =
+      (invoiceType === InvoiceType.CREDIT_NOTE &&
+        adjustmentType === "Amount Only") ||
+      (invoiceType === InvoiceType.DEBIT_NOTE &&
+        debitAdjustmentType === "Amount Only");
+
+    if (!isAmountOnlyAdjustment) {
+      if (isCreditQtyMode) {
+        const hasPositiveCreditQty = items.some(
+          (i) => Number.isFinite(i.quantity) && i.quantity > 0,
+        );
+        if (!hasPositiveCreditQty) {
+          toast({
+            type: "warning",
+            title: "Credit Quantity Required",
+            message: "Enter a Credit Qty greater than 0 for at least one item.",
+          });
+          setTimeout(scrollToFirstError, 20);
+          return;
+        }
+        const exceededItem = items.find((i) => {
+          const maxQty = i.remainingQty ?? i.orderedQty;
+          return maxQty !== undefined && i.quantity > maxQty + 0.0001;
+        });
+        if (exceededItem) {
+          const maxQty = exceededItem.remainingQty ?? exceededItem.orderedQty ?? 0;
+          toast({
+            type: "warning",
+            title: "Quantity Exceeds Ordered",
+            message: `Credit Qty for ${exceededItem.name} cannot exceed ${maxQty}.`,
+          });
+          setTimeout(scrollToFirstError, 20);
+          return;
+        }
+        if (creditNoteRemainingCheck && !creditNoteRemainingCheck.valid) {
+          toast({
+            type: "warning",
+            title: "Full Invoice Credit Blocked",
+            message:
+              creditNoteRemainingCheck.error ||
+              "A credit note cannot cover all items on the invoice. Please cancel the invoice instead.",
+          });
+          setTimeout(scrollToFirstError, 20);
+          return;
+        }
+      } else if (
+        items.some((i) => !Number.isFinite(i.quantity) || i.quantity <= 0)
+      ) {
+        toast({
+          type: "warning",
+          title: "Invalid Quantity",
+          message: "Enter a quantity greater than 0 for every item.",
+        });
+        setTimeout(scrollToFirstError, 20);
+        return;
+      }
     }
     if (
       invoiceType !== InvoiceType.DELIVERY_CHALLAN &&
       invoiceType !== InvoiceType.DEBIT_NOTE &&
-      items.some((i) => i.unitPrice <= 0)
+      (isCreditQtyMode ? items.filter((i) => i.quantity > 0) : items).some(
+        (i) => i.unitPrice <= 0,
+      )
     ) {
       toast({
         type: "warning",
@@ -2099,7 +3057,11 @@ export function SalesDocumentForm({
       setTimeout(scrollToFirstError, 20);
       return;
     }
-    if (adjustmentDocumentTypes.has(invoiceType) && !relatedInvoiceId) {
+    if (
+      adjustmentDocumentTypes.has(invoiceType) &&
+      (!isDebitNoteMode || debitRequiresOriginalInvoice) &&
+      !relatedInvoiceId
+    ) {
       toast({
         type: "warning",
         title: "Original Invoice Required",
@@ -2152,10 +3114,133 @@ export function SalesDocumentForm({
 
     try {
       setSubmitting(true);
+      const round2 = (v: number) =>
+        Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
+      const debitPayloadItems = isDebitNoteMode
+        ? debitNoteReason === DebitNoteReasonCode.PRICE_INCREASE
+          ? debitPriceIncreaseRows
+              .filter(
+                (r) =>
+                  Number(r.qtyInput || 0) > 0 &&
+                  Number(r.qtyInput || 0) <= r.invoicedQty + 1e-6 &&
+                  Number(r.newRateInput || 0) > r.originalRate,
+              )
+              .map((r) => ({
+                variantId: r.variantId,
+                quantity: Number(r.qtyInput || 0),
+                unitPrice: round2(Number(r.newRateInput || 0) - r.originalRate),
+                gstRate: r.gstRate,
+                discountAmount: 0,
+                unitName: r.unitName,
+                description: `${r.name} (Price increase)`,
+                isTaxInclusive: r.isTaxInclusive,
+              }))
+          : debitNoteReason === DebitNoteReasonCode.QUANTITY_SHORTFALL
+            ? debitShortfallRows
+                .filter(
+                  (r) =>
+                    r.selected &&
+                    round2(Number(r.actualQtyInput || 0) - r.billedQty) > 0,
+                )
+                .map((r) => ({
+                  variantId: r.variantId,
+                  quantity: round2(Number(r.actualQtyInput || 0) - r.billedQty),
+                  unitPrice: r.rate,
+                  gstRate: r.gstRate,
+                  discountAmount: 0,
+                  unitName: r.unitName,
+                  description: `${r.name} (Quantity shortfall)`,
+                  isTaxInclusive: r.isTaxInclusive,
+                }))
+            : debitNoteReason === DebitNoteReasonCode.TAX_RATE_CORRECTION
+              ? debitTaxCorrectionRows
+                  .filter(
+                    (r) =>
+                      r.correctedGstRate > r.originalGstRate &&
+                      r.taxableBase > 0,
+                  )
+                  .map((r) => ({
+                    variantId: r.variantId,
+                    quantity: r.quantity,
+                    unitPrice: 0,
+                    gstRate: r.correctedGstRate,
+                    discountAmount: 0,
+                    unitName: r.unitName,
+                    description: `${r.name} (GST ${r.originalGstRate}% → ${r.correctedGstRate}%)`,
+                    isTaxInclusive: false,
+                  }))
+              : []
+        : [];
+      const debitPayloadChargeLines =
+        isDebitNoteMode &&
+        debitNoteReason === DebitNoteReasonCode.ADDITIONAL_CHARGES
+          ? debitChargeLines
+              .filter((c) => Number(c.amountInput || 0) > 0)
+              .map((c) => ({
+                type: (c.chargeType || "Other") as any,
+                name: c.description.trim() || c.chargeType || "Additional Charge",
+                amount: round2(Number(c.amountInput || 0)),
+                gstRate: Number(c.gstRate || 0),
+              }))
+          : isDebitNoteMode &&
+              debitNoteReason === DebitNoteReasonCode.OTHER &&
+              Number(debitOtherAmountInput || 0) > 0
+            ? [
+                {
+                  type: "Other" as const,
+                  name:
+                    debitOtherRemarks.trim().slice(0, 80) ||
+                    "Other Debit Adjustment",
+                  amount: round2(Number(debitOtherAmountInput || 0)),
+                  gstRate: debitOtherTaxable ? Number(debitOtherGstRate || 0) : 0,
+                },
+              ]
+            : [];
+      const debitPayloadChargesSum = round2(
+        debitPayloadChargeLines.reduce((s, c) => s + c.amount, 0),
+      );
+      const debitTaxCorrectionMeta =
+        isDebitNoteMode &&
+        debitNoteReason === DebitNoteReasonCode.TAX_RATE_CORRECTION
+          ? debitTaxCorrectionRows
+              .filter(
+                (r) =>
+                  r.correctedGstRate > r.originalGstRate && r.taxableBase > 0,
+              )
+              .map((r) => ({
+                variantId: r.variantId,
+                name: r.name,
+                hsnCode: r.hsnCode,
+                taxableBase: r.taxableBase,
+                originalGstRate: r.originalGstRate,
+                correctedGstRate: r.correctedGstRate,
+                taxDiff: round2(
+                  (r.taxableBase * (r.correctedGstRate - r.originalGstRate)) /
+                    100,
+                ),
+              }))
+          : undefined;
+
       const payload = {
         customerId,
         invoiceType,
         relatedInvoiceId: relatedInvoiceId || undefined,
+        reasonCode: isDebitNoteMode
+          ? debitNoteReason || undefined
+          : isSalesReturnMode
+            ? salesReturnReason || undefined
+            : undefined,
+        settlementMethod: isSalesReturnMode
+          ? salesReturnSettlement || undefined
+          : undefined,
+        returnBranchId: isSalesReturnMode
+          ? salesReturnWarehouseId || undefined
+          : undefined,
+        returnDate: isSalesReturnMode ? invoiceDate : undefined,
+        incomeAccountId:
+          isDebitNoteMode && debitNoteReason === DebitNoteReasonCode.OTHER
+            ? debitOtherIncomeAccountId || undefined
+            : undefined,
         recurrenceFrequency:
           invoiceType === InvoiceType.RECURRING_INVOICE
             ? recurrenceFrequency
@@ -2172,11 +3257,7 @@ export function SalesDocumentForm({
               ? challanExpectedDeliveryDate
               : undefined,
         reference: referenceNo.trim() || undefined,
-        saveAsDraft:
-          invoiceType === InvoiceType.TAX_INVOICE ||
-          invoiceType === InvoiceType.BILL_OF_SUPPLY
-            ? saveAsDraft
-            : undefined,
+        saveAsDraft: docConfig.canSaveDraft ? saveAsDraft : undefined,
         sellerRegistrationType:
           invoiceType === InvoiceType.BILL_OF_SUPPLY
             ? sellerRegistrationType
@@ -2194,19 +3275,22 @@ export function SalesDocumentForm({
             ? selectedCustomer?.billingAddress
             : undefined) ||
           undefined,
-        discountAmount:
-          invoiceType === InvoiceType.DELIVERY_CHALLAN ||
-          adjustmentDocumentTypes.has(invoiceType)
+        discountAmount: isSalesReturnMode
+          ? salesReturnDerived.proportionalBillDiscount
+          : invoiceType === InvoiceType.DELIVERY_CHALLAN ||
+              adjustmentDocumentTypes.has(invoiceType)
             ? 0
             : appliedInvoiceDiscount,
-        additionalCharges:
-          invoiceType === InvoiceType.DELIVERY_CHALLAN ||
-          adjustmentDocumentTypes.has(invoiceType)
+        additionalCharges: isDebitNoteMode
+          ? debitPayloadChargesSum
+          : invoiceType === InvoiceType.DELIVERY_CHALLAN ||
+              adjustmentDocumentTypes.has(invoiceType)
             ? 0
             : additionalChargesTotal,
-        additionalChargeLines:
-          invoiceType === InvoiceType.DELIVERY_CHALLAN ||
-          adjustmentDocumentTypes.has(invoiceType)
+        additionalChargeLines: isDebitNoteMode
+          ? debitPayloadChargeLines
+          : invoiceType === InvoiceType.DELIVERY_CHALLAN ||
+              adjustmentDocumentTypes.has(invoiceType)
             ? []
             : charges.map((charge) => ({
                 type: "Other",
@@ -2264,6 +3348,10 @@ export function SalesDocumentForm({
                       internalRemarks:
                         debitNoteInternalRemarks.trim() || undefined,
                       originalInvoiceDate: originalInvoiceDate || undefined,
+                      stockAlreadyMoved: debitStockAlreadyMoved,
+                      enableInventoryImpact: debitEnableInventoryImpact,
+                      remarks: debitOtherRemarks.trim() || undefined,
+                      taxCorrectionLines: debitTaxCorrectionMeta,
                     }
                   : undefined,
         payments:
@@ -2281,7 +3369,11 @@ export function SalesDocumentForm({
         notes:
           invoiceType === InvoiceType.SALES_ORDER
             ? customerNotes.trim() || undefined
-            : notes.trim() || undefined,
+            : isDebitNoteMode && debitNoteReason === DebitNoteReasonCode.OTHER
+              ? debitOtherRemarks.trim() || undefined
+              : isSalesReturnMode && salesReturnReason === SalesReturnReasonCode.OTHER
+                ? salesReturnRemarks.trim() || undefined
+                : notes.trim() || undefined,
         terms:
           invoiceType === InvoiceType.SALES_ORDER
             ? [
@@ -2298,22 +3390,40 @@ export function SalesDocumentForm({
                 .filter(Boolean)
                 .join(" | ") || undefined
             : terms.trim() || undefined,
-        items: items.map((i) => ({
-          variantId: i.variantId,
-          quantity: i.quantity,
-          unitPrice:
-            invoiceType === InvoiceType.DELIVERY_CHALLAN ? 0 : i.unitPrice,
-          gstRate: getEffectiveGstRate(i),
-          discountAmount:
-            invoiceType === InvoiceType.DELIVERY_CHALLAN ? 0 : i.discountAmount,
-          unitName: i.unitName,
-          description: i.description || undefined,
-          isTaxInclusive:
-            invoiceType === InvoiceType.BILL_OF_SUPPLY ||
-            invoiceType === InvoiceType.DELIVERY_CHALLAN
-              ? false
-              : i.isTaxInclusive,
-        })),
+        items: isDebitNoteMode
+          ? debitPayloadItems
+          : isSalesReturnMode
+            ? salesReturnItems
+                .filter((r) => r.returnQty > 0)
+                .map((r) => ({
+                  variantId: r.variantId,
+                  quantity: r.returnQty,
+                  unitPrice: r.unitPrice,
+                  gstRate: r.gstRate,
+                  discountAmount: r.discountAmount,
+                  unitName: r.unitName,
+                  itemCondition: r.itemCondition,
+                  isTaxInclusive: r.isTaxInclusive,
+                }))
+            : (isCreditQtyMode
+                ? items.filter((i) => i.quantity > 0)
+                : items
+              ).map((i) => ({
+              variantId: i.variantId,
+              quantity: i.quantity,
+              unitPrice:
+                invoiceType === InvoiceType.DELIVERY_CHALLAN ? 0 : i.unitPrice,
+              gstRate: getEffectiveGstRate(i),
+              discountAmount:
+                invoiceType === InvoiceType.DELIVERY_CHALLAN ? 0 : i.discountAmount,
+              unitName: i.unitName,
+              description: i.description || undefined,
+              isTaxInclusive:
+                invoiceType === InvoiceType.BILL_OF_SUPPLY ||
+                invoiceType === InvoiceType.DELIVERY_CHALLAN
+                  ? false
+                  : i.isTaxInclusive,
+            })),
       };
 
       let savedDoc: any;
@@ -2389,8 +3499,7 @@ export function SalesDocumentForm({
   };
 
   const canSaveDraft =
-    invoiceType === InvoiceType.TAX_INVOICE ||
-    invoiceType === InvoiceType.BILL_OF_SUPPLY ||
+    docConfig.canSaveDraft ||
     invoiceType === InvoiceType.QUOTATION ||
     invoiceType === InvoiceType.PROFORMA ||
     invoiceType === InvoiceType.SALES_ORDER ||
@@ -2542,7 +3651,128 @@ export function SalesDocumentForm({
                 </h2>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+              {docConfig.originalInvoiceFirst ? (
+                <div className="space-y-4">
+                  {/* Document Type (locked), Issue Date, Due Date */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+                    <div className="sm:col-span-4">
+                      <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
+                        Document Type <span className="text-rose-500">*</span>
+                      </label>
+                      {docConfig.lockDocTypeWhenOpened &&
+                      (initialType === InvoiceType.DEBIT_NOTE || isEditing) ? (
+                        <div className="flex h-[44px] items-center justify-between rounded-lg border border-border bg-surface-secondary/60 px-3 text-[15px] font-medium text-text-primary">
+                          <span>Debit Note</span>
+                          <span className="rounded bg-surface px-2 py-0.5 text-[11px] font-semibold uppercase text-text-secondary">
+                            Locked
+                          </span>
+                        </div>
+                      ) : (
+                        <SearchableSelect
+                          aria-label="Document Type"
+                          value={invoiceType}
+                          onChange={(val) => setInvoiceType(val as InvoiceType)}
+                          options={SALES_DOC_TYPE_GROUPED_OPTIONS.filter(
+                            (o) => o.value !== InvoiceType.DELIVERY_CHALLAN,
+                          )}
+                          className="text-[15px]"
+                        />
+                      )}
+                    </div>
+
+                    <div className="sm:col-span-4">
+                      <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
+                        Issue Date <span className="text-rose-500">*</span>
+                      </label>
+                      <CalendarPicker
+                        mode="date"
+                        value={invoiceDate}
+                        onChange={(nextDate) => {
+                          setInvoiceDate(nextDate);
+                          if (!dueDateManuallyChanged) {
+                            setDueDate(nextDate);
+                          }
+                        }}
+                        className="[&_button]:h-[44px] [&_button]:text-[15px]"
+                      />
+                      {debitDateBeforeInvoiceWarning && (
+                        <p className="mt-1 text-[12px] font-medium text-rose-600">
+                          {debitDateBeforeInvoiceWarning}
+                        </p>
+                      )}
+                    </div>
+
+                    <div
+                      className="sm:col-span-4"
+                      data-field-error={Boolean(fieldErrors.dueDate)}
+                    >
+                      <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
+                        Due Date
+                      </label>
+                      <CalendarPicker
+                        mode="date"
+                        value={dueDate}
+                        min={invoiceDate}
+                        onChange={(nextDue) => {
+                          setTouchedFields((p) => ({ ...p, dueDate: true }));
+                          setDueDateManuallyChanged(true);
+                          setDueDate(nextDue);
+                        }}
+                        className="[&_button]:h-[44px] [&_button]:text-[15px]"
+                      />
+                      {(touchedFields.dueDate || submitAttempted) &&
+                        fieldErrors.dueDate && (
+                          <p className="mt-1 text-[13px] text-rose-600">
+                            {fieldErrors.dueDate}
+                          </p>
+                        )}
+                    </div>
+                  </div>
+
+                  {/* 3. Reason (required) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+                    <div
+                      className="sm:col-span-6"
+                      data-field-error={Boolean(
+                        (touchedFields.debitNoteReason || submitAttempted) &&
+                          fieldErrors.debitNoteReason,
+                      )}
+                    >
+                      <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
+                        Reason <span className="text-rose-500">*</span>
+                      </label>
+                      <select
+                        aria-label="Debit Note Reason"
+                        value={debitNoteReason}
+                        onChange={(e) => {
+                          setTouchedFields((p) => ({
+                            ...p,
+                            debitNoteReason: true,
+                          }));
+                          resetDebitReasonFields(
+                            e.target.value as DebitNoteReason | "",
+                          );
+                        }}
+                        className={INPUT_BASE_CLS}
+                      >
+                        <option value="">Select reason...</option>
+                        {DEBIT_NOTE_REASON_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      {(touchedFields.debitNoteReason || submitAttempted) &&
+                        fieldErrors.debitNoteReason && (
+                          <p className="mt-1 text-[13px] text-rose-600">
+                            {fieldErrors.debitNoteReason}
+                          </p>
+                        )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
                 <div className="sm:col-span-4">
                   <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
                     Document Type <span className="text-rose-500">*</span>
@@ -2621,6 +3851,8 @@ export function SalesDocumentForm({
                   <CalendarPicker
                     mode="date"
                     value={invoiceDate}
+                    min={isSalesReturnMode && originalInvoiceDate ? originalInvoiceDate : undefined}
+                    max={isSalesReturnMode ? todayIso() : undefined}
                     onChange={(nextDate) => {
                       setInvoiceDate(nextDate);
                       if (
@@ -2635,6 +3867,16 @@ export function SalesDocumentForm({
                     }}
                     className="[&_button]:h-[44px] [&_button]:text-[15px]"
                   />
+                  {isSalesReturnMode && salesReturnDateError && (
+                    <p className="mt-1 text-[12px] font-medium text-rose-600">
+                      {salesReturnDateError}
+                    </p>
+                  )}
+                  {isSalesReturnMode && !salesReturnDateError && salesReturnGstDeadlineWarning && (
+                    <p className="mt-1 text-[12px] text-amber-700">
+                      {salesReturnGstDeadlineWarning}
+                    </p>
+                  )}
                   {invoiceType === InvoiceType.PROFORMA && (
                     <p className="mt-1.5 text-[13px] text-text-secondary">
                       {relatedInvoiceId ? (
@@ -2658,6 +3900,46 @@ export function SalesDocumentForm({
                   )}
                 </div>
 
+                {isSalesReturnMode ? (
+                  <div
+                    className="sm:col-span-4"
+                    data-field-error={Boolean(
+                      (touchedFields.salesReturnSettlement || submitAttempted) &&
+                        fieldErrors.salesReturnSettlement,
+                    )}
+                  >
+                    <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
+                      Settlement Method <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      aria-label="Settlement Method"
+                      value={salesReturnSettlement}
+                      onChange={(e) => {
+                        setTouchedFields((p) => ({
+                          ...p,
+                          salesReturnSettlement: true,
+                        }));
+                        setSalesReturnSettlement(
+                          e.target.value as SalesReturnSettlementMethod | "",
+                        );
+                      }}
+                      className={INPUT_BASE_CLS}
+                    >
+                      <option value="">Select settlement...</option>
+                      {SALES_RETURN_SETTLEMENT_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    {(touchedFields.salesReturnSettlement || submitAttempted) &&
+                      fieldErrors.salesReturnSettlement && (
+                        <p className="mt-1 text-[13px] text-rose-600">
+                          {fieldErrors.salesReturnSettlement}
+                        </p>
+                      )}
+                  </div>
+                ) : (
                 <div
                   className={`sm:col-span-4 ${showDueDateField ? "" : "invisible"}`}
                   data-field-error={
@@ -2699,34 +3981,90 @@ export function SalesDocumentForm({
                       )}
                   </div>
                 </div>
+                )}
               </div>
+              )}
 
               {/* Conditional Document-Type Specific Fields */}
               {(invoiceType === InvoiceType.PROFORMA ||
                 invoiceType === InvoiceType.DELIVERY_CHALLAN ||
                 adjustmentDocumentTypes.has(invoiceType)) && (
-                <div className="mt-4 rounded-lg border border-border bg-surface-secondary/30 p-4">
+                <div
+                  className="mt-4 rounded-lg border border-border bg-surface-secondary/30 p-4"
+                  data-field-error={Boolean(
+                    isDebitNoteMode &&
+                      (touchedFields.relatedInvoiceId || submitAttempted) &&
+                      fieldErrors.relatedInvoiceId,
+                  )}
+                >
                   <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
                     {invoiceType === InvoiceType.PROFORMA
                       ? "Source Document (Optional: Quotation / Sales Order)"
                       : invoiceType === InvoiceType.DELIVERY_CHALLAN
                         ? "Source Sales Order (Optional)"
-                        : "Original Invoice *"}
+                        : isDebitNoteMode
+                          ? debitRequiresOriginalInvoice || !debitNoteReason
+                            ? "Original Invoice *"
+                            : "Original Invoice (Optional)"
+                          : "Original Invoice *"}
                   </label>
                   <SearchableSelect
+                    aria-label="Original Invoice"
                     value={relatedInvoiceId}
-                    onChange={(val) => handleRelatedInvoiceSelect(val)}
-                    placeholder="Select source document..."
+                    onChange={(val) => {
+                      setTouchedFields((p) => ({
+                        ...p,
+                        relatedInvoiceId: true,
+                      }));
+                      void handleRelatedInvoiceSelect(val);
+                    }}
+                    placeholder={
+                      isDebitNoteMode
+                        ? "Search posted tax invoice by number or customer..."
+                        : "Select source document..."
+                    }
                     searchPlaceholder="Search by invoice #, customer..."
                     options={[
-                      {
-                        value: "",
-                        label: "None — Select manually",
-                        group: "Reset",
-                      },
+                      ...(!isSalesReturnMode &&
+                      (!isDebitNoteMode || !debitRequiresOriginalInvoice)
+                        ? [
+                            {
+                              value: "",
+                              label: isDebitNoteMode
+                                ? "None — Standalone (no original invoice)"
+                                : "None — Select manually",
+                              group: "Reset",
+                            },
+                          ]
+                        : []),
                       ...invoices
                         .filter((inv) => {
-                          if (inv.status === "CANCELLED") return false;
+                          if (
+                            inv.status === "CANCELLED" ||
+                            inv.documentStatus === "CANCELLED" ||
+                            inv.cancelledAt ||
+                            inv.isDeleted
+                          ) {
+                            return false;
+                          }
+                          if (
+                            (invoiceType === InvoiceType.CREDIT_NOTE ||
+                              invoiceType === InvoiceType.DEBIT_NOTE ||
+                              invoiceType === InvoiceType.SALES_RETURN) &&
+                            inv.documentStatus !== "POSTED"
+                          ) {
+                            return false;
+                          }
+                          if (
+                            invoiceType === InvoiceType.SALES_RETURN &&
+                            customerId &&
+                            inv.customerId !== customerId
+                          ) {
+                            return false;
+                          }
+                          if (invoiceType === InvoiceType.DEBIT_NOTE) {
+                            return inv.invoiceType === InvoiceType.TAX_INVOICE;
+                          }
                           if (invoiceType === InvoiceType.PROFORMA) {
                             return (
                               inv.invoiceType === InvoiceType.QUOTATION ||
@@ -2744,7 +4082,9 @@ export function SalesDocumentForm({
                         .map((inv) => ({
                           value: inv.id,
                           label: `${inv.invoiceNumber} — ${inv.customer?.name || "Customer"}`,
-                          sublabel: formatInr(Number(inv.grandTotal || 0)),
+                          sublabel: isDebitNoteMode
+                            ? `${String(inv.invoiceDate || "").slice(0, 10)} · ${formatInr(Number(inv.grandTotal || 0))}`
+                            : formatInr(Number(inv.grandTotal || 0)),
                           group: String(inv.invoiceType || "Documents").replace(
                             /_/g,
                             " ",
@@ -2753,6 +4093,119 @@ export function SalesDocumentForm({
                         })),
                     ]}
                   />
+                  {(isDebitNoteMode || isSalesReturnMode) &&
+                    (touchedFields.relatedInvoiceId || submitAttempted) &&
+                    fieldErrors.relatedInvoiceId && (
+                      <p className="mt-1.5 text-[13px] text-rose-600">
+                        {fieldErrors.relatedInvoiceId}
+                      </p>
+                    )}
+                  {isSalesReturnMode && (
+                    <div className="mt-4 grid grid-cols-1 gap-4 border-t border-border pt-4 sm:grid-cols-12">
+                      <div
+                        className="sm:col-span-6"
+                        data-field-error={Boolean(
+                          (touchedFields.salesReturnReason || submitAttempted) &&
+                            fieldErrors.salesReturnReason,
+                        )}
+                      >
+                        <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
+                          Reason for Return <span className="text-rose-500">*</span>
+                        </label>
+                        <select
+                          aria-label="Reason for Return"
+                          value={salesReturnReason}
+                          onChange={(e) => {
+                            setTouchedFields((p) => ({
+                              ...p,
+                              salesReturnReason: true,
+                            }));
+                            setSalesReturnReason(
+                              e.target.value as SalesReturnReasonCode | "",
+                            );
+                          }}
+                          className={INPUT_BASE_CLS}
+                        >
+                          <option value="">Select reason...</option>
+                          {SALES_RETURN_REASON_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        {(touchedFields.salesReturnReason || submitAttempted) &&
+                          fieldErrors.salesReturnReason && (
+                            <p className="mt-1 text-[13px] text-rose-600">
+                              {fieldErrors.salesReturnReason}
+                            </p>
+                          )}
+                      </div>
+
+                      {salesReturnDerived.hasResalableLine && branches.length > 1 && (
+                        <div
+                          className="sm:col-span-6"
+                          data-field-error={Boolean(fieldErrors.salesReturnWarehouseId)}
+                        >
+                          <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
+                            Return to Warehouse <span className="text-rose-500">*</span>
+                          </label>
+                          <select
+                            aria-label="Return to Warehouse"
+                            value={salesReturnWarehouseId}
+                            onChange={(e) => setSalesReturnWarehouseId(e.target.value)}
+                            className={INPUT_BASE_CLS}
+                          >
+                            <option value="">Select warehouse...</option>
+                            {branches.map((b) => (
+                              <option key={b.id} value={b.id}>
+                                {b.name}
+                              </option>
+                            ))}
+                          </select>
+                          {submitAttempted && fieldErrors.salesReturnWarehouseId && (
+                            <p className="mt-1 text-[13px] text-rose-600">
+                              {fieldErrors.salesReturnWarehouseId}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {salesReturnReason === SalesReturnReasonCode.OTHER && (
+                        <div
+                          className="sm:col-span-12"
+                          data-field-error={Boolean(fieldErrors.salesReturnRemarks)}
+                        >
+                          <div className="mb-1.5 flex items-center justify-between">
+                            <label className="text-[14px] font-medium text-text-primary">
+                              Remarks <span className="text-rose-500">*</span> (min 10 characters)
+                            </label>
+                            <span
+                              className={`text-[12px] ${
+                                salesReturnRemarks.trim().length < 10
+                                  ? "text-amber-700"
+                                  : "text-emerald-700"
+                              }`}
+                            >
+                              {salesReturnRemarks.trim().length} / 10 min
+                            </span>
+                          </div>
+                          <textarea
+                            rows={2}
+                            aria-label="Return Remarks"
+                            value={salesReturnRemarks}
+                            onChange={(e) => setSalesReturnRemarks(e.target.value)}
+                            placeholder="Describe the reason for return (at least 10 characters)..."
+                            className="w-full rounded-lg border border-border bg-surface p-3 text-[14px] text-text-primary"
+                          />
+                          {submitAttempted && fieldErrors.salesReturnRemarks && (
+                            <p className="mt-1 text-[13px] text-rose-600">
+                              {fieldErrors.salesReturnRemarks}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {invoiceType === InvoiceType.PROFORMA && (
                     <p className="mt-1.5 text-[13px] text-text-secondary">
                       {relatedInvoiceId ? (
@@ -3013,6 +4466,26 @@ export function SalesDocumentForm({
                   </div>
                 </div>
               )}
+
+              {creditNoteRemainingCheck && !creditNoteRemainingCheck.valid && (
+                <div
+                  role="alert"
+                  className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-[13px] text-amber-900"
+                >
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
+                    <span>{creditNoteRemainingCheck.error}</span>
+                  </div>
+                  {relatedInvoiceId && (
+                    <Link
+                      href={`/sales/${relatedInvoiceId}`}
+                      className="shrink-0 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-[12px] font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      Cancel Invoice instead →
+                    </Link>
+                  )}
+                </div>
+              )}
             </section>
 
             {/* CARD 2: CUSTOMER */}
@@ -3029,18 +4502,89 @@ export function SalesDocumentForm({
                     Customer
                   </h2>
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  icon={<UserPlus className="w-4 h-4" />}
-                  onClick={() => setShowNewCustomerModal(true)}
-                >
-                  Add new customer
-                </Button>
+                {!((docConfig.lockCustomerFromOriginalInvoice || isSalesReturnMode) && Boolean(relatedInvoiceId)) && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    icon={<UserPlus className="w-4 h-4" />}
+                    onClick={() => setShowNewCustomerModal(true)}
+                  >
+                    Add new customer
+                  </Button>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+              {(docConfig.lockCustomerFromOriginalInvoice || isSalesReturnMode) && Boolean(relatedInvoiceId) ? (
+                <div className="space-y-4">
+                  {!selectedOriginalInvoice ? (
+                    <div className="rounded-lg border border-dashed border-border bg-surface-secondary/20 px-4 py-6 text-center text-[14px] text-text-secondary">
+                      Select an original posted tax invoice above to auto-fill customer and supply details.
+                    </div>
+                  ) : (
+                    <div className="space-y-3 rounded-lg border border-border bg-surface-secondary/30 p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="text-[15px] font-semibold text-text-primary">
+                            {selectedOriginalInvoice.customer?.name || "Customer"}
+                          </div>
+                          <div className="mt-0.5 text-[13px] text-text-secondary">
+                            GSTIN:{" "}
+                            <span className="font-mono font-medium text-text-primary">
+                              {selectedOriginalInvoice.customer?.gstin || "Unregistered"}
+                            </span>
+                          </div>
+                          {selectedOriginalInvoice.billingAddress && (
+                            <div className="mt-0.5 text-[13px] text-text-secondary">
+                              {selectedOriginalInvoice.billingAddress}
+                            </div>
+                          )}
+                        </div>
+                        <span className="inline-flex items-center rounded-full border border-border bg-surface px-3 py-1 text-[12px] font-medium text-text-primary">
+                          Supply type:{" "}
+                          {isInterState
+                            ? "Inter-state (IGST)"
+                            : "Intra-state (CGST+SGST)"}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3 border-t border-border pt-3 md:grid-cols-4">
+                        <div>
+                          <div className="text-[12px] text-text-secondary">Invoice no.</div>
+                          <div className="mt-0.5 font-mono text-[14px] font-semibold text-text-primary">
+                            {selectedOriginalInvoice.invoiceNumber}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[12px] text-text-secondary">Invoice date</div>
+                          <div className="mt-0.5 text-[14px] font-semibold text-text-primary">
+                            {String(selectedOriginalInvoice.invoiceDate || "").slice(0, 10) || "—"}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[12px] text-text-secondary">Invoice total</div>
+                          <div className="mt-0.5 text-[14px] font-semibold tabular-nums text-text-primary">
+                            {formatInr(Number(selectedOriginalInvoice.grandTotal || 0))}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[12px] text-text-secondary">Amount outstanding</div>
+                          <div className="mt-0.5 text-[14px] font-semibold tabular-nums text-text-primary">
+                            {formatInr(
+                              Math.max(
+                                0,
+                                Number(selectedOriginalInvoice.grandTotal || 0) -
+                                  Number(selectedOriginalInvoice.paidAmount || 0),
+                              ),
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
                 <div className="min-w-0 md:col-span-8">
                   <label className="mb-1.5 block text-[14px] font-medium text-text-primary">
                     Select Customer <span className="text-rose-500">*</span>
@@ -3331,6 +4875,8 @@ export function SalesDocumentForm({
                     : "Select a customer to see their details"}
                 </p>
               </div>
+              </>
+              )}
             </section>
 
             {/* CARD 3: ITEMS */}
@@ -3344,11 +4890,54 @@ export function SalesDocumentForm({
                     3
                   </span>
                   <h2 className="font-heading text-base font-semibold text-text-primary">
-                    Items ({items.length})
+                    Items ({isDebitNoteMode ? debitDerivedCalculation.activeLineCount : isSalesReturnMode ? salesReturnDerived.activeCount : items.length})
                   </h2>
                 </div>
               </div>
 
+              {isSalesReturnMode ? (
+                <SalesReturnItemsSection
+                  hasOriginalInvoice={Boolean(relatedInvoiceId)}
+                  items={salesReturnItems}
+                  onChangeItems={setSalesReturnItems}
+                  itemsError={fieldErrors.items}
+                  showErrors={submitAttempted}
+                />
+              ) : isDebitNoteMode ? (
+                <DebitNoteItemsSection
+                  hasOriginalInvoice={Boolean(relatedInvoiceId)}
+                  reason={debitNoteReason}
+                  priceIncreaseRows={debitPriceIncreaseRows}
+                  onChangePriceIncreaseRows={setDebitPriceIncreaseRows}
+                  shortfallRows={debitShortfallRows}
+                  onChangeShortfallRows={setDebitShortfallRows}
+                  stockAlreadyMoved={debitStockAlreadyMoved}
+                  onChangeStockAlreadyMoved={setDebitStockAlreadyMoved}
+                  taxCorrectionRows={debitTaxCorrectionRows}
+                  onChangeTaxCorrectionRows={setDebitTaxCorrectionRows}
+                  chargeLines={debitChargeLines}
+                  onChangeChargeLines={setDebitChargeLines}
+                  availableAdditionalCharges={availableAdditionalCharges}
+                  additionalChargesLoading={additionalChargesLoading}
+                  additionalChargesError={additionalChargesError}
+                  incomeAccounts={incomeAccounts}
+                  otherIncomeAccountId={debitOtherIncomeAccountId}
+                  onChangeOtherIncomeAccountId={setDebitOtherIncomeAccountId}
+                  otherTaxable={debitOtherTaxable}
+                  onChangeOtherTaxable={setDebitOtherTaxable}
+                  otherGstRate={debitOtherGstRate}
+                  onChangeOtherGstRate={setDebitOtherGstRate}
+                  otherAmountInput={debitOtherAmountInput}
+                  onChangeOtherAmountInput={setDebitOtherAmountInput}
+                  otherRemarks={debitOtherRemarks}
+                  onChangeOtherRemarks={setDebitOtherRemarks}
+                  enableInventoryImpact={debitEnableInventoryImpact}
+                  onChangeEnableInventoryImpact={setDebitEnableInventoryImpact}
+                  itemsError={fieldErrors.items}
+                  showErrors={submitAttempted}
+                />
+              ) : (
+                <>
               {/* Search & Barcode row */}
               <div className="mb-5 flex flex-col sm:flex-row gap-3">
                 <div className="relative flex-1 min-w-0" ref={productBoxRef}>
@@ -3507,9 +5096,22 @@ export function SalesDocumentForm({
               ) : (
                 <div>
                   {/* Desktop shared grid header (>= 660px container width) */}
-                  <div className="sales-items-grid border-b border-border pb-2.5 text-[13px] font-semibold text-text-secondary">
+                  <div
+                    className={`${
+                      invoiceType === InvoiceType.CREDIT_NOTE
+                        ? "sales-items-grid-credit"
+                        : "sales-items-grid"
+                    } border-b border-border pb-2.5 text-[13px] font-semibold text-text-secondary`}
+                  >
                     <div className="min-w-0 text-left">Item</div>
-                    <div className="min-w-0 pr-[69px] text-right">Qty</div>
+                    {invoiceType === InvoiceType.CREDIT_NOTE && (
+                      <div className="min-w-0 pr-1 text-right">Orig Qty</div>
+                    )}
+                    <div className="min-w-0 pr-[42px] text-right">
+                      {invoiceType === InvoiceType.CREDIT_NOTE
+                        ? "Credit Qty"
+                        : "Qty"}
+                    </div>
                     <div className="min-w-0 pr-2 text-right">Rate (₹)</div>
                     <div className="min-w-0 pr-2 text-right">Disc %</div>
                     <div className="min-w-0 text-right">GST %</div>
@@ -3525,6 +5127,15 @@ export function SalesDocumentForm({
                   {/* Rows (Container-queried grid >= 660px, stacked cards < 660px) */}
                   <div className="divide-y divide-border/70">
                     {items.map((item, idx) => {
+                      const isCreditQtyMode =
+                        invoiceType === InvoiceType.CREDIT_NOTE;
+                      const maxCreditQty = isCreditQtyMode
+                        ? (item.remainingQty ?? item.orderedQty)
+                        : undefined;
+                      const creditQtyExceeded =
+                        isCreditQtyMode &&
+                        maxCreditQty !== undefined &&
+                        item.quantity > maxCreditQty + 0.0001;
                       const calcItem = gstCalculation.items[idx];
                       const lineAmount =
                         calcItem?.totalAmount ?? item.quantity * item.unitPrice;
@@ -3542,6 +5153,7 @@ export function SalesDocumentForm({
                       const rateInvalid =
                         invoiceType !== InvoiceType.DELIVERY_CHALLAN &&
                         invoiceType !== InvoiceType.DEBIT_NOTE &&
+                        (!isCreditQtyMode || item.quantity > 0) &&
                         item.unitPrice <= 0 &&
                         (touchedFields[`rate-${idx}`] || submitAttempted);
 
@@ -3551,7 +5163,13 @@ export function SalesDocumentForm({
                           className="flex min-h-[88px] items-center py-3"
                         >
                           {/* Desktop row (>= 760px container width) */}
-                          <div className="sales-items-grid min-h-[64px] w-full">
+                          <div
+                            className={`${
+                              isCreditQtyMode
+                                ? "sales-items-grid-credit"
+                                : "sales-items-grid"
+                            } min-h-[64px] w-full`}
+                          >
                             <div className="flex min-w-0 flex-col justify-center pr-1">
                               <div
                                 className="text-[15px] font-semibold text-text-primary leading-snug line-clamp-2"
@@ -3591,25 +5209,67 @@ export function SalesDocumentForm({
                               )}
                             </div>
 
+                            {isCreditQtyMode && (
+                              <div className="min-w-0 pr-1 text-right">
+                                <div className="text-[14px] font-semibold tabular-nums text-text-primary">
+                                  {item.orderedQty ?? item.quantity}{" "}
+                                  <span className="text-[12px] font-normal text-text-secondary">
+                                    {item.unitName || "PCS"}
+                                  </span>
+                                </div>
+                                {item.prevDeliveredQty !== undefined &&
+                                  item.prevDeliveredQty > 0 && (
+                                    <div className="text-[11px] tabular-nums text-text-secondary">
+                                      Avail: {item.remainingQty ?? 0}
+                                    </div>
+                                  )}
+                                <div className="text-[11px] tabular-nums text-emerald-700">
+                                  Rem:{" "}
+                                  {roundQuantity(
+                                    Math.max(
+                                      0,
+                                      (item.remainingQty ??
+                                        item.orderedQty ??
+                                        item.quantity) - item.quantity,
+                                    ),
+                                    3,
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
                             <div className="min-w-0">
                               <div
-                                className={
-                                  SALES_ITEM_QUANTITY_INPUT_WRAPPER_CLS
-                                }
+                                className={`${SALES_ITEM_QUANTITY_INPUT_WRAPPER_CLS} ${
+                                  creditQtyExceeded ? "border-rose-500 bg-rose-50/40" : ""
+                                }`}
                               >
                                 <input
                                   ref={(el) => {
                                     qtyInputRefs.current[idx] = el;
                                   }}
-                                  aria-label={`Quantity for ${item.name}`}
+                                  aria-label={`${isCreditQtyMode ? "Credit quantity" : "Quantity"} for ${item.name}`}
                                   type="text"
                                   inputMode="decimal"
                                   value={item.quantityInput}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const raw = e.target.value;
+                                    const parsed = parseNumericInput(raw);
+                                    if (
+                                      isCreditQtyMode &&
+                                      maxCreditQty !== undefined &&
+                                      Number.isFinite(parsed) &&
+                                      parsed > maxCreditQty
+                                    ) {
+                                      updateLine(idx, {
+                                        quantityInput: String(maxCreditQty),
+                                      });
+                                      return;
+                                    }
                                     updateLine(idx, {
-                                      quantityInput: e.target.value,
-                                    })
-                                  }
+                                      quantityInput: raw,
+                                    });
+                                  }}
                                   className={SALES_ITEM_INPUT_CLS}
                                 />
                                 <span
@@ -3733,23 +5393,38 @@ export function SalesDocumentForm({
                             <div className="grid grid-cols-2 gap-3">
                               <div>
                                 <label className="mb-1 block text-[13px] font-medium text-text-secondary">
-                                  Qty ({item.unitName || "PCS"})
+                                  {isCreditQtyMode
+                                    ? `Credit Qty (Orig: ${item.orderedQty ?? item.quantity} ${item.unitName || "PCS"})`
+                                    : `Qty (${item.unitName || "PCS"})`}
                                 </label>
                                 <div
-                                  className={
-                                    SALES_ITEM_QUANTITY_INPUT_WRAPPER_CLS
-                                  }
+                                  className={`${SALES_ITEM_QUANTITY_INPUT_WRAPPER_CLS} ${
+                                    creditQtyExceeded ? "border-rose-500 bg-rose-50/40" : ""
+                                  }`}
                                 >
                                   <input
-                                    aria-label={`Quantity for ${item.name}`}
+                                    aria-label={`${isCreditQtyMode ? "Credit quantity" : "Quantity"} for ${item.name}`}
                                     type="text"
                                     inputMode="decimal"
                                     value={item.quantityInput}
-                                    onChange={(e) =>
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      const parsed = parseNumericInput(raw);
+                                      if (
+                                        isCreditQtyMode &&
+                                        maxCreditQty !== undefined &&
+                                        Number.isFinite(parsed) &&
+                                        parsed > maxCreditQty
+                                      ) {
+                                        updateLine(idx, {
+                                          quantityInput: String(maxCreditQty),
+                                        });
+                                        return;
+                                      }
                                       updateLine(idx, {
-                                        quantityInput: e.target.value,
-                                      })
-                                    }
+                                        quantityInput: raw,
+                                      });
+                                    }}
                                     className={SALES_ITEM_INPUT_CLS}
                                   />
                                   <span
@@ -3838,9 +5513,32 @@ export function SalesDocumentForm({
                   </div>
                 </div>
               )}
+
+              {creditNoteRemainingCheck && !creditNoteRemainingCheck.valid && (
+                <div
+                  role="alert"
+                  className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-[13px] text-amber-900"
+                >
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
+                    <span>{creditNoteRemainingCheck.error}</span>
+                  </div>
+                  {relatedInvoiceId && (
+                    <Link
+                      href={`/sales/${relatedInvoiceId}`}
+                      className="shrink-0 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-[12px] font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      Cancel Invoice instead →
+                    </Link>
+                  )}
+                </div>
+              )}
+              </>
+              )}
             </section>
 
             {/* CARD 4: DISCOUNT AND CHARGES (collapsible) */}
+            {docConfig.showDiscountAndChargesSection && (
             <DiscountChargesCard
               step={4}
               expanded={discountOpen}
@@ -4047,7 +5745,9 @@ export function SalesDocumentForm({
               })}
               showNotes={false}
             />
+            )}
             {/* CARD 5: PAYMENT */}
+            {docConfig.showPaymentSection && (
             <section
               className="rounded-xl border border-border bg-surface p-6 shadow-sm space-y-5"
               data-field-error={Boolean(fieldErrors.payment)}
@@ -4197,7 +5897,7 @@ export function SalesDocumentForm({
                         onClick={() => {
                           if (paymentMode === "CREDIT")
                             setPaymentMode(PaymentMode.CASH);
-                          setPaymentAmountManuallyChanged(true);
+                          setPaymentAmountManuallyChanged(false);
                           setAmountReceivedInput(grandTotal.toFixed(2));
                         }}
                       >
@@ -4216,7 +5916,28 @@ export function SalesDocumentForm({
                   </div>
                 </div>
               )}
+
+              {creditNoteRemainingCheck && !creditNoteRemainingCheck.valid && (
+                <div
+                  role="alert"
+                  className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-[13px] text-amber-900"
+                >
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
+                    <span>{creditNoteRemainingCheck.error}</span>
+                  </div>
+                  {relatedInvoiceId && (
+                    <Link
+                      href={`/sales/${relatedInvoiceId}`}
+                      className="shrink-0 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-[12px] font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      Cancel Invoice instead →
+                    </Link>
+                  )}
+                </div>
+              )}
             </section>
+            )}
 
             {/* CARD 6: TERMS AND CONDITIONS (collapsible) */}
             <section className="rounded-xl border border-border bg-surface p-6 shadow-sm">
@@ -4359,6 +6080,14 @@ export function SalesDocumentForm({
             balanceDue={balanceDue}
             submitting={submitting}
             canSaveDraft={canSaveDraft}
+            primaryDisabled={debitPrimaryDisabled || salesReturnPrimaryDisabled}
+            primaryButtonLabelOverride={docConfig.primaryButtonLabel}
+            saveAndPrintLabelOverride={docConfig.saveAndPrintLabel}
+            customerCurrentOutstanding={Number(
+              selectedOriginalInvoice?.customer?.outstandingBalance ??
+                selectedCustomer?.outstandingBalance ??
+                0,
+            )}
             onCreatePrimary={() => handleSubmit(false, false)}
             onSaveDraft={() => handleSubmit(true, false)}
             onSaveAndPrint={() => handleSubmit(false, true)}

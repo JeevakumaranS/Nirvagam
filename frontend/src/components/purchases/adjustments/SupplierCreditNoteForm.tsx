@@ -240,6 +240,7 @@ export function SupplierCreditNoteForm({ initialInvoiceId }: { initialInvoiceId?
       }
 
       toast({
+        type: "success",
         title: postImmediately
           ? "Supplier Credit Note Posted"
           : "Supplier Credit Note Draft Saved",

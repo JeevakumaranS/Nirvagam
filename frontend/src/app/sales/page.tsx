@@ -2938,10 +2938,13 @@ export default function SalesPage() {
                             size="sm"
                             variant={
                               inv.creditNoteSettlementStatus === "REFUNDED" ||
-                              inv.creditNoteSettlementStatus === "ADJUSTED"
+                              inv.creditNoteSettlementStatus === "ADJUSTED" ||
+                              inv.creditNoteSettlementStatus === "CUSTOMER_CREDIT"
                                 ? "success"
                                 : inv.creditNoteSettlementStatus ===
-                                    "PARTIALLY_REFUNDED"
+                                      "PARTIALLY_REFUNDED" ||
+                                    inv.creditNoteSettlementStatus ===
+                                      "PARTIALLY_SETTLED"
                                   ? "warning"
                                   : "neutral"
                             }
@@ -2960,6 +2963,24 @@ export default function SalesPage() {
                     </TableCell>
                     <TableCell className="text-center">
                       <div className="flex items-center justify-end gap-1 pr-12">
+                        {inv.invoiceType === InvoiceType.CREDIT_NOTE &&
+                          docStatus === "POSTED" &&
+                          (inv.creditNoteSettlementSummary?.remainingCredit ??
+                            Math.max(
+                              0,
+                              Math.abs(Number(inv.grandTotal || 0)) -
+                                Number(inv.settledAmount || 0),
+                            )) > 0.005 && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => router.push(`/sales/${inv.id}`)}
+                              title="Settle Credit"
+                              aria-label="Settle Credit"
+                            >
+                              <CreditCard className="w-3.5 h-3.5 text-amber-600" />
+                            </Button>
+                          )}
                         {inv.invoiceType === InvoiceType.DELIVERY_CHALLAN &&
                           docStatus !== "CANCELLED" && (
                             <Button
