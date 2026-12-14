@@ -52,16 +52,16 @@ export function Sidebar({
           href: "/dashboard",
           icon: LayoutDashboard,
         },
-        { label: t("nav_sales"), href: "/sales", icon: Receipt },
-        { label: t("nav_pos"), href: "/pos", icon: ShoppingCart },
-        { label: t("nav_purchases"), href: "/purchases", icon: Package },
+        { label: t("nav_sales"), href: "/sales", icon: Receipt, permission: "sales:access_sales_billing" },
+        { label: t("nav_pos"), href: "/pos", icon: ShoppingCart, permission: "pos:access_terminal" },
+        { label: t("nav_purchases"), href: "/purchases", icon: Package, permission: "purchases:access_purchases" },
       ],
     },
     {
       title: t("navGroup_operations"),
       items: [
-        { label: t("nav_inventory"), href: "/inventory", icon: Layers },
-        { label: t("nav_partners"), href: "/partners", icon: Users2 },
+        { label: t("nav_inventory"), href: "/inventory", icon: Layers, permission: "inventory:access_inventory" },
+        { label: t("nav_partners"), href: "/partners", icon: Users2, permission: "partners:access_customers_vendors" },
         { label: "Accounting", href: "/books", icon: BookOpen },
         {
           label: "Income & Expense",
@@ -82,9 +82,10 @@ export function Sidebar({
           label: t("nav_business"),
           href: "/settings/business",
           icon: Building2,
+          permission: "business_profile:access_business_profile",
         },
-        { label: t("nav_users"), href: "/team/users", icon: Users2 },
-        { label: t("nav_roles"), href: "/settings/roles", icon: ShieldCheck },
+        { label: t("nav_users"), href: "/team/users", icon: Users2, permission: "team:access_team_members" },
+        { label: t("nav_roles"), href: "/settings/roles", icon: ShieldCheck, permission: "roles_access:access_roles" },
         {
           label: "Accounting Setup",
           href: "/settings/accounting-setup",
@@ -94,6 +95,7 @@ export function Sidebar({
           label: t("nav_settings"),
           href: "/settings/customization",
           icon: SlidersHorizontal,
+          permission: "settings:access_settings",
         },
       ],
     },
@@ -110,7 +112,8 @@ export function Sidebar({
     ),
   );
   const can = (permission: string) =>
-    isSuperAdmin || user?.permissions?.includes(permission);
+    isSuperAdmin || user?.permissions?.includes(permission) ||
+    ((permission === "pos:access_terminal" || permission === "inventory:access_inventory" || permission === "sales:access_sales_billing" || permission === "partners:access_customers_vendors" || permission === "purchases:access_purchases" || permission === "settings:access_settings" || permission === "team:access_team_members" || permission === "business_profile:access_business_profile" || permission === "roles_access:access_roles") && user?.roles?.includes("BUSINESS_OWNER"));
   const platformNavGroups = [
     {
       title: t("navGroup_platform"),

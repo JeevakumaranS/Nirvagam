@@ -22,7 +22,7 @@ import { BusinessContextGuard } from '../../common/guards/business-context.guard
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthUser, PaginationParams } from '@nirvagam/shared';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { RequirePermissions } from '../../common/decorators/permissions.decorator';
+import { RequirePermissions, RequirePosPermissions, RequirePartnersPermissions } from '../../common/decorators/permissions.decorator';
 
 @ApiTags('Customers & Suppliers')
 @ApiBearerAuth()
@@ -32,21 +32,33 @@ export class PartnersController {
   constructor(private readonly partnersService: PartnersService) {}
 
   @Get('customers')
-  @RequirePermissions('customer:view')
+  @RequirePartnersPermissions('customers')
   @ApiOperation({ summary: 'List customers with receivables and outstanding balances' })
   async findCustomers(@CurrentUser() user: AuthUser, @Query() query: PaginationParams) {
     return this.partnersService.findCustomers(user.businessId, query);
   }
 
+  @Get('customers/pos')
+  @RequirePosPermissions('access_terminal')
+  async findPosCustomers(@CurrentUser() user: AuthUser, @Query() query: PaginationParams) {
+    return this.partnersService.findCustomers(user.businessId, query);
+  }
+
   @Post('customers')
-  @RequirePermissions('customer:create')
+  @RequirePartnersPermissions('customers')
   @ApiOperation({ summary: 'Register a new customer' })
   async createCustomer(@CurrentUser() user: AuthUser, @Body() dto: CreateCustomerDto) {
     return this.partnersService.createCustomer(user.businessId, dto);
   }
 
+  @Post('customers/pos')
+  @RequirePosPermissions('customer_create')
+  async createPosCustomer(@CurrentUser() user: AuthUser, @Body() dto: CreateCustomerDto) {
+    return this.partnersService.createCustomer(user.businessId, dto);
+  }
+
   @Patch('customers/:id')
-  @RequirePermissions('customer:edit')
+  @RequirePartnersPermissions('edit')
   @ApiOperation({ summary: 'Update a customer' })
   async updateCustomer(
     @CurrentUser() user: AuthUser,
@@ -57,7 +69,7 @@ export class PartnersController {
   }
 
   @Delete('customers/:id')
-  @RequirePermissions('customer:delete')
+  @RequirePartnersPermissions('delete')
   @ApiOperation({ summary: 'Deactivate a customer' })
   async deleteCustomer(
     @CurrentUser() user: AuthUser,
@@ -67,21 +79,21 @@ export class PartnersController {
   }
 
   @Get('suppliers')
-  @RequirePermissions('supplier:view')
+  @RequirePartnersPermissions('vendors')
   @ApiOperation({ summary: 'List suppliers with payables and outstanding balances' })
   async findSuppliers(@CurrentUser() user: AuthUser, @Query() query: PaginationParams) {
     return this.partnersService.findSuppliers(user.businessId, query);
   }
 
   @Post('suppliers')
-  @RequirePermissions('supplier:create')
+  @RequirePartnersPermissions('vendors')
   @ApiOperation({ summary: 'Register a new vendor/supplier' })
   async createSupplier(@CurrentUser() user: AuthUser, @Body() dto: CreateSupplierDto) {
     return this.partnersService.createSupplier(user.businessId, dto);
   }
 
   @Patch('suppliers/:id')
-  @RequirePermissions('supplier:edit')
+  @RequirePartnersPermissions('edit')
   @ApiOperation({ summary: 'Update a supplier' })
   async updateSupplier(
     @CurrentUser() user: AuthUser,
@@ -92,7 +104,7 @@ export class PartnersController {
   }
 
   @Delete('suppliers/:id')
-  @RequirePermissions('supplier:delete')
+  @RequirePartnersPermissions('delete')
   @ApiOperation({ summary: 'Deactivate a supplier' })
   async deleteSupplier(
     @CurrentUser() user: AuthUser,

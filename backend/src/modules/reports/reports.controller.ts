@@ -16,7 +16,6 @@ export class ReportsController {
   constructor(private readonly reportsService: ReportsService) {}
 
   @Get('dashboard')
-  @RequirePermissions('report:view', 'report:access_reports')
   @ApiOperation({ summary: 'Real-time financial dashboard KPIs, charts, and operational insights' })
   @ApiQuery({ name: 'period', required: false })
   @ApiQuery({ name: 'startDate', required: false })
@@ -29,12 +28,15 @@ export class ReportsController {
     @Query('endDate') endDate?: string,
     @Query('granularity') granularity?: string,
   ) {
+    const isBusinessOwner = user.roles?.some((role) =>
+      ['BUSINESS_OWNER', 'SUPER_ADMIN'].includes(role),
+    );
     return this.reportsService.getDashboardKpis(user.businessId, user.branchId, {
       period,
       startDate,
       endDate,
       granularity,
-    });
+    }, isBusinessOwner ? undefined : user.id);
   }
 
   @Get('dataset')

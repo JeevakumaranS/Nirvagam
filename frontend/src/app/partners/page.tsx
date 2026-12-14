@@ -18,6 +18,7 @@ import {
   TableEmptyState,
 } from "@/components/ui/table";
 import { useToast } from "@/components/ui/toast";
+import { useAuth } from "@/lib/auth-context";
 import {
   UserPlus,
   Building,
@@ -106,6 +107,12 @@ function getCustomerBillingStateCodes(customer: {
 
 export default function PartnersPage() {
   const { t } = useI18n();
+  const { user } = useAuth();
+  const isPartnersAdmin = Boolean(user?.roles?.some((role) => ["SUPER_ADMIN", "BUSINESS_OWNER", "BUSINESS_ADMIN"].includes(role)));
+  const canAccessCustomers = isPartnersAdmin || Boolean(user?.permissions?.includes("partners:customers"));
+  const canAccessVendors = isPartnersAdmin || Boolean(user?.permissions?.includes("partners:vendors"));
+  const canEditPartners = isPartnersAdmin || Boolean(user?.permissions?.includes("partners:edit"));
+  const canDeletePartners = isPartnersAdmin || Boolean(user?.permissions?.includes("partners:delete"));
   const [activeTab, setActiveTab] = useState("customers");
   const [customers, setCustomers] = useState<any[]>([]);
   const [suppliers, setSuppliers] = useState<any[]>([]);
@@ -480,7 +487,7 @@ export default function PartnersPage() {
           >
             Refresh
           </Button>
-          {activeTab === "customers" ? (
+          {activeTab === "customers" && canAccessCustomers ? (
             <Button
               size="sm"
               variant="primary"
@@ -489,7 +496,7 @@ export default function PartnersPage() {
             >
               Add Customer
             </Button>
-          ) : (
+          ) : activeTab === "suppliers" && canAccessVendors ? (
             <Button
               size="sm"
               variant="primary"
@@ -498,7 +505,7 @@ export default function PartnersPage() {
             >
               Add Supplier
             </Button>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -572,22 +579,22 @@ export default function PartnersPage() {
                   </TableCell>
                   <TableCell className="min-w-[190px] pl-5 pr-3">
                     <div className="flex items-center justify-center gap-1">
-                      <Button
+                      {canEditPartners && <Button
                         size="sm"
                         variant="outline"
                         icon={<Pencil className="h-3.5 w-3.5" />}
                         onClick={() => openCustomerEditForm(c)}
                       >
                         Edit
-                      </Button>
-                      <Button
+                      </Button>}
+                      {canDeletePartners && <Button
                         size="sm"
                         variant="danger"
                         icon={<Trash2 className="h-3.5 w-3.5" />}
                         onClick={() => handleDeleteCustomer(c)}
                       >
                         Delete
-                      </Button>
+                      </Button>}
                     </div>
                   </TableCell>
                 </TableRow>
@@ -634,22 +641,22 @@ export default function PartnersPage() {
                   </TableCell>
                   <TableCell className="min-w-[190px] pl-5 pr-3">
                     <div className="flex items-center justify-center gap-1">
-                      <Button
+                      {canEditPartners && <Button
                         size="sm"
                         variant="outline"
                         icon={<Pencil className="h-3.5 w-3.5" />}
                         onClick={() => openSupplierEditForm(s)}
                       >
                         Edit
-                      </Button>
-                      <Button
+                      </Button>}
+                      {canDeletePartners && <Button
                         size="sm"
                         variant="danger"
                         icon={<Trash2 className="h-3.5 w-3.5" />}
                         onClick={() => handleDeleteSupplier(s)}
                       >
                         Delete
-                      </Button>
+                      </Button>}
                     </div>
                   </TableCell>
                 </TableRow>

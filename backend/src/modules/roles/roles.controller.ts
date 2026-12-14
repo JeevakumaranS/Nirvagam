@@ -18,18 +18,21 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthUser, UserRoleName } from '@nirvagam/shared';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { RequireRoleAccessPermissions } from '../../common/decorators/permissions.decorator';
 import { CreateRoleDto } from './dto/create-role.dto';
 import { UpdateRoleDto } from './dto/update-role.dto';
 import { UpdateRolePermissionsDto } from './dto/update-role-permissions.dto';
 
 @ApiTags('Roles & Permissions')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard, TenantResolverGuard)
+@UseGuards(JwtAuthGuard, TenantResolverGuard, PermissionsGuard)
 @Controller('roles')
 export class RolesController {
   constructor(private readonly rolesService: RolesService) {}
 
   @Get()
+  @RequireRoleAccessPermissions('access_roles')
   @ApiOperation({ summary: 'List all available roles and mapped permissions' })
   @ApiResponse({ status: 200, description: 'List of roles' })
   async findAll(@CurrentUser() user: AuthUser) {
@@ -37,6 +40,7 @@ export class RolesController {
   }
 
   @Get('permissions')
+  @RequireRoleAccessPermissions('access_roles')
   @ApiOperation({ summary: 'List all granular system permissions grouped by resource' })
   @ApiResponse({ status: 200, description: 'Grouped permissions dictionary' })
   async getAllPermissions() {
@@ -45,6 +49,7 @@ export class RolesController {
 
   @Post()
   @UseGuards(RolesGuard)
+  @RequireRoleAccessPermissions('role_create')
   @Roles(UserRoleName.BUSINESS_OWNER, UserRoleName.BUSINESS_ADMIN)
   @ApiOperation({ summary: 'Create a custom role for the current business' })
   @ApiResponse({ status: 201, description: 'Custom role created' })
@@ -54,6 +59,7 @@ export class RolesController {
 
   @Patch(':id')
   @UseGuards(RolesGuard)
+  @RequireRoleAccessPermissions('role_edit')
   @Roles(UserRoleName.BUSINESS_OWNER, UserRoleName.BUSINESS_ADMIN)
   @ApiOperation({ summary: 'Update a predefined or custom role' })
   @ApiResponse({ status: 200, description: 'Role updated' })
@@ -67,6 +73,7 @@ export class RolesController {
 
   @Put(':id/permissions')
   @UseGuards(RolesGuard)
+  @RequireRoleAccessPermissions('permission_manage')
   @Roles(UserRoleName.BUSINESS_OWNER, UserRoleName.BUSINESS_ADMIN)
   @ApiOperation({
     summary: 'Replace permissions for a predefined or custom role',
@@ -83,6 +90,7 @@ export class RolesController {
 
   @Delete(':id')
   @UseGuards(RolesGuard)
+  @RequireRoleAccessPermissions('role_delete')
   @Roles(UserRoleName.BUSINESS_OWNER, UserRoleName.BUSINESS_ADMIN)
   @ApiOperation({
     summary: 'Delete a predefined or custom role',

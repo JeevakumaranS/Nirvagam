@@ -100,6 +100,21 @@ export default function DashboardPage() {
   const { user, tenant, activeBusiness } = useAuth();
   const { locale, setLocale, t, formatCurrency, formatDate } =
     useDashboardI18n();
+  const hasOwnerPrivileges = Boolean(
+    user?.roles?.some((role) => ["SUPER_ADMIN", "BUSINESS_OWNER"].includes(role)),
+  );
+  const canManageTeam = Boolean(
+    hasOwnerPrivileges || user?.permissions?.includes("team:access_team_members"),
+  );
+  const canConfigureBusiness = Boolean(
+    hasOwnerPrivileges || user?.permissions?.includes("business_profile:access_business_profile"),
+  );
+  const canCreateSalesInvoice = Boolean(
+    hasOwnerPrivileges || (
+      user?.permissions?.includes("sales:access_sales_billing") &&
+      user?.permissions?.includes("sales:document_create")
+    )
+  );
 
   const [viewMode, setViewMode] = useState<PeriodViewMode>("month");
   const [anchorDate, setAnchorDate] = useState<Date>(() => getTodayUtc());
@@ -380,6 +395,30 @@ export default function DashboardPage() {
                 {activeBusiness?.branchName || t("noBranchAssigned")}
               </span>
             </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {canManageTeam && (
+              <Link href="/team/users">
+                <Button size="sm" variant="secondary" icon={<Users className="h-3.5 w-3.5" />}>
+                  {t("teamMembers")}
+                </Button>
+              </Link>
+            )}
+            {canConfigureBusiness && (
+              <Link href="/settings/business">
+                <Button size="sm" variant="secondary" icon={<Building className="h-3.5 w-3.5" />}>
+                  {t("configureEntity")}
+                </Button>
+              </Link>
+            )}
+            {canCreateSalesInvoice && (
+              <Link href="/sales">
+                <Button size="sm" variant="primary" icon={<Plus className="h-3.5 w-3.5" />}>
+                  {t("newTaxInvoice")}
+                </Button>
+              </Link>
+            )}
           </div>
         </div>
 

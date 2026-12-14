@@ -31,6 +31,7 @@ import { PermissionsGuard } from "../../common/guards/permissions.guard";
 import {
   RequireAnyPermissions,
   RequirePermissions,
+  RequirePurchasesPermissions,
 } from "../../common/decorators/permissions.decorator";
 import { PurchaseCoreService } from "./services/purchase-core.service";
 import { PurchaseProcurementService } from "./services/purchase-procurement.service";
@@ -288,7 +289,7 @@ export class PurchasesController {
   }
 
   @Post("grns/:id/create-invoice")
-  @RequirePermissions("purchase_invoice:create")
+  @RequirePurchasesPermissions("purchase_invoice")
   createInvoiceFromGrn(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
@@ -319,7 +320,7 @@ export class PurchasesController {
   }
 
   @Post("invoices")
-  @RequirePermissions("purchase_invoice:create")
+  @RequirePurchasesPermissions("direct_purchase_invoice")
   createInvoice(
     @CurrentUser() user: AuthUser,
     @Body() dto: CreatePurchaseInvoiceDto,
@@ -348,7 +349,7 @@ export class PurchasesController {
   }
 
   @Post("invoices/:id/post")
-  @RequirePermissions("purchase_invoice:post")
+  @RequirePurchasesPermissions("purchase_invoice")
   postInvoice(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.billing.postInvoice(user, id);
   }
@@ -373,7 +374,7 @@ export class PurchasesController {
   }
 
   @Post("invoices/:id/reverse")
-  @RequirePermissions("purchase_invoice:cancel")
+  @RequirePurchasesPermissions("reverse")
   reverseInvoice(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
@@ -398,7 +399,7 @@ export class PurchasesController {
   }
 
   @Post("debit-notes")
-  @RequirePermissions("purchase_invoice:create")
+  @RequirePurchasesPermissions("purchase_invoice")
   createPurchaseDebitNote(
     @CurrentUser() user: AuthUser,
     @Body() dto: CreatePurchaseDebitNoteDto,
@@ -407,13 +408,13 @@ export class PurchasesController {
   }
 
   @Post("debit-notes/:id/post")
-  @RequirePermissions("purchase_invoice:post")
+  @RequirePurchasesPermissions("purchase_invoice")
   postPurchaseDebitNote(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.adjustments.postAdjustment(user, id);
   }
 
   @Post("debit-notes/:id/settle")
-  @RequirePermissions("purchase_invoice:create")
+  @RequirePurchasesPermissions("purchase_invoice")
   settlePurchaseDebitNote(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
@@ -423,7 +424,7 @@ export class PurchasesController {
   }
 
   @Post("debit-notes/:id/cancel")
-  @RequirePermissions("purchase_invoice:cancel")
+  @RequirePurchasesPermissions("cancel")
   cancelPurchaseDebitNote(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
@@ -433,7 +434,7 @@ export class PurchasesController {
   }
 
   @Post("supplier-credit-notes")
-  @RequirePermissions("purchase_invoice:create")
+  @RequirePurchasesPermissions("purchase_invoice")
   createSupplierCreditNote(
     @CurrentUser() user: AuthUser,
     @Body() dto: CreateSupplierCreditNoteDto,
@@ -442,13 +443,13 @@ export class PurchasesController {
   }
 
   @Post("supplier-credit-notes/:id/post")
-  @RequirePermissions("purchase_invoice:post")
+  @RequirePurchasesPermissions("purchase_invoice")
   postSupplierCreditNote(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.adjustments.postAdjustment(user, id);
   }
 
   @Post("supplier-credit-notes/:id/settle")
-  @RequirePermissions("purchase_invoice:create")
+  @RequirePurchasesPermissions("purchase_invoice")
   settleSupplierCreditNote(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
@@ -458,7 +459,7 @@ export class PurchasesController {
   }
 
   @Post("supplier-credit-notes/:id/cancel")
-  @RequirePermissions("purchase_invoice:cancel")
+  @RequirePurchasesPermissions("cancel")
   cancelSupplierCreditNote(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
@@ -545,7 +546,7 @@ export class PurchasesController {
   /* --------------------------- ADDITIONAL CHARGES --------------------------- */
 
   @Get("additional-charges")
-  @RequireAnyPermissions("purchase_order:view", "sales_invoice:create")
+  @RequireAnyPermissions("purchase_order:view", "sales_invoice:create", "settings:additional_charges")
   getAdditionalCharges(
     @CurrentUser() user: AuthUser,
     @Query("activeOnly") activeOnly?: string,
@@ -554,7 +555,7 @@ export class PurchasesController {
   }
 
   @Post("additional-charges")
-  @RequirePermissions("purchase_settings:edit")
+  @RequireAnyPermissions("purchase_settings:edit", "settings:additional_charges")
   createAdditionalCharge(
     @CurrentUser() user: AuthUser,
     @Body() dto: { name: string },
@@ -563,7 +564,7 @@ export class PurchasesController {
   }
 
   @Patch("additional-charges/:id/toggle")
-  @RequirePermissions("purchase_settings:edit")
+  @RequireAnyPermissions("purchase_settings:edit", "settings:additional_charges")
   toggleAdditionalCharge(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
@@ -573,7 +574,7 @@ export class PurchasesController {
   }
 
   @Delete("additional-charges/:id")
-  @RequirePermissions("purchase_settings:edit")
+  @RequireAnyPermissions("purchase_settings:edit", "settings:additional_charges")
   deleteAdditionalCharge(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.core.deleteAdditionalCharge(user.businessId, id);
   }

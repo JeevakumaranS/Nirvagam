@@ -160,7 +160,7 @@ const extractImageRows = async (file: File): Promise<ImportedStatementRow[]> => 
   }
 };
 
-export function BankReconciliationScreen({ canEdit }: { canEdit: boolean }) {
+export function BankReconciliationScreen({ canEdit, canExportPrint = true }: { canEdit: boolean; canExportPrint?: boolean }) {
   const { toast } = useToast();
   const [bankAccounts, setBankAccounts] = useState<any[]>([]);
   const [accountId, setAccountId] = useState("");
@@ -641,9 +641,11 @@ export function BankReconciliationScreen({ canEdit }: { canEdit: boolean }) {
 function PartyBalanceScreen({
   mode,
   onActionClick,
+  canExportPrint = true,
 }: {
   mode: "CUSTOMER" | "SUPPLIER";
   onActionClick?: (partyId: string) => void;
+  canExportPrint?: boolean;
 }) {
   const { toast } = useToast();
   const [rows, setRows] = useState<any[]>([]);
@@ -755,7 +757,7 @@ function PartyBalanceScreen({
             {isCustomer ? "Receivables (Customers)" : "Payables (Suppliers)"}
           </h2>
         </div>
-        <Button
+        {canExportPrint && <Button
           size="sm"
           variant="secondary"
           onClick={() =>
@@ -774,7 +776,7 @@ function PartyBalanceScreen({
           icon={<Download className="h-3.5 w-3.5" />}
         >
           Export Excel
-        </Button>
+        </Button>}
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -866,9 +868,9 @@ function PartyBalanceScreen({
         <div className="accounting-print-root space-y-3">
           <h2 className="hidden text-base font-semibold text-black print:block">{isCustomer ? "Customer" : "Supplier"} Statement · {statementParty?.partyName || ""}</h2>
           <div className="accounting-print-controls flex justify-end gap-2">
-            <Button size="sm" variant="secondary" onClick={() => window.print()} icon={<Printer className="h-3.5 w-3.5" />}>
+            {canExportPrint && <Button size="sm" variant="secondary" onClick={() => window.print()} icon={<Printer className="h-3.5 w-3.5" />}>
               Print / PDF
-            </Button>
+            </Button>}
           </div>
           <div className="max-h-96 overflow-y-auto rounded border border-border">
             <table className="w-full text-left text-xs">
@@ -908,10 +910,10 @@ function PartyBalanceScreen({
   );
 }
 
-export function ReceivablesScreen() {
-  return <PartyBalanceScreen mode="CUSTOMER" />;
+export function ReceivablesScreen({ canExportPrint = true }: { canExportPrint?: boolean }) {
+  return <PartyBalanceScreen mode="CUSTOMER" canExportPrint={canExportPrint} />;
 }
 
-export function PayablesScreen({ onMakePayment }: { onMakePayment: (supplierId: string) => void }) {
-  return <PartyBalanceScreen mode="SUPPLIER" onActionClick={onMakePayment} />;
+export function PayablesScreen({ onMakePayment, canPay, canExportPrint = true }: { onMakePayment: (supplierId: string) => void; canPay: boolean; canExportPrint?: boolean }) {
+  return <PartyBalanceScreen mode="SUPPLIER" onActionClick={canPay ? onMakePayment : undefined} canExportPrint={canExportPrint} />;
 }

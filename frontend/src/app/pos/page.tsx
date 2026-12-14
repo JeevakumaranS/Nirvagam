@@ -3,7 +3,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArchiveRestore,
   ChevronUp,
   HelpCircle,
   Lock,
@@ -22,7 +21,7 @@ import { Modal } from '@/components/ui/modal';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { calculateCartTotals } from '@/services/pos/calculations';
-import { openCashDrawer, playPosBeep } from '@/services/pos/hardware';
+import { playPosBeep } from '@/services/pos/hardware';
 import { PosService } from '@/services/pos/pos.service';
 import {
   PosBill,
@@ -54,6 +53,22 @@ import { BarcodeScannerModal } from '@/components/pos/BarcodeScannerModal';
 export default function PosBillingPage() {
   const { user, activeBusiness } = useAuth();
   const { toast } = useToast();
+  const posPrivileged = Boolean(user?.roles?.includes('SUPER_ADMIN') || user?.roles?.includes('BUSINESS_OWNER'));
+  const canPos = (feature: string) => posPrivileged || Boolean(user?.permissions?.includes(`pos:${feature}`));
+  const canAccessPos = canPos('access_terminal');
+  const canCatalog = canAccessPos;
+  const canLookupCustomers = canAccessPos;
+  const canCreateCustomers = canPos('customer_create');
+  const canCheckout = canPos('checkout');
+  const canHoldBills = canPos('hold_bill');
+  const canSalesHistory = canPos('sales_history');
+  const canProcessReturns = canPos('process_return') && canSalesHistory;
+  const canManageShift = canPos('manage_shift');
+  const canOpenShift = canManageShift;
+  const canCloseShift = canManageShift;
+  const canManageSettings = canPos('manage_settings');
+  const canPrintReceipt = canPos('print_receipt');
+  const canScanBarcode = canPos('barcode_scan');
 
   // Core data state
   const [products, setProducts] = useState<PosProduct[]>([]);
@@ -129,7 +144,7 @@ export default function PosBillingPage() {
   // Initial load
   useEffect(() => {
     let mounted = true;
-    if (!activeBusiness?.branchId) {
+    if (!canAccessPos || !activeBusiness?.branchId) {
       setProducts([]);
       setCustomers([]);
       setBills([]);
@@ -151,10 +166,10 @@ export default function PosBillingPage() {
       setSelectedCustomerId('cust-walkin');
       const activeShift = PosService.getActiveShift();
       const [prods, custs, pastBills, taxContext] = await Promise.all([
-        PosService.getProducts(),
-        PosService.getCustomers(),
-        activeShift ? PosService.getBills(activeShift.id) : Promise.resolve([]),
-        PosService.getTaxContext().catch(() => null),
+        canCatalog ? PosService.getProducts() : Promise.resolve([]),
+        canLookupCustomers ? PosService.getCustomers() : Promise.resolve([{ id: 'cust-walkin', name: 'Walk-in Customer', phone: '', isWalkIn: true, balanceDue: 0 }]),
+        canSalesHistory && activeShift ? PosService.getBills(activeShift.id) : Promise.resolve([]),
+        canCatalog ? PosService.getTaxContext().catch(() => null) : Promise.resolve(null),
       ]);
       if (!mounted) return;
       setProducts(prods);
@@ -191,7 +206,7 @@ export default function PosBillingPage() {
     return () => {
       mounted = false;
     };
-  }, [activeBusiness?.branchId]);
+  }, [activeBusiness?.branchId, canAccessPos, canCatalog, canLookupCustomers, canSalesHistory]);
 
   useEffect(() => {
     setHeldBills(
@@ -591,7 +606,7 @@ export default function PosBillingPage() {
         return;
       }
 
-      if (e.key === 'F2') {
+      if (e.key === 'F2' && canScanBarcode) {
         e.preventDefault();
         setScannerOpen((prev) => !prev);
         return;
@@ -704,6 +719,13 @@ export default function PosBillingPage() {
     return res.bill;
   };
 
+  if (!canAccessPos) {
+    return <div className="h-full flex items-center justify-center p-8"><div className="max-w-md rounded-xl border border-border bg-surface p-6 text-center shadow-card"><h1 className="text-base font-semibold text-text-primary">POS access required</h1><p className="mt-2 text-sm text-text-secondary">Your role does not have access to the POS terminal.</p></div></div>;
+  }
+  if (!shift && !canOpenShift) {
+    return <div className="h-full flex items-center justify-center p-8"><div className="max-w-md rounded-xl border border-border bg-surface p-6 text-center shadow-card"><h1 className="text-base font-semibold text-text-primary">Open-shift permission required</h1><p className="mt-2 text-sm text-text-secondary">Your role can access POS, but cannot open a register shift.</p></div></div>;
+  }
+
   return (
     <div className="h-[calc(100vh-5.25rem)] flex flex-col gap-2.5 overflow-hidden select-none">
       {/* TOP BAR */}
@@ -770,42 +792,28 @@ export default function PosBillingPage() {
             </button>
             {menuOpen && (
               <div className="absolute right-0 top-full mt-1.5 w-56 z-40 rounded-xl border border-border bg-surface shadow-modal py-1 divide-y divide-border/50 text-xs">
-                <button
+                {canProcessReturns && <button
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    setReturnOpen(true);
+                    if (canProcessReturns) setReturnOpen(true);
                   }}
                   className="w-full min-h-[44px] px-3.5 text-left hover:bg-surface-secondary flex items-center gap-2.5 text-text-primary font-medium"
                 >
                   <RotateCcw className="w-4 h-4 text-accent" />
                   <span>Sales Return / History</span>
-                </button>
-                {settings.cashDrawerEnabled && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setMenuOpen(false);
-                      const res = await openCashDrawer(settings);
-                      toast({ type: res.ok ? 'info' : 'warning', title: 'Cash Drawer', message: res.message });
-                    }}
-                    className="w-full min-h-[44px] px-3.5 text-left hover:bg-surface-secondary flex items-center gap-2.5 text-text-primary font-medium"
-                  >
-                    <ArchiveRestore className="w-4 h-4 text-accent" />
-                    <span>Open Drawer</span>
-                  </button>
-                )}
-                <button
+                </button>}
+                {canManageSettings && <button
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    setSettingsOpen(true);
+                    if (canManageSettings) setSettingsOpen(true);
                   }}
                   className="w-full min-h-[44px] px-3.5 text-left hover:bg-surface-secondary flex items-center gap-2.5 text-text-primary font-medium"
                 >
                   <SettingsIcon className="w-4 h-4 text-text-secondary" />
                   <span>POS Settings</span>
-                </button>
+                </button>}
                 <button
                   type="button"
                   onClick={() => {
@@ -817,7 +825,7 @@ export default function PosBillingPage() {
                   <HelpCircle className="w-4 h-4 text-text-secondary" />
                   <span>Keyboard Shortcuts</span>
                 </button>
-                <button
+                {canCloseShift && <button
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
@@ -827,7 +835,7 @@ export default function PosBillingPage() {
                 >
                   <Lock className="w-4 h-4" />
                   <span>Close Shift</span>
-                </button>
+                </button>}
               </div>
             )}
           </div>
@@ -850,6 +858,7 @@ export default function PosBillingPage() {
             onChange={setSearchQuery}
             onEnterSubmit={handleBarcodeEnter}
             onOpenCameraScanner={() => setScannerOpen((prev) => !prev)}
+            canScan={canScanBarcode}
             shaking={searchShaking}
           />
           <CategoryChips
@@ -917,6 +926,7 @@ export default function PosBillingPage() {
               selectedCustomerId={selectedCustomerId}
               onSelect={setSelectedCustomerId}
               onOpenQuickAdd={() => setQuickAddCustomerOpen(true)}
+            canCreate={canCreateCustomers}
               searchInputRef={customerSearchRef}
             />
           </div>
@@ -944,12 +954,14 @@ export default function PosBillingPage() {
             onHoldBill={holdCurrentBill}
             onClearBill={resetCurrentBill}
             onOpenPayment={() => setPaymentOpen(true)}
+            canHold={canHoldBills}
+            canCheckout={canCheckout}
           />
         </aside>
       </div>
 
       {/* BOTTOM STRIP: HELD BILLS (Desktop/Tablet) */}
-      <footer className="hidden md:block shrink-0">
+      {canHoldBills && <footer className="hidden md:block shrink-0">
         <HeldBillsBar
           heldBills={heldBills}
           onRecall={handleRecallHeldBill}
@@ -963,7 +975,7 @@ export default function PosBillingPage() {
              PosService.saveHeldBills(activeBusiness.id, next);
           }}
         />
-      </footer>
+      </footer>}
 
       {/* MOBILE STICKY BOTTOM BAR + SLIDE-UP CART */}
       <div className="md:hidden shrink-0">
@@ -1000,6 +1012,7 @@ export default function PosBillingPage() {
                 selectedCustomerId={selectedCustomerId}
                 onSelect={setSelectedCustomerId}
                 onOpenQuickAdd={() => setQuickAddCustomerOpen(true)}
+                canCreate={canCreateCustomers}
               />
               <Cart
                 items={cart}
@@ -1027,6 +1040,8 @@ export default function PosBillingPage() {
                   setMobileCartOpen(false);
                   setPaymentOpen(true);
                 }}
+                canHold={canHoldBills}
+                canCheckout={canCheckout}
               />
             </div>
           </div>
@@ -1158,9 +1173,11 @@ export default function PosBillingPage() {
           }
           setReceiptBill(null);
           resetCurrentBill();
-          void PosService.getBills(opened.id)
-            .then((shiftBills) => setBills(shiftBills))
-            .catch(() => setBills([]));
+          if (canSalesHistory) {
+            void PosService.getBills(opened.id)
+              .then((shiftBills) => setBills(shiftBills))
+              .catch(() => setBills([]));
+          }
           toast({ type: 'success', title: 'Shift Opened', message: `Welcome ${opened.cashierName}!` });
         }}
       />
@@ -1182,7 +1199,7 @@ export default function PosBillingPage() {
         grandTotal={totals.grandTotal}
         customer={selectedCustomer}
         onConfirmPayment={handleConfirmPayment}
-        onPrintReceipt={(bill) => setReceiptBill(bill)}
+          onPrintReceipt={(bill) => { if (canPrintReceipt) setReceiptBill(bill); }}
         onNewBill={() => {
           setPaymentOpen(false);
           resetCurrentBill();
@@ -1212,7 +1229,7 @@ export default function PosBillingPage() {
           toast({ type: 'success', title: 'Refund Processed', message: res.refundBill.billNumber });
           return res.refundBill;
         }}
-        onPrintRefundReceipt={(refundBill) => setReceiptBill(refundBill)}
+        onPrintRefundReceipt={(refundBill) => { if (canPrintReceipt) setReceiptBill(refundBill); }}
       />
 
       <ShiftCloseScreen

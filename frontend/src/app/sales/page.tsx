@@ -209,6 +209,14 @@ const getProductUnitPrice = (
 export default function SalesPage() {
   const router = useRouter();
   const { t } = useI18n();
+  const { user } = useAuth();
+  const isSalesAdmin = Boolean(user?.roles?.some((role) => ["SUPER_ADMIN", "BUSINESS_OWNER", "BUSINESS_ADMIN"].includes(role)));
+  const canCreateSales = isSalesAdmin || Boolean(user?.permissions?.includes("sales:document_create"));
+  const canEditSales = isSalesAdmin || Boolean(user?.permissions?.includes("sales:document_edit"));
+  const canCancelSales = isSalesAdmin || Boolean(user?.permissions?.includes("sales:document_cancel"));
+  const canRecordPayment = isSalesAdmin || Boolean(user?.permissions?.includes("sales:payment_record"));
+  const canProcessAdjustment = isSalesAdmin || Boolean(user?.permissions?.includes("sales:adjustment_process"));
+  const canPrintExportSales = isSalesAdmin || Boolean(user?.permissions?.includes("sales:print_export"));
   const [invoices, setInvoices] = useState<any[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
   const [customerOptions, setCustomerOptions] = useState<any[]>([]);
@@ -449,7 +457,6 @@ export default function SalesPage() {
   >([]);
 
   const { toast } = useToast();
-  const { user } = useAuth();
 
   const loadData = async () => {
     try {
@@ -2647,7 +2654,7 @@ export default function SalesPage() {
           >
             Refresh
           </Button>
-          <Link href="/sales/new">
+          {canCreateSales && <Link href="/sales/new">
             <Button
               size="sm"
               variant="primary"
@@ -2655,7 +2662,7 @@ export default function SalesPage() {
             >
               New Sales Document
             </Button>
-          </Link>
+          </Link>}
         </div>
       </div>
 
@@ -3009,7 +3016,7 @@ export default function SalesPage() {
                               <Truck className="w-3.5 h-3.5 text-accent" />
                             </Button>
                           )}
-                        {(paymentTrackingDocumentTypes.has(inv.invoiceType) ||
+                        {canRecordPayment && (paymentTrackingDocumentTypes.has(inv.invoiceType) ||
                           inv.invoiceType === InvoiceType.PROFORMA) &&
                           docStatus === "POSTED" &&
                           payStatus !== "PAID" &&
@@ -3028,7 +3035,7 @@ export default function SalesPage() {
                               <CreditCard className="w-3.5 h-3.5 text-accent" />
                             </Button>
                           )}
-                        {docStatus === "DRAFT" &&
+                        {canEditSales && docStatus === "DRAFT" &&
                           inv.invoiceType !== InvoiceType.RECURRING_INVOICE && (
                             <Button
                               size="sm"
@@ -3039,7 +3046,7 @@ export default function SalesPage() {
                               <Pencil className="w-3.5 h-3.5 text-accent" />
                             </Button>
                           )}
-                        {docStatus === "DRAFT" &&
+                        {canCreateSales && docStatus === "DRAFT" &&
                           inv.invoiceType !== InvoiceType.RECURRING_INVOICE && (
                             <Button
                               size="sm"
@@ -3149,7 +3156,7 @@ export default function SalesPage() {
                               </Button>
                             );
                           })()}
-                        <Button
+                        {canPrintExportSales && <Button
                           size="sm"
                           variant="ghost"
                           onClick={async () => {
@@ -3165,12 +3172,12 @@ export default function SalesPage() {
                           title="View / Download PDF"
                         >
                           <FileText className="w-3.5 h-3.5 text-accent" />
-                        </Button>
+                        </Button>}
                         {docStatus === "CANCELLED" ? (
                           <span className="text-[11px] text-text-tertiary">
                             Cancelled
                           </span>
-                        ) : !isConvertedDoc ? (
+                        ) : !isConvertedDoc && canCancelSales ? (
                           <Button
                             size="sm"
                             variant="ghost"

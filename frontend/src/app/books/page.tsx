@@ -108,12 +108,16 @@ export default function AccountingWorkspacePage() {
       ["SUPER_ADMIN", "BUSINESS_OWNER", "BUSINESS_ADMIN", "ACCOUNTANT"].includes(r),
     ),
   );
-  const canEdit = Boolean(
-    isAdminOrOwner || user?.permissions?.includes("accounting:edit"),
-  );
-  const canCreate = Boolean(
-    canEdit || user?.permissions?.includes("accounting:create"),
-  );
+  const hasAccounting = (permission: string) =>
+    isAdminOrOwner || Boolean(user?.permissions?.includes(`accounting:${permission}`));
+  const canAccountCreate = hasAccounting("account_create");
+  const canEntryCreate = hasAccounting("entry_create");
+  const canPayPayables = hasAccounting("payables_pay");
+  const canEntryEdit = hasAccounting("entry_edit");
+  const canEntryDelete = hasAccounting("entry_delete");
+  const canEntryReverse = hasAccounting("entry_reverse");
+  const canFinancialYearCreate = hasAccounting("financial_year_create");
+  const canExportPrint = hasAccounting("export_print");
 
   const activeSection =
     SECTIONS.find((s) => s.id === activeSectionId) || SECTIONS[0];
@@ -260,44 +264,48 @@ export default function AccountingWorkspacePage() {
       {/* Pane 2: Active Screen Content */}
       <div className="p-5">
         {activeScreenId === "coa" && (
-          <ChartOfAccountsScreen canEdit={canEdit} onOpenLedger={openLedgerForAccount} />
+          <ChartOfAccountsScreen canCreate={canAccountCreate} canEdit={canEntryEdit} canDelete={canEntryDelete} canExportPrint={canExportPrint} onOpenLedger={openLedgerForAccount} />
         )}
         {activeScreenId === "general_ledger" && (
-          <GeneralLedgerScreen initialAccountId={ledgerAccountId || undefined} />
+          <GeneralLedgerScreen initialAccountId={ledgerAccountId || undefined} canExportPrint={canExportPrint} />
         )}
         {activeScreenId === "receipts" && (
           <ReceiptsScreen
-            canCreate={canCreate}
-            canReverse={canEdit}
+            canCreate={canEntryCreate}
+            canReverse={canEntryReverse}
+            canExportPrint={canExportPrint}
             prefillCustomerId={prefillCustomerId}
             onPrefillConsumed={() => setPrefillCustomerId(null)}
           />
         )}
         {activeScreenId === "payments" && (
           <PaymentsScreen
-            canCreate={canCreate}
-            canReverse={canEdit}
+            canCreate={canEntryCreate || canPayPayables}
+            canReverse={canEntryReverse}
+            canExportPrint={canExportPrint}
             prefillSupplierId={prefillSupplierId}
             onPrefillConsumed={() => setPrefillSupplierId(null)}
           />
         )}
-        {activeScreenId === "journals" && <JournalEntriesScreen canEdit={canEdit} />}
-        {activeScreenId === "cash_bank_book" && <CashBankBookScreen />}
+        {activeScreenId === "journals" && <JournalEntriesScreen canEdit={canEntryEdit} canCreate={canEntryCreate} canReverse={canEntryReverse} canExportPrint={canExportPrint} />}
+        {activeScreenId === "cash_bank_book" && <CashBankBookScreen canExportPrint={canExportPrint} />}
         {activeScreenId === "bank_reconciliation" && (
-          <BankReconciliationScreen canEdit={canEdit} />
+          <BankReconciliationScreen canEdit={canEntryEdit} canExportPrint={canExportPrint} />
         )}
         {activeScreenId === "receivables" && (
-          <ReceivablesScreen />
+          <ReceivablesScreen canExportPrint={canExportPrint} />
         )}
         {activeScreenId === "payables" && (
           <PayablesScreen
+            canPay={canPayPayables}
+            canExportPrint={canExportPrint}
             onMakePayment={(supplierId) => {
               setPrefillSupplierId(supplierId);
               selectScreen("transactions", "payments");
             }}
           />
         )}
-        {activeScreenId === "financial_periods" && <FinancialYearScreen canEdit={canEdit} />}
+        {activeScreenId === "financial_periods" && <FinancialYearScreen canCreate={canFinancialYearCreate} canEdit={canEntryEdit} canDelete={canEntryDelete} />}
       </div>
     </AccountingWorkspaceLayout>
   );

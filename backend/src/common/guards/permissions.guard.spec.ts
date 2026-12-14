@@ -1,6 +1,6 @@
 import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { ANY_PERMISSIONS_KEY } from '../decorators/permissions.decorator';
+import { ANY_PERMISSIONS_KEY, POS_PERMISSIONS_KEY } from '../decorators/permissions.decorator';
 import { PermissionsGuard } from './permissions.guard';
 
 describe('PermissionsGuard', () => {
@@ -58,5 +58,21 @@ describe('PermissionsGuard', () => {
         contextFor({ roles: ['BUSINESS_ADMIN'], permissions: ['sales_invoice:view'] }),
       ),
     ).toThrow(ForbiddenException);
+  });
+
+  it('requires POS terminal access in addition to the requested POS feature', () => {
+    const reflector = {
+      getAllAndOverride: jest.fn((key: string) =>
+        key === POS_PERMISSIONS_KEY ? ['checkout'] : undefined,
+      ),
+    } as unknown as Reflector;
+    const guard = new PermissionsGuard(reflector);
+
+    expect(() => guard.canActivate(contextFor({ roles: ['BUSINESS_ADMIN'], permissions: ['pos:checkout'] })))
+      .toThrow(ForbiddenException);
+    expect(guard.canActivate(contextFor({
+      roles: ['BUSINESS_ADMIN'],
+      permissions: ['pos:access_terminal', 'pos:checkout'],
+    }))).toBe(true);
   });
 });

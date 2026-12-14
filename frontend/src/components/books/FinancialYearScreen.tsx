@@ -33,7 +33,9 @@ function ActionItem({ onClick, children, danger = false }: { onClick: () => void
   return <button type="button" onClick={onClick} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-surface-secondary ${danger ? "text-danger" : "text-text-primary"}`}>{children}</button>;
 }
 
-export function FinancialYearScreen({ canEdit }: { canEdit: boolean }) {
+export function FinancialYearScreen({ canCreate, canEdit, canDelete }: { canCreate?: boolean; canEdit: boolean; canDelete?: boolean }) {
+  const allowCreate = canCreate ?? canEdit;
+  const allowDelete = canDelete ?? canEdit;
   const { toast } = useToast();
   const [context, setContext] = useState<any>({ financialYears: [], fiscalPeriods: [] });
   const [loading, setLoading] = useState(true);
@@ -139,7 +141,7 @@ export function FinancialYearScreen({ canEdit }: { canEdit: boolean }) {
   return <div ref={pageRef} className="min-w-0 space-y-4">
     <div className="flex items-center justify-between gap-3 border-b border-border/70 pb-3">
       <h2 className="min-w-0 truncate text-lg font-semibold text-text-primary">FY &amp; Period Locking</h2>
-      <div className="flex shrink-0 items-center gap-2"><Button size="sm" variant="secondary" onClick={() => void load()} icon={<RefreshCw className="h-3.5 w-3.5" />}>Refresh</Button>{canEdit && <Button size="sm" variant="primary" onClick={() => { setForm(defaultIndianFy()); setModalOpen(true); }} icon={<Plus className="h-3.5 w-3.5" />}>Add Financial Year</Button>}</div>
+      <div className="flex shrink-0 items-center gap-2"><Button size="sm" variant="secondary" onClick={() => void load()} icon={<RefreshCw className="h-3.5 w-3.5" />}>Refresh</Button>{allowCreate && <Button size="sm" variant="primary" onClick={() => { setForm(defaultIndianFy()); setModalOpen(true); }} icon={<Plus className="h-3.5 w-3.5" />}>Add Financial Year</Button>}</div>
     </div>
 
     {loading ? <div className="rounded-xl border border-border p-8 text-sm text-text-secondary">Loading financial years…</div> : <section className="relative min-w-0 overflow-visible rounded-xl border border-border bg-surface shadow-subtle">

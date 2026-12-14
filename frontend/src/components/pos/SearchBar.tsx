@@ -9,6 +9,7 @@ interface SearchBarProps {
   onChange: (value: string) => void;
   onEnterSubmit: (value: string) => void;
   onOpenCameraScanner: () => void;
+  canScan?: boolean;
   shaking?: boolean;
 }
 
@@ -18,6 +19,7 @@ export function SearchBar({
   onChange,
   onEnterSubmit,
   onOpenCameraScanner,
+  canScan = true,
   shaking = false,
 }: SearchBarProps) {
   return (
@@ -62,7 +64,7 @@ export function SearchBar({
             <X className="w-3.5 h-3.5" />
           </button>
         )}
-        <button
+        {canScan && <button
           type="button"
           onClick={onOpenCameraScanner}
           aria-label="Open camera barcode scanner (F2)"
@@ -71,7 +73,7 @@ export function SearchBar({
         >
           <Camera className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Scan (F2)</span>
-        </button>
+        </button>}
       </div>
     </form>
   );

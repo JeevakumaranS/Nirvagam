@@ -16,7 +16,7 @@ import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthUser } from '@nirvagam/shared';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { RequirePermissions } from '../../common/decorators/permissions.decorator';
+import { RequireAnyPermissions, RequirePermissions } from '../../common/decorators/permissions.decorator';
 
 @ApiTags('Businesses & Branches')
 @ApiBearerAuth()
@@ -26,7 +26,7 @@ export class BusinessesController {
   constructor(private readonly businessesService: BusinessesService) {}
 
   @Get()
-  @RequirePermissions('business:view')
+  @RequireAnyPermissions('business:view', 'business_profile:access_business_profile')
   @ApiOperation({ summary: 'List all businesses belonging to current tenant' })
   @ApiResponse({ status: 200, description: 'List of businesses' })
   async findAll(@CurrentUser() user: AuthUser) {
@@ -42,7 +42,7 @@ export class BusinessesController {
   }
 
   @Get(':id')
-  @RequirePermissions('business:view')
+  @RequireAnyPermissions('business:view', 'business_profile:access_business_profile')
   @ApiOperation({ summary: 'Get business details by ID' })
   @ApiResponse({ status: 200, description: 'Business details' })
   async findOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
@@ -50,7 +50,7 @@ export class BusinessesController {
   }
 
   @Put(':id')
-  @RequirePermissions('business:edit')
+  @RequireAnyPermissions('business:edit', 'business_profile:profile_edit')
   @ApiOperation({ summary: 'Update business details' })
   @ApiResponse({ status: 200, description: 'Business updated' })
   async update(
@@ -62,13 +62,13 @@ export class BusinessesController {
   }
 
   @Get(':id/invoice-template')
-  @RequirePermissions('business:view')
+  @RequireAnyPermissions('business:view', 'settings:invoice_templates')
   async getInvoiceTemplate(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.businessesService.getInvoiceTemplate(user.tenantId, id);
   }
 
   @Post(':id/invoice-template/preview')
-  @RequirePermissions('business:edit')
+  @RequireAnyPermissions('business:edit', 'settings:invoice_templates')
   async previewInvoiceTemplate(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
@@ -78,7 +78,7 @@ export class BusinessesController {
   }
 
   @Post(':id/invoice-template/custom')
-  @RequirePermissions('business:edit')
+  @RequireAnyPermissions('business:edit', 'settings:invoice_templates')
   async importCustomInvoiceTemplate(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
@@ -88,7 +88,7 @@ export class BusinessesController {
   }
 
   @Patch(':id/invoice-template/custom/:templateId')
-  @RequirePermissions('business:edit')
+  @RequireAnyPermissions('business:edit', 'settings:invoice_templates')
   async updateCustomInvoiceTemplateMetadata(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
@@ -104,7 +104,7 @@ export class BusinessesController {
   }
 
   @Delete(':id/invoice-template/custom/:templateId')
-  @RequirePermissions('business:edit')
+  @RequireAnyPermissions('business:edit', 'settings:invoice_templates')
   async deleteCustomInvoiceTemplate(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
@@ -118,7 +118,7 @@ export class BusinessesController {
   }
 
   @Put(':id/invoice-template')
-  @RequirePermissions('business:edit')
+  @RequireAnyPermissions('business:edit', 'settings:invoice_templates')
   async updateInvoiceTemplate(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
@@ -128,7 +128,7 @@ export class BusinessesController {
   }
 
   @Get(':id/branches')
-  @RequirePermissions('branch:view')
+  @RequireAnyPermissions('branch:view', 'business_profile:access_business_profile')
   @ApiOperation({ summary: 'List all branches for a business' })
   @ApiResponse({ status: 200, description: 'List of branches' })
   async findBranches(@CurrentUser() user: AuthUser, @Param('id') id: string) {
@@ -136,7 +136,7 @@ export class BusinessesController {
   }
 
   @Post(':id/branches')
-  @RequirePermissions('branch:create')
+  @RequireAnyPermissions('branch:create', 'business_profile:branch_create')
   @ApiOperation({ summary: 'Create a new branch for a business' })
   @ApiResponse({ status: 201, description: 'Branch created' })
   async createBranch(
@@ -148,7 +148,7 @@ export class BusinessesController {
   }
 
   @Put(':id/branches/:branchId')
-  @RequirePermissions('branch:edit')
+  @RequireAnyPermissions('branch:edit', 'business_profile:branch_edit')
   @ApiOperation({ summary: 'Update a branch configuration' })
   @ApiResponse({ status: 200, description: 'Branch updated' })
   async updateBranch(

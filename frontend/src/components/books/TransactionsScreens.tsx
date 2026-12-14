@@ -18,11 +18,13 @@ const today = () => new Date().toISOString().slice(0, 10);
 export function ReceiptsScreen({
   canCreate,
   canReverse,
+  canExportPrint = true,
   prefillCustomerId,
   onPrefillConsumed,
 }: {
   canCreate: boolean;
   canReverse: boolean;
+  canExportPrint?: boolean;
   prefillCustomerId?: string | null;
   onPrefillConsumed?: () => void;
 }) {
@@ -497,11 +499,13 @@ export function ReceiptsScreen({
 export function PaymentsScreen({
   canCreate,
   canReverse,
+  canExportPrint = true,
   prefillSupplierId,
   onPrefillConsumed,
 }: {
   canCreate: boolean;
   canReverse: boolean;
+  canExportPrint?: boolean;
   prefillSupplierId?: string | null;
   onPrefillConsumed?: () => void;
 }) {
@@ -995,7 +999,7 @@ export function PaymentsScreen({
   );
 }
 
-export function JournalEntriesScreen({ canEdit }: { canEdit: boolean }) {
+export function JournalEntriesScreen({ canEdit, canCreate = canEdit, canReverse = canEdit, canExportPrint = true }: { canEdit: boolean; canCreate?: boolean; canReverse?: boolean; canExportPrint?: boolean }) {
   const { toast } = useToast();
   const [journals, setJournals] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
@@ -1105,7 +1109,7 @@ export function JournalEntriesScreen({ canEdit }: { canEdit: boolean }) {
             <Badge size="sm" variant="warning">Advanced</Badge>
           </div>
         </div>
-        {canEdit && (
+        {canCreate && (
           <Button size="sm" variant="primary" onClick={() => setModalOpen(true)} icon={<Plus className="h-3.5 w-3.5" />}>
             New Journal Entry
           </Button>
@@ -1135,7 +1139,7 @@ export function JournalEntriesScreen({ canEdit }: { canEdit: boolean }) {
                 <th className="px-4 py-2.5">Narration</th>
                 <th className="px-4 py-2.5 text-right">Amount</th>
                 <th className="px-4 py-2.5 text-center">Status</th>
-                {canEdit && <th className="px-4 py-2.5 text-right">Actions</th>}
+                {canReverse && <th className="px-4 py-2.5 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
@@ -1161,7 +1165,7 @@ export function JournalEntriesScreen({ canEdit }: { canEdit: boolean }) {
                         {j.status}
                       </Badge>
                     </td>
-                    {canEdit && (
+                    {canReverse && (
                       <td className="px-4 py-2 text-right">
                         {j.status !== "REVERSED" && (
                           <Button size="sm" variant="ghost" onClick={() => handleReverse(j)} title="Reverse Journal">

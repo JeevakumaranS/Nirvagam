@@ -9,6 +9,7 @@ interface CustomerSelectorProps {
   selectedCustomerId: string;
   onSelect: (customerId: string) => void;
   onOpenQuickAdd: () => void;
+  canCreate?: boolean;
   searchInputRef?: React.RefObject<HTMLInputElement>;
 }
 
@@ -17,6 +18,7 @@ export function CustomerSelector({
   selectedCustomerId,
   onSelect,
   onOpenQuickAdd,
+  canCreate = true,
   searchInputRef,
 }: CustomerSelectorProps) {
   const [open, setOpen] = useState(false);
@@ -122,7 +124,7 @@ export function CustomerSelector({
         )}
       </div>
 
-      <button
+      {canCreate && <button
         type="button"
         onClick={onOpenQuickAdd}
         aria-label="Quick add customer"
@@ -130,7 +132,7 @@ export function CustomerSelector({
       >
         <UserPlus className="w-4 h-4" />
         <span>+ Quick Add</span>
-      </button>
+      </button>}
     </div>
   );
 }

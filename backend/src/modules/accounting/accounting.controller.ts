@@ -14,7 +14,7 @@ import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthUser, PaginationParams, UserRoleName } from '@nirvagam/shared';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { RequirePermissions } from '../../common/decorators/permissions.decorator';
+import { RequirePermissions, RequireAccountingPermissions } from '../../common/decorators/permissions.decorator';
 
 @ApiTags('Accounting')
 @ApiBearerAuth()
@@ -31,7 +31,7 @@ export class AccountingController {
     if (
       user.roles.includes(UserRoleName.SUPER_ADMIN) ||
       user.roles.includes(UserRoleName.BUSINESS_OWNER) ||
-      user.permissions.includes('accounting:edit')
+      user.permissions.includes('accounting:entry_edit') || user.permissions.includes('accounting:edit')
     ) {
       return;
     }
@@ -41,7 +41,7 @@ export class AccountingController {
   private assertCanDeleteCategories(user: AuthUser): boolean {
     if (
       user.roles.includes(UserRoleName.SUPER_ADMIN) ||
-      user.permissions.includes('accounting:edit')
+      user.permissions.includes('accounting:entry_delete') || user.permissions.includes('accounting:delete')
     ) {
       return false;
     }
@@ -55,7 +55,7 @@ export class AccountingController {
     if (
       user.roles.includes(UserRoleName.SUPER_ADMIN) ||
       user.roles.includes(UserRoleName.BUSINESS_OWNER) ||
-      user.permissions.includes('accounting:create')
+      user.permissions.includes('accounting:account_create') || user.permissions.includes('accounting:create')
     ) {
       return;
     }
@@ -66,7 +66,7 @@ export class AccountingController {
     if (
       user.roles.includes(UserRoleName.SUPER_ADMIN) ||
       user.roles.includes(UserRoleName.BUSINESS_OWNER) ||
-      user.permissions.includes('accounting:edit')
+      user.permissions.includes('accounting:entry_edit') || user.permissions.includes('accounting:edit')
     ) {
       return;
     }
@@ -87,7 +87,7 @@ export class AccountingController {
   }
 
   @Post('income-categories/ensure-defaults')
-  @RequirePermissions('accounting:create')
+  @RequireAccountingPermissions('account_create')
   async ensureDefaultIncomeCategories(@CurrentUser() user: AuthUser) {
     return this.accountingService.ensureDefaultIncomeCategories(user.businessId, user.id);
   }
@@ -105,7 +105,7 @@ export class AccountingController {
   }
 
   @Post('chart-of-accounts')
-  @RequirePermissions('accounting:edit')
+  @RequireAccountingPermissions('account_create')
   async createAccount(@CurrentUser() user: AuthUser, @Body() dto: CreateAccountDto) {
     return this.accountingService.createAccount(user.businessId, dto, user.id);
   }
@@ -117,7 +117,7 @@ export class AccountingController {
   }
 
   @Patch('chart-of-accounts/:id')
-  @RequirePermissions('accounting:edit')
+  @RequireAccountingPermissions('entry_edit')
   async updateAccount(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateAccountDto) {
     return this.accountingService.updateAccount(user.businessId, id, dto, user.id);
   }
@@ -160,7 +160,7 @@ export class AccountingController {
   }
 
   @Post('chart-of-accounts/:id/deactivate')
-  @RequirePermissions('accounting:edit')
+  @RequireAccountingPermissions('entry_edit')
   async deactivateAccount(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.accountingService.setAccountActive(user.businessId, id, false, user.id);
   }
@@ -194,7 +194,7 @@ export class AccountingController {
   @RequirePermissions('accounting:edit')
   async updateDraftJournal(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: CreateJournalDto) {
     const requestedStatus = dto.status || 'DRAFT';
-    const canApprove = user.permissions.includes('accounting:approve') || user.roles.includes('SUPER_ADMIN');
+    const canApprove = user.permissions.includes('accounting:entry_approve') || user.permissions.includes('accounting:approve') || user.roles.includes('SUPER_ADMIN');
     const settings = await this.accountingService.getAccountingSettings(user.businessId);
     const effectiveDto = requestedStatus === 'POSTED' && settings.approvalRequired && !canApprove
       ? { ...dto, status: 'PENDING_APPROVAL' as const }
@@ -203,17 +203,17 @@ export class AccountingController {
   }
 
   @Delete('journals/:id')
-  @RequirePermissions('accounting:edit')
+  @RequireAccountingPermissions('entry_edit')
   async deleteDraftJournal(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.accountingService.deleteDraftJournal(user.businessId, id, user.id);
   }
 
   @Post('journals')
-  @RequirePermissions('accounting:create')
+  @RequireAccountingPermissions('entry_create')
   @ApiOperation({ summary: 'Post manual double-entry journal (enforces Sum(Dr) == Sum(Cr))' })
   async createJournal(@CurrentUser() user: AuthUser, @Body() dto: CreateJournalDto) {
     const requestedStatus = dto.status || 'POSTED';
-    const canApprove = user.permissions.includes('accounting:approve') || user.roles.includes('SUPER_ADMIN');
+    const canApprove = user.permissions.includes('accounting:entry_approve') || user.permissions.includes('accounting:approve') || user.roles.includes('SUPER_ADMIN');
     const settings = await this.accountingService.getAccountingSettings(user.businessId);
     const branchScopedDto = { ...dto, branchId: user.branchId || dto.branchId };
     const effectiveDto = requestedStatus === 'POSTED' && settings.approvalRequired && !canApprove
@@ -223,13 +223,13 @@ export class AccountingController {
   }
 
   @Post('journals/:id/approve')
-  @RequirePermissions('accounting:approve')
+  @RequireAccountingPermissions('entry_approve')
   async approveJournal(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.accountingService.approveJournal(user.businessId, id, user.id);
   }
 
   @Post('journals/:id/reverse')
-  @RequirePermissions('accounting:approve')
+  @RequireAccountingPermissions('entry_reverse')
   async reverseJournal(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: { reason: string }) {
     return this.accountingService.reverseJournalById(user.businessId, id, body?.reason || 'Authorized correction', user.id);
   }
@@ -395,7 +395,7 @@ export class AccountingController {
   }
 
   @Post('fiscal-periods')
-  @RequirePermissions('accounting:edit')
+  @RequireAccountingPermissions('financial_year_create')
   async createFiscalPeriod(@CurrentUser() user: AuthUser, @Body() dto: CreateFiscalPeriodDto) {
     return this.accountingService.createFiscalPeriod(user.businessId, dto, user.id);
   }

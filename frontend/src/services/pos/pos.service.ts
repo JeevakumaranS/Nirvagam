@@ -217,12 +217,12 @@ export const PosService = {
     gstin?: string;
     address?: string;
   }> {
-    return apiFetch('/sales/tax-context');
+    return apiFetch('/sales/pos-tax-context');
   },
 
   async getProducts(): Promise<PosProduct[]> {
     const [firstRes, taxContext] = await Promise.all([
-      apiFetch('/products?limit=200&page=1'),
+      apiFetch('/products/pos-catalog?limit=200&page=1'),
       this.getTaxContext(),
     ]);
     const taxRate = (rate: unknown) =>
@@ -234,7 +234,7 @@ export const PosService = {
         : [];
     const totalPages = Math.max(1, Number(firstRes?.meta?.totalPages) || 1);
     for (let page = 2; page <= totalPages; page++) {
-      const pageRes = await apiFetch(`/products?limit=200&page=${page}`);
+      const pageRes = await apiFetch(`/products/pos-catalog?limit=200&page=${page}`);
       const pageItems = Array.isArray(pageRes?.data) ? pageRes.data : [];
       rawProducts.push(...pageItems);
     }
@@ -295,7 +295,7 @@ export const PosService = {
     if (!q) return null;
     try {
       const [res, taxContext] = await Promise.all([
-        apiFetch(`/products?search=${encodeURIComponent(q)}&limit=50`),
+        apiFetch(`/products/pos-catalog?search=${encodeURIComponent(q)}&limit=50`),
         this.getTaxContext(),
       ]);
       const taxRate = (rate: unknown) =>
@@ -367,7 +367,7 @@ export const PosService = {
 
   async getCustomers(): Promise<PosCustomer[]> {
     try {
-      const res = await apiFetch('/customers?limit=200');
+      const res = await apiFetch('/customers/pos?limit=200');
       const list: any[] = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
       const mapped: PosCustomer[] = list
         .filter((c) => !(c.name === 'Walk-in Customer' && c.phone === '0000000000'))
@@ -397,7 +397,7 @@ export const PosService = {
       throw new Error('Enter a valid 10-digit mobile number starting with 6–9.');
     }
 
-    const created = await apiFetch('/customers', {
+    const created = await apiFetch('/customers/pos', {
       method: 'POST',
       body: JSON.stringify({ name: cleanName, phone: cleanPhone }),
     });
@@ -412,8 +412,8 @@ export const PosService = {
 
   async getBills(shiftId?: string): Promise<PosBill[]> {
     const query = shiftId
-      ? `/sales/invoices?limit=200&shiftId=${encodeURIComponent(shiftId)}`
-      : '/sales/invoices?limit=200';
+      ? `/sales/pos-invoices?limit=200&shiftId=${encodeURIComponent(shiftId)}`
+      : '/sales/pos-invoices?limit=200';
     const response = await apiFetch<{ data?: any[] }>(query);
     const invoices = response?.data || [];
     const returnedByInvoice = new Map<string, Map<string, number>>();
@@ -447,7 +447,7 @@ export const PosService = {
     const q = search.trim();
     if (!q) return [];
     const response = await apiFetch<{ data?: any[] }>(
-      `/sales/invoices?limit=20&search=${encodeURIComponent(q)}`,
+      `/sales/pos-invoices?limit=20&search=${encodeURIComponent(q)}`,
     );
     const invoices = response?.data || [];
     return invoices
@@ -542,7 +542,11 @@ export const PosService = {
     bill.totalPaid = payload.totalPaid;
     bill.changeReturned = payload.changeReturned;
     bill.balanceDue = payload.balanceDue;
-    return { bill, products: await this.getProducts(), customers: await this.getCustomers() };
+    const [products, customers] = await Promise.all([
+      this.getProducts().catch(() => payload.products),
+      this.getCustomers().catch(() => payload.customers),
+    ]);
+    return { bill, products, customers };
   },
 
   async processReturn(payload: {
@@ -600,7 +604,7 @@ export const PosService = {
       throw new Error('Select at least one item to return.');
     }
 
-    const invoice = await apiFetch<any>('/sales/invoices', {
+    const invoice = await apiFetch<any>('/sales/pos-return', {
       method: 'POST',
       body: JSON.stringify({
         customerId: targetBill.customerId,

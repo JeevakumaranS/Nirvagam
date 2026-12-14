@@ -7,7 +7,9 @@ import {
   HttpCode,
   HttpStatus,
   Headers,
+  Sse,
 } from '@nestjs/common';
+import { Observable } from 'rxjs';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
@@ -17,11 +19,15 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthUser } from '@nirvagam/shared';
+import { AccessChangeService } from '../../common/access/access-change.service';
 
 @ApiTags('Authentication')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly accessChangeService: AccessChangeService,
+  ) {}
 
   @Post('register')
   @ApiOperation({ summary: 'Public registration is disabled; workspaces are created by platform administrators' })
@@ -56,6 +62,13 @@ export class AuthController {
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   async getProfile(@CurrentUser() user: AuthUser) {
     return this.authService.getProfile(user.id, user.platformAdmin);
+  }
+
+  @Sse('access-events')
+  @UseGuards(JwtAuthGuard, TenantResolverGuard)
+  @ApiBearerAuth()
+  accessEvents(@CurrentUser() user: AuthUser): Observable<{ data: { type: string } }> {
+    return this.accessChangeService.streamForUser(user.id);
   }
 
   @Post('change-password')

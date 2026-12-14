@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useToast } from "@/components/ui/toast";
+import { useAuth } from "@/lib/auth-context";
 import { PurchaseDocKind } from "@/components/purchases/purchase-document-drawer";
 import { PurchasePrintModal } from "@/components/purchases/purchase-print-modal";
 import {
@@ -48,6 +49,16 @@ type MainTab =
 
 function PurchasesPageInner() {
   const { t } = useI18n();
+  const { user } = useAuth();
+  const isPurchasesAdmin = Boolean(user?.roles?.some((role) => ["SUPER_ADMIN", "BUSINESS_OWNER", "BUSINESS_ADMIN"].includes(role)));
+  const canDirectInvoice = isPurchasesAdmin || Boolean(user?.permissions?.includes("purchases:direct_purchase_invoice"));
+  const canPurchaseRequest = isPurchasesAdmin || Boolean(user?.permissions?.includes("purchases:purchase_request"));
+  const canPurchaseOrder = isPurchasesAdmin || Boolean(user?.permissions?.includes("purchases:purchase_order"));
+  const canGoodsReceived = isPurchasesAdmin || Boolean(user?.permissions?.includes("purchases:goods_received"));
+  const canPurchaseInvoice = isPurchasesAdmin || Boolean(user?.permissions?.includes("purchases:purchase_invoice"));
+  const canPurchaseEdit = isPurchasesAdmin || Boolean(user?.permissions?.includes("purchases:edit"));
+  const canPurchaseCancel = isPurchasesAdmin || Boolean(user?.permissions?.includes("purchases:cancel"));
+  const canPrintExport = isPurchasesAdmin || Boolean(user?.permissions?.includes("purchases:print_export"));
   const { toast } = useToast();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -76,7 +87,6 @@ function PurchasesPageInner() {
   const [cancelRequest, setCancelRequest] = useState<{ url: string } | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelSubmitting, setCancelSubmitting] = useState(false);
-  const [viewingRequest, setViewingRequest] = useState<any | null>(null);
 
   // Print modal
   const [printState, setPrintState] = useState<{
@@ -343,7 +353,7 @@ function PurchasesPageInner() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button
+          {canDirectInvoice && <Button
             size="sm"
             variant="secondary"
             onClick={loadTabList}
@@ -351,7 +361,7 @@ function PurchasesPageInner() {
             className="h-9"
           >
             Refresh
-          </Button>
+          </Button>}
           <Button
             size="sm"
             variant="primary"
@@ -361,7 +371,7 @@ function PurchasesPageInner() {
           >
             Direct Purchase Invoice
           </Button>
-          {tab === "requests" && (
+          {tab === "requests" && canPurchaseRequest && (
             <Button
               size="sm"
               variant="secondary"
@@ -372,7 +382,7 @@ function PurchasesPageInner() {
               New Purchase Request
             </Button>
           )}
-          {tab === "orders" && (
+          {tab === "orders" && canPurchaseOrder && (
             <Button
               size="sm"
               variant="secondary"
@@ -383,7 +393,7 @@ function PurchasesPageInner() {
               New Purchase Order
             </Button>
           )}
-          {tab === "grns" && (
+          {tab === "grns" && canGoodsReceived && (
             <Button
               size="sm"
               variant="secondary"
@@ -503,8 +513,8 @@ function PurchasesPageInner() {
                     (tab === "requests" || tab === "orders") && row.status === "DRAFT";
                   const canCancelDoc =
                     ["requests", "orders", "grns", "invoices"].includes(tab) &&
-                    ["DRAFT", "PENDING_APPROVAL"].includes(row.status);
-                  const canPrintDoc = ["orders", "grns", "invoices"].includes(tab);
+                    ["DRAFT", "PENDING_APPROVAL"].includes(row.status) && canPurchaseCancel;
+                  const canPrintDoc = ["orders", "grns", "invoices"].includes(tab) && canPrintExport;
                   const hasRequestOverflowMenu =
                     tab === "requests" && (canSubmitDraft || canCancelDoc);
 
@@ -597,7 +607,7 @@ function PurchasesPageInner() {
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           {/* PR Primary Actions */}
-                          {tab === "requests" &&
+                          {canPurchaseOrder && tab === "requests" &&
                             ["APPROVED", "PENDING_APPROVAL"].includes(row.status) &&
                             !row.isConvertedToPo && (
                               <Button
@@ -626,7 +636,7 @@ function PurchasesPageInner() {
                             )}
 
                           {/* PO Actions */}
-                          {tab === "orders" &&
+                          {canGoodsReceived && tab === "orders" &&
                             (row.status === "ORDER_PLACED" ||
                               row.status === "APPROVED" ||
                               row.status === "PENDING_APPROVAL" ||
@@ -662,7 +672,7 @@ function PurchasesPageInner() {
                             )}
 
                           {/* GRN Actions */}
-                          {tab === "grns" &&
+                          {canGoodsReceived && tab === "grns" &&
                             row.status === "DRAFT" &&
                             row.purchaseOrder?.status !== "CLOSED" && (
                               <Button
@@ -679,7 +689,7 @@ function PurchasesPageInner() {
                                 Post GRN
                               </Button>
                             )}
-                          {tab === "grns" &&
+                          {canPurchaseInvoice && tab === "grns" &&
                             row.status === "POSTED" &&
                             Array.isArray(row.items) &&
                             row.items.some(

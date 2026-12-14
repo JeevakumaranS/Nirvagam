@@ -19,6 +19,7 @@ import { PurchasesModule } from './modules/purchases/purchases.module';
 import { AccountingModule } from './modules/accounting/accounting.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { ImportExportModule } from './modules/import-export/import-export.module';
+import { AccessEventsModule } from './common/access/access-events.module';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { ImportExportModule } from './modules/import-export/import-export.module
     AccountingModule,
     ReportsModule,
     ImportExportModule,
+    AccessEventsModule,
   ],
   providers: [
     {
