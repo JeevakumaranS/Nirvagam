@@ -320,7 +320,7 @@ export function computePrintDocumentData(invoice: any, seller?: PrintSellerInfo)
         : lineDiscRaw;
     const preBillDiscTaxable = roundHalfUp(Math.max(0, grossAtBaseRate - lineDiscExcl));
 
-    const storedTaxable = Number(item.taxableValue ?? 0);
+    const storedTaxable = Math.abs(Number(item.taxableValue ?? 0));
     const computedTaxable =
       storedTaxable > 0 ? roundHalfUp(storedTaxable) : preBillDiscTaxable;
 
@@ -344,7 +344,7 @@ export function computePrintDocumentData(invoice: any, seller?: PrintSellerInfo)
         ? 0
         : roundHalfUp(
             item.cgstAmount !== undefined
-              ? Number(item.cgstAmount)
+              ? Math.abs(Number(item.cgstAmount))
               : (computedTaxable * cgstRate) / 100,
           );
     const sgst =
@@ -352,18 +352,18 @@ export function computePrintDocumentData(invoice: any, seller?: PrintSellerInfo)
         ? 0
         : roundHalfUp(
             item.sgstAmount !== undefined
-              ? Number(item.sgstAmount)
+              ? Math.abs(Number(item.sgstAmount))
               : (computedTaxable * sgstRate) / 100,
           );
     const igst =
       isInterState && !config.isBillOfSupply
         ? roundHalfUp(
             item.igstAmount !== undefined
-              ? Number(item.igstAmount)
+              ? Math.abs(Number(item.igstAmount))
               : (computedTaxable * igstRate) / 100,
           )
         : 0;
-    const cessAmount = roundHalfUp(Number(item.cessAmount || 0));
+    const cessAmount = roundHalfUp(Math.abs(Number(item.cessAmount || 0)));
     const lineTotal = roundHalfUp(computedTaxable + cgst + sgst + igst + cessAmount);
 
     return {
@@ -453,59 +453,115 @@ export function computePrintDocumentData(invoice: any, seller?: PrintSellerInfo)
   freightCharges.forEach((c) =>
     addSlab(c.gstRate, c.taxableAmount, c.cgstAmount, c.sgstAmount, c.igstAmount, Number(c.cessAmount || 0)),
   );
+  const isCreditNote =
+    invoiceType === 'CREDIT_NOTE' || invoiceType === 'SALES_RETURN';
+  const sign = isCreditNote ? -1 : 1;
+
   const taxSlabs = Array.from(slabMap.values())
     .filter((s) => s.taxable > 0 || s.totalTax > 0)
-    .sort((a, b) => a.gstRate - b.gstRate);
+    .sort((a, b) => a.gstRate - b.gstRate)
+    .map((s) => ({
+      ...s,
+      taxable: roundHalfUp(s.taxable * sign),
+      cgst: roundHalfUp(s.cgst * sign),
+      sgst: roundHalfUp(s.sgst * sign),
+      igst: roundHalfUp(s.igst * sign),
+      cess: roundHalfUp(s.cess * sign),
+      totalTax: roundHalfUp(s.totalTax * sign),
+    }));
 
-  const itemsSubtotalBeforeDiscount = roundHalfUp(
+  const itemsSubtotalBeforeDiscountAbs = roundHalfUp(
     itemRows.reduce((s, r) => s + r.grossAtBaseRate, 0),
   );
-  const itemsTaxableAfterDiscount = roundHalfUp(
+  const itemsTaxableAfterDiscountAbs = roundHalfUp(
     itemRows.reduce((s, r) => s + r.taxable, 0),
   );
-  const chargesTaxableSum = roundHalfUp(
+  const chargesTaxableSumAbs = roundHalfUp(
     freightCharges.reduce((s, c) => s + c.taxableAmount, 0),
   );
-  const grossTaxableValue = roundHalfUp(itemsSubtotalBeforeDiscount + chargesTaxableSum);
+  const itemsSubtotalBeforeDiscount = roundHalfUp(itemsSubtotalBeforeDiscountAbs * sign);
+  const chargesTaxableSum = roundHalfUp(chargesTaxableSumAbs * sign);
+  const grossTaxableValue = roundHalfUp(
+    (itemsSubtotalBeforeDiscountAbs + chargesTaxableSumAbs) * sign,
+  );
   const effectiveDiscount = roundHalfUp(
     Math.max(
       invoiceDiscount,
-      Math.max(0, itemsSubtotalBeforeDiscount - itemsTaxableAfterDiscount),
+      Math.max(0, itemsSubtotalBeforeDiscountAbs - itemsTaxableAfterDiscountAbs),
     ),
   );
   const discountPctLabel =
-    itemsSubtotalBeforeDiscount > 0 && effectiveDiscount > 0
-      ? `${Number(((effectiveDiscount / itemsSubtotalBeforeDiscount) * 100).toFixed(2))}%`
+    itemsSubtotalBeforeDiscountAbs > 0 && effectiveDiscount > 0
+      ? `${Number(((effectiveDiscount / itemsSubtotalBeforeDiscountAbs) * 100).toFixed(2))}%`
       : '';
-  const totalTaxableValue = roundHalfUp(
-    taxSlabs.reduce((s, slab) => s + slab.taxable, 0),
+  const totalTaxableValueAbs = roundHalfUp(
+    taxSlabs.reduce((s, slab) => s + Math.abs(slab.taxable), 0),
   );
-  const totalCgst = roundHalfUp(taxSlabs.reduce((s, slab) => s + slab.cgst, 0));
-  const totalSgst = roundHalfUp(taxSlabs.reduce((s, slab) => s + slab.sgst, 0));
-  const totalIgst = roundHalfUp(taxSlabs.reduce((s, slab) => s + slab.igst, 0));
-  const totalCess = roundHalfUp(taxSlabs.reduce((s, slab) => s + slab.cess, 0));
-  const totalTax = roundHalfUp(totalCgst + totalSgst + totalIgst);
-  const itemsLineTotalSum = roundHalfUp(itemRows.reduce((s, r) => s + r.lineTotal, 0));
+  const totalCgstAbs = roundHalfUp(taxSlabs.reduce((s, slab) => s + Math.abs(slab.cgst), 0));
+  const totalSgstAbs = roundHalfUp(taxSlabs.reduce((s, slab) => s + Math.abs(slab.sgst), 0));
+  const totalIgstAbs = roundHalfUp(taxSlabs.reduce((s, slab) => s + Math.abs(slab.igst), 0));
+  const totalCessAbs = roundHalfUp(taxSlabs.reduce((s, slab) => s + Math.abs(slab.cess), 0));
+  const totalTaxAbs = roundHalfUp(totalCgstAbs + totalSgstAbs + totalIgstAbs);
+
+  const totalTaxableValue = roundHalfUp(totalTaxableValueAbs * sign);
+  const totalCgst = roundHalfUp(totalCgstAbs * sign);
+  const totalSgst = roundHalfUp(totalSgstAbs * sign);
+  const totalIgst = roundHalfUp(totalIgstAbs * sign);
+  const totalCess = roundHalfUp(totalCessAbs * sign);
+  const totalTax = roundHalfUp(totalTaxAbs * sign);
+
+  const itemsLineTotalSum = roundHalfUp(itemRows.reduce((s, r) => s + r.lineTotal, 0) * sign);
   const chargesLineTotalSum = roundHalfUp(
-    freightCharges.reduce((s, c) => s + c.totalAmount, 0),
+    freightCharges.reduce((s, c) => s + c.totalAmount, 0) * sign,
   );
-  const rawTotal = roundHalfUp(totalTaxableValue + totalTax + totalCess);
-  const grandTotal = roundHalfUp(
-    Number(invoice.grandTotal ?? Math.round(rawTotal)),
+  const rawTotalAbs = roundHalfUp(totalTaxableValueAbs + totalTaxAbs + totalCessAbs);
+  const grandTotalAbs = roundHalfUp(
+    Math.abs(
+      invoice.grandTotal !== undefined && invoice.grandTotal !== null
+        ? Number(invoice.grandTotal)
+        : Math.round(rawTotalAbs),
+    ),
   );
-  const roundOff = roundHalfUp(grandTotal - rawTotal);
+  const roundOffAbs = roundHalfUp(grandTotalAbs - rawTotalAbs);
+  const grandTotal = roundHalfUp(grandTotalAbs * sign);
+  const roundOff = roundHalfUp(roundOffAbs * sign);
+
   const isCancelled =
     invoice.documentStatus === 'CANCELLED' ||
     invoice.status === 'CANCELLED' ||
     Boolean(invoice.cancelledAt);
   const paidAmount = roundHalfUp(Number(invoice.paidAmount || 0));
+  const settledAmount = roundHalfUp(Number(invoice.settledAmount || 0));
+  const availableCreditBalance = isCancelled
+    ? 0
+    : roundHalfUp(Math.max(0, grandTotalAbs - settledAmount));
   const balanceDue = isCancelled
     ? 0
-    : roundHalfUp(Math.max(0, grandTotal - paidAmount));
+    : isCreditNote
+      ? availableCreditBalance
+      : roundHalfUp(Math.max(0, grandTotalAbs - paidAmount));
   const requestedAdvance = roundHalfUp(Number(invoice.requestedAdvance || 0));
   const balanceAfterAdvance = isCancelled
     ? 0
-    : roundHalfUp(Math.max(0, grandTotal - paidAmount));
+    : roundHalfUp(Math.max(0, grandTotalAbs - paidAmount));
+  const isDebitNote = invoiceType === 'DEBIT_NOTE';
+  const adjustmentReason =
+    String(
+      invoice.reasonCode ||
+        deliveryMeta.debitNoteReason ||
+        deliveryMeta.creditNoteReason ||
+        '',
+    ).trim();
+  const originalInvoiceNumber =
+    invoice.relatedInvoice?.invoiceNumber ||
+    deliveryMeta.referenceInvoiceNumber ||
+    '';
+  const originalInvoiceDateFormatted =
+    invoice.relatedInvoice?.invoiceDate
+      ? formatPrintDate(invoice.relatedInvoice.invoiceDate)
+      : deliveryMeta.originalInvoiceDate
+        ? formatPrintDate(deliveryMeta.originalInvoiceDate)
+        : '';
 
   // Screen-only validation warnings (never printed)
   const validationWarnings: string[] = [];
@@ -558,7 +614,14 @@ export function computePrintDocumentData(invoice: any, seller?: PrintSellerInfo)
 
   return {
     invoiceType,
+    isCreditNote,
+    isDebitNote,
+    adjustmentReason,
     config,
+    originalInvoiceNumber,
+    originalInvoiceDateFormatted,
+    settledAmount,
+    availableCreditBalance,
     docTitle,
     displayDocNumber,
     dueDateFormatted,

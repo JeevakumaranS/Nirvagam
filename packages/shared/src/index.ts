@@ -170,6 +170,44 @@ export enum InvoiceType {
   POS_RECEIPT = "POS_RECEIPT",
 }
 
+export enum DebitNoteReasonCode {
+  PRICE_INCREASE = "PRICE_INCREASE",
+  ADDITIONAL_CHARGES = "ADDITIONAL_CHARGES",
+  QUANTITY_SHORTFALL = "QUANTITY_SHORTFALL",
+  TAX_RATE_CORRECTION = "TAX_RATE_CORRECTION",
+  OTHER = "OTHER",
+}
+
+export enum SalesReturnReasonCode {
+  DAMAGED_DEFECTIVE = "DAMAGED_DEFECTIVE",
+  WRONG_ITEM_SUPPLIED = "WRONG_ITEM_SUPPLIED",
+  QUALITY_ISSUE = "QUALITY_ISSUE",
+  EXCESS_SUPPLY = "EXCESS_SUPPLY",
+  CUSTOMER_CANCELLED = "CUSTOMER_CANCELLED",
+  OTHER = "OTHER",
+}
+
+export enum SalesReturnItemCondition {
+  RESALABLE = "RESALABLE",
+  DAMAGED = "DAMAGED",
+  SCRAP = "SCRAP",
+}
+
+export enum SalesReturnSettlementMethod {
+  CREDIT_TO_ACCOUNT = "CREDIT_TO_ACCOUNT",
+  REFUND_BANK = "REFUND_BANK",
+  REFUND_CASH = "REFUND_CASH",
+  KEEP_AS_CUSTOMER_CREDIT = "KEEP_AS_CUSTOMER_CREDIT",
+}
+
+export function getGstCreditNoteDeadline(invoiceDateInput: Date | string): string {
+  const d = new Date(invoiceDateInput);
+  if (Number.isNaN(d.getTime())) return "";
+  const fyEndYear =
+    d.getUTCMonth() >= 3 ? d.getUTCFullYear() + 1 : d.getUTCFullYear();
+  return `${fyEndYear}-11-30`;
+}
+
 export enum DocumentStatus {
   DRAFT = "DRAFT",
   POSTED = "POSTED",
@@ -265,6 +303,18 @@ export interface GstCalculationResult {
       totalAmount: number;
     }
   >;
+}
+
+export function computeRoundOff(rawTotal: number): {
+  roundOffAmount: number;
+  netTotal: number;
+} {
+  const round2 = (value: number) =>
+    Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+  const safeRaw = round2(rawTotal);
+  const netTotal = Math.round(safeRaw);
+  const roundOffAmount = round2(netTotal - safeRaw);
+  return { roundOffAmount, netTotal };
 }
 
 export function calculateGstInvoice(
@@ -470,8 +520,7 @@ export function calculateGstInvoice(
       totalCess +
       untaxedAdditionalCharges,
   );
-  const roundedNetTotal = Math.round(rawTotal);
-  const roundOffAmount = roundMoney(roundedNetTotal - rawTotal);
+  const { roundOffAmount, netTotal: roundedNetTotal } = computeRoundOff(rawTotal);
   const slabSummary = Array.from(slabMap.values())
     .filter((s) => s.taxableValue > 0 || s.totalTax > 0)
     .sort((a, b) => a.gstRate - b.gstRate);

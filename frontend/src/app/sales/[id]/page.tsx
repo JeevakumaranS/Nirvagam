@@ -32,9 +32,24 @@ export default function SalesDocumentViewPage() {
   const [reversing, setReversing] = useState(false);
 
   const [settleTarget, setSettleTarget] = useState<any | null>(null);
-  const [settleMethod, setSettleMethod] = useState<"ADJUST_OUTSTANDING" | "CASH_REFUND" | "BANK_REFUND" | "CREDIT_BALANCE">("ADJUST_OUTSTANDING");
+  const [settleOption, setSettleOption] = useState<"REFUND" | "CREDIT_BALANCE">("REFUND");
+  const [refundMode, setRefundMode] = useState<"CASH_REFUND" | "BANK_REFUND" | "UPI_REFUND">("BANK_REFUND");
   const [settleAmount, setSettleAmount] = useState("");
+  const [settleDate, setSettleDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [settleReference, setSettleReference] = useState("");
   const [settling, setSettling] = useState(false);
+
+  const openSettleModal = React.useCallback(
+    (creditNoteDoc: any, defaultRemaining: number) => {
+      setSettleTarget(creditNoteDoc);
+      setSettleOption("REFUND");
+      setRefundMode("BANK_REFUND");
+      setSettleAmount(defaultRemaining > 0 ? defaultRemaining.toFixed(2) : "");
+      setSettleDate(new Date().toISOString().slice(0, 10));
+      setSettleReference("");
+    },
+    [],
+  );
 
   const loadDocument = React.useCallback(async () => {
     if (!id) return;
@@ -113,6 +128,43 @@ export default function SalesDocumentViewPage() {
     doc.documentStatus === "CANCELLED" ||
     doc.status === "CANCELLED" ||
     Boolean(doc.cancelledAt);
+  const isCreditNoteDoc =
+    doc.invoiceType === "CREDIT_NOTE" || doc.invoiceType === "SALES_RETURN";
+  const cnMeta = (doc.deliveryMetadata || {}) as Record<string, any>;
+  const cnCreditAmount = Math.abs(Number(doc.grandTotal || 0));
+  const cnRefundedAmount = Number(
+    doc.creditNoteSettlementSummary?.refundedAmount ??
+      cnMeta.refundedAmount ??
+      cnMeta.refundAmount ??
+      0,
+  );
+  const cnAdjustedAmount = Number(
+    doc.creditNoteSettlementSummary?.adjustedAmount ??
+      cnMeta.adjustedAmount ??
+      0,
+  );
+  const cnCustomerCreditAmount = Number(
+    doc.creditNoteSettlementSummary?.customerCreditAmount ??
+      cnMeta.customerCreditAmount ??
+      0,
+  );
+  const cnSettledTotal = Math.max(
+    Number(doc.settledAmount || 0),
+    cnRefundedAmount + cnAdjustedAmount + cnCustomerCreditAmount,
+  );
+  const cnRemainingCredit = Math.max(
+    0,
+    Number((cnCreditAmount - cnSettledTotal).toFixed(2)),
+  );
+  const cnSettlementStatus =
+    doc.creditNoteSettlementStatus ||
+    doc.creditNoteSettlementSummary?.status ||
+    "REFUND_PENDING";
+  const cnHistory: any[] = Array.isArray(
+    doc.creditNoteSettlementSummary?.history ?? cnMeta.settlementHistory,
+  )
+    ? (doc.creditNoteSettlementSummary?.history ?? cnMeta.settlementHistory)
+    : [];
   const isPostedInvoice =
     !isCancelled &&
     (doc.documentStatus === "POSTED" || doc.status === "POSTED") &&
@@ -156,6 +208,21 @@ export default function SalesDocumentViewPage() {
                   <CheckCircle className="w-3.5 h-3.5" />
                   {doc.status}
                 </span>
+                {isCreditNoteDoc && !isDraft && !isCancelled && (
+                  <span
+                    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${
+                      cnSettlementStatus === "REFUNDED" ||
+                      cnSettlementStatus === "ADJUSTED" ||
+                      cnSettlementStatus === "CUSTOMER_CREDIT"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : cnSettlementStatus === "PARTIALLY_SETTLED"
+                          ? "bg-amber-100 text-amber-800"
+                          : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {String(cnSettlementStatus).replace(/_/g, " ")}
+                  </span>
+                )}
               </div>
               <p className="text-[14px] text-text-secondary">
                 {doc.customer?.name || "Customer"} ·{" "}
@@ -177,6 +244,14 @@ export default function SalesDocumentViewPage() {
                   Edit Draft
                 </Button>
               </Link>
+            )}
+            {isCreditNoteDoc && !isDraft && !isCancelled && cnRemainingCredit > 0.005 && (
+              <Button
+                variant="secondary"
+                onClick={() => void openSettleModal(doc, cnRemainingCredit)}
+              >
+                Settle Credit
+              </Button>
             )}
             {isPostedInvoice && (
               <>
@@ -213,41 +288,102 @@ export default function SalesDocumentViewPage() {
         </div>
 
         <div className="rounded-xl border border-border bg-surface p-6 shadow-sm space-y-6">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 border-b border-border pb-5">
-            <div>
-              <div className="text-[13px] text-text-secondary">Customer</div>
-              <div className="mt-0.5 text-[15px] font-semibold text-text-primary">
-                {doc.customer?.name || "—"}
+          {isCreditNoteDoc ? (
+            <div className="grid grid-cols-2 sm:grid-cols-6 gap-4 border-b border-border pb-5">
+              <div>
+                <div className="text-[13px] text-text-secondary">Customer</div>
+                <div className="mt-0.5 text-[15px] font-semibold text-text-primary">
+                  {doc.customer?.name || "—"}
+                </div>
               </div>
-            </div>
-            <div>
-              <div className="text-[13px] text-text-secondary">Document Type</div>
-              <div className="mt-0.5 text-[15px] font-semibold text-text-primary">
-                {String(doc.invoiceType || "").replace(/_/g, " ")}
-              </div>
-            </div>
-            <div>
-              <div className="text-[13px] text-text-secondary">Grand Total</div>
-              <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-text-primary">
-                {formatInr(Number(doc.grandTotal || 0))}
-              </div>
-            </div>
-            <div>
-              <div className="text-[13px] text-text-secondary">Balance Due</div>
-              <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-text-primary">
-                {formatInr(
-                  Number(
-                    doc.outstandingAmount ??
-                      doc.balanceAmount ??
-                      Math.max(
-                        0,
-                        Number(doc.grandTotal || 0) - Number(doc.paidAmount || 0),
-                      ),
-                  ),
+              <div>
+                <div className="text-[13px] text-text-secondary">Linked Invoice</div>
+                <div className="mt-0.5 text-[14px] font-semibold text-text-primary">
+                  {doc.relatedInvoice ? (
+                    <Link
+                      href={`/sales/${doc.relatedInvoice.id}`}
+                      className="text-primary hover:underline"
+                    >
+                      {doc.relatedInvoice.invoiceNumber}
+                    </Link>
+                  ) : (
+                    cnMeta.referenceInvoiceNumber || "—"
+                  )}
+                </div>
+                {(doc.relatedInvoice?.invoiceDate || cnMeta.originalInvoiceDate) && (
+                  <div className="text-[12px] text-text-secondary">
+                    {new Date(
+                      doc.relatedInvoice?.invoiceDate || cnMeta.originalInvoiceDate,
+                    ).toLocaleDateString("en-GB", {
+                      day: "2-digit",
+                      month: "short",
+                      year: "numeric",
+                    })}
+                  </div>
                 )}
               </div>
+              <div>
+                <div className="text-[13px] text-text-secondary">Credit Amount</div>
+                <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-text-primary">
+                  {formatInr(cnCreditAmount)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[13px] text-text-secondary">Refunded</div>
+                <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-emerald-700">
+                  {formatInr(cnRefundedAmount)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[13px] text-text-secondary">Adjusted</div>
+                <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-blue-700">
+                  {formatInr(cnAdjustedAmount + cnCustomerCreditAmount)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[13px] text-text-secondary">Remaining Credit</div>
+                <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-amber-700">
+                  {formatInr(cnRemainingCredit)}
+                </div>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 border-b border-border pb-5">
+              <div>
+                <div className="text-[13px] text-text-secondary">Customer</div>
+                <div className="mt-0.5 text-[15px] font-semibold text-text-primary">
+                  {doc.customer?.name || "—"}
+                </div>
+              </div>
+              <div>
+                <div className="text-[13px] text-text-secondary">Document Type</div>
+                <div className="mt-0.5 text-[15px] font-semibold text-text-primary">
+                  {String(doc.invoiceType || "").replace(/_/g, " ")}
+                </div>
+              </div>
+              <div>
+                <div className="text-[13px] text-text-secondary">Grand Total</div>
+                <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-text-primary">
+                  {formatInr(Number(doc.grandTotal || 0))}
+                </div>
+              </div>
+              <div>
+                <div className="text-[13px] text-text-secondary">Balance Due</div>
+                <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-text-primary">
+                  {formatInr(
+                    Number(
+                      doc.outstandingAmount ??
+                        doc.balanceAmount ??
+                        Math.max(
+                          0,
+                          Number(doc.grandTotal || 0) - Number(doc.paidAmount || 0),
+                        ),
+                    ),
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="overflow-x-auto">
             <table className="w-full min-w-[680px] text-left text-[14px]">
@@ -532,11 +668,12 @@ export default function SalesDocumentViewPage() {
                               <Button
                                 size="sm"
                                 variant="secondary"
-                                onClick={() => {
-                                  setSettleTarget(adj);
-                                  setSettleMethod("ADJUST_OUTSTANDING");
-                                  setSettleAmount(String(remainingCredit.toFixed(2)));
-                                }}
+                                onClick={() =>
+                                  void openSettleModal(
+                                    { ...adj, customerId: doc.customerId },
+                                    remainingCredit,
+                                  )
+                                }
                               >
                                 Settle ({formatInr(remainingCredit)})
                               </Button>
@@ -552,6 +689,79 @@ export default function SalesDocumentViewPage() {
                         </tr>
                       );
                     })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+        {isCreditNoteDoc && (
+          <div className="rounded-xl border border-border bg-surface p-6 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-heading text-[16px] font-semibold text-text-primary">
+                  Credit Note Settlement History
+                </h2>
+                <p className="text-[13px] text-text-secondary">
+                  Refunds, invoice adjustments, and customer credit allocations recorded for {doc.invoiceNumber}
+                </p>
+              </div>
+              {!isDraft && !isCancelled && cnRemainingCredit > 0.005 && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => void openSettleModal(doc, cnRemainingCredit)}
+                >
+                  Settle Credit ({formatInr(cnRemainingCredit)})
+                </Button>
+              )}
+            </div>
+            {cnHistory.length === 0 ? (
+              <p className="text-[13px] text-text-secondary">
+                No settlements recorded yet. Remaining credit available: {formatInr(cnRemainingCredit)}.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-[13px]">
+                  <thead>
+                    <tr className="border-b border-border text-[12px] font-semibold uppercase text-text-secondary">
+                      <th className="py-2 pr-3">Date</th>
+                      <th className="py-2 px-2">Type</th>
+                      <th className="py-2 px-2 text-right">Amount</th>
+                      <th className="py-2 px-2">Reference</th>
+                      <th className="py-2 pl-2">User</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {cnHistory.map((h: any, idx: number) => (
+                      <tr key={h.id || idx}>
+                        <td className="py-2 pr-3 text-text-secondary">
+                          {h.date
+                            ? new Date(h.date).toLocaleDateString("en-GB", {
+                                day: "2-digit",
+                                month: "short",
+                                year: "numeric",
+                              })
+                            : "—"}
+                        </td>
+                        <td className="py-2 px-2 font-medium text-text-primary">
+                          {h.type === "CASH_REFUND"
+                            ? "Cash Refund"
+                            : h.type === "BANK_REFUND"
+                              ? "Bank Refund"
+                              : h.type === "UPI_REFUND"
+                                ? "UPI Refund"
+                                : h.type === "ADJUST_OUTSTANDING"
+                                  ? `Adjusted (${h.targetInvoiceNumber || "Invoice"})`
+                                  : "Customer Credit"}
+                        </td>
+                        <td className="py-2 px-2 text-right font-semibold tabular-nums">
+                          {formatInr(Number(h.amount || 0))}
+                        </td>
+                        <td className="py-2 px-2 text-text-secondary">{h.reference || "—"}</td>
+                        <td className="py-2 pl-2 text-text-secondary">{h.userName || "User"}</td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
@@ -617,51 +827,119 @@ export default function SalesDocumentViewPage() {
       <Modal
         isOpen={Boolean(settleTarget)}
         onClose={() => !settling && setSettleTarget(null)}
-        title={`Settle Credit Note ${settleTarget?.invoiceNumber || ""}`}
+        title={`Settle Credit · ${settleTarget?.invoiceNumber || ""}`}
       >
         <div className="space-y-4">
-          <div>
-            <label className="mb-1 block text-[13px] font-medium">Settlement Method</label>
-            <select
-              value={settleMethod}
-              onChange={(e) => setSettleMethod(e.target.value as any)}
-              className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-[14px]"
-            >
-              <option value="ADJUST_OUTSTANDING">Adjust Against Customer Outstanding</option>
-              <option value="CASH_REFUND">Cash Refund</option>
-              <option value="BANK_REFUND">Bank Refund</option>
-              <option value="CREDIT_BALANCE">Maintain Customer Credit Balance</option>
-            </select>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                { id: "REFUND", label: "Record Refund" },
+                { id: "CREDIT_BALANCE", label: "Customer Credit" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setSettleOption(opt.id)}
+                className={`rounded-lg border px-2.5 py-2 text-[13px] font-semibold transition-colors ${
+                  settleOption === opt.id
+                    ? "border-primary bg-primary/10 text-primary"
+                    : "border-border bg-surface text-text-secondary hover:bg-surface-secondary"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
-          <div>
-            <label className="mb-1 block text-[13px] font-medium">Amount (₹)</label>
-            <input
-              type="number"
-              min="0.01"
-              step="0.01"
-              value={settleAmount}
-              onChange={(e) => setSettleAmount(e.target.value)}
-              className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-right text-[14px] tabular-nums"
-            />
-          </div>
-          <div className="flex justify-end gap-2">
+
+          {settleOption === "REFUND" && (
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-[13px] font-medium">Refund Mode</label>
+                <select
+                  value={refundMode}
+                  onChange={(e) => setRefundMode(e.target.value as any)}
+                  className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-[14px]"
+                >
+                  <option value="BANK_REFUND">Bank Transfer</option>
+                  <option value="CASH_REFUND">Cash</option>
+                  <option value="UPI_REFUND">UPI</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-[13px] font-medium">Refund Date</label>
+                  <input
+                    type="date"
+                    value={settleDate}
+                    onChange={(e) => setSettleDate(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-[14px]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[13px] font-medium">Amount (₹)</label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    value={settleAmount}
+                    onChange={(e) => setSettleAmount(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-right text-[14px] tabular-nums"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-[13px] font-medium">Reference</label>
+                <input
+                  type="text"
+                  value={settleReference}
+                  onChange={(e) => setSettleReference(e.target.value)}
+                  placeholder="UTR / Cheque / Voucher No."
+                  className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-[14px]"
+                />
+              </div>
+            </div>
+          )}
+
+          {settleOption === "CREDIT_BALANCE" && (
+            <div className="space-y-3">
+              <p className="text-[13px] text-text-secondary">
+                Retain this credit balance in Customer Credit (`2030`) and deduct it from the customer&apos;s outstanding balance.
+              </p>
+              <div>
+                <label className="mb-1 block text-[13px] font-medium">Amount (₹)</label>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={settleAmount}
+                  onChange={(e) => setSettleAmount(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-right text-[14px] tabular-nums"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" onClick={() => setSettleTarget(null)} disabled={settling}>
               Cancel
             </Button>
             <Button
               variant="primary"
-              disabled={settling}
+              disabled={settling || Number(settleAmount || 0) <= 0}
               onClick={async () => {
                 if (!settleTarget) return;
+                const method =
+                  settleOption === "REFUND" ? refundMode : "CREDIT_BALANCE";
                 setSettling(true);
                 try {
                   await apiFetch(`/sales/invoices/${settleTarget.id}/settle-credit`, {
                     method: "POST",
                     body: JSON.stringify({
-                      settlementMethod: settleMethod,
+                      settlementMethod: method,
                       amount: Number(settleAmount || 0),
-                      allocateToInvoiceId:
-                        settleMethod === "ADJUST_OUTSTANDING" ? doc.id : undefined,
+                      reference: settleReference.trim() || undefined,
+                      settlementDate: settleDate || undefined,
                     }),
                   });
                   toast({ type: "success", title: "Credit note settled" });

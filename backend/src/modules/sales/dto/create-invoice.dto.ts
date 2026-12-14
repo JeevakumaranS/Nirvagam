@@ -27,9 +27,14 @@ const RECEIPT_PAYMENT_MODES = [
 
 const ADDITIONAL_CHARGE_TYPES = [
   "Freight",
-  "Packing",
-  "Delivery Charges",
   "Delivery",
+  "Delivery Charges",
+  "Installation",
+  "Service",
+  "Packing",
+  "Late fee",
+  "Interest",
+  "Misc",
   "Other",
 ];
 
@@ -43,6 +48,12 @@ export class CreateInvoiceAdditionalChargeDto {
   @IsOptional()
   @MaxLength(100)
   name?: string;
+
+  @ApiProperty({ required: false })
+  @IsString()
+  @IsOptional()
+  @MaxLength(20)
+  hsnCode?: string;
 
   @ApiProperty({ example: 100 })
   @IsNumber()
@@ -118,6 +129,11 @@ export class CreateInvoiceItemDto {
   @IsNumber()
   @Min(0)
   gstRate!: number;
+
+  @ApiProperty({ required: false, enum: ['RESALABLE', 'DAMAGED', 'SCRAP'] })
+  @IsIn(['RESALABLE', 'DAMAGED', 'SCRAP'])
+  @IsOptional()
+  itemCondition?: 'RESALABLE' | 'DAMAGED' | 'SCRAP';
 
   @ApiProperty({ enum: ['EXEMPT', 'NIL_RATED', 'NON_GST'], required: false })
   @IsIn(['EXEMPT', 'NIL_RATED', 'NON_GST'])
@@ -277,16 +293,38 @@ export class CreateInvoiceDto {
   gstAdjustmentEligible?: boolean;
 
   @ApiProperty({
-    enum: ['ADJUST_OUTSTANDING', 'CASH_REFUND', 'BANK_REFUND', 'CREDIT_BALANCE'],
+    enum: [
+      'ADJUST_OUTSTANDING',
+      'CASH_REFUND',
+      'BANK_REFUND',
+      'CREDIT_BALANCE',
+      'CREDIT_TO_ACCOUNT',
+      'REFUND_BANK',
+      'REFUND_CASH',
+      'KEEP_AS_CUSTOMER_CREDIT',
+    ],
     required: false,
   })
-  @IsIn(['ADJUST_OUTSTANDING', 'CASH_REFUND', 'BANK_REFUND', 'CREDIT_BALANCE'])
+  @IsIn([
+    'ADJUST_OUTSTANDING',
+    'CASH_REFUND',
+    'BANK_REFUND',
+    'CREDIT_BALANCE',
+    'CREDIT_TO_ACCOUNT',
+    'REFUND_BANK',
+    'REFUND_CASH',
+    'KEEP_AS_CUSTOMER_CREDIT',
+  ])
   @IsOptional()
   settlementMethod?:
     | 'ADJUST_OUTSTANDING'
     | 'CASH_REFUND'
     | 'BANK_REFUND'
-    | 'CREDIT_BALANCE';
+    | 'CREDIT_BALANCE'
+    | 'CREDIT_TO_ACCOUNT'
+    | 'REFUND_BANK'
+    | 'REFUND_CASH'
+    | 'KEEP_AS_CUSTOMER_CREDIT';
 
   @ApiProperty({ required: false })
   @IsUUID()
@@ -367,13 +405,14 @@ export class ToggleRecurringDto {
 
 export class SettleCreditNoteDto {
   @ApiProperty({
-    enum: ['ADJUST_OUTSTANDING', 'CASH_REFUND', 'BANK_REFUND', 'CREDIT_BALANCE'],
+    enum: ['ADJUST_OUTSTANDING', 'CASH_REFUND', 'BANK_REFUND', 'UPI_REFUND', 'CREDIT_BALANCE'],
   })
-  @IsIn(['ADJUST_OUTSTANDING', 'CASH_REFUND', 'BANK_REFUND', 'CREDIT_BALANCE'])
+  @IsIn(['ADJUST_OUTSTANDING', 'CASH_REFUND', 'BANK_REFUND', 'UPI_REFUND', 'CREDIT_BALANCE'])
   settlementMethod!:
     | 'ADJUST_OUTSTANDING'
     | 'CASH_REFUND'
     | 'BANK_REFUND'
+    | 'UPI_REFUND'
     | 'CREDIT_BALANCE';
 
   @ApiProperty({ example: 500 })

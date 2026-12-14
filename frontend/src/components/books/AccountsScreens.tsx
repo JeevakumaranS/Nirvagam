@@ -549,7 +549,14 @@ export function GeneralLedgerScreen({ initialAccountId }: { initialAccountId?: s
         isOpen={Boolean(selectedVoucher)}
         onClose={() => setSelectedVoucher(null)}
         title={`Source Transaction · ${selectedVoucher?.entryNumber || ""}`}
-        maxWidth={selectedVoucher?.inventoryBreakdown?.items?.length ? "3xl" : "lg"}
+        maxWidth={
+          (ledger?.account?.code === "1020" ||
+            ledger?.account?.systemKey === "INVENTORY" ||
+            String(ledger?.account?.name || "").toLowerCase() === "inventory") &&
+          selectedVoucher?.inventoryBreakdown?.items?.length
+            ? "3xl"
+            : "lg"
+        }
       >
         {selectedVoucher && (
           <div className="space-y-3 text-xs">
@@ -589,7 +596,10 @@ export function GeneralLedgerScreen({ initialAccountId }: { initialAccountId?: s
               return <Badge size="sm" variant={totals.isBalanced ? "success" : "danger"}>{totals.isBalanced ? "Journal Balanced" : "Journal Unbalanced"}</Badge>;
             })()}
 
-            {selectedVoucher.inventoryBreakdown?.items?.length > 0 && (
+            {(ledger?.account?.code === "1020" ||
+              ledger?.account?.systemKey === "INVENTORY" ||
+              String(ledger?.account?.name || "").toLowerCase() === "inventory") &&
+              selectedVoucher.inventoryBreakdown?.items?.length > 0 && (
               <div className="mt-4 space-y-2 border-t border-border pt-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-semibold text-text-primary">
@@ -831,7 +841,14 @@ export function CashBankBookScreen() {
         isOpen={Boolean(selectedVoucher)}
         onClose={() => setSelectedVoucher(null)}
         title={`Source Transaction · ${selectedVoucher?.entryNumber || ""}`}
-        maxWidth={selectedVoucher?.inventoryBreakdown?.items?.length ? "3xl" : "lg"}
+        maxWidth={
+          (ledger?.account?.code === "1020" ||
+            ledger?.account?.systemKey === "INVENTORY" ||
+            String(ledger?.account?.name || "").toLowerCase() === "inventory") &&
+          selectedVoucher?.inventoryBreakdown?.items?.length
+            ? "3xl"
+            : "lg"
+        }
       >
         {selectedVoucher && (() => {
           const totals = getJournalTotals(selectedVoucher.lines || []);

@@ -328,11 +328,11 @@ export function PosReceiptPrintView({
             <div className="mt-1.5 border-t border-dotted border-slate-300 pt-1.5 space-y-0.5">
               {freightCharges.map((ch, idx) => (
                 <div
-                  key={`${ch.name}-${idx}`}
+                  key={`${ch.label}-${idx}`}
                   className="pos-receipt-row flex items-baseline justify-between gap-2 text-[9.5px] tabular-nums"
                 >
                   <span className="text-slate-700 break-words">
-                    {ch.name}
+                    {ch.label}
                     {config.showTaxColumns ? ` (${ch.gstRate}% GST)` : ''}
                   </span>
                   <span className="shrink-0 whitespace-nowrap font-medium text-slate-900">

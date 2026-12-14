@@ -48,7 +48,7 @@ export function ReceivablesPayablesView({
   const bankAccounts = state.accounts.filter((a) => a.isBank);
 
   const { ageingRows, openBills } = useMemo(() => {
-    const bills = state.openBills.filter((bill) => bill.partyType === partyType && bill.total > bill.paid && (branchId === 'ALL' || bill.branchId === branchId));
+    const bills = state.openBills.filter((bill) => bill.partyType === partyType && Math.abs(bill.total - bill.paid) > 0.005 && (branchId === 'ALL' || bill.branchId === branchId));
     const buckets = new Map<string, { id: string; name: string; total: number; current: number; d31_60: number; d61_90: number; d90Plus: number }>();
     const today = Date.now();
     for (const bill of bills) {
@@ -57,7 +57,7 @@ export function ReceivablesPayablesView({
       const overdue = Math.max(0, Math.floor((today - new Date(bill.dueDate).getTime()) / 86400000));
       const row = buckets.get(bill.partyId) || { id: bill.partyId, name: party?.name || bill.partyId, total: 0, current: 0, d31_60: 0, d61_90: 0, d90Plus: 0 };
       row.total += outstanding;
-      if (overdue <= 30) row.current += outstanding; else if (overdue <= 60) row.d31_60 += outstanding; else if (overdue <= 90) row.d61_90 += outstanding; else row.d90Plus += outstanding;
+      if (outstanding < 0 || overdue <= 30) row.current += outstanding; else if (overdue <= 60) row.d31_60 += outstanding; else if (overdue <= 90) row.d61_90 += outstanding; else row.d90Plus += outstanding;
       buckets.set(bill.partyId, row);
     }
     return {
@@ -170,18 +170,22 @@ export function ReceivablesPayablesView({
                     </td>
                     {canSettle && (
                       <td className="px-3 py-2 text-right">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setSettlingBill(b);
-                            setSettleAmount(String(bal));
-                            setBankAccountId(bankAccounts[0]?.id || '');
-                          }}
-                        >
-                          {mode === 'AR' ? 'Record Receipt' : 'Record Payment'}
-                        </Button>
+                        {bal > 0.005 ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setSettlingBill(b);
+                              setSettleAmount(String(bal));
+                              setBankAccountId(bankAccounts[0]?.id || '');
+                            }}
+                          >
+                            {mode === 'AR' ? 'Record Receipt' : 'Record Payment'}
+                          </Button>
+                        ) : (
+                          <span className="text-xs font-medium text-emerald-600">Credit</span>
+                        )}
                       </td>
                     )}
                   </tr>
