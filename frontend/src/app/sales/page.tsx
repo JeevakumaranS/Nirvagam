@@ -2823,6 +2823,16 @@ export default function SalesPage() {
                           <Badge size="sm" variant="success">
                             Converted
                           </Badge>
+                        ) : inv.invoiceType === InvoiceType.RECURRING_INVOICE &&
+                          docStatus !== "CANCELLED" ? (
+                          <Badge size="sm" variant="neutral">
+                            {inv.recurrenceFrequency
+                              ? String(inv.recurrenceFrequency).charAt(0) +
+                                String(inv.recurrenceFrequency)
+                                  .slice(1)
+                                  .toLowerCase()
+                              : "Recurring"}
+                          </Badge>
                         ) : (
                           <Badge
                             size="sm"
@@ -3038,13 +3048,16 @@ export default function SalesPage() {
                               <CreditCard className="w-3.5 h-3.5 text-accent" />
                             </Button>
                           )}
-                        {canEditSales && docStatus === "DRAFT" &&
-                          inv.invoiceType !== InvoiceType.RECURRING_INVOICE && (
+                        {canEditSales && docStatus === "DRAFT" && (
                             <Button
                               size="sm"
                               variant="ghost"
                               onClick={() => openEditDraft(inv)}
-                              title="Edit Draft"
+                              title={
+                                inv.invoiceType === InvoiceType.RECURRING_INVOICE
+                                  ? "Edit Recurring Template"
+                                  : "Edit Draft"
+                              }
                             >
                               <Pencil className="w-3.5 h-3.5 text-accent" />
                             </Button>

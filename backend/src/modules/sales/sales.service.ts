@@ -24,6 +24,7 @@ import {
   SalesReturnItemCondition,
   SalesReturnSettlementMethod,
   PaymentMode,
+  RecurrenceFrequency,
   calculateGstInvoice,
   computeRoundOff,
   getGstCreditNoteDeadline,
@@ -62,6 +63,47 @@ const ALLOWED_SALES_GST_RATES = new Set([0, 0.1, 0.25, 3, 5, 12, 18, 28]);
 
 const roundMoney = (value: number) =>
   Math.round((value + Number.EPSILON) * 100) / 100;
+
+export const computeNextRecurrenceDate = (
+  fromDate: Date,
+  frequency?: RecurrenceFrequency | string | null,
+): Date => {
+  const next = new Date(fromDate.getTime());
+  const freq = String(frequency || RecurrenceFrequency.MONTHLY).toUpperCase();
+  if (freq === RecurrenceFrequency.WEEKLY) {
+    next.setUTCDate(next.getUTCDate() + 7);
+    return next;
+  }
+  if (freq === RecurrenceFrequency.QUARTERLY) {
+    const day = next.getUTCDate();
+    next.setUTCDate(1);
+    next.setUTCMonth(next.getUTCMonth() + 3);
+    const maxDay = new Date(
+      Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0),
+    ).getUTCDate();
+    next.setUTCDate(Math.min(day, maxDay));
+    return next;
+  }
+  if (freq === RecurrenceFrequency.YEARLY) {
+    const day = next.getUTCDate();
+    next.setUTCDate(1);
+    next.setUTCFullYear(next.getUTCFullYear() + 1);
+    const maxDay = new Date(
+      Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0),
+    ).getUTCDate();
+    next.setUTCDate(Math.min(day, maxDay));
+    return next;
+  }
+  // MONTHLY default
+  const day = next.getUTCDate();
+  next.setUTCDate(1);
+  next.setUTCMonth(next.getUTCMonth() + 1);
+  const maxDay = new Date(
+    Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  next.setUTCDate(Math.min(day, maxDay));
+  return next;
+};
 
 const normalizeSalesReturnReason = (
   raw?: unknown,
@@ -1899,7 +1941,10 @@ export class SalesService {
           journalEntryId,
           relatedInvoiceId: relatedInvoice?.id,
           invoiceType,
-          recurrenceFrequency: dto.recurrenceFrequency,
+          recurrenceFrequency:
+            invoiceType === InvoiceType.RECURRING_INVOICE
+              ? dto.recurrenceFrequency || RecurrenceFrequency.MONTHLY
+              : dto.recurrenceFrequency,
           invoiceNumber,
           invoiceDate: dto.invoiceDate ? new Date(dto.invoiceDate) : new Date(),
           dueDate: dto.dueDate
@@ -1969,10 +2014,23 @@ export class SalesService {
           settlementStatus: isCreditDocument ? "UNSETTLED" : undefined,
           settledAmount: 0,
           deliveryMetadata:
-            dto.deliveryMetadata || gstTimeLimitWarning
+            dto.deliveryMetadata ||
+            gstTimeLimitWarning ||
+            invoiceType === InvoiceType.RECURRING_INVOICE
               ? ({
                   ...(dto.deliveryMetadata || {}),
                   ...(gstTimeLimitWarning ? { gstTimeLimitWarning } : {}),
+                  ...(invoiceType === InvoiceType.RECURRING_INVOICE
+                    ? {
+                        nextRunDate: (dto.invoiceDate
+                          ? new Date(dto.invoiceDate)
+                          : new Date()
+                        ).toISOString(),
+                        generatedCount: Number(
+                          (dto.deliveryMetadata as any)?.generatedCount || 0,
+                        ),
+                      }
+                    : {}),
                 } as Prisma.InputJsonValue)
               : undefined,
           notes: dto.notes,
@@ -2653,7 +2711,11 @@ export class SalesService {
         documentStatus: { not: DocumentStatus.CANCELLED },
         branch: { businessId, ...(branchId ? { id: branchId } : {}) },
       },
-      include: { customer: true, items: true },
+      include: {
+        customer: true,
+        items: true,
+        branch: { include: { business: true } },
+      },
     });
     if (!template) {
       throw new NotFoundException("Recurring invoice template not found");
@@ -2662,17 +2724,22 @@ export class SalesService {
       throw new BadRequestException("Recurring invoice template is inactive");
     }
 
+    const templateMeta =
+      template.deliveryMetadata && typeof template.deliveryMetadata === "object"
+        ? (template.deliveryMetadata as Record<string, any>)
+        : {};
     const invoiceDate = new Date();
+    const creditDays = Number(template.customer?.creditPeriodDays ?? 30);
     const dueDate = new Date(
-      invoiceDate.getTime() +
-        template.customer.creditPeriodDays * 24 * 60 * 60 * 1000,
+      invoiceDate.getTime() + creditDays * 24 * 60 * 60 * 1000,
     );
-    return this.create(businessId, template.branchId, {
+    const generatedInvoice = await this.create(businessId, template.branchId, {
       customerId: template.customerId,
       invoiceType: InvoiceType.TAX_INVOICE,
       incomeAccountId: template.incomeAccountId || undefined,
       invoiceDate: invoiceDate.toISOString(),
       dueDate: dueDate.toISOString(),
+      billingAddress: template.billingAddress || undefined,
       pricesIncludeTax: template.pricesIncludeTax,
       discountAmount: Number(template.discountAmount),
       additionalCharges: Number(template.additionalCharges),
@@ -2684,10 +2751,18 @@ export class SalesService {
             gstRate: Number(charge.gstRate || 0),
           }))
         : undefined,
+      deliveryMetadata: {
+        ...(templateMeta.placeOfSupplyCode
+          ? { placeOfSupplyCode: templateMeta.placeOfSupplyCode }
+          : {}),
+        generatedFromRecurringId: template.id,
+        generatedFromRecurringNumber: template.invoiceNumber,
+      },
       notes: template.notes || undefined,
       terms: template.terms || undefined,
       items: template.items.map((item) => ({
         variantId: item.variantId,
+        description: item.description || undefined,
         unitName: item.unitName || undefined,
         quantity: Number(item.quantity),
         unitPrice: Number(item.unitPrice),
@@ -2695,6 +2770,49 @@ export class SalesService {
         discountAmount: Number(item.discountAmount),
       })),
     });
+
+    const nextRunDate = computeNextRecurrenceDate(
+      invoiceDate,
+      template.recurrenceFrequency || RecurrenceFrequency.MONTHLY,
+    );
+    const updatedMeta = {
+      ...templateMeta,
+      lastGeneratedAt: invoiceDate.toISOString(),
+      nextRunDate: nextRunDate.toISOString(),
+      generatedCount: Number(templateMeta.generatedCount || 0) + 1,
+      lastGeneratedInvoiceId: generatedInvoice.id,
+      lastGeneratedInvoiceNumber: generatedInvoice.invoiceNumber,
+    };
+
+    if (typeof this.prisma.salesInvoice?.update === "function") {
+      await this.prisma.salesInvoice.update({
+        where: { id: template.id },
+        data: {
+          deliveryMetadata: updatedMeta as Prisma.InputJsonValue,
+        },
+      });
+    }
+    if (
+      template.branch?.business?.tenantId &&
+      typeof this.prisma.auditLog?.create === "function"
+    ) {
+      await this.prisma.auditLog.create({
+        data: {
+          tenantId: template.branch.business.tenantId,
+          businessId: template.branch.businessId,
+          action: "GENERATE_RECURRING_INVOICE",
+          entityType: "SalesInvoice",
+          entityId: template.id,
+          diff: {
+            generatedInvoiceId: generatedInvoice.id,
+            generatedInvoiceNumber: generatedInvoice.invoiceNumber,
+            nextRunDate: nextRunDate.toISOString(),
+          },
+        },
+      });
+    }
+
+    return generatedInvoice;
   }
 
   async toggleRecurringActive(
@@ -2714,6 +2832,11 @@ export class SalesService {
     });
     if (!template) {
       throw new NotFoundException("Recurring invoice template not found");
+    }
+    if (template.documentStatus === DocumentStatus.CANCELLED) {
+      throw new BadRequestException(
+        "Cancelled recurring invoice templates cannot be updated",
+      );
     }
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.salesInvoice.update({
@@ -2879,6 +3002,14 @@ export class SalesService {
         where: { id: existing.id },
         data: {
           customerId: customer.id,
+          ...(invoiceType === InvoiceType.RECURRING_INVOICE
+            ? {
+                recurrenceFrequency:
+                  dto.recurrenceFrequency ||
+                  existing.recurrenceFrequency ||
+                  RecurrenceFrequency.MONTHLY,
+              }
+            : {}),
           invoiceDate: dto.invoiceDate ? new Date(dto.invoiceDate) : existing.invoiceDate,
           dueDate: dto.dueDate ? new Date(dto.dueDate) : existing.dueDate,
           taxableAmount: gstCalculation.totalTaxable,
@@ -2970,6 +3101,11 @@ export class SalesService {
     });
     if (!document) {
       throw new NotFoundException("Draft sales document not found");
+    }
+    if (document.invoiceType === InvoiceType.RECURRING_INVOICE) {
+      throw new BadRequestException(
+        "Recurring invoice templates cannot be issued directly; use Generate Invoice instead.",
+      );
     }
 
     const invoiceType = document.invoiceType;

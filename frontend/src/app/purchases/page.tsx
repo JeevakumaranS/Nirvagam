@@ -141,6 +141,7 @@ function PurchasesPageInner() {
   >("ADJUST_OUTSTANDING");
   const [settleAdjAmount, setSettleAdjAmount] = useState("");
   const [settlingAdj, setSettlingAdj] = useState(false);
+  const [viewingRequest, setViewingRequest] = useState<any | null>(null);
 
   const openInvoiceAdjustments = async (invoiceRow: any) => {
     setViewingInvoiceAdj({ invoice: invoiceRow, summary: null, loading: true });

@@ -246,6 +246,19 @@ export function getSalesDocTypeConfig(
         primaryButtonLabel: "Create Delivery Challan",
         summaryMode: "NO_PAYMENT",
       };
+    case InvoiceType.RECURRING_INVOICE:
+      return {
+        ...DEFAULT_CONFIG,
+        invoiceType,
+        showDueDate: false,
+        dueDateRequired: false,
+        showPaymentSection: false,
+        canSaveDraft: false,
+        primaryButtonLabel: isEditing
+          ? "Update Recurring Invoice"
+          : "Save Recurring Invoice",
+        summaryMode: "NO_PAYMENT",
+      };
     case InvoiceType.BILL_OF_SUPPLY:
       return {
         ...DEFAULT_CONFIG,

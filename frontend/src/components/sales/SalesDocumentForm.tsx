@@ -307,6 +307,13 @@ function getDocFlowSteps(
       { label: "Dispatched", state: "future" },
     ];
   }
+  if (invoiceType === InvoiceType.RECURRING_INVOICE) {
+    return [
+      { label: "Template", state: isEditing ? "done" : "current" },
+      { label: "Active", state: isEditing ? "current" : "future" },
+      { label: "Generate Invoices", state: "future" },
+    ];
+  }
   if (
     adjustmentDocumentTypes.has(invoiceType) ||
     invoiceType === InvoiceType.DELIVERY_CHALLAN
@@ -3464,14 +3471,19 @@ export function SalesDocumentForm({
 
       const docNo =
         savedDoc?.invoiceNumber || draftDoc?.invoiceNumber || "Document";
+      const isRecurringTemplate = invoiceType === InvoiceType.RECURRING_INVOICE;
       toast({
         type: "success",
-        title: saveAsDraft
-          ? `Draft ${docNo} saved`
-          : `Invoice ${docNo} created`,
-        message: saveAsDraft
-          ? "Saved as draft — View / Print available."
-          : "View / Print your document now.",
+        title: isRecurringTemplate
+          ? `Recurring template ${docNo} saved`
+          : saveAsDraft
+            ? `Draft ${docNo} saved`
+            : `Invoice ${docNo} created`,
+        message: isRecurringTemplate
+          ? "You can generate invoices from this template anytime."
+          : saveAsDraft
+            ? "Saved as draft — View / Print available."
+            : "View / Print your document now.",
       });
 
       const targetId = savedDoc?.id || draftDoc?.id;

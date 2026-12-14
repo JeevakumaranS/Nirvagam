@@ -57,7 +57,7 @@ export function validateGstin(
 /**
  * Valid 2-digit pincode prefixes per Indian State/UT GST code.
  */
-const STATE_PINCODE_PREFIXES: Record<string, string[]> = {
+export const STATE_PINCODE_PREFIXES: Record<string, string[]> = {
   '01': ['18', '19'], // Jammu & Kashmir
   '02': ['17'], // Himachal Pradesh
   '03': ['14', '15', '16'], // Punjab

@@ -3,12 +3,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
+import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { INDIAN_STATES } from "@/lib/indian-states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
+import { GenerateEwayBillModal } from "@/components/gst/GenerateEwayBillModal";
 import { useToast } from "@/components/ui/toast";
 import {
   AlertTriangle,
@@ -17,7 +18,6 @@ import {
   ExternalLink,
   FileJson,
   FileSpreadsheet,
-  QrCode,
   RefreshCw,
   ShieldAlert,
   Truck,
@@ -105,7 +105,10 @@ interface EComplianceInvoice {
   totalTax: number;
   grandTotal: number;
   sellerGstin: string;
+  sellerPincode?: string;
+  buyerPincode?: string;
   eInvoiceEligible: boolean;
+  eInvoiceIneligibleReason?: string | null;
   ewayBillEligible: boolean;
   missingHsn: boolean;
   deliveryMetadata: Record<string, any>;
@@ -175,6 +178,7 @@ interface Gstr1Data {
     b2b: any[];
     b2cl: any[];
     b2cs: any[];
+    b2csInvoices?: any[];
     cdnr: any[];
     cdnur: any[];
     hsn: any[];
@@ -232,14 +236,7 @@ export default function GstManagementPage() {
   const [eCompliance, setECompliance] = useState<EComplianceData | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
-
-  // E-Way Bill Modal
   const [ewbTarget, setEwbTarget] = useState<EComplianceInvoice | null>(null);
-  const [ewbMode, setEwbMode] = useState("ROAD");
-  const [ewbDistance, setEwbDistance] = useState("50");
-  const [ewbVehicle, setEwbVehicle] = useState("");
-  const [ewbTransporterId, setEwbTransporterId] = useState("");
-  const [ewbTransporterName, setEwbTransporterName] = useState("");
 
   const loadReturnData = useCallback(async () => {
     setLoading(true);
@@ -272,7 +269,7 @@ export default function GstManagementPage() {
             ? "GSTR-1"
             : returnMode === "GSTR3B"
               ? "GSTR-3B"
-              : "E-Compliance"
+              : "E-Way Bill"
         } data`,
         message: err?.message || "Please try again.",
       });
@@ -284,6 +281,8 @@ export default function GstManagementPage() {
   useEffect(() => {
     void loadReturnData();
   }, [loadReturnData]);
+
+  useAutoRefresh(loadReturnData);
 
   const allNotes = useMemo(() => {
     if (!data) return [];
@@ -469,8 +468,9 @@ export default function GstManagementPage() {
       headers = ["Customer", "Invoice No", "Date", "Place of Supply", "Taxable", "IGST", "Invoice Value"];
       rows = data.sections.b2cl.map((r) => [r.customerName, r.invoiceNumber, r.invoiceDate, r.posCode, r.taxableValue, r.igst, r.invoiceValue]);
     } else if (tab === "B2CS") {
-      headers = ["Supply Type", "Place of Supply", "GST %", "Taxable", "CGST", "SGST", "IGST", "Total Value"];
-      rows = data.sections.b2cs.map((r) => [r.supplyType, r.posCode, r.gstRate, r.taxableValue, r.cgst, r.sgst, r.igst, r.totalValue]);
+      const b2csRows = data.sections.b2csInvoices || [];
+      headers = ["Customer", "Invoice No", "Date", "Supply Type", "Place of Supply", "Taxable", "CGST", "SGST", "IGST", "Total"];
+      rows = b2csRows.map((r) => [r.customerName, r.invoiceNumber, r.invoiceDate, r.supplyType, r.posCode, r.taxableValue, r.cgst, r.sgst, r.igst, r.invoiceValue]);
     } else if (tab === "CDNR") {
       headers = ["Category", "GSTIN", "Customer", "Note No", "Date", "Type", "POS", "Taxable", "CGST", "SGST", "IGST", "Value"];
       rows = allNotes.map((r) => [r.regStatus, r.customerGstin || "", r.customerName, r.invoiceNumber, r.invoiceDate, r.noteType === "C" ? "Credit" : "Debit", r.posCode, r.taxableValue, r.cgst, r.sgst, r.igst, r.invoiceValue]);
@@ -549,6 +549,17 @@ export default function GstManagementPage() {
           },
         ],
       },
+      tx_pmt: {
+        tx_py: gstr3b.table61.map((row) => ({
+          trans_typ: 30002,
+          liab_ldg_id: row.head,
+          iamt: row.paidThroughIgst,
+          camt: row.paidThroughCgst,
+          samt: row.paidThroughSgst,
+          csamt: 0,
+          cash: row.taxPaidInCash,
+        })),
+      },
     };
     downloadFile(
       `GSTR3B_${gstr3b.gstin || "UNREG"}_${gstr3b.fp}.json`,
@@ -582,93 +593,8 @@ export default function GstManagementPage() {
     );
   };
 
-  const handleGenerateIrn = async (inv: EComplianceInvoice) => {
-    setBusyId(inv.id);
-    try {
-      await apiFetch(`/reports/e-compliance/${inv.id}/irn`, {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
-      toast({
-        type: "success",
-        title: "IRN Generated",
-        message: `E-Invoice IRN saved for ${inv.invoiceNumber}.`,
-      });
-      await loadReturnData();
-    } catch (err: any) {
-      toast({
-        type: "error",
-        title: "IRN Generation Failed",
-        message: err?.message || "Check customer GSTIN and item HSN codes.",
-      });
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleCancelIrn = async (inv: EComplianceInvoice) => {
-    setBusyId(inv.id);
-    try {
-      await apiFetch(`/reports/e-compliance/${inv.id}/irn/cancel`, {
-        method: "POST",
-        body: JSON.stringify({ reason: "Cancelled in GST Management" }),
-      });
-      toast({
-        type: "success",
-        title: "IRN Cancelled",
-        message: `IRN cancelled for ${inv.invoiceNumber}.`,
-      });
-      await loadReturnData();
-    } catch (err: any) {
-      toast({
-        type: "error",
-        title: "IRN Cancel Failed",
-        message: err?.message || "Unable to cancel IRN.",
-      });
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   const openEwbModal = (inv: EComplianceInvoice) => {
     setEwbTarget(inv);
-    setEwbMode(String(inv.deliveryMetadata?.transportMode || "ROAD"));
-    setEwbDistance(String(inv.deliveryMetadata?.distanceKm || "50"));
-    setEwbVehicle(String(inv.deliveryMetadata?.vehicleNumber || ""));
-    setEwbTransporterId(String(inv.deliveryMetadata?.transporterId || ""));
-    setEwbTransporterName(String(inv.deliveryMetadata?.transporterName || ""));
-  };
-
-  const handleGenerateEwb = async () => {
-    if (!ewbTarget) return;
-    setBusyId(ewbTarget.id);
-    try {
-      await apiFetch(`/reports/e-compliance/${ewbTarget.id}/eway-bill`, {
-        method: "POST",
-        body: JSON.stringify({
-          transportMode: ewbMode,
-          distanceKm: Number(ewbDistance || 50),
-          vehicleNumber: ewbVehicle,
-          transporterId: ewbTransporterId,
-          transporterName: ewbTransporterName,
-        }),
-      });
-      toast({
-        type: "success",
-        title: "E-Way Bill Generated",
-        message: `E-Way Bill saved for ${ewbTarget.invoiceNumber}.`,
-      });
-      setEwbTarget(null);
-      await loadReturnData();
-    } catch (err: any) {
-      toast({
-        type: "error",
-        title: "E-Way Bill Failed",
-        message: err?.message || "Unable to generate E-Way Bill.",
-      });
-    } finally {
-      setBusyId(null);
-    }
   };
 
   const handleCancelEwb = async (inv: EComplianceInvoice) => {
@@ -716,19 +642,31 @@ export default function GstManagementPage() {
         .map((i) => ({
           userGstin: i.sellerGstin,
           supplyType: "O",
-          subSupplyType: 1,
-          docType: i.invoiceType === "DELIVERY_CHALLAN" ? "CHL" : "INV",
+          subSupplyType: Number(i.deliveryMetadata?.subSupplyType || 1),
+          docType: "INV",
           docNo: i.invoiceNumber,
           docDate: fmtDate(i.invoiceDate),
           fromGstin: i.sellerGstin,
+          fromPincode: Number(i.deliveryMetadata?.fromPincode || i.sellerPincode || 0) || undefined,
           toGstin: i.customerGstin || "URP",
           toTrdName: i.customerName,
+          toPincode: Number(i.deliveryMetadata?.toPincode || i.buyerPincode || 0) || undefined,
           toStateCode: Number(i.posCode || 33),
           totInvValue: i.grandTotal,
-          transMode: 1,
+          transMode:
+            i.deliveryMetadata?.transportMode === "RAIL"
+              ? 2
+              : i.deliveryMetadata?.transportMode === "AIR"
+                ? 3
+                : i.deliveryMetadata?.transportMode === "SHIP"
+                  ? 4
+                  : 1,
           transDistance: Number(i.deliveryMetadata?.distanceKm || 50),
+          vehicleType: i.deliveryMetadata?.vehicleType || "R",
           vehicleNo: i.deliveryMetadata?.vehicleNumber || "",
           transporterId: i.deliveryMetadata?.transporterId || "",
+          transDocNo: i.deliveryMetadata?.transDocNo || "",
+          transDocDate: i.deliveryMetadata?.transDocDate || "",
           itemList: (i.nicPayload?.ItemList || []).map((it: any) => ({
             productName: it.PrdDesc,
             hsnCode: Number(it.HsnCd || 0),
@@ -752,7 +690,7 @@ export default function GstManagementPage() {
     ? [
         { key: "B2B", label: "B2B (Table 4)", count: data.summary.b2bCount },
         { key: "B2CL", label: "B2C Large (5A)", count: data.summary.b2clCount },
-        { key: "B2CS", label: "B2C Others (7)", count: data.summary.b2csRowCount },
+        { key: "B2CS", label: "B2C Others (7)", count: data.sections.b2csInvoices ? data.sections.b2csInvoices.length : data.summary.b2csRowCount },
         { key: "CDNR", label: "Credit/Debit Notes (9B)", count: data.summary.cdnrCount + data.summary.cdnurCount },
         { key: "HSN", label: "HSN Summary (12)", count: data.summary.hsnCount },
         { key: "DOCS", label: "Docs Issued (13)", count: data.sections.docsIssued.length },
@@ -788,17 +726,23 @@ export default function GstManagementPage() {
                 ? "GSTR-1 Data Preparation"
                 : returnMode === "GSTR3B"
                   ? "GSTR-3B Data Preparation"
-                  : "E-Invoice & E-Way Bill"}
+                  : "E-Way Bill"}
             </h1>
             {returnMode === "GSTR1" && data && (
-              <Badge
-                variant={data.summary.readyToFile ? "success" : "danger"}
-                className="text-xs"
-              >
-                {data.summary.readyToFile
-                  ? "Ready for GSTR-1 Export"
-                  : `${data.summary.errorCount} Blocking Error${data.summary.errorCount > 1 ? "s" : ""}`}
-              </Badge>
+              data.summary.errorCount > 0 || data.summary.warningCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setTab("CHECKS")}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800 hover:bg-amber-100/80 transition-colors dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  {data.summary.errorCount} error(s), {data.summary.warningCount} warning(s) — Review
+                </button>
+              ) : (
+                <Badge variant="success" className="text-xs">
+                  Ready for GSTR-1 Export
+                </Badge>
+              )
             )}
             {returnMode === "GSTR3B" && gstr3b && (
               <Badge variant="accent" className="text-xs">
@@ -807,7 +751,7 @@ export default function GstManagementPage() {
             )}
             {returnMode === "ECOMPLIANCE" && eCompliance && (
               <Badge variant="accent" className="text-xs">
-                NIC v1.1 / EWB v1.0.0
+                NIC EWB v1.0.0
               </Badge>
             )}
           </div>
@@ -816,7 +760,7 @@ export default function GstManagementPage() {
               ? "Prepare, validate, and export GSTN-ready outward supply tables from posted sales invoices."
               : returnMode === "GSTR3B"
                 ? "Monthly summary of outward liability, eligible ITC (purchases & expenses), reversals, and Rule 88A cash payable."
-                : "Generate, cancel, and export NIC E-Invoice (IRN) and E-Way Bill payloads for posted sales documents."}
+                : "Generate, cancel, and export NIC E-Way Bill payloads for posted sales documents exceeding ₹50,000."}
           </p>
         </div>
 
@@ -873,26 +817,15 @@ export default function GstManagementPage() {
               </Button>
             </>
           ) : (
-            <>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={exportNicEwbBulk}
-                disabled={!eCompliance}
-                icon={<Truck className="h-4 w-4" />}
-              >
-                Export EWB JSON
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={exportNicEInvoiceBulk}
-                disabled={!eCompliance}
-                icon={<FileJson className="h-4 w-4" />}
-              >
-                Export E-Invoice JSON
-              </Button>
-            </>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={exportNicEwbBulk}
+              disabled={!eCompliance}
+              icon={<Truck className="h-4 w-4" />}
+            >
+              Export EWB JSON
+            </Button>
           )}
         </div>
       </div>
@@ -904,7 +837,7 @@ export default function GstManagementPage() {
             [
               { id: "GSTR1", label: "GSTR-1" },
               { id: "GSTR3B", label: "GSTR-3B" },
-              { id: "ECOMPLIANCE", label: "E-Invoice & E-Way Bill" },
+              { id: "ECOMPLIANCE", label: "E-Way Bill" },
             ] as const
           ).map((item) => {
             const active = returnMode === item.id;
@@ -940,33 +873,21 @@ export default function GstManagementPage() {
           </div>
           <Skeleton className="h-72 w-full" />
         </div>
-      ) : returnMode === "ECOMPLIANCE" && eCompliance ? (
+      ) : returnMode === "ECOMPLIANCE" && eCompliance ? (() => {
+        const ewbInvoices = eCompliance.invoices.filter(
+          (i) => i.ewayBillEligible || i.ewayBillStatus === "GENERATED",
+        );
+        return (
         <div className="space-y-6">
-          {/* E-Compliance KPIs */}
-          <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
-            <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
-              <div className="text-xs font-medium text-text-secondary">IRN Generated</div>
-              <div className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                {eCompliance.summary.irnGenerated}
-              </div>
-              <div className="mt-1 text-xs text-text-tertiary">
-                of {eCompliance.summary.irnEligible} B2B eligible
-              </div>
-            </div>
-            <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
-              <div className="text-xs font-medium text-text-secondary">IRN Pending</div>
-              <div className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-amber-600 dark:text-amber-400">
-                {eCompliance.summary.irnPending}
-              </div>
-              <div className="mt-1 text-xs text-text-tertiary">Awaiting generation</div>
-            </div>
+          {/* E-Way Bill KPIs */}
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
               <div className="text-xs font-medium text-text-secondary">E-Way Bills Generated</div>
               <div className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
                 {eCompliance.summary.ewbGenerated}
               </div>
               <div className="mt-1 text-xs text-text-tertiary">
-                of {eCompliance.summary.ewbEligible} eligible (&ge; ₹50k / Challan)
+                of {eCompliance.summary.ewbEligible} eligible (&gt; ₹50k)
               </div>
             </div>
             <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
@@ -986,20 +907,19 @@ export default function GstManagementPage() {
                     <th className="px-4 py-3">Document</th>
                     <th className="px-4 py-3">Customer</th>
                     <th className="px-4 py-3 text-right">Value</th>
-                    <th className="px-4 py-3">E-Invoice (IRN)</th>
                     <th className="px-4 py-3">E-Way Bill</th>
                     <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/70">
-                  {eCompliance.invoices.length === 0 ? (
+                  {ewbInvoices.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-10 text-center text-text-secondary">
-                        No posted invoices or delivery challans found for {eCompliance.period}.
+                      <td colSpan={5} className="px-4 py-10 text-center text-text-secondary">
+                        No documents exceeding ₹50,000 require an E-Way Bill for {eCompliance.period}.
                       </td>
                     </tr>
                   ) : (
-                    eCompliance.invoices.map((inv) => (
+                    ewbInvoices.map((inv) => (
                       <tr key={inv.id} className="hover:bg-surface-secondary/30">
                         <td className="px-4 py-3">
                           <Link href={`/sales/${inv.id}`} className="font-semibold text-accent hover:underline">
@@ -1017,26 +937,6 @@ export default function GstManagementPage() {
                         </td>
                         <td className="px-4 py-3 text-right font-semibold tabular-nums">
                           {fmtINR(inv.grandTotal)}
-                        </td>
-                        <td className="px-4 py-3">
-                          <Badge
-                            variant={
-                              inv.irnStatus === "GENERATED"
-                                ? "success"
-                                : inv.irnStatus === "CANCELLED"
-                                  ? "danger"
-                                  : inv.irnStatus === "PENDING"
-                                    ? "warning"
-                                    : "neutral"
-                            }
-                          >
-                            {inv.irnStatus}
-                          </Badge>
-                          {inv.irn && (
-                            <div className="mt-1 text-xs font-mono text-text-secondary" title={inv.irn}>
-                              IRN: {inv.irn.slice(0, 14)}…
-                            </div>
-                          )}
                         </td>
                         <td className="px-4 py-3">
                           <Badge
@@ -1060,39 +960,18 @@ export default function GstManagementPage() {
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="flex flex-wrap justify-end gap-1.5">
-                            {inv.eInvoiceEligible && inv.irnStatus !== "GENERATED" && (
+                            {inv.ewayBillEligible && inv.ewayBillStatus !== "GENERATED" && (
                               <Button
                                 size="sm"
                                 variant="primary"
-                                disabled={busyId === inv.id}
-                                onClick={() => void handleGenerateIrn(inv)}
-                                icon={<QrCode className="h-3.5 w-3.5" />}
-                              >
-                                Generate IRN
-                              </Button>
-                            )}
-                            {inv.irnStatus === "GENERATED" && (
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                disabled={busyId === inv.id}
-                                onClick={() => void handleCancelIrn(inv)}
-                                icon={<XCircle className="h-3.5 w-3.5" />}
-                              >
-                                Cancel IRN
-                              </Button>
-                            )}
-                            {inv.ewayBillStatus !== "GENERATED" ? (
-                              <Button
-                                size="sm"
-                                variant="secondary"
                                 disabled={busyId === inv.id}
                                 onClick={() => openEwbModal(inv)}
                                 icon={<Truck className="h-3.5 w-3.5" />}
                               >
                                 Generate EWB
                               </Button>
-                            ) : (
+                            )}
+                            {inv.ewayBillStatus === "GENERATED" && (
                               <Button
                                 size="sm"
                                 variant="secondary"
@@ -1115,7 +994,7 @@ export default function GstManagementPage() {
                               }
                               icon={<Download className="h-3.5 w-3.5" />}
                             >
-                              JSON
+                              Export JSON
                             </Button>
                           </div>
                         </td>
@@ -1127,72 +1006,22 @@ export default function GstManagementPage() {
             </div>
           </div>
 
-          <Modal
-            isOpen={Boolean(ewbTarget)}
+          <GenerateEwayBillModal
+            invoice={ewbTarget}
             onClose={() => setEwbTarget(null)}
-            title={`Generate E-Way Bill — ${ewbTarget?.invoiceNumber || ""}`}
-            maxWidth="md"
-          >
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1.5 block text-sm font-medium text-text-primary">
-                    Transport Mode
-                  </label>
-                  <select
-                    value={ewbMode}
-                    onChange={(e) => setEwbMode(e.target.value)}
-                    className="h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm text-text-primary"
-                  >
-                    <option value="ROAD">Road</option>
-                    <option value="RAIL">Rail</option>
-                    <option value="AIR">Air</option>
-                    <option value="SHIP">Ship</option>
-                  </select>
-                </div>
-                <Input
-                  label="Approx. Distance (km)"
-                  type="number"
-                  min="1"
-                  value={ewbDistance}
-                  onChange={(e) => setEwbDistance(e.target.value)}
-                />
-              </div>
-              <Input
-                label="Vehicle Number (for Road)"
-                placeholder="TN01AB1234"
-                value={ewbVehicle}
-                onChange={(e) => setEwbVehicle(e.target.value.toUpperCase())}
-              />
-              <div className="grid grid-cols-2 gap-3">
-                <Input
-                  label="Transporter ID (optional)"
-                  placeholder="15-digit GSTIN/TRANSIN"
-                  value={ewbTransporterId}
-                  onChange={(e) => setEwbTransporterId(e.target.value.toUpperCase())}
-                />
-                <Input
-                  label="Transporter Name (optional)"
-                  value={ewbTransporterName}
-                  onChange={(e) => setEwbTransporterName(e.target.value)}
-                />
-              </div>
-              <div className="flex justify-end gap-2 border-t border-border pt-3">
-                <Button variant="secondary" onClick={() => setEwbTarget(null)}>
-                  Cancel
-                </Button>
-                <Button
-                  variant="primary"
-                  disabled={busyId === ewbTarget?.id}
-                  onClick={() => void handleGenerateEwb()}
-                >
-                  Generate E-Way Bill
-                </Button>
-              </div>
-            </div>
-          </Modal>
+            formatCurrency={fmtINR}
+            onGenerated={async (invoiceNumber) => {
+              toast({
+                type: "success",
+                title: "E-Way Bill Generated",
+                message: `E-Way Bill saved for ${invoiceNumber}.`,
+              });
+              await loadReturnData();
+            }}
+          />
         </div>
-      ) : returnMode === "GSTR3B" && gstr3b ? (
+        );
+      })() : returnMode === "GSTR3B" && gstr3b ? (
         <div className="space-y-6">
           {/* GSTR-3B KPI Strip */}
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
@@ -1445,80 +1274,21 @@ export default function GstManagementPage() {
         </div>
       ) : data ? (
         <>
-          {/* Filing Context Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm shadow-subtle">
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5">
-              <div className="flex items-center gap-1.5">
-                <span className="text-text-tertiary">Supplier GSTIN:</span>
-                <span
-                  className={`font-semibold ${
-                    data.gstin ? "font-mono text-text-primary" : "text-amber-700 dark:text-amber-400"
-                  }`}
-                >
-                  {data.gstin || "Not configured in Business Profile"}
+          {/* Outward Financial Summary (counts live on the section tabs below) */}
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <div className="rounded-xl border border-border bg-surface p-4 shadow-subtle">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-medium text-text-secondary">Net Outward Taxable</div>
+                <span className="font-mono text-xs text-text-tertiary">
+                  {data.gstin || "GSTIN not configured"}
                 </span>
               </div>
-              <div>
-                <span className="text-text-tertiary">Legal Name: </span>
-                <span className="font-medium text-text-primary">{data.legalName}</span>
-              </div>
-              <div>
-                <span className="text-text-tertiary">Return Period: </span>
-                <span className="font-semibold tabular-nums text-text-primary">
-                  {data.period} (FP {data.fp})
-                </span>
-              </div>
-            </div>
-            {data.summary.errorCount > 0 || data.summary.warningCount > 0 ? (
-              <button
-                type="button"
-                onClick={() => setTab("CHECKS")}
-                className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100/80 transition-colors dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300"
-              >
-                <AlertTriangle className="h-3.5 w-3.5" />
-                {data.summary.errorCount} error(s), {data.summary.warningCount} warning(s) — Review
-              </button>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-400">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                All posted invoices pass GSTR-1 checks
-              </span>
-            )}
-          </div>
-
-          {/* 5 KPI Summary Cards */}
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
-            <div className="rounded-xl border border-border bg-surface p-4 shadow-subtle">
-              <div className="text-xs font-medium text-text-secondary">B2B Invoices (4A)</div>
-              <div className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-text-primary">
-                {data.summary.b2bCount}
-              </div>
-              <div className="mt-1 text-xs text-text-tertiary">Registered buyers</div>
-            </div>
-            <div className="rounded-xl border border-border bg-surface p-4 shadow-subtle">
-              <div className="text-xs font-medium text-text-secondary">B2C Supplies (5A + 7)</div>
-              <div className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-text-primary">
-                {data.summary.b2clCount + data.summary.b2csRowCount}
-              </div>
-              <div className="mt-1 text-xs text-text-tertiary">
-                {data.summary.b2clCount} large · {data.summary.b2csRowCount} rate groups
-              </div>
-            </div>
-            <div className="rounded-xl border border-border bg-surface p-4 shadow-subtle">
-              <div className="text-xs font-medium text-text-secondary">Credit / Debit Notes</div>
-              <div className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-text-primary">
-                {data.summary.cdnrCount + data.summary.cdnurCount}
-              </div>
-              <div className="mt-1 text-xs text-text-tertiary">
-                {data.summary.cdnrCount} CDNR · {data.summary.cdnurCount} CDNUR
-              </div>
-            </div>
-            <div className="rounded-xl border border-border bg-surface p-4 shadow-subtle">
-              <div className="text-xs font-medium text-text-secondary">Net Outward Taxable</div>
               <div className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-text-primary">
                 {fmtINR(data.summary.netTaxable)}
               </div>
-              <div className="mt-1 text-xs text-text-tertiary">Across all tables</div>
+              <div className="mt-1 text-xs text-text-tertiary">
+                {data.legalName} · Period {data.period} (FP {data.fp})
+              </div>
             </div>
             <div className="rounded-xl border border-border bg-surface p-4 shadow-subtle">
               <div className="text-xs font-medium text-text-secondary">Total Output GST</div>
@@ -1526,7 +1296,7 @@ export default function GstManagementPage() {
                 {fmtINR(data.summary.netTax)}
               </div>
               <div className="mt-1 truncate text-xs tabular-nums text-text-tertiary">
-                C: {fmtINR(data.summary.netCgst)} · S: {fmtINR(data.summary.netSgst)} · I: {fmtINR(data.summary.netIgst)}
+                CGST: {fmtINR(data.summary.netCgst)} · SGST: {fmtINR(data.summary.netSgst)} · IGST: {fmtINR(data.summary.netIgst)}
               </div>
             </div>
           </div>
@@ -1634,7 +1404,7 @@ export default function GstManagementPage() {
                     {data.sections.b2cl.length === 0 ? (
                       <tr>
                         <td colSpan={7} className="px-4 py-10 text-center text-text-secondary">
-                          No B2C Large (inter-state &gt; ₹2,50,000) invoices found for {data.period}.
+                          No B2C Large (inter-state &gt; ₹1,00,000) invoices found for {data.period}.
                         </td>
                       </tr>
                     ) : (
@@ -1664,36 +1434,44 @@ export default function GstManagementPage() {
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-border bg-surface-secondary/50 text-xs uppercase text-text-secondary">
                     <tr>
+                      <th className="px-4 py-3">Customer</th>
+                      <th className="px-4 py-3">Invoice No</th>
+                      <th className="px-4 py-3">Date</th>
                       <th className="px-4 py-3">Supply Type</th>
                       <th className="px-4 py-3">Place of Supply</th>
-                      <th className="px-4 py-3 text-right">GST Rate</th>
-                      <th className="px-4 py-3 text-right">Taxable Value</th>
+                      <th className="px-4 py-3 text-right">Taxable</th>
                       <th className="px-4 py-3 text-right">CGST</th>
                       <th className="px-4 py-3 text-right">SGST</th>
                       <th className="px-4 py-3 text-right">IGST</th>
-                      <th className="px-4 py-3 text-right">Total Value</th>
+                      <th className="px-4 py-3 text-right">Total</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/70">
-                    {data.sections.b2cs.length === 0 ? (
+                    {(data.sections.b2csInvoices || []).length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="px-4 py-10 text-center text-text-secondary">
+                        <td colSpan={10} className="px-4 py-10 text-center text-text-secondary">
                           No B2C Others supplies found for {data.period}.
                         </td>
                       </tr>
                     ) : (
-                      data.sections.b2cs.map((r, i) => (
-                        <tr key={`${r.posCode}-${r.gstRate}-${i}`} className="hover:bg-surface-secondary/30">
-                          <td className="px-4 py-3 font-medium text-text-primary">
+                      (data.sections.b2csInvoices || []).map((r) => (
+                        <tr key={r.id} className="hover:bg-surface-secondary/30">
+                          <td className="px-4 py-3 text-text-primary">{r.customerName}</td>
+                          <td className="px-4 py-3">
+                            <Link href={`/sales/${r.id}`} className="font-medium text-accent hover:underline">
+                              {r.invoiceNumber}
+                            </Link>
+                          </td>
+                          <td className="px-4 py-3 tabular-nums text-text-secondary">{fmtDate(r.invoiceDate)}</td>
+                          <td className="px-4 py-3 text-text-secondary">
                             {r.supplyType === "INTER" ? "Inter-State" : "Intra-State"}
                           </td>
                           <td className="px-4 py-3 text-text-secondary">{getStateLabel(r.posCode)}</td>
-                          <td className="px-4 py-3 text-right tabular-nums">{r.gstRate}%</td>
                           <td className="px-4 py-3 text-right tabular-nums">{fmtINR(r.taxableValue)}</td>
                           <td className="px-4 py-3 text-right tabular-nums">{fmtINR(r.cgst)}</td>
                           <td className="px-4 py-3 text-right tabular-nums">{fmtINR(r.sgst)}</td>
                           <td className="px-4 py-3 text-right tabular-nums">{fmtINR(r.igst)}</td>
-                          <td className="px-4 py-3 text-right font-semibold tabular-nums">{fmtINR(r.totalValue)}</td>
+                          <td className="px-4 py-3 text-right font-semibold tabular-nums">{fmtINR(r.invoiceValue)}</td>
                         </tr>
                       ))
                     )}

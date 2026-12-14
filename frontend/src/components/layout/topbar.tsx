@@ -23,6 +23,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useAutoRefresh } from '@/hooks/useAutoRefresh';
 import { useAuth } from '@/lib/auth-context';
 import { SUPPORTED_LOCALES, SupportedLocale, useI18n } from '@/lib/i18n';
 import { REPORT_GROUPS, REPORT_REGISTRY } from '@/services/reports/report-registry';
@@ -224,6 +225,8 @@ export function Topbar({
     }, 120000);
     return () => window.clearInterval(interval);
   }, [loadAlerts]);
+
+  useAutoRefresh(loadAlerts, { enabled: Boolean(user) });
 
   useEffect(() => {
     if (!notifOpen) return;
