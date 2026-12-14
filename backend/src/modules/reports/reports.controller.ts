@@ -43,7 +43,13 @@ export class ReportsController {
   @RequirePermissions('report:view', 'report:access_reports')
   @ApiOperation({ summary: 'Live tenant data used by operational reports' })
   async getReportDataset(@CurrentUser() user: AuthUser) {
-    return this.reportsService.getReportDataset(user.businessId, user.branchId);
+    const isBusinessOwner = user.roles?.some((role) =>
+      ['BUSINESS_OWNER', 'SUPER_ADMIN'].includes(role),
+    );
+    return this.reportsService.getReportDataset(
+      user.businessId,
+      isBusinessOwner ? undefined : user.branchId,
+    );
   }
 
   @Get('alerts')

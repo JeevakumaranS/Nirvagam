@@ -875,11 +875,25 @@ export const ReportsService = {
     const ds = getSharedDataset();
     const entries = filterByBranchAndDate(ds.journalEntries, filters);
     const bal = new Map<string, number>();
+    const accountById = new Map(ds.accounts.map((account) => [account.id, account]));
+    const trendByMonth = new Map<
+      string,
+      { income: number; expenses: number }
+    >();
 
     for (const j of entries) {
+      const month = formatPeriodKey(j.date, 'MONTHLY');
+      const trend = trendByMonth.get(month) || { income: 0, expenses: 0 };
       for (const l of j.lines) {
         bal.set(l.accountId, round2((bal.get(l.accountId) || 0) + (l.credit - l.debit)));
+        const account = accountById.get(l.accountId);
+        if (account?.group === 'INCOME') {
+          trend.income += l.credit - l.debit;
+        } else if (account?.group === 'EXPENSE') {
+          trend.expenses += l.debit - l.credit;
+        }
       }
+      trendByMonth.set(month, trend);
     }
 
     const incomeAccounts = ds.accounts.filter((account) => account.group === 'INCOME');
@@ -891,13 +905,58 @@ export const ReportsService = {
     const income = round2(incomeAccounts.reduce((sum, account) => sum + (bal.get(account.id) || 0), 0));
     const cogs = round2(cogsAccounts.reduce((sum, account) => sum - (bal.get(account.id) || 0), 0));
     const grossProfit = round2(income - cogs);
-    const opExpenses = expenseAccounts.filter((account) => !cogsAccounts.includes(account)).map((a) => ({
-      section: 'Operating Expense',
-      account: `${a.code} - ${a.name}`,
-      amount: round2(-(bal.get(a.id) || 0)),
-    }));
-    const totalOpEx = round2(opExpenses.reduce((s, e) => s + e.amount, 0));
-    const netProfit = round2(grossProfit - totalOpEx);
+    const operatingExpenseRows = expenseAccounts
+      .filter((account) => !cogsAccounts.includes(account))
+      .map((account) => ({
+        section: 'Operating Expense',
+        account: `${account.code} - ${account.name}`,
+        amount: round2(-(bal.get(account.id) || 0)),
+      }));
+    const totalOperatingExpenses = round2(
+      operatingExpenseRows.reduce((sum, expense) => sum + expense.amount, 0),
+    );
+    const netProfit = round2(grossProfit - totalOperatingExpenses);
+    const trendMonths = new Set(trendByMonth.keys());
+    const fromMonth = filters.from.slice(0, 7);
+    const toMonth = filters.to.slice(0, 7);
+    const monthIndex = (month: string) => {
+      const match = /^(\d{4})-(\d{2})$/.exec(month);
+      if (!match) return null;
+      const year = Number(match[1]);
+      const monthNumber = Number(match[2]);
+      return monthNumber >= 1 && monthNumber <= 12
+        ? year * 12 + monthNumber - 1
+        : null;
+    };
+    const firstMonthIndex = monthIndex(fromMonth);
+    const lastMonthIndex = monthIndex(toMonth);
+    if (
+      firstMonthIndex !== null &&
+      lastMonthIndex !== null &&
+      lastMonthIndex >= firstMonthIndex
+    ) {
+      for (let index = firstMonthIndex; index <= lastMonthIndex; index++) {
+        const year = Math.floor(index / 12);
+        const month = String((index % 12) + 1).padStart(2, '0');
+        trendMonths.add(`${year}-${month}`);
+      }
+    }
+
+    const incomeExpenseTrend = Array.from(trendMonths)
+      .sort((a, b) => a.localeCompare(b))
+      .map((month) => {
+        const [year, monthNumber] = month.split('-').map(Number);
+        const label = new Date(year, monthNumber - 1, 1).toLocaleDateString(
+          'en-IN',
+          { month: 'short', year: 'numeric' },
+        );
+        const trend = trendByMonth.get(month) || { income: 0, expenses: 0 };
+        return {
+          label,
+          value: round2(trend.income),
+          secondaryValue: round2(trend.expenses),
+        };
+      });
 
     const rows = [
       ...incomeAccounts.map((account) => ({
@@ -911,7 +970,7 @@ export const ReportsService = {
         amount: round2(bal.get(account.id) || 0),
       })),
       { section: 'Summary', account: 'GROSS PROFIT', amount: grossProfit },
-      ...opExpenses.map((e) => ({ ...e, amount: -e.amount })),
+      ...operatingExpenseRows.map((e) => ({ ...e, amount: -e.amount })),
       { section: 'Summary', account: 'NET OPERATING PROFIT', amount: netProfit },
     ];
 
@@ -919,21 +978,27 @@ export const ReportsService = {
       title: 'Profit & Loss Statement',
       subtitle: 'Reused from Accounting ledger calculations',
       summaryCards: [
-        { label: 'Total Income', value: formatCurrency(income), tone: 'accent' },
+        { label: 'Revenue', value: formatCurrency(income), tone: 'accent' },
         { label: 'COGS', value: formatCurrency(cogs) },
-        { label: 'Gross Profit', value: formatCurrency(grossProfit), tone: 'success' },
-        { label: 'Net Profit', value: formatCurrency(netProfit), tone: netProfit >= 0 ? 'success' : 'danger' },
+        {
+          label: 'Gross Profit',
+          value: formatCurrency(grossProfit),
+          hint: `Revenue ${formatCurrency(income)} − COGS ${formatCurrency(cogs)}`,
+          tone: 'success',
+        },
+        {
+          label: 'Net Profit',
+          value: formatCurrency(netProfit),
+          hint: `Gross Profit ${formatCurrency(grossProfit)} − Operating Expenses ${formatCurrency(totalOperatingExpenses)}`,
+          tone: netProfit >= 0 ? 'success' : 'danger',
+        },
       ],
       chart: {
-        title: 'Income vs Expenses',
-        type: 'bar',
-        primaryLabel: 'Amount',
-        data: [
-          { label: 'Income', value: income },
-          { label: 'COGS', value: cogs },
-          { label: 'Op. Expenses', value: totalOpEx },
-          { label: 'Net Profit', value: Math.max(0, netProfit) },
-        ],
+        title: 'Income vs Expenses Trend (Monthly)',
+        type: 'line',
+        primaryLabel: 'Income',
+        secondaryLabel: 'Expenses',
+        data: incomeExpenseTrend,
       },
       columns: [
         { key: 'section', label: 'Section', sortable: true },
