@@ -1439,16 +1439,19 @@ export const ReportsService = {
 
   getStockSummary(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
-    const rows = ds.products.map((p) => {
-      const qty =
+    const activeSkus = ds.products.filter((p) => p.isActive !== false);
+    const rows = activeSkus.map((p) => {
+      const qty = round2(
         filters.branchId === 'ALL'
-          ? Object.values(p.branchStock).reduce((s, q) => s + q, 0)
-          : p.branchStock[filters.branchId] || 0;
+          ? p.totalStock ?? Object.values(p.branchStock).reduce((s, q) => s + q, 0)
+          : p.branchStock[filters.branchId] || 0,
+      );
       const status = qty <= 0 ? 'Out of stock' : qty <= p.reorderLevel ? 'Low' : 'In stock';
       const category = (p.category || '').trim() || 'Uncategorized';
       return {
         id: p.id,
         product: p.name,
+        sku: p.sku,
         category,
         unit: p.unit,
         qty,
@@ -1461,12 +1464,13 @@ export const ReportsService = {
       title: 'Stock Summary',
       summaryCards: [
         { label: 'Total SKUs', value: String(rows.length) },
-        { label: 'In Stock', value: String(rows.filter((r) => r.status === 'In stock').length), tone: 'success' },
-        { label: 'Low Stock', value: String(rows.filter((r) => r.status === 'Low').length), tone: 'warning' },
-        { label: 'Out of Stock', value: String(rows.filter((r) => r.status === 'Out of stock').length), tone: 'danger' },
+        { label: 'In Stock SKUs', value: String(rows.filter((r) => r.status === 'In stock').length), tone: 'success' },
+        { label: 'Low Stock SKUs', value: String(rows.filter((r) => r.status === 'Low').length), tone: 'warning' },
+        { label: 'Out of Stock SKUs', value: String(rows.filter((r) => r.status === 'Out of stock').length), tone: 'danger' },
       ],
       columns: [
         { key: 'product', label: 'Product', sortable: true },
+        { key: 'sku', label: 'SKU', sortable: true },
         { key: 'category', label: 'Category', sortable: true },
         { key: 'unit', label: 'Unit', sortable: true },
         { key: 'qty', label: 'Current Qty', align: 'right', sortable: true },
@@ -1476,6 +1480,7 @@ export const ReportsService = {
       rows,
       totalsRow: {
         product: 'TOTAL',
+        sku: '',
         category: '',
         unit: '',
         qty: rows.reduce((s, r) => s + r.qty, 0),

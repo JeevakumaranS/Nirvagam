@@ -122,11 +122,12 @@ export class ReportsService {
         select: { id: true, name: true, phone: true, gstin: true, openingBalance: true },
       }),
       this.prisma.product.findMany({
-        where: { businessId },
+        where: { businessId, isActive: true },
         include: {
           category: { select: { name: true } },
           unit: { select: { symbol: true } },
           variants: {
+            where: { isActive: true },
             include: {
               taxRate: { select: { rate: true } },
               stockBalances: {
@@ -267,6 +268,7 @@ export class ReportsService {
           id: variant.id,
           name: product.hasVariants ? `${product.name} - ${variant.name}` : product.name,
           sku: variant.sku || product.sku,
+          isActive: product.isActive && variant.isActive,
           category: product.category?.name || '',
           unit: product.unit.symbol,
           salePrice: Number(variant.retailPrice ?? product.retailPrice ?? variant.mrp),

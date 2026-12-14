@@ -2,6 +2,44 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { ProductsService } from './products.service';
 
 describe('ProductsService branch inventory', () => {
+  it('counts low and out-of-stock inventory by active SKU', async () => {
+    const products = [
+      {
+        hasVariants: true,
+        minStockLevel: 4,
+        unit: { symbol: 'PCS', decimalPlaces: 0, quantityType: 'WHOLE' },
+        variants: [
+          { isActive: true, minStockLevel: null, stockBalances: [{ quantity: 0, averageCost: 1 }] },
+          { isActive: true, minStockLevel: null, stockBalances: [{ quantity: 2, averageCost: 1 }] },
+          { isActive: true, minStockLevel: 4, stockBalances: [{ quantity: 8, averageCost: 1 }] },
+          { isActive: false, minStockLevel: 4, stockBalances: [{ quantity: 0, averageCost: 1 }] },
+        ],
+      },
+      {
+        hasVariants: false,
+        minStockLevel: 2,
+        unit: { symbol: 'PCS', decimalPlaces: 0, quantityType: 'WHOLE' },
+        variants: [
+          { isActive: true, minStockLevel: null, stockBalances: [{ quantity: 0, averageCost: 1 }] },
+        ],
+      },
+    ];
+    const prisma = {
+      product: { findMany: jest.fn().mockResolvedValue(products) },
+      stockMovement: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    const service = new ProductsService(prisma as unknown as PrismaService);
+
+    const result = await service.overview('business-id');
+
+    expect(result).toEqual(expect.objectContaining({
+      totalVariants: 4,
+      inStockSkus: 1,
+      lowStockSkus: 1,
+      outOfStockSkus: 2,
+    }));
+  });
+
   it('omits the legacy warehouse column when listing branch stock', async () => {
     const product = {
       id: 'product-id',

@@ -1419,10 +1419,26 @@ export class ProductsService {
     >();
     let totalVariants = 0;
     let variantProductsCount = 0;
+    let lowStockSkus = 0;
+    let outOfStockSkus = 0;
     const rows = products.map((p) => {
       const activeVariants = p.variants.filter((v) => v.isActive !== false);
       totalVariants += activeVariants.length;
       if (p.hasVariants) variantProductsCount += 1;
+      for (const variant of activeVariants) {
+        const variantStock = roundQuantity(
+          variant.stockBalances.reduce(
+            (sum, balance) => sum + Number(balance.quantity || 0),
+            0,
+          ),
+        );
+        const minimum = Number(variant.minStockLevel ?? p.minStockLevel ?? 0);
+        if (variantStock <= 0) {
+          outOfStockSkus += 1;
+        } else if (minimum > 0 && variantStock <= minimum) {
+          lowStockSkus += 1;
+        }
+      }
       const stock = roundQuantity(
         activeVariants.reduce(
           (n, v) =>
@@ -1492,6 +1508,10 @@ export class ProductsService {
       0,
       products.length - lowStockProducts - outOfStockProducts,
     );
+    const inStockSkus = Math.max(
+      0,
+      totalVariants - lowStockSkus - outOfStockSkus,
+    );
     const stockUnitBreakdown = Array.from(unitTotals.values())
       .filter((u) => u.quantity > 0)
       .sort((a, b) => b.quantity - a.quantity);
@@ -1505,6 +1525,9 @@ export class ProductsService {
       inStockProducts,
       lowStockProducts,
       outOfStockProducts,
+      inStockSkus,
+      lowStockSkus,
+      outOfStockSkus,
       recentMovements,
     };
   }
