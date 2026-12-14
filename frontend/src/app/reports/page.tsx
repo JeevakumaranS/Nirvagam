@@ -42,10 +42,8 @@ import { apiFetch } from '@/lib/api';
 import { Badge } from '@/components/ui/badge';
 import { Modal } from '@/components/ui/modal';
 import { Skeleton } from '@/components/ui/skeleton';
-import { resolvePresetRange } from '@/services/reports/date-utils';
-import { ReportDataset, setReportDataset } from '@/services/reports/live-dataset';
 import { REPORT_GROUPS, REPORT_REGISTRY } from '@/services/reports/report-registry';
-import { ReportsService } from '@/services/reports/reports.service';
+import { getPosSkuStockCounts, getPosStockProducts } from '@/services/reports/pos-stock-data';
 import { ReportDefinition } from '@/services/reports/types';
 
 const RECENT_STORAGE_KEY = 'nirvagam_recent_reports_v1';
@@ -139,40 +137,26 @@ function ReportsHomeContent() {
     setInventoryLoading(true);
     setInventoryError('');
 
-    apiFetch<ReportDataset>('/reports/dataset')
-      .then((dataset) => {
+    Promise.all([
+      apiFetch<{
+        totalStockQuantity: number;
+        inventoryValuation: number;
+      }>('/products/inventory/overview'),
+      apiFetch<Array<{ id: string }>>('/products/inventory/branches'),
+      getPosStockProducts(),
+    ])
+      .then(([overview, branches, posProducts]) => {
         if (!mounted) return;
-        setReportDataset(dataset);
-        const range = resolvePresetRange('THIS_FY');
-        const baseFilters = {
-          preset: 'THIS_FY' as const,
-          ...range,
-          branchId: 'ALL',
-          period: 'DAILY' as const,
-          topBottom: 'ALL' as const,
-          accountId: '',
-          bankAccountId: '',
-          productId: 'ALL',
-          valuationMethod: 'AVERAGE' as const,
-          deadStockDays: 60 as const,
-        };
-        const stockSummary = ReportsService.getStockSummary(baseFilters);
-        const stockValuation = ReportsService.getStockValuation(baseFilters);
-        const rows = stockSummary.rows || [];
-        const totalUnits = rows.reduce((sum, r) => sum + Number(r.qty || 0), 0);
-        const inStock = rows.filter((r) => r.status === 'In stock').length;
-        const lowStock = rows.filter((r) => r.status === 'Low').length;
-        const outOfStock = rows.filter((r) => r.status === 'Out of stock').length;
-        const totalValue = Number(stockValuation.totalsRow?.value || 0);
+        const skuStockCounts = getPosSkuStockCounts(posProducts);
 
         setInventorySummary({
-          totalSkus: rows.length,
-          totalUnits,
-          totalValue,
-          inStock,
-          lowStock,
-          outOfStock,
-          branchCount: (dataset.branches || []).length,
+          totalSkus: skuStockCounts.totalSkus,
+          totalUnits: Number(overview.totalStockQuantity || 0),
+          totalValue: Number(overview.inventoryValuation || 0),
+          inStock: skuStockCounts.inStock,
+          lowStock: skuStockCounts.lowStock,
+          outOfStock: skuStockCounts.outOfStock,
+          branchCount: branches.length,
         });
       })
       .catch((err) => {
@@ -332,7 +316,7 @@ function ReportsHomeContent() {
                 </div>
               </div>
               <div className="rounded-lg border border-border/80 bg-surface-secondary/40 p-3">
-                <div className="text-[11px] font-medium text-text-secondary">In Stock</div>
+                <div className="text-[11px] font-medium text-text-secondary">In Stock SKUs</div>
                 <div className="mt-1 text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
                   {inventorySummary.inStock.toLocaleString('en-IN')}
                 </div>
@@ -341,7 +325,7 @@ function ReportsHomeContent() {
                 href="/reports/low-stock"
                 className="rounded-lg border border-border/80 bg-surface-secondary/40 p-3 hover:border-amber-400 transition-colors"
               >
-                <div className="text-[11px] font-medium text-text-secondary">Low Stock</div>
+                <div className="text-[11px] font-medium text-text-secondary">Low Stock SKUs</div>
                 <div className="mt-1 text-lg font-bold tabular-nums text-amber-600 dark:text-amber-400">
                   {inventorySummary.lowStock.toLocaleString('en-IN')}
                 </div>
@@ -350,7 +334,7 @@ function ReportsHomeContent() {
                 href="/reports/stock-summary"
                 className="rounded-lg border border-border/80 bg-surface-secondary/40 p-3 hover:border-rose-400 transition-colors"
               >
-                <div className="text-[11px] font-medium text-text-secondary">Out of Stock</div>
+                <div className="text-[11px] font-medium text-text-secondary">Out of Stock SKUs</div>
                 <div className="mt-1 text-lg font-bold tabular-nums text-rose-600 dark:text-rose-400">
                   {inventorySummary.outOfStock.toLocaleString('en-IN')}
                 </div>

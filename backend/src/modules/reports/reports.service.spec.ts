@@ -263,12 +263,49 @@ describe('ReportsService', () => {
   });
 
   it('scopes report data queries to the authenticated business and branch', async () => {
+    const product = {
+      id: 'product-id',
+      name: 'Shirt',
+      sku: 'SHIRT',
+      hasVariants: true,
+      isActive: true,
+      minStockLevel: 2,
+      retailPrice: 10,
+      category: null,
+      unit: { symbol: 'PCS' },
+      variants: [
+        {
+          id: 'active-variant',
+          name: 'Red',
+          sku: 'SHIRT-RED',
+          isActive: true,
+          minStockLevel: null,
+          retailPrice: 10,
+          purchasePrice: 5,
+          mrp: 10,
+          taxRate: { rate: 0 },
+          stockBalances: [{ branchId: 'branch-id', quantity: 0, averageCost: 5 }],
+        },
+        {
+          id: 'inactive-variant',
+          name: 'Blue',
+          sku: 'SHIRT-BLUE',
+          isActive: false,
+          minStockLevel: null,
+          retailPrice: 10,
+          purchasePrice: 5,
+          mrp: 10,
+          taxRate: { rate: 0 },
+          stockBalances: [],
+        },
+      ],
+    };
     const emptyQuery = () => ({ findMany: jest.fn().mockResolvedValue([]) });
     const prisma = {
       branch: emptyQuery(),
       customer: emptyQuery(),
       supplier: emptyQuery(),
-      product: emptyQuery(),
+      product: { findMany: jest.fn().mockResolvedValue([product]) },
       salesInvoice: emptyQuery(),
       purchaseInvoice: emptyQuery(),
       purchaseReturn: emptyQuery(),
@@ -301,5 +338,9 @@ describe('ReportsService', () => {
     expect(result.salesBills).toEqual([]);
     expect(result.purchaseBills).toEqual([]);
     expect(result.payments).toEqual([]);
+    expect(result.products.map(({ id, isActive }) => ({ id, isActive }))).toEqual([
+      { id: 'active-variant', isActive: true },
+      { id: 'inactive-variant', isActive: false },
+    ]);
   });
 });

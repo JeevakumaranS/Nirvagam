@@ -39,6 +39,8 @@ export interface ProductRecord {
   id: string;
   name: string;
   sku: string;
+  isActive?: boolean;
+  totalStock?: number;
   category: string;
   unit: string;
   salePrice: number;

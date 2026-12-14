@@ -322,18 +322,20 @@ export function FilterBar({
         searchable={branches.length > 4}
       />
 
-      <DateRangePicker
-        preset={filters.preset}
-        from={filters.from}
-        to={filters.to}
-        onChange={(r) => {
-          const nextPeriod: PeriodGranularity =
-            r.preset === 'THIS_FY' || r.preset === 'LAST_FY'
-              ? 'MONTHLY'
-              : 'DAILY';
-          onChange({ ...filters, ...r, ...(showPeriod ? { period: nextPeriod } : {}) });
-        }}
-      />
+      {reportId !== 'stock-summary' && (
+        <DateRangePicker
+          preset={filters.preset}
+          from={filters.from}
+          to={filters.to}
+          onChange={(r) => {
+            const nextPeriod: PeriodGranularity =
+              r.preset === 'THIS_FY' || r.preset === 'LAST_FY'
+                ? 'MONTHLY'
+                : 'DAILY';
+            onChange({ ...filters, ...r, ...(showPeriod ? { period: nextPeriod } : {}) });
+          }}
+        />
+      )}
 
       {showTopBottom && (
         <SearchableFilterSelect
@@ -469,9 +471,11 @@ export function FilterBar({
           >
             <Filter className="h-3.5 w-3.5 text-accent" />
             <span>Filters</span>
-            <span className="font-mono text-[11px] text-text-secondary">
-              ({filters.from} → {filters.to})
-            </span>
+            {reportId !== 'stock-summary' && (
+              <span className="font-mono text-[11px] text-text-secondary">
+                ({filters.from} → {filters.to})
+              </span>
+            )}
           </button>
 
           {isModified && (

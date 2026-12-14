@@ -777,11 +777,11 @@ export default function InventoryPage() {
             const totalProducts = Number(overview.totalProducts || 0);
             const totalVariants = Number(overview.totalVariants || 0);
             const totalStockQuantity = Number(overview.totalStockQuantity || 0);
-            const lowStockProducts = Number(overview.lowStockProducts || 0);
-            const outOfStockProducts = Number(overview.outOfStockProducts || 0);
-            const inStockProducts = Number(
-              overview.inStockProducts ??
-                Math.max(0, totalProducts - lowStockProducts - outOfStockProducts),
+            const lowStockSkus = Number(overview.lowStockSkus || 0);
+            const outOfStockSkus = Number(overview.outOfStockSkus || 0);
+            const inStockSkus = Number(
+              overview.inStockSkus ??
+                Math.max(0, totalVariants - lowStockSkus - outOfStockSkus),
             );
             const unitBreakdown: any[] = Array.isArray(overview.stockUnitBreakdown)
               ? overview.stockUnitBreakdown
@@ -797,11 +797,11 @@ export default function InventoryPage() {
                     .join(" · ")
                 : "Across all warehouses";
             const inPct =
-              totalProducts > 0 ? (inStockProducts / totalProducts) * 100 : 0;
+              totalVariants > 0 ? (inStockSkus / totalVariants) * 100 : 0;
             const lowPct =
-              totalProducts > 0 ? (lowStockProducts / totalProducts) * 100 : 0;
+              totalVariants > 0 ? (lowStockSkus / totalVariants) * 100 : 0;
             const outPct =
-              totalProducts > 0 ? (outOfStockProducts / totalProducts) * 100 : 0;
+              totalVariants > 0 ? (outOfStockSkus / totalVariants) * 100 : 0;
             const formattedTotalQty = Number.isInteger(totalStockQuantity)
               ? totalStockQuantity.toLocaleString("en-IN")
               : totalStockQuantity
@@ -876,14 +876,14 @@ export default function InventoryPage() {
                     type="button"
                     onClick={() => setTab("products")}
                     className={`group rounded-xl border p-4 text-left shadow-sm transition-all hover:shadow-md ${
-                      lowStockProducts > 0
+                      lowStockSkus > 0
                         ? "border-amber-200/90 bg-amber-50/40 hover:border-amber-300 dark:border-amber-900/60 dark:bg-amber-950/20"
                         : "border-border bg-surface hover:border-amber-300/80"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span className="text-[13px] font-medium text-text-secondary">
-                        Low Stock
+                        Low Stock SKUs
                       </span>
                       <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-100/80 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400">
                         <AlertTriangle className="h-4 w-4" />
@@ -891,15 +891,15 @@ export default function InventoryPage() {
                     </div>
                     <div
                       className={`mt-2 font-heading text-2xl font-bold tabular-nums tracking-tight ${
-                        lowStockProducts > 0
+                        lowStockSkus > 0
                           ? "text-amber-700 dark:text-amber-400"
                           : "text-text-primary"
                       }`}
                     >
-                      {lowStockProducts.toLocaleString("en-IN")}
+                      {lowStockSkus.toLocaleString("en-IN")}
                     </div>
                     <div className="mt-1 text-[12px] text-text-tertiary">
-                      At or below min level
+                      Active SKUs at or below min level
                     </div>
                   </button>
 
@@ -907,14 +907,14 @@ export default function InventoryPage() {
                     type="button"
                     onClick={() => setTab("products")}
                     className={`group rounded-xl border p-4 text-left shadow-sm transition-all hover:shadow-md ${
-                      outOfStockProducts > 0
+                      outOfStockSkus > 0
                         ? "border-rose-200/90 bg-rose-50/40 hover:border-rose-300 dark:border-rose-900/60 dark:bg-rose-950/20"
                         : "border-border bg-surface hover:border-rose-300/80"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span className="text-[13px] font-medium text-text-secondary">
-                        Out of Stock
+                        Out of Stock SKUs
                       </span>
                       <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-100/80 text-rose-700 dark:bg-rose-950/60 dark:text-rose-400">
                         <PackageX className="h-4 w-4" />
@@ -922,15 +922,15 @@ export default function InventoryPage() {
                     </div>
                     <div
                       className={`mt-2 font-heading text-2xl font-bold tabular-nums tracking-tight ${
-                        outOfStockProducts > 0
+                        outOfStockSkus > 0
                           ? "text-rose-700 dark:text-rose-400"
                           : "text-text-primary"
                       }`}
                     >
-                      {outOfStockProducts.toLocaleString("en-IN")}
+                      {outOfStockSkus.toLocaleString("en-IN")}
                     </div>
                     <div className="mt-1 text-[12px] text-text-tertiary">
-                      Needs immediate restock
+                      Active SKUs needing immediate restock
                     </div>
                   </button>
                 </div>
@@ -943,23 +943,23 @@ export default function InventoryPage() {
                       </span>
                       <span className="inline-flex items-center gap-1.5 text-text-secondary">
                         <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
-                        In Stock:{" "}
+                        In Stock SKUs:{" "}
                         <strong className="tabular-nums text-text-primary">
-                          {inStockProducts}
+                          {inStockSkus}
                         </strong>
                       </span>
                       <span className="inline-flex items-center gap-1.5 text-text-secondary">
                         <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
-                        Low Stock:{" "}
+                        Low Stock SKUs:{" "}
                         <strong className="tabular-nums text-text-primary">
-                          {lowStockProducts}
+                          {lowStockSkus}
                         </strong>
                       </span>
                       <span className="inline-flex items-center gap-1.5 text-text-secondary">
                         <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
-                        Out of Stock:{" "}
+                        Out of Stock SKUs:{" "}
                         <strong className="tabular-nums text-text-primary">
-                          {outOfStockProducts}
+                          {outOfStockSkus}
                         </strong>
                       </span>
                     </div>
@@ -975,21 +975,21 @@ export default function InventoryPage() {
                       <div
                         className="bg-emerald-500 transition-all"
                         style={{ width: `${inPct}%` }}
-                        title={`In Stock: ${inStockProducts}`}
+                        title={`In Stock: ${inStockSkus}`}
                       />
                     )}
                     {lowPct > 0 && (
                       <div
                         className="bg-amber-500 transition-all"
                         style={{ width: `${lowPct}%` }}
-                        title={`Low Stock: ${lowStockProducts}`}
+                        title={`Low Stock: ${lowStockSkus}`}
                       />
                     )}
                     {outPct > 0 && (
                       <div
                         className="bg-rose-500 transition-all"
                         style={{ width: `${outPct}%` }}
-                        title={`Out of Stock: ${outOfStockProducts}`}
+                        title={`Out of Stock: ${outOfStockSkus}`}
                       />
                     )}
                   </div>

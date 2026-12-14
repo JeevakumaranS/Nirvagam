@@ -63,7 +63,9 @@ export function ReportLayout({
         <div className="text-lg font-bold">Nirvagam Business Suite</div>
         <div className="text-sm font-semibold">{result?.title || meta.title}</div>
         <div className="text-xs text-gray-600">
-          Branch: {branchName} • Period: {filters.from} to {filters.to} • Generated: {lastGenerated}
+          Branch: {branchName}
+          {meta.id === 'stock-summary' ? ' • Current stock snapshot' : ` • Period: ${filters.from} to ${filters.to}`}
+          {' • '}Generated: {lastGenerated}
         </div>
       </div>
 
