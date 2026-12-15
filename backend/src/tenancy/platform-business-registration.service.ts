@@ -96,6 +96,7 @@ export class PlatformBusinessRegistrationService {
         tradeName: string;
         businessType: string;
         industry: string;
+        cin: string | null;
         pan: string | null;
         addressLine1: string;
         addressLine2: string | null;
@@ -112,7 +113,7 @@ export class PlatformBusinessRegistrationService {
         digitalSignatureUrl: string | null;
       }>(
         `SELECT id, legal_name AS "legalName", trade_name AS "tradeName",
-                business_type AS "businessType", industry, pan,
+                business_type AS "businessType", industry, cin, pan,
                 address_line1 AS "addressLine1", address_line2 AS "addressLine2",
                 city, district, state, state_code AS "stateCode", jurisdiction, pincode,
                 currency, enabled_modules AS "enabledModules", tax_settings AS "taxSettings",
@@ -134,6 +135,7 @@ export class PlatformBusinessRegistrationService {
         isHeadOffice: boolean;
         gstin: string | null;
         pan: string | null;
+        email: string | null;
         addressLine1: string;
         addressLine2: string | null;
         city: string;
@@ -142,7 +144,7 @@ export class PlatformBusinessRegistrationService {
         stateCode: string;
         pincode: string;
       }>(
-        `SELECT id, code, name, is_head_office AS "isHeadOffice", gstin, pan,
+        `SELECT id, code, name, is_head_office AS "isHeadOffice", gstin, pan, email,
                 address_line1 AS "addressLine1", address_line2 AS "addressLine2",
                 city, district, state, state_code AS "stateCode", pincode
          FROM branches
@@ -314,17 +316,19 @@ export class PlatformBusinessRegistrationService {
       await tx.execute(
         `UPDATE businesses SET
            legal_name = $2, trade_name = $3, business_type = $4::"BusinessType",
-           industry = $5::"IndustryType", pan = $6, address_line1 = $7, address_line2 = $8,
-           city = $9, district = $10, state = $11, state_code = $12, jurisdiction = $13,
-           pincode = $14, currency = $15, enabled_modules = $16::jsonb,
-           tax_settings = $17::jsonb, logo_url = $18, signature_url = $19, updated_at = NOW()
-         WHERE id = $1 AND tenant_id = $20;`,
+           industry = $5::"IndustryType", cin = $6, pan = $7,
+           address_line1 = $8, address_line2 = $9, city = $10, district = $11,
+           state = $12, state_code = $13, jurisdiction = $14, pincode = $15,
+           currency = $16, enabled_modules = $17::jsonb, tax_settings = $18::jsonb,
+           logo_url = $19, signature_url = $20, updated_at = NOW()
+         WHERE id = $1 AND tenant_id = $21;`,
         [
           business.id,
           dto.legalName.trim(),
           dto.tradeName.trim(),
           dto.businessType,
           dto.industry,
+          dto.cin?.trim().toUpperCase() || null,
           businessPan,
           dto.addressLine1.trim(),
           dto.addressLine2?.trim() || null,
@@ -406,10 +410,10 @@ export class PlatformBusinessRegistrationService {
           branchId = matchingBranch.id;
           await tx.execute(
             `UPDATE branches SET
-               name = $2, code = $3, is_head_office = $4, gstin = $5, pan = $6,
-               address_line1 = $7, address_line2 = $8, city = $9, district = $10,
-               state = $11, state_code = $12, pincode = $13, is_active = TRUE, updated_at = NOW()
-             WHERE id = $1 AND business_id = $14;`,
+               name = $2, code = $3, is_head_office = $4, gstin = $5, pan = $6, email = $7,
+               address_line1 = $8, address_line2 = $9, city = $10, district = $11,
+               state = $12, state_code = $13, pincode = $14, is_active = TRUE, updated_at = NOW()
+             WHERE id = $1 AND business_id = $15;`,
             [
               branchId,
               branch.name.trim(),
@@ -417,6 +421,7 @@ export class PlatformBusinessRegistrationService {
               branch.isHeadOffice ?? false,
               branch.gstin?.trim().toUpperCase() || null,
               branch.pan?.trim().toUpperCase() || null,
+              branch.email?.trim().toLowerCase() || null,
               branch.addressLine1.trim(),
               branch.addressLine2?.trim() || null,
               branch.city.trim(),
@@ -430,9 +435,9 @@ export class PlatformBusinessRegistrationService {
         } else {
           const insertedBranch = await tx.queryOne<{ id: string }>(
             `INSERT INTO branches (
-               business_id, name, code, is_head_office, gstin, pan, address_line1,
+               business_id, name, code, is_head_office, gstin, pan, email, address_line1,
                address_line2, city, district, state, state_code, pincode, created_at, updated_at
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW())
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
              RETURNING id;`,
             [
               business.id,
@@ -441,6 +446,7 @@ export class PlatformBusinessRegistrationService {
               branch.isHeadOffice ?? false,
               branch.gstin?.trim().toUpperCase() || null,
               branch.pan?.trim().toUpperCase() || null,
+              branch.email?.trim().toLowerCase() || null,
               branch.addressLine1.trim(),
               branch.addressLine2?.trim() || null,
               branch.city.trim(),

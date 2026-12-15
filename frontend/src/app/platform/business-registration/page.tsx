@@ -7,7 +7,10 @@ import { BusinessType, IndustryType } from "@nirvagam/shared";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/lib/auth-context";
-import { extractPanFromGstin } from "@/app/settings/business/validators";
+import {
+  cin as validateCin,
+  extractPanFromGstin,
+} from "@/app/settings/business/validators";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
@@ -35,6 +38,7 @@ interface Branch {
   isHeadOffice: boolean;
   gstin: string;
   pan: string;
+  email: string;
   addressLine1: string;
   addressLine2: string;
   city: string;
@@ -49,6 +53,7 @@ interface RegistrationForm {
   tradeName: string;
   businessType: BusinessType;
   industry: IndustryType;
+  cin: string;
   gstin: string;
   pan: string;
   addressLine1: string;
@@ -147,6 +152,7 @@ function emptyBranch(): Branch {
     isHeadOffice: false,
     gstin: "",
     pan: "",
+    email: "",
     addressLine1: "",
     addressLine2: "",
     city: "",
@@ -213,6 +219,7 @@ function emptyForm(defaultModules: string[] = []): RegistrationForm {
     tradeName: "",
     businessType: BusinessType.PROPRIETORSHIP,
     industry: IndustryType.RETAIL,
+    cin: "",
     gstin: "",
     pan: "",
     addressLine1: "",
@@ -476,6 +483,7 @@ export default function PlatformBusinessRegistrationPage() {
         ...profile,
         gstin: profile.gstin || "",
         pan: profile.pan || "",
+        cin: profile.cin || "",
         addressLine2: profile.addressLine2 || "",
         district: profile.district || "",
         jurisdiction: profile.jurisdiction || "",
@@ -488,6 +496,7 @@ export default function PlatformBusinessRegistrationPage() {
           ...branch,
           gstin: branch.gstin || "",
           pan: branch.pan || "",
+          email: branch.email || "",
           addressLine2: branch.addressLine2 || "",
           district: branch.district || "",
         })),
@@ -584,6 +593,16 @@ export default function PlatformBusinessRegistrationPage() {
   };
 
   const addBranchToForm = () => {
+    const branchEmail = branchDraft.email.trim().toLowerCase();
+    if (branchEmail && !/^[^\s@]+@gmail\.com$/i.test(branchEmail)) {
+      toast({
+        type: "warning",
+        title: "Invalid branch email",
+        message: "Branch email must be a valid @gmail.com address.",
+      });
+      return;
+    }
+
     if (
       !branchDraft.code.trim() ||
       !branchDraft.name.trim() ||
@@ -623,6 +642,7 @@ export default function PlatformBusinessRegistrationPage() {
         ...branchDraft,
         code: branchDraft.code.trim().toUpperCase(),
         name: branchDraft.name.trim(),
+        email: branchEmail,
         isHeadOffice,
       };
       const branches = prev.branches.map((branch, index) => ({
@@ -684,6 +704,8 @@ export default function PlatformBusinessRegistrationPage() {
       if (!form.tradeName.trim()) missing.push("Business / Trade Name");
       if (!form.legalName.trim())
         missing.push("Legal Registered Business Name");
+      if (form.cin.trim() && !validateCin(form.cin).valid)
+        missing.push("Valid 21-character CIN");
     }
     if (step === "STATUTORY") {
       if (!form.addressLine1.trim()) missing.push("Address Line 1");
@@ -716,6 +738,7 @@ export default function PlatformBusinessRegistrationPage() {
         branchDraft.name,
         branchDraft.gstin,
         branchDraft.pan,
+        branchDraft.email,
         branchDraft.addressLine1,
         branchDraft.addressLine2,
         branchDraft.city,
@@ -734,6 +757,12 @@ export default function PlatformBusinessRegistrationPage() {
           !/^\d{6}$/.test(branchDraft.pincode))
       ) {
         missing.push("Complete the branch details or clear the branch form");
+      }
+      if (
+        branchDraft.email.trim() &&
+        !/^[^\s@]+@gmail\.com$/i.test(branchDraft.email.trim())
+      ) {
+        missing.push("A valid @gmail.com branch email");
       }
       if (editingTenant && !form.branches.length)
         missing.push("At least one branch");
@@ -786,8 +815,20 @@ export default function PlatformBusinessRegistrationPage() {
     }
 
     const currentStepIndex = REGISTRATION_STEPS.indexOf(activeFormTab);
-    if (!validateRegistrationStep(activeFormTab)) return;
-    if (currentStepIndex < REGISTRATION_STEPS.length - 1) {
+    if (editingTenant) {
+      const invalidStep = REGISTRATION_STEPS.find(
+        (step) => !validateRegistrationStep(step, false),
+      );
+      if (invalidStep) {
+        setActiveFormTab(invalidStep);
+        validateRegistrationStep(invalidStep);
+        return;
+      }
+    } else if (!validateRegistrationStep(activeFormTab)) {
+      return;
+    }
+
+    if (!editingTenant && currentStepIndex < REGISTRATION_STEPS.length - 1) {
       toast({
         type: "success",
         title: "Page completed",
@@ -847,6 +888,7 @@ export default function PlatformBusinessRegistrationPage() {
         tradeName: form.tradeName.trim(),
         businessType: form.businessType,
         industry: form.industry,
+        cin: form.cin.trim().toUpperCase() || undefined,
         addressLine1: form.addressLine1.trim(),
         addressLine2: form.addressLine2.trim() || undefined,
         city: form.city.trim(),
@@ -863,7 +905,10 @@ export default function PlatformBusinessRegistrationPage() {
         logoUrl: form.logoUrl || null,
         digitalSignatureUrl: form.digitalSignatureUrl || null,
         enabledModules: form.enabledModules,
-        branches: form.branches,
+        branches: form.branches.map((branch) => ({
+          ...branch,
+          email: branch.email.trim().toLowerCase() || undefined,
+        })),
         ownerName: form.ownerName.trim(),
         username: form.username.trim(),
         temporaryPassword: form.temporaryPassword || undefined,
@@ -1062,22 +1107,25 @@ export default function PlatformBusinessRegistrationPage() {
                     href={`/platform/tenants/${tenant.id}`}
                     className="min-w-0 flex-1 group"
                   >
-                    <p className="truncate text-sm font-medium text-text-primary group-hover:text-accent transition-colors">
-                      {tenant.displayName}
-                    </p>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <p className="min-w-0 truncate text-sm font-medium text-text-primary group-hover:text-accent transition-colors">
+                        {tenant.displayName}
+                      </p>
+                      <Badge
+                        size="sm"
+                        variant={
+                          tenant.status === "active" ? "success" : "neutral"
+                        }
+                        className="shrink-0"
+                      >
+                        {tenant.status}
+                      </Badge>
+                    </div>
                     <p className="mt-1 truncate font-mono text-[11px] text-text-tertiary">
                       {tenant.slug} · View &amp; configure →
                     </p>
                   </Link>
                   <div className="flex shrink-0 items-center gap-2">
-                    <Badge
-                      size="sm"
-                      variant={
-                        tenant.status === "active" ? "success" : "neutral"
-                      }
-                    >
-                      {tenant.status}
-                    </Badge>
                     {tenant.status === "active" && (
                       <Button
                         type="button"
@@ -1285,6 +1333,24 @@ export default function PlatformBusinessRegistrationPage() {
                         </Select>
                       </div>
 
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <Input
+                          label="Corporate Identity Number (CIN)"
+                          placeholder="e.g. U62090TZ2026PTC038755"
+                          value={form.cin}
+                          maxLength={21}
+                          hint="One CIN for the business; it is shared by all branches."
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              cin: e.target.value
+                                .replace(/[^a-zA-Z0-9]/g, "")
+                                .toUpperCase(),
+                            })
+                          }
+                        />
+                      </div>
+
                     </div>
                   )}
 
@@ -1321,7 +1387,7 @@ export default function PlatformBusinessRegistrationPage() {
                         />
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
                         <Input
                           label="City *"
                           placeholder="e.g. Namakkal"
@@ -1725,6 +1791,11 @@ export default function PlatformBusinessRegistrationPage() {
                                       PAN: {b.pan}
                                     </span>
                                   )}
+                                  {b.email && (
+                                    <span className="ml-2">
+                                      Email: {b.email}
+                                    </span>
+                                  )}
                                 </p>
                               </div>
                               <div className="flex items-center gap-1">
@@ -1751,13 +1822,19 @@ export default function PlatformBusinessRegistrationPage() {
                       )}
 
                       {/* Branch Builder Box */}
-                      <div className="macos-card p-4 space-y-3 bg-surface-secondary/40">
-                        <p className="text-xs font-semibold text-text-primary">
-                          {branchEditIndex === null
-                            ? "Add New Branch Location"
-                            : "Edit Branch Location"}
-                        </p>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                      <div className="space-y-5 rounded-xl border border-border bg-surface p-5 shadow-subtle">
+                        <div>
+                          <h3 className="text-sm font-semibold text-text-primary">
+                            {branchEditIndex === null
+                              ? "Add New Branch Location"
+                              : "Edit Branch Location"}
+                          </h3>
+                          <p className="mt-1 text-xs text-text-secondary">
+                            Enter branch identity, tax registration, address,
+                            and contact details.
+                          </p>
+                        </div>
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                           <Input
                             label="Branch Code *"
                             placeholder="e.g. HO-01"
@@ -1810,82 +1887,104 @@ export default function PlatformBusinessRegistrationPage() {
                             }
                           />
                         </div>
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-                          <Input
-                            label="Branch Address *"
-                            placeholder="Street / Locality"
-                            value={branchDraft.addressLine1}
-                            onChange={(e) =>
-                              setBranchDraft({
-                                ...branchDraft,
-                                addressLine1: e.target.value,
-                              })
-                            }
-                          />
-                          <Input
-                            label="City *"
-                            placeholder="City"
-                            value={branchDraft.city}
-                            onChange={(e) =>
-                              setBranchDraft({
-                                ...branchDraft,
-                                city: e.target.value,
-                              })
-                            }
-                          />
-                          <Input
-                            label="District *"
-                            placeholder="District"
-                            value={branchDraft.district}
-                            onChange={(e) =>
-                              setBranchDraft({
-                                ...branchDraft,
-                                district: e.target.value,
-                              })
-                            }
-                          />
-                          <Input
-                            label="State *"
-                            placeholder="State"
-                            value={branchDraft.state}
-                            onChange={(e) =>
-                              setBranchDraft({
-                                ...branchDraft,
-                                state: e.target.value,
-                              })
-                            }
-                          />
-                          <Input
-                            label="State Code *"
-                            placeholder="e.g. 33"
-                            value={branchDraft.stateCode}
-                            maxLength={2}
-                            onChange={(e) =>
-                              setBranchDraft({
-                                ...branchDraft,
-                                stateCode: e.target.value
-                                  .replace(/\D/g, "")
-                                  .slice(0, 2),
-                              })
-                            }
-                          />
-                          <Input
-                            label="PIN Code *"
-                            placeholder="Pincode"
-                            value={branchDraft.pincode}
-                            maxLength={6}
-                            inputMode="numeric"
-                            pattern="[0-9]{6}"
-                            hint={branchPinLookupMessage}
-                            onChange={(e) =>
-                              setBranchDraft({
-                                ...branchDraft,
-                                pincode: e.target.value
-                                  .replace(/\D/g, "")
-                                  .slice(0, 6),
-                              })
-                            }
-                          />
+                        <div className="space-y-3 border-t border-border pt-4">
+                          <p className="text-xs font-semibold text-text-secondary">
+                            Address &amp; contact
+                          </p>
+                          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                            <Input
+                              label="Branch Address *"
+                              placeholder="Street / Locality"
+                              value={branchDraft.addressLine1}
+                              onChange={(e) =>
+                                setBranchDraft({
+                                  ...branchDraft,
+                                  addressLine1: e.target.value,
+                                })
+                              }
+                            />
+                            <Input
+                              label="City *"
+                              placeholder="City"
+                              value={branchDraft.city}
+                              onChange={(e) =>
+                                setBranchDraft({
+                                  ...branchDraft,
+                                  city: e.target.value,
+                                })
+                              }
+                            />
+                            <Input
+                              label="District *"
+                              placeholder="District"
+                              value={branchDraft.district}
+                              onChange={(e) =>
+                                setBranchDraft({
+                                  ...branchDraft,
+                                  district: e.target.value,
+                                })
+                              }
+                            />
+                            <Input
+                              label="State *"
+                              placeholder="State"
+                              value={branchDraft.state}
+                              onChange={(e) =>
+                                setBranchDraft({
+                                  ...branchDraft,
+                                  state: e.target.value,
+                                })
+                              }
+                            />
+                            <Input
+                              label="State Code *"
+                              placeholder="e.g. 33"
+                              value={branchDraft.stateCode}
+                              maxLength={2}
+                              onChange={(e) =>
+                                setBranchDraft({
+                                  ...branchDraft,
+                                  stateCode: e.target.value
+                                    .replace(/\D/g, "")
+                                    .slice(0, 2),
+                                })
+                              }
+                            />
+                            <Input
+                              label="PIN Code *"
+                              placeholder="Pincode"
+                              value={branchDraft.pincode}
+                              maxLength={6}
+                              inputMode="numeric"
+                              pattern="[0-9]{6}"
+                              hint={branchPinLookupMessage}
+                              onChange={(e) =>
+                                setBranchDraft({
+                                  ...branchDraft,
+                                  pincode: e.target.value
+                                    .replace(/\D/g, "")
+                                    .slice(0, 6),
+                                })
+                              }
+                            />
+                            <div className="sm:col-span-2 lg:col-span-2">
+                              <Input
+                                label="Branch Email (Optional)"
+                                type="email"
+                                placeholder="name@gmail.com"
+                                value={branchDraft.email}
+                                maxLength={254}
+                                pattern="[^\\s@]+@gmail\\.com"
+                                hint="Enter a Gmail address for this branch."
+                                onChange={(e) =>
+                                  setBranchDraft({
+                                    ...branchDraft,
+                                    email: e.target.value.toLowerCase(),
+                                  })
+                                }
+                              />
+                            </div>
+                          </div>
                         </div>
                         <div className="flex items-center justify-between pt-2">
                           <div>
@@ -2094,11 +2193,10 @@ export default function PlatformBusinessRegistrationPage() {
                     variant="primary"
                     loading={saving}
                     disabled={
-                      activeFormTab === "SETTINGS" &&
-                      editingTenant !== null &&
-                      !formHasChanges
+                      editingTenant !== null && !formHasChanges
                     }
                     icon={
+                      editingTenant !== null ||
                       activeFormTab === "SETTINGS" ? (
                         <Check className="w-4 h-4" />
                       ) : (
@@ -2106,13 +2204,11 @@ export default function PlatformBusinessRegistrationPage() {
                       )
                     }
                   >
-                    {activeFormTab === "SETTINGS"
-                      ? editingTenant
-                        ? formHasChanges
-                          ? "Save Business Settings"
-                          : "No Changes"
-                        : "Complete Business Registration"
-                      : "Save changes and next page"}
+                    {editingTenant
+                      ? "Save Changes"
+                      : activeFormTab === "SETTINGS"
+                        ? "Complete Business Registration"
+                        : "Save changes and next page"}
                   </Button>
                 </div>
               </form>

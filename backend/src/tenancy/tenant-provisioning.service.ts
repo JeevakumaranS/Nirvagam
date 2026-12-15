@@ -214,13 +214,13 @@ export class TenantProvisioningService {
 
       const business = await client.query<{ id: string }>(
         `INSERT INTO businesses (
-          tenant_id, legal_name, trade_name, business_type, industry, pan, logo_url,
+          tenant_id, legal_name, trade_name, business_type, industry, cin, pan, logo_url,
           signature_url, currency, address_line1, address_line2, city, district, state,
           state_code, jurisdiction, pincode, enabled_modules, tax_settings, is_active,
           created_at, updated_at
         ) VALUES (
           $1::uuid, $2, $3, $4::"BusinessType", $5::"IndustryType", $6, $7, $8, $9,
-          $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb, $19::jsonb, TRUE, NOW(), NOW()
+          $10, $11, $12, $13, $14, $15, $16, $17, $18, $19::jsonb, $20::jsonb, TRUE, NOW(), NOW()
         ) RETURNING id;`,
         [
           tenantId,
@@ -228,6 +228,7 @@ export class TenantProvisioningService {
           dto.tradeName.trim(),
           dto.businessType,
           dto.industry,
+          dto.cin?.trim().toUpperCase() || null,
           businessPan,
           dto.logoUrl || null,
           dto.digitalSignatureUrl || null,
@@ -341,10 +342,10 @@ export class TenantProvisioningService {
       for (const branch of branches) {
         const insertedBranch = await client.query<{ id: string }>(
           `INSERT INTO branches (
-            business_id, name, code, is_head_office, gstin, pan, address_line1, address_line2,
+            business_id, name, code, is_head_office, gstin, pan, email, address_line1, address_line2,
             city, district, state, state_code, pincode, created_at, updated_at
           ) VALUES (
-            $1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW()
+            $1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW()
           ) RETURNING id;`,
           [
             businessId,
@@ -353,6 +354,7 @@ export class TenantProvisioningService {
             branch.isHeadOffice,
             branch.gstin?.trim().toUpperCase() || null,
             branch.pan?.trim().toUpperCase() || null,
+            branch.email?.trim().toLowerCase() || null,
             branch.addressLine1.trim(),
             branch.addressLine2?.trim() || null,
             branch.city.trim(),

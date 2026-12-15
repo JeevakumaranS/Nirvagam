@@ -60,6 +60,12 @@ export class SaveBusinessProfileDto {
   @ApiPropertyOptional()
   @IsString()
   @IsOptional()
+  @MaxLength(21)
+  cin?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
   @MaxLength(15)
   gstin?: string;
 
