@@ -28,7 +28,7 @@ export function StandaloneExpenseIncomePage({ kind }: StandaloneExpenseIncomePag
   }
 
   return (
-    <div className="min-h-screen bg-background p-4 sm:p-6">
+    <div className="bg-background p-4 sm:p-6">
       <div className="mx-auto max-w-[1440px] rounded-xl border border-border bg-surface p-4 sm:p-5">
         <ExpenseIncomeView
           kind={kind}

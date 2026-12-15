@@ -179,8 +179,8 @@ export default function SalesDocumentViewPage() {
   });
 
   return (
-    <div className="min-h-screen bg-background font-sans">
-      <div className="mx-auto max-w-[1100px] px-4 sm:px-6 pt-6 pb-20 space-y-6">
+    <div className="bg-background font-sans">
+      <div className="mx-auto max-w-[1100px] px-4 sm:px-6 py-6 space-y-6">
         <nav className="flex items-center gap-1.5 text-[13px] text-text-secondary">
           <Link href="/sales" className="hover:text-text-primary">
             Sales

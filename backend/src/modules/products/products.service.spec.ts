@@ -74,6 +74,44 @@ describe('ProductsService branch inventory', () => {
     }));
   });
 
+  it('limits computed-sort product queries to the requested page', async () => {
+    const pageProduct = {
+      id: 'page-product-id',
+      hasVariants: false,
+      minStockLevel: 0,
+      variants: [],
+    };
+    const prisma = {
+      product: {
+        count: jest.fn().mockResolvedValue(21),
+        findMany: jest.fn().mockResolvedValue([pageProduct]),
+      },
+      $queryRaw: jest.fn().mockResolvedValue([{ id: pageProduct.id }]),
+    };
+    const service = new ProductsService(prisma as unknown as PrismaService);
+
+    const result = await service.findAll('business-id', {
+      page: 2,
+      limit: 10,
+      sortBy: 'totalStock',
+    });
+
+    expect(result.meta).toEqual(expect.objectContaining({
+      total: 21,
+      page: 2,
+      limit: 10,
+      totalPages: 3,
+    }));
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    const pageQuery = prisma.$queryRaw.mock.calls[0][0];
+    expect(pageQuery.sql).toContain('LIMIT');
+    expect(pageQuery.sql).toContain('OFFSET');
+    expect(pageQuery.values).toEqual(expect.arrayContaining([10]));
+    expect(prisma.product.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: { in: [pageProduct.id] } }),
+    }));
+  });
+
   it('updates product details and its standard inventory variant together', async () => {
     const updatedProduct = { id: 'product-id', sku: 'NEW-SKU' };
     const tx = {

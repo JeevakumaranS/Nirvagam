@@ -11,6 +11,7 @@
 
   /* Dynamic Root Font Size (Small: 14px, Medium: 16px, Large: 18px) */
   --text-size-root: 16px;
+  --topbar-height: 48px;
 
   /* Typography Scale (rem-based, >= 13px / 0.8125rem at 16px base) */
   --text-page-title: 1.75rem;      /* 28px */

@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Logger,
   NotFoundException,
   ConflictException,
   BadRequestException,
@@ -15,6 +16,23 @@ import {
   roundQuantity,
   validateUnitQuantity,
 } from "@nirvagam/shared";
+
+const productListInclude = {
+  unit: true,
+  taxRate: true,
+  category: true,
+  brand: true,
+  variants: {
+    include: {
+      taxRate: true,
+      stockBalances: { include: { branch: true } },
+    },
+  },
+} satisfies Prisma.ProductInclude;
+
+type ProductListRow = Prisma.ProductGetPayload<{
+  include: typeof productListInclude;
+}>;
 
 const standardUnits = [
   {
@@ -270,25 +288,24 @@ export class ProductsService {
     };
   }
 
-  /**
-   * Product visibility follows the current persisted head-office flag. A
-   * normal branch is represented by its stock balances because products do
-   * not have a separate branch-assignment table. Head-office status is looked
-   * up for every request so branch profile edits take effect immediately.
-   */
-  async getBranchScope(businessId: string, branchId?: string): Promise<string | undefined> {
-    if (!businessId || !branchId) return undefined;
-    const branch = await this.prisma.branch.findFirst({
-      where: { id: branchId, businessId },
-      select: { id: true, isHeadOffice: true },
-    });
-    if (branch?.isHeadOffice) return undefined;
-    return branchId;
-  }
-
-  async findAll(businessId: string, params: PaginationParams, branchId?: string) {
+  async findAll(
+    businessId: string,
+    params: PaginationParams & { sortBy?: string; sortOrder?: "asc" | "desc" },
+  ) {
+    const queryStartMs = Date.now();
     const { page, limit, skip } = this.getPagination(params);
     const searchTerm = params.search?.trim();
+    const sortBy =
+      params.sortBy === "name" ||
+      params.sortBy === "createdAt" ||
+      params.sortBy === "purchasePrice" ||
+      params.sortBy === "mrp" ||
+      params.sortBy === "retailPrice" ||
+      params.sortBy === "totalStock"
+        ? params.sortBy
+        : "sku";
+    const sortOrder: "asc" | "desc" =
+      params.sortOrder === "desc" ? "desc" : "asc";
 
     const where: any = {
       businessId,
@@ -322,35 +339,116 @@ export class ProductsService {
       }),
     };
 
-    const [total, products] = await Promise.all([
-      this.prisma.product.count({ where }),
-      this.prisma.product.findMany({
-        where,
-        skip,
-        take: limit,
-        include: {
-          unit: true,
-          taxRate: true,
-          category: true,
-          brand: true,
-          variants: branchId
-            ? {
-                where: { stockBalances: { some: { branchId } } },
-                include: {
-                  taxRate: true,
-                  stockBalances: { where: { branchId }, include: { branch: true } },
-                },
-              }
-            : {
-                include: {
-                  taxRate: true,
-                  stockBalances: { include: { branch: true } },
-                },
-              },
-        },
-        orderBy: { createdAt: "desc" },
-      }),
-    ]);
+    const isDirectDbSort =
+      sortBy === "sku" || sortBy === "name" || sortBy === "createdAt";
+    const orderBy: any = isDirectDbSort
+      ? [{ [sortBy]: sortOrder }, { id: "asc" }]
+      : [{ sku: "asc" }, { id: "asc" }];
+
+    let total: number;
+    let products: ProductListRow[];
+    if (isDirectDbSort) {
+      [total, products] = await Promise.all([
+        this.prisma.product.count({ where }),
+        this.prisma.product.findMany({
+          where,
+          skip,
+          take: limit,
+          include: productListInclude,
+          orderBy,
+        }),
+      ]);
+    } else {
+      const metricColumn =
+        sortBy === "purchasePrice"
+          ? Prisma.raw("COALESCE(v.purchase_price, 0)")
+          : sortBy === "mrp"
+            ? Prisma.raw("COALESCE(v.mrp, 0)")
+            : Prisma.raw("COALESCE(v.retail_price, 0)");
+      const sortMetric =
+        sortBy === "totalStock"
+          ? Prisma.sql`COALESCE(stock.total_stock, 0)`
+          : Prisma.sql`COALESCE(price.minimum_price, 0)`;
+      const sortDirection = Prisma.raw(sortOrder === "desc" ? "DESC" : "ASC");
+      const escapeLike = (term: string) => term.replace(/[\\%_]/g, "\\$&");
+      const searchPattern = searchTerm ? `%${escapeLike(searchTerm)}%` : undefined;
+      const searchFilter = searchPattern
+        ? Prisma.sql`AND (
+            p.name ILIKE ${searchPattern} ESCAPE '\'
+            OR p.sku ILIKE ${searchPattern} ESCAPE '\'
+            OR p.barcode ILIKE ${searchPattern} ESCAPE '\'
+            OR p.hsn_code ILIKE ${searchPattern} ESCAPE '\'
+            OR EXISTS (
+              SELECT 1
+              FROM product_variants search_variant
+              WHERE search_variant.product_id = p.id
+                AND (
+                  search_variant.sku ILIKE ${searchPattern} ESCAPE '\'
+                  OR search_variant.barcode ILIKE ${searchPattern} ESCAPE '\'
+                  OR search_variant.attribute_search ILIKE ${searchPattern} ESCAPE '\'
+                )
+            )
+          )`
+        : Prisma.empty;
+      const stockJoin =
+        sortBy === "totalStock"
+          ? Prisma.sql`LEFT JOIN LATERAL (
+              SELECT SUM(sb.quantity) AS total_stock
+              FROM product_variants stock_variant
+              JOIN stock_balances sb ON sb.variant_id = stock_variant.id
+              WHERE stock_variant.product_id = p.id
+            ) stock ON TRUE`
+          : Prisma.empty;
+      const priceJoin =
+        sortBy === "totalStock"
+          ? Prisma.empty
+          : Prisma.sql`LEFT JOIN LATERAL (
+              SELECT MIN(${metricColumn}) AS minimum_price
+              FROM product_variants v
+              WHERE v.product_id = p.id
+                AND (
+                  p.has_variants = FALSE
+                  OR NOT EXISTS (
+                    SELECT 1
+                    FROM product_variants active_variant
+                    WHERE active_variant.product_id = p.id
+                      AND active_variant.combination_key IS NOT NULL
+                      AND active_variant.combination_key <> ''
+                  )
+                  OR (
+                    v.combination_key IS NOT NULL
+                    AND v.combination_key <> ''
+                  )
+                )
+            ) price ON TRUE`;
+
+      const [count, pageIds] = await Promise.all([
+        this.prisma.product.count({ where }),
+        this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+          SELECT p.id
+          FROM products p
+          ${stockJoin}
+          ${priceJoin}
+          WHERE p.business_id = ${businessId}::uuid
+            AND p.is_active = TRUE
+            ${searchFilter}
+          ORDER BY ${sortMetric} ${sortDirection}, p.sku ASC, p.id ASC
+          LIMIT ${limit} OFFSET ${skip}
+        `),
+      ]);
+      total = count;
+
+      const pageProducts = pageIds.length
+        ? await this.prisma.product.findMany({
+            where: { ...where, id: { in: pageIds.map(({ id }) => id) } },
+            include: productListInclude,
+          })
+        : [];
+      const productsById = new Map(pageProducts.map((product) => [product.id, product]));
+      products = pageIds
+        .map(({ id }) => productsById.get(id))
+        .filter((product): product is ProductListRow => product !== undefined);
+    }
 
     const formatted = products.map((p) => {
       let totalStock = 0;
@@ -364,21 +462,29 @@ export class ProductsService {
         return {
           ...v,
           totalStock: variantStock,
-          isLowStock: v.isActive && minimum > 0 && variantStock <= minimum,
+          isLowStock:
+            v.isActive && minimum > 0 && variantStock > 0 && variantStock < minimum,
           isOutOfStock: variantStock <= 0,
           stockBalances: v.stockBalances,
         };
       });
 
+      const simpleMin = Number(p.minStockLevel ?? variants[0]?.minStockLevel ?? 0);
       return {
         ...p,
         variants,
         totalStock,
         isLowStock: p.hasVariants
           ? variants.some((variant) => variant.isActive && variant.isLowStock)
-          : totalStock > 0 && totalStock <= Number(p.minStockLevel || 0),
+          : simpleMin > 0 && totalStock > 0 && totalStock < simpleMin,
       };
     });
+
+    if (searchTerm) {
+      new Logger(ProductsService.name).debug(
+        `Product search "${searchTerm}" (sortBy=${sortBy}, sortOrder=${sortOrder}, page=${page}) took ${Date.now() - queryStartMs}ms (${total} matches)`,
+      );
+    }
 
     return {
       data: formatted,
@@ -1470,7 +1576,15 @@ export class ProductsService {
     let lowStockSkus = 0;
     let outOfStockSkus = 0;
     const rows = products.map((p) => {
-      const activeVariants = p.variants.filter((v) => v.isActive !== false);
+      const rawActive = p.variants.filter((v) => v.isActive !== false);
+      let activeVariants = rawActive;
+      if (p.hasVariants) {
+        const combo = rawActive.filter((v) => Boolean(v.combinationKey));
+        if (combo.length > 0) activeVariants = combo;
+      } else {
+        const std = rawActive.find((v) => v.name === "Standard");
+        activeVariants = std ? [std] : rawActive.slice(0, 1);
+      }
       totalVariants += activeVariants.length;
       if (p.hasVariants) variantProductsCount += 1;
       for (const variant of activeVariants) {

@@ -32,7 +32,7 @@ export function mapBackendJournal(journal: any): Voucher {
 
 export async function loadVoucherPage(params: { page: number; limit?: number; status?: string; search?: string; branchId?: string; sourceTypes?: string[] }) {
   const response = await apiFetch<{ data: any[]; meta: { total: number; totalPages: number; hasNextPage: boolean } }>('/accounting/journals', {
-    params: { ...params, limit: params.limit || 15, branchId: params.branchId === 'ALL' ? undefined : params.branchId, sourceType: params.sourceTypes?.join(',') },
+    params: { ...params, limit: params.limit || 10, branchId: params.branchId === 'ALL' ? undefined : params.branchId, sourceType: params.sourceTypes?.join(',') },
   });
   return { data: (response.data || []).map(mapBackendJournal), meta: response.meta };
 }
@@ -55,7 +55,7 @@ export async function loadAccountingSnapshot(): Promise<AccountingState> {
   const initializedSettings = await apiFetch<any>('/accounting/settings');
   const [accounts, journals] = await Promise.all([
     apiFetch<BackendAccount[]>('/accounting/chart-of-accounts', { params: { includeInactive: true } }),
-    loadVoucherPage({ page: 1, limit: 15, status: 'ALL' }),
+    loadVoucherPage({ page: 1, limit: 10, status: 'ALL' }),
   ]);
   const optionalNames = ['customers', 'suppliers', 'receivables', 'payables', 'accounting context'];
   const optional = await Promise.allSettled([

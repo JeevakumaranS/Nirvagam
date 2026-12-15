@@ -291,7 +291,7 @@ export function Topbar({
   }, [alerts, notifFilter]);
 
   return (
-    <header className="relative z-40 min-h-12 px-3 sm:px-5 flex items-center gap-3 macos-vibrancy border-b border-border/80 shrink-0 select-none transition-colors duration-200">
+    <header className="sticky top-0 z-30 min-h-12 px-3 sm:px-5 flex items-center gap-3 macos-vibrancy border-b border-border/80 shrink-0 select-none transition-colors duration-200">
       <button
         type="button"
         onClick={onOpenMobileNav}

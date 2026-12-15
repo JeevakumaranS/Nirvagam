@@ -33,12 +33,11 @@ import {
 } from "@/components/dashboard/trend-chart";
 import { ChartPoint, ExpenseCategoryItem } from "@/components/dashboard/types";
 import { formatINR } from "@/components/accounting/format";
+import { DataTablePagination } from "@/components/ui/DataTablePagination";
 import {
   AlertCircle,
   ArrowDownRight,
   ArrowUpRight,
-  ChevronLeft,
-  ChevronRight,
   Clock3,
   Eye,
   Pencil,
@@ -156,7 +155,6 @@ interface TransactionForm {
   reference: string;
 }
 
-const PAGE_SIZE = 10;
 const JOURNAL_PAGE_SIZE = 100;
 const JOURNAL_FETCH_CONCURRENCY = 5;
 
@@ -503,7 +501,7 @@ function paymentStatusLabel(
 function IncomeSourceBreakdown({ rows }: { rows: TransactionRow[] }) {
   const items = makeBreakdown(rows);
   const [page, setPage] = useState(1);
-  const pageSize = 5;
+  const [pageSize, setPageSize] = useState(10);
   const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const visibleItems = items.slice(
@@ -547,35 +545,7 @@ function IncomeSourceBreakdown({ rows }: { rows: TransactionRow[] }) {
             </div>
           ))}
           </div>
-          {totalPages > 1 ? (
-            <div className="mt-3 flex items-center justify-between border-t border-border pt-2">
-              <span className="text-[11px] text-text-secondary">
-                Page {currentPage} of {totalPages}
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  aria-label="Previous income source page"
-                  onClick={() => setPage((current) => Math.max(1, current - 1))}
-                  disabled={currentPage <= 1}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-secondary hover:text-text-primary disabled:pointer-events-none disabled:!opacity-100"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Next income source page"
-                  onClick={() =>
-                    setPage((current) => Math.min(totalPages, current + 1))
-                  }
-                  disabled={currentPage >= totalPages}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-secondary hover:text-text-primary disabled:pointer-events-none disabled:!opacity-100"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-          ) : (
+          {totalPages <= 1 && (
             <div className="mt-3 flex items-center justify-between border-t border-border pt-2.5 text-xs">
               <span className="font-medium text-text-secondary">Total categorized income</span>
               <span className="font-mono font-semibold text-text-primary">
@@ -585,6 +555,18 @@ function IncomeSourceBreakdown({ rows }: { rows: TransactionRow[] }) {
           )}
         </>
       )}
+      <div className="mt-3">
+        <DataTablePagination
+          currentPage={currentPage}
+          pageSize={pageSize}
+          totalRecords={items.length}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+          recordLabel="income sources"
+          compact
+        />
+      </div>
     </div>
   );
 }
@@ -620,6 +602,7 @@ export function ExpenseIncomeModule({
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [formOpen, setFormOpen] = useState(false);
   const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
   const [categoryTab, setCategoryTab] =
@@ -830,10 +813,11 @@ export function ExpenseIncomeModule({
     setPage(1);
   }, [kind, search, categoryFilter, paymentFilter, fromDate, toDate]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const safePage = Math.min(page, totalPages);
   const visibleRows = filteredRows.slice(
-    (page - 1) * PAGE_SIZE,
-    page * PAGE_SIZE,
+    (safePage - 1) * pageSize,
+    safePage * pageSize,
   );
   const totalAmount = rows.reduce((total, row) => total + row.amount, 0);
   const settledAmount = rows.reduce(
@@ -1918,49 +1902,16 @@ export function ExpenseIncomeModule({
                 )}
 
                 {!isExpenseOverview && !isIncomeOverview && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2 text-[11px] text-text-secondary">
-                    <span>
-                      Showing{" "}
-                      {filteredRows.length === 0
-                        ? 0
-                        : (page - 1) * PAGE_SIZE + 1}
-                      –{Math.min(page * PAGE_SIZE, filteredRows.length)} of{" "}
-                      {filteredRows.length}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          setPage((current) => Math.max(1, current - 1))
-                        }
-                        disabled={page <= 1}
-                        aria-label="Previous page"
-                        icon={<ChevronLeft className="h-3.5 w-3.5" />}
-                      >
-                        Previous
-                      </Button>
-                      <span className="tabular-nums">
-                        Page {page} of {totalPages}
-                      </span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          setPage((current) =>
-                            Math.min(totalPages, current + 1),
-                          )
-                        }
-                        disabled={page >= totalPages}
-                        aria-label="Next page"
-                        icon={<ChevronRight className="h-3.5 w-3.5" />}
-                      >
-                        Next
-                      </Button>
-                    </div>
-                  </div>
+                  <DataTablePagination
+                    currentPage={safePage}
+                    pageSize={pageSize}
+                    totalRecords={filteredRows.length}
+                    totalPages={totalPages}
+                    onPageChange={setPage}
+                    onPageSizeChange={setPageSize}
+                    recordLabel="transactions"
+                    className="border-0 border-t border-border rounded-none px-3 py-2"
+                  />
                 )}
               </section>
             </>

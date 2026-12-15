@@ -147,10 +147,12 @@ export class PartnersService {
         billingStateCode: dto.billingStateCode || '',
         billingPincode: dto.billingPincode || '',
         billingAddresses:
-          dto.billingAddresses?.map(({ address, state, stateCode }) => ({
+          dto.billingAddresses?.map(({ address, state, stateCode, city, pincode }) => ({
             address,
             state,
             stateCode,
+            city: city || '',
+            pincode: pincode || '',
           })) || [],
         creditLimit: dto.creditLimit || 0,
         creditPeriodDays: dto.creditPeriodDays || 30,
@@ -182,10 +184,12 @@ export class PartnersService {
         billingState: dto.billingState,
         billingStateCode: dto.billingStateCode,
         billingPincode: dto.billingPincode,
-        billingAddresses: dto.billingAddresses?.map(({ address, state, stateCode }) => ({
+        billingAddresses: dto.billingAddresses?.map(({ address, state, stateCode, city, pincode }) => ({
           address,
           state,
           stateCode,
+          city: city || '',
+          pincode: pincode || '',
         })),
         creditLimit: dto.creditLimit,
         creditPeriodDays: dto.creditPeriodDays,

@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowDownUp, ExternalLink, Search } from 'lucide-react';
 import { ReportColumn } from '@/services/reports/types';
+import { DataTablePagination } from '@/components/ui/DataTablePagination';
 
 interface ReportTableProps {
   columns: ReportColumn[];
@@ -12,8 +13,6 @@ interface ReportTableProps {
   emptyMessage?: string;
   emptyHint?: string;
 }
-
-const PAGE_SIZE = 15;
 
 export function ReportTable({
   columns,
@@ -27,6 +26,7 @@ export function ReportTable({
   const [sortKey, setSortKey] = useState<string>('');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -44,18 +44,23 @@ export function ReportTable({
     return [...filtered].sort((a, b) => {
       const av = a[sortKey];
       const bv = b[sortKey];
+      let cmp = 0;
       if (typeof av === 'number' && typeof bv === 'number') {
-        return sortDir === 'asc' ? av - bv : bv - av;
+        cmp = sortDir === 'asc' ? av - bv : bv - av;
+      } else {
+        cmp =
+          sortDir === 'asc'
+            ? String(av ?? '').localeCompare(String(bv ?? ''))
+            : String(bv ?? '').localeCompare(String(av ?? ''));
       }
-      return sortDir === 'asc'
-        ? String(av ?? '').localeCompare(String(bv ?? ''))
-        : String(bv ?? '').localeCompare(String(av ?? ''));
+      if (cmp !== 0) return cmp;
+      return String(a.id ?? '').localeCompare(String(b.id ?? ''));
     });
   }, [filtered, sortKey, sortDir]);
 
-  const totalPages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const safePage = Math.min(page, totalPages);
-  const paged = sorted.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const paged = sorted.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const toggleSort = (key: string) => {
     if (sortKey === key) {
@@ -69,9 +74,21 @@ export function ReportTable({
 
   if (rows.length === 0) {
     return (
-      <div className="p-8 rounded-xl border border-dashed border-border bg-surface text-center">
-        <p className="text-sm font-semibold text-text-primary">{emptyMessage}</p>
-        {emptyHint && <p className="text-xs text-text-secondary mt-1 max-w-md mx-auto">{emptyHint}</p>}
+      <div className="space-y-3">
+        <div className="p-8 rounded-xl border border-dashed border-border bg-surface text-center">
+          <p className="text-sm font-semibold text-text-primary">{emptyMessage}</p>
+          {emptyHint && <p className="text-xs text-text-secondary mt-1 max-w-md mx-auto">{emptyHint}</p>}
+        </div>
+        <DataTablePagination
+          currentPage={safePage}
+          pageSize={pageSize}
+          totalRecords={sorted.length}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+          recordLabel="report rows"
+          className="print:hidden"
+        />
       </div>
     );
   }
@@ -193,29 +210,16 @@ export function ReportTable({
         </table>
       </div>
 
-      {totalPages > 1 && (
-        <div className="p-2.5 border-t border-border flex items-center justify-between text-xs print:hidden">
-          <button
-            type="button"
-            disabled={safePage <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="px-3 py-1 rounded-lg border border-border bg-surface disabled:opacity-40"
-          >
-            Previous
-          </button>
-          <span className="font-mono text-text-secondary">
-            Page {safePage} / {totalPages}
-          </span>
-          <button
-            type="button"
-            disabled={safePage >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            className="px-3 py-1 rounded-lg border border-border bg-surface disabled:opacity-40"
-          >
-            Next
-          </button>
-        </div>
-      )}
+      <DataTablePagination
+        currentPage={safePage}
+        pageSize={pageSize}
+        totalRecords={sorted.length}
+        totalPages={totalPages}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+        recordLabel="report rows"
+        className="border-0 border-t border-border rounded-none p-2.5 print:hidden"
+      />
     </div>
   );
 }

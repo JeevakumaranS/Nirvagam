@@ -117,8 +117,14 @@ function ReportsHomeContent() {
   );
   const { t } = useI18n();
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [recentIds, setRecentIds] = useState<string[]>([]);
   const [reviewOpen, setReviewOpen] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 180);
+    return () => clearTimeout(timer);
+  }, [search]);
   const [inventorySummary, setInventorySummary] = useState<{
     totalSkus: number;
     totalUnits: number;
@@ -177,7 +183,12 @@ function ReportsHomeContent() {
       const raw = localStorage.getItem(RECENT_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) setRecentIds(parsed);
+        if (Array.isArray(parsed)) {
+          const deduped = Array.from(
+            new Set(parsed.filter((id): id is string => typeof id === 'string')),
+          );
+          setRecentIds(deduped);
+        }
       }
     } catch {
       // Ignore storage errors
@@ -193,17 +204,18 @@ function ReportsHomeContent() {
   );
 
   const filteredReports = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return REPORT_REGISTRY.filter((r) => {
       if (activeGroup && r.group !== activeGroup.id) return false;
       if (!q) return true;
       return (
         r.title.toLowerCase().includes(q) ||
         r.description.toLowerCase().includes(q) ||
-        r.group.toLowerCase().includes(q)
+        r.group.toLowerCase().includes(q) ||
+        (r.keywords || []).some((kw) => kw.toLowerCase().includes(q))
       );
     });
-  }, [search, activeGroup]);
+  }, [debouncedSearch, activeGroup]);
 
   return (
     <div className="space-y-6">
@@ -253,7 +265,7 @@ function ReportsHomeContent() {
             onClick={() => setReviewOpen(true)}
             className="h-9 px-3 rounded-xl border border-border bg-surface hover:bg-surface-secondary text-xs font-medium text-text-primary shrink-0"
           >
-            Review Summary
+            Recently viewed
           </button>
         </div>
       </div>
@@ -342,11 +354,11 @@ function ReportsHomeContent() {
       )}
 
       {/* Recently Viewed Row */}
-      {!search.trim() && !activeGroup && recentReports.length > 0 && (
+      {!debouncedSearch.trim() && !activeGroup && recentReports.length > 0 && (
         <section className="space-y-2.5">
           <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-text-tertiary">
             <History className="w-3.5 h-3.5 text-accent" />
-            <span>Recently Viewed</span>
+            <span>Recently viewed</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {recentReports.slice(0, 4).map((report) => (
@@ -384,31 +396,41 @@ function ReportsHomeContent() {
         })
       )}
 
-      {/* Review Summary Modal */}
-      <Modal isOpen={reviewOpen} onClose={() => setReviewOpen(false)} title="Reports Architecture — Review Summary" maxWidth="2xl">
+      {/* Recently Viewed Modal */}
+      <Modal isOpen={reviewOpen} onClose={() => setReviewOpen(false)} title="Recently viewed" maxWidth="2xl">
         <div className="max-h-[70vh] overflow-y-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-surface-secondary text-[10px] uppercase text-text-tertiary border-b border-border">
-              <tr>
-                <th className="text-left px-3 py-2">Report</th>
-                <th className="text-left px-3 py-2">Decision</th>
-                <th className="text-left px-3 py-2">Reason</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {REPORT_REGISTRY.map((r) => (
-                <tr key={r.id}>
-                  <td className="px-3 py-2 font-medium text-text-primary">{r.title}</td>
-                  <td className="px-3 py-2">
-                    <Badge size="sm" variant={r.decision === 'Reused' ? 'accent' : r.decision === 'Merged' ? 'warning' : 'success'}>
-                      {r.decision}
-                    </Badge>
-                  </td>
-                  <td className="px-3 py-2 text-text-secondary">{r.decisionNote}</td>
+          {recentReports.length === 0 ? (
+            <p className="py-6 text-center text-xs text-text-secondary">
+              No recently viewed reports yet. Open any report to see it here.
+            </p>
+          ) : (
+            <table className="w-full text-xs">
+              <thead className="bg-surface-secondary text-[10px] uppercase text-text-tertiary border-b border-border">
+                <tr>
+                  <th className="text-left px-3 py-2">Report</th>
+                  <th className="text-left px-3 py-2">Group</th>
+                  <th className="text-left px-3 py-2">Description</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {recentReports.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-3 py-2 font-medium text-text-primary">
+                      <Link
+                        href={`/reports/${r.id}`}
+                        onClick={() => setReviewOpen(false)}
+                        className="text-accent hover:underline"
+                      >
+                        {r.title}
+                      </Link>
+                    </td>
+                    <td className="px-3 py-2 capitalize text-text-secondary">{r.group}</td>
+                    <td className="px-3 py-2 text-text-secondary">{r.description}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       </Modal>
     </div>

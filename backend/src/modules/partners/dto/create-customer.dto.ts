@@ -18,6 +18,19 @@ class CustomerBillingAddressDto {
   @IsString()
   @Matches(/^\d{2}$/)
   stateCode!: string;
+
+  @ApiProperty({ example: 'Coimbatore', required: false })
+  @IsString()
+  @IsOptional()
+  @MaxLength(30)
+  city?: string;
+
+  @ApiProperty({ example: '641012', required: false })
+  @IsString()
+  @ValidateIf((_object, value) => value !== undefined && value !== null && value !== '')
+  @Length(6, 6)
+  @Matches(/^\d{6}$/)
+  pincode?: string;
 }
 
 export class CreateCustomerDto {
@@ -85,7 +98,13 @@ export class CreateCustomerDto {
 
   @ApiProperty({
     required: false,
-    example: [{ address: 'Cross Cut Road', state: 'Tamil Nadu', stateCode: '33' }],
+    example: [{
+      address: 'Cross Cut Road',
+      state: 'Tamil Nadu',
+      stateCode: '33',
+      city: 'Coimbatore',
+      pincode: '641012',
+    }],
   })
   @IsArray()
   @ValidateNested({ each: true })

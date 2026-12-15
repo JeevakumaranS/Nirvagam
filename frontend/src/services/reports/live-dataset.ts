@@ -16,7 +16,7 @@ import {
 export interface ReportPaymentRecord {
   id: string;
   branchId: string;
-  type: 'CUSTOMER_RECEIPT' | 'SUPPLIER_DISBURSEMENT';
+  type: 'CUSTOMER_RECEIPT' | 'SUPPLIER_DISBURSEMENT' | 'CUSTOMER_REFUND';
   date: string;
   mode: PaymentMode;
   amount: number;

@@ -743,7 +743,7 @@ export default function CustomizationPage() {
               total: filteredUnits.length,
               onPageChange: setUnitPage,
               onPageSizeChange: setUnitPageSize,
-              pageSizeOptions: [10, 20, 50],
+              pageSizeOptions: [10, 25, 50, 100],
             }}
           />
         </section>
@@ -825,7 +825,7 @@ export default function CustomizationPage() {
               total: filteredCharges.length,
               onPageChange: setChargePage,
               onPageSizeChange: setChargePageSize,
-              pageSizeOptions: [10, 20, 50],
+              pageSizeOptions: [10, 25, 50, 100],
             }}
           />
         </section>

@@ -8,8 +8,6 @@ import {
   ArrowUpRight,
   CalendarDays,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Download,
   Eye,
   FileText,
@@ -39,6 +37,7 @@ import { formatINR, exportToCsv } from '@/components/accounting/format';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { useToast } from '@/components/ui/toast';
+import { DataTablePagination } from '@/components/ui/DataTablePagination';
 
 type Section = 'OVERVIEW' | 'TRANSACTIONS' | 'CATEGORIES' | 'RECURRING' | 'REPORTS';
 type TrendGranularity = 'daily' | 'weekly' | 'monthly' | 'yearly';
@@ -90,7 +89,6 @@ type Customer = { id: string; name: string; phone?: string; shippingStateCode?: 
 type InvoicePayment = { id?: string; amount: number | string; mode?: string; paymentDate?: string; createdAt?: string; reference?: string };
 type TaxRate = { id?: string; name?: string; rate: number | string };
 
-const PAGE_SIZE = 10;
 const INCOME_ENTRY_CATEGORY_NAMES = ['Sales Revenue', 'Service Income', 'Other Income'] as const;
 const invoiceTypes = [
   { value: InvoiceType.TAX_INVOICE, label: 'Tax invoice' },
@@ -224,6 +222,7 @@ export function IncomeManagementModule() {
   const [dateTo, setDateTo] = useState(today());
   const [sortBy, setSortBy] = useState<'date' | 'amount'>('date');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [invoiceModal, setInvoiceModal] = useState<Invoice | null>(null);
   const [invoicePayments, setInvoicePayments] = useState<InvoicePayment[]>([]);
   const [paymentLoading, setPaymentLoading] = useState(false);
@@ -368,8 +367,9 @@ export function IncomeManagementModule() {
     .sort((a, b) => sortBy === 'date'
       ? new Date(b.invoiceDate).getTime() - new Date(a.invoiceDate).getTime()
       : invoiceAmount(b) - invoiceAmount(a)), [invoices, dateFrom, dateTo, statusFilter, categoryFilter, paymentModeFilter, search, sortBy]);
-  const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-  const pagedRows = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  const safePage = Math.min(page, pageCount);
+  const pagedRows = rows.slice((safePage - 1) * pageSize, safePage * pageSize);
   useEffect(() => setPage(1), [dateFrom, dateTo, statusFilter, categoryFilter, paymentModeFilter, search, sortBy]);
 
   const trend = useMemo(() => {
@@ -767,7 +767,16 @@ export function IncomeManagementModule() {
                 <TableCell><Button variant="ghost" size="sm" icon={<Eye className="h-3.5 w-3.5" />} onClick={() => setInvoiceModal(invoice)}>View</Button></TableCell>
               </TableRow>) : <TableEmptyState message="No transactions found. Try changing the search, status, or date filters." />}</TableBody>
             </Table>
-            <div className="flex items-center justify-between border-t border-border px-4 py-3 text-xs text-text-secondary"><span>Page {page} of {pageCount}</span><div className="flex gap-1"><Button variant="outline" size="sm" disabled={page <= 1} icon={<ChevronLeft className="h-3.5 w-3.5" />} onClick={() => setPage((value) => Math.max(1, value - 1))}>Previous</Button><Button variant="outline" size="sm" disabled={page >= pageCount} onClick={() => setPage((value) => Math.min(pageCount, value + 1))}>Next <ChevronRight className="h-3.5 w-3.5" /></Button></div></div>
+            <DataTablePagination
+              currentPage={safePage}
+              pageSize={pageSize}
+              totalRecords={rows.length}
+              totalPages={pageCount}
+              onPageChange={setPage}
+              onPageSizeChange={setPageSize}
+              recordLabel="income transactions"
+              className="border-0 border-t border-border rounded-none px-4 py-3"
+            />
           </section>}
 
           {section === 'CATEGORIES' && <section className="overflow-hidden rounded-lg border border-border bg-surface">

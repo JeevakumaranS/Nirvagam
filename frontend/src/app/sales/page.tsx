@@ -7,6 +7,8 @@ import { BarcodeScannerModal } from "@/components/pos/BarcodeScannerModal";
 import { playPosBeep } from "@/services/pos/hardware";
 import { apiFetch } from "@/lib/api";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { DataTablePagination } from "@/components/ui/DataTablePagination";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -232,6 +234,11 @@ export default function SalesPage() {
   const [taxRates, setTaxRates] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 500);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [invoiceMeta, setInvoiceMeta] = useState({ total: 0, totalPages: 1 });
+  const invoicesAbortRef = useRef<AbortController | null>(null);
   const [docTypeFilter, setDocTypeFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [dateRange, setDateRange] = useState<DateRangeValue>({
@@ -459,20 +466,15 @@ export default function SalesPage() {
 
   const { toast } = useToast();
 
-  const loadData = async () => {
+  const loadMeta = useCallback(async () => {
     try {
-      setLoading(true);
-      const [invRes, custRes, prodRes, unitRes, taxRes, taxRateRes] =
-        await Promise.all([
-          apiFetch("/sales/invoices", { params: { search } }),
-          apiFetch("/customers"),
-          apiFetch("/products", { params: { limit: 200 } }),
-          apiFetch("/products/meta/units"),
-          apiFetch("/sales/tax-context"),
-          apiFetch("/products/meta/tax-rates"),
-        ]);
-
-      setInvoices(invRes?.data || []);
+      const [custRes, prodRes, unitRes, taxRes, taxRateRes] = await Promise.all([
+        apiFetch("/customers"),
+        apiFetch("/products", { params: { limit: 200 } }),
+        apiFetch("/products/meta/units"),
+        apiFetch("/sales/tax-context"),
+        apiFetch("/products/meta/tax-rates"),
+      ]);
       const loadedCustomers = custRes?.data || [];
       setCustomers((currentCustomers) => {
         const customersById = new Map(
@@ -489,16 +491,48 @@ export default function SalesPage() {
         Array.isArray(taxRateRes) ? taxRateRes : taxRateRes?.data || [],
       );
       setTaxContext(taxRes?.data || taxRes);
+    } catch {
+      // ignore meta error on background load; invoice fetch surfaces errors
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMeta();
+  }, [loadMeta]);
+
+  const loadData = useCallback(async () => {
+    invoicesAbortRef.current?.abort();
+    const controller = new AbortController();
+    invoicesAbortRef.current = controller;
+    try {
+      setLoading(true);
+      const invRes = await apiFetch("/sales/invoices", {
+        params: {
+          search: debouncedSearch.trim() || undefined,
+          page,
+          limit: pageSize,
+          ...(docTypeFilter !== "ALL" ? { invoiceType: docTypeFilter } : {}),
+        },
+        signal: controller.signal,
+      });
+
+      setInvoices(invRes?.data || []);
+      setInvoiceMeta({
+        total: invRes?.meta?.total ?? (invRes?.data?.length || 0),
+        totalPages: invRes?.meta?.totalPages ?? 1,
+      });
     } catch (err: any) {
+      if (err?.name === "AbortError") return;
       toast({ type: "error", title: "Error", message: err.message });
     } finally {
       setLoading(false);
     }
-  };
+  }, [debouncedSearch, page, pageSize, docTypeFilter, toast]);
 
   useEffect(() => {
-    loadData();
-  }, [search]);
+    void loadData();
+    return () => invoicesAbortRef.current?.abort();
+  }, [loadData]);
 
   useAutoRefresh(loadData, { enabled: !isDrawerOpen });
 
@@ -2672,7 +2706,10 @@ export default function SalesPage() {
           <Input
             placeholder="Filter by invoice # or customer..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setPage(1);
+              setSearch(e.target.value);
+            }}
             prefixIcon={<Search className="w-3.5 h-3.5" />}
           />
         </div>
@@ -2680,7 +2717,10 @@ export default function SalesPage() {
           <SearchableSelect
             aria-label="Filter by document type"
             value={docTypeFilter}
-            onChange={(val) => setDocTypeFilter(val)}
+            onChange={(val) => {
+              setPage(1);
+              setDocTypeFilter(val);
+            }}
             options={SALES_FILTER_DOC_TYPE_OPTIONS}
             searchPlaceholder="Search document type..."
           />
@@ -2689,7 +2729,10 @@ export default function SalesPage() {
           <SearchableSelect
             aria-label="Filter by status"
             value={statusFilter}
-            onChange={(val) => setStatusFilter(val)}
+            onChange={(val) => {
+              setPage(1);
+              setStatusFilter(val);
+            }}
             options={[
               ...SALES_FILTER_STATUS_OPTIONS,
               { value: "OVERDUE", label: "Overdue (Derived)", group: "Payment Status" },
@@ -2699,7 +2742,10 @@ export default function SalesPage() {
         </div>
         <DateRangeCalendar
           value={dateRange}
-          onChange={setDateRange}
+          onChange={(nextRange) => {
+            setPage(1);
+            setDateRange(nextRange);
+          }}
           placeholder="Date range"
           className="w-52"
         />
@@ -2721,6 +2767,8 @@ export default function SalesPage() {
             variant="ghost"
             onClick={() => {
               setSearch("");
+              setPage(1);
+              setPage(1);
               setDocTypeFilter("ALL");
               setStatusFilter("ALL");
               setDateRange({ startDate: "", endDate: "" });
@@ -2792,9 +2840,12 @@ export default function SalesPage() {
                 return (
                   <TableRow key={inv.id}>
                     <TableCell>
-                      <div className="font-mono text-accent font-semibold">
+                      <Link
+                        href={`/sales/${inv.id}`}
+                        className="inline-block font-mono text-accent font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
+                      >
                         {inv.invoiceNumber}
-                      </div>
+                      </Link>
                       <div className="text-[10px] text-text-tertiary">
                         {String(inv.invoiceType).replace(/_/g, " ")}
                       </div>
@@ -3209,6 +3260,19 @@ export default function SalesPage() {
           </TableBody>
         </Table>
       )}
+
+      <DataTablePagination
+        currentPage={page}
+        pageSize={pageSize}
+        totalRecords={invoiceMeta.total}
+        totalPages={invoiceMeta.totalPages}
+        onPageChange={setPage}
+        onPageSizeChange={(nextSize) => {
+          setPage(1);
+          setPageSize(nextSize);
+        }}
+        recordLabel="sales documents"
+      />
 
       <Drawer
         isOpen={Boolean(paymentInvoice)}

@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
+import { DataTablePagination } from "@/components/ui/DataTablePagination";
 import {
   Table,
   TableBody,
@@ -77,10 +78,9 @@ function PurchasesPageInner() {
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [dateFilter, setDateFilter] = useState<string>("ALL");
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [convertingId, setConvertingId] = useState<string | null>(null);
-  const pageSize = 10;
-
   const [rows, setRows] = useState<any[]>([]);
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
@@ -232,7 +232,7 @@ function PurchasesPageInner() {
   const paginatedRows = useMemo(() => {
     const start = (safePage - 1) * pageSize;
     return filteredRows.slice(start, start + pageSize);
-  }, [filteredRows, safePage]);
+  }, [filteredRows, safePage, pageSize]);
 
   const openNewDoc = (
     kind: PurchaseDocKind,
@@ -951,46 +951,16 @@ function PurchasesPageInner() {
           </Table>
         )}
 
-        {/* Footer Pagination */}
-        <div className="px-4 py-3 border-t border-border/70 bg-surface-secondary/20 flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
-          <div className="tabular-nums">
-            {filteredRows.length === 0
-              ? "0 records"
-              : `Showing ${(safePage - 1) * pageSize + 1}–${Math.min(
-                  safePage * pageSize,
-                  filteredRows.length,
-                )} of ${filteredRows.length} records`}
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="tabular-nums">
-              Page {safePage} of {totalPages}
-            </span>
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={safePage <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                icon={<ChevronLeft className="w-3.5 h-3.5" />}
-                className="h-8 px-2.5"
-              >
-                Prev
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={safePage >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="h-8 px-2.5"
-              >
-                <span>Next</span>
-                <ChevronRight className="w-3.5 h-3.5 ml-1" />
-              </Button>
-            </div>
-          </div>
-        </div>
+        <DataTablePagination
+          currentPage={safePage}
+          pageSize={pageSize}
+          totalRecords={filteredRows.length}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+          recordLabel="purchase documents"
+          className="border-0 border-t border-border/70 rounded-none bg-surface-secondary/20 shadow-none"
+        />
       </div>
 
       {/* Print Voucher Modal */}

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { resolvePresetRange } from '@/services/reports/date-utils';
@@ -16,6 +16,9 @@ const RECENT_STORAGE_KEY = 'nirvagam_recent_reports_v1';
 
 export default function DynamicReportPage() {
   const params = useParams<{ reportId: string }>();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const reportId = params?.reportId || 'sales-summary';
 
   const meta = useMemo(
@@ -24,20 +27,54 @@ export default function DynamicReportPage() {
   );
 
   const [filters, setFilters] = useState<ReportFilterState>(() => {
-    const range = resolvePresetRange('THIS_FY');
+    const presetParam = searchParams.get('preset') as ReportFilterState['preset'] | null;
+    const preset = presetParam || 'THIS_FY';
+    const range = resolvePresetRange(preset);
+    const from = searchParams.get('from') || range.from;
+    const to = searchParams.get('to') || range.to;
+    const periodParam = searchParams.get('period') as ReportFilterState['period'] | null;
+    const topBottomParam = searchParams.get('topBottom') as ReportFilterState['topBottom'] | null;
+    const valuationParam = searchParams.get('valuationMethod') as ReportFilterState['valuationMethod'] | null;
+    const deadDaysRaw = Number(searchParams.get('deadStockDays') || 60);
+    const deadStockDays: ReportFilterState['deadStockDays'] =
+      deadDaysRaw === 30 || deadDaysRaw === 60 || deadDaysRaw === 90 || deadDaysRaw === 180
+        ? deadDaysRaw
+        : 60;
     return {
-      preset: 'THIS_FY',
-      ...range,
-      branchId: 'ALL',
-      period: reportId === 'purchase-summary' ? 'MONTHLY' : 'DAILY',
-      topBottom: 'ALL',
-      accountId: '',
-      bankAccountId: '',
-      productId: 'ALL',
-      valuationMethod: 'AVERAGE',
-      deadStockDays: 60,
+      preset,
+      from,
+      to,
+      branchId: searchParams.get('branchId') || 'ALL',
+      period: periodParam || (reportId === 'purchase-summary' ? 'MONTHLY' : 'DAILY'),
+      topBottom: topBottomParam || 'ALL',
+      accountId: searchParams.get('accountId') || '',
+      bankAccountId: searchParams.get('bankAccountId') || '',
+      productId: searchParams.get('productId') || 'ALL',
+      valuationMethod: valuationParam || 'AVERAGE',
+      deadStockDays,
     };
   });
+
+  useEffect(() => {
+    const next = new URLSearchParams();
+    next.set('preset', filters.preset);
+    next.set('from', filters.from);
+    next.set('to', filters.to);
+    if (filters.branchId && filters.branchId !== 'ALL') next.set('branchId', filters.branchId);
+    if (filters.period) next.set('period', filters.period);
+    if (filters.topBottom && filters.topBottom !== 'ALL') next.set('topBottom', filters.topBottom);
+    if (filters.accountId) next.set('accountId', filters.accountId);
+    if (filters.bankAccountId) next.set('bankAccountId', filters.bankAccountId);
+    if (filters.productId && filters.productId !== 'ALL') next.set('productId', filters.productId);
+    if (filters.valuationMethod && filters.valuationMethod !== 'AVERAGE') {
+      next.set('valuationMethod', filters.valuationMethod);
+    }
+    if (filters.deadStockDays && filters.deadStockDays !== 60) {
+      next.set('deadStockDays', String(filters.deadStockDays));
+    }
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }, [filters, pathname, router]);
 
   const [result, setResult] = useState<ReportResult | null>(null);
   const [loading, setLoading] = useState(true);

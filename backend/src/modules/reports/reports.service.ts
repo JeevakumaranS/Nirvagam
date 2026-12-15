@@ -113,15 +113,29 @@ export class ReportsService {
     ] = await Promise.all([
       this.prisma.branch.findMany({
         where: branchScope,
-        select: { id: true, name: true, code: true },
+        select: { id: true, name: true, code: true, stateCode: true },
       }),
       this.prisma.customer.findMany({
         where: { businessId },
-        select: { id: true, name: true, phone: true, openingBalance: true },
+        select: {
+          id: true,
+          name: true,
+          phone: true,
+          gstin: true,
+          billingStateCode: true,
+          openingBalance: true,
+        },
       }),
       this.prisma.supplier.findMany({
         where: { businessId },
-        select: { id: true, name: true, phone: true, gstin: true, openingBalance: true },
+        select: {
+          id: true,
+          name: true,
+          phone: true,
+          gstin: true,
+          stateCode: true,
+          openingBalance: true,
+        },
       }),
       this.prisma.product.findMany({
         where: { businessId, isActive: true },
@@ -147,7 +161,12 @@ export class ReportsService {
           invoiceType: { in: SALES_REPORT_DOCUMENT_TYPES },
         },
         include: {
-          customer: { select: { name: true } },
+          customer: { select: { name: true, gstin: true, billingStateCode: true } },
+          allocations: {
+            include: {
+              payment: { select: { mode: true, type: true } },
+            },
+          },
           items: {
             include: {
               variant: {
@@ -253,8 +272,17 @@ export class ReportsService {
       }),
     ]);
 
-    const productRows = products.flatMap((product) =>
-      product.variants.map((variant) => {
+    const productRows = products.flatMap((product) => {
+      const variants = product.hasVariants
+        ? (() => {
+            const combo = product.variants.filter((v) => Boolean(v.combinationKey));
+            return combo.length > 0 ? combo : product.variants;
+          })()
+        : (() => {
+            const std = product.variants.find((v) => v.name === 'Standard');
+            return std ? [std] : product.variants.slice(0, 1);
+          })();
+      return variants.map((variant) => {
         const branchStock: Record<string, number> = {};
         let weightedCost = 0;
         let totalStock = 0;
@@ -282,20 +310,27 @@ export class ReportsService {
           branchStock,
           batches: [],
         };
-      }),
-    );
+      });
+    });
 
     const salesRows = salesInvoices.map((invoice) => ({
       id: invoice.id,
       billNumber: invoice.invoiceNumber,
       date: invoice.invoiceDate.toISOString(),
+      dueDate: invoice.dueDate ? invoice.dueDate.toISOString().slice(0, 10) : undefined,
       branchId: invoice.branchId,
       cashierName: 'Not recorded',
       shiftId: '',
       customerId: invoice.customerId,
+      status: invoice.documentStatus,
+      pricesIncludeTax: invoice.pricesIncludeTax,
+      placeOfSupplyCode: invoice.customer?.billingStateCode || undefined,
       grandTotal: Number(invoice.grandTotal || 0),
       taxableAmount: Number(invoice.taxableAmount || 0),
       discountAmount: Number(invoice.discountAmount || 0),
+      cgstAmount: Number(invoice.cgstAmount || 0),
+      sgstAmount: Number(invoice.sgstAmount || 0),
+      igstAmount: Number(invoice.igstAmount || 0),
       taxAmount: Number(invoice.totalTax || 0),
       paidAmount: Number(invoice.paidAmount || 0),
       additionalCharges: Number(invoice.additionalCharges || 0),
@@ -305,8 +340,14 @@ export class ReportsService {
         rate: Number(item.unitPrice || 0),
         discount: Number(item.discountAmount || 0),
         taxRate: Number(item.gstRate || 0),
+        hsnCode: (item as any).hsnCode || undefined,
       })),
-      payments: [],
+      payments: (invoice.allocations || [])
+        .filter((a) => a.payment && Number(a.amount || 0) > 0)
+        .map((a) => ({
+          mode: a.payment.mode as 'CASH' | 'UPI' | 'CARD' | 'BANK',
+          amount: Number(a.amount || 0),
+        })),
       isReturn: SALES_CREDIT_DOCUMENT_TYPES.has(invoice.invoiceType),
       originalBillNumber: undefined,
       refundReason: undefined,
@@ -378,6 +419,7 @@ export class ReportsService {
         id: branch.id,
         name: branch.name,
         code: branch.code,
+        stateCode: branch.stateCode,
         warehouseName: '',
       })),
       products: productRows,
@@ -385,6 +427,8 @@ export class ReportsService {
         id: customer.id,
         name: customer.name,
         phone: customer.phone,
+        gstin: customer.gstin || '',
+        stateCode: customer.billingStateCode || '',
         openingBalance: Number(customer.openingBalance || 0),
       })),
       suppliers: suppliers.map((supplier) => ({
@@ -392,6 +436,7 @@ export class ReportsService {
         name: supplier.name,
         phone: supplier.phone,
         gstin: supplier.gstin || '',
+        stateCode: supplier.stateCode || '',
         openingBalance: Number(supplier.openingBalance || 0),
       })),
       accounts: accounts.map((account) => ({

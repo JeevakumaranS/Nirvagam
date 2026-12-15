@@ -8,10 +8,22 @@ export interface SwitchProps {
   onChange: (checked: boolean) => void;
   disabled?: boolean;
   label?: string;
+  ariaLabel?: string;
+  ariaControls?: string;
+  ariaLive?: 'off' | 'polite' | 'assertive';
   className?: string;
 }
 
-export function Switch({ checked, onChange, disabled, label, className }: SwitchProps) {
+export function Switch({
+  checked,
+  onChange,
+  disabled,
+  label,
+  ariaLabel,
+  ariaControls,
+  ariaLive,
+  className,
+}: SwitchProps) {
   return (
     <label
       className={clsx(
@@ -26,7 +38,9 @@ export function Switch({ checked, onChange, disabled, label, className }: Switch
         checked={checked}
         disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
-        aria-label={label || 'Toggle'}
+        aria-checked={checked}
+        aria-controls={ariaControls}
+        aria-label={ariaLabel || label || 'Toggle'}
         className="sr-only peer"
       />
       <span
@@ -44,7 +58,11 @@ export function Switch({ checked, onChange, disabled, label, className }: Switch
           )}
         />
       </span>
-      {label && <span className="text-sm text-text-primary font-medium">{label}</span>}
+      {label && (
+        <span aria-live={ariaLive} className="text-sm text-text-primary font-medium">
+          {label}
+        </span>
+      )}
     </label>
   );
 }

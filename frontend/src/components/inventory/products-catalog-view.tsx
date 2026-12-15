@@ -1,36 +1,59 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { formatUnitQuantity } from "@nirvagam/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { DataTablePagination } from "@/components/ui/DataTablePagination";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Activity,
   AlertCircle,
-  AlertTriangle,
-  Boxes,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
-  Eye,
   Layers,
   LayoutGrid,
-  MoreHorizontal,
+  Loader2,
   Package,
-  Pencil,
   Plus,
   RefreshCw,
   Search,
-  Trash2,
   X,
 } from "lucide-react";
+import {
+  InventorySortField,
+  PRODUCT_COLUMNS,
+  ProductColumnDef,
+  SortOrder,
+  StockStatusKey,
+  formatInrCurrency,
+  formatPriceRange,
+  getActiveVariants,
+  getColumnAriaSort,
+  getNextSortState,
+  getParentGstDisplay,
+  getParentStockStatus,
+  getStockStatusLabel,
+  getVariantStockStatus,
+  isZeroGstRate,
+  normalizeUnitLabel,
+} from "./inventory-table-utils";
+import {
+  GstCell,
+  PriceCell,
+  ProductCell,
+  RowActions,
+  SkuCell,
+  StatusBadge,
+  StockCell,
+} from "./products-table-cells";
 
 export type ProductsViewMode = "grouped" | "flat";
-export type StockStatusKey = "IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK";
+export type { InventorySortField, SortOrder, StockStatusKey };
 
 export interface PaginationMeta {
   total: number;
@@ -41,17 +64,86 @@ export interface PaginationMeta {
   hasPrevPage: boolean;
 }
 
+export { PRODUCT_COLUMNS };
+export type { ProductColumnDef };
+
+export interface SortableHeaderProps {
+  column: ProductColumnDef;
+  sortBy: InventorySortField;
+  sortOrder: SortOrder;
+  onSort: (field: InventorySortField) => void;
+  className?: string;
+}
+
+export function SortableHeader({
+  column,
+  sortBy,
+  sortOrder,
+  onSort,
+  className = "",
+}: SortableHeaderProps) {
+  const isActive = Boolean(column.sortField && sortBy === column.sortField);
+  const ariaSort = getColumnAriaSort(column, sortBy, sortOrder);
+  const alignClass =
+    column.align === "right"
+      ? "text-right"
+      : column.align === "center"
+        ? "text-center"
+        : "text-left";
+  const flexAlign =
+    column.align === "right"
+      ? "justify-end"
+      : column.align === "center"
+        ? "justify-center"
+        : "justify-start";
+
+  const icon = !isActive ? (
+    <ArrowUpDown className="h-3 w-3 text-text-tertiary" aria-hidden="true" />
+  ) : sortOrder === "asc" ? (
+    <ArrowUp className="h-3 w-3 text-accent" aria-hidden="true" />
+  ) : (
+    <ArrowDown className="h-3 w-3 text-accent" aria-hidden="true" />
+  );
+
+  return (
+    <th
+      aria-sort={ariaSort}
+      className={`px-2.5 py-2.5 whitespace-nowrap ${alignClass} ${className}`}
+    >
+      {column.sortable && column.sortField ? (
+        <button
+          type="button"
+          onClick={() => onSort(column.sortField!)}
+          className={`inline-flex items-center gap-1 uppercase tracking-wider hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded ${flexAlign}`}
+        >
+          <span>{column.label}</span>
+          {icon}
+        </button>
+      ) : (
+        <span>{column.label}</span>
+      )}
+    </th>
+  );
+}
+
 interface ProductsCatalogViewProps {
   products: any[];
   taxRates: any[];
   loading: boolean;
+  isFetching?: boolean;
+  isSearchFetching?: boolean;
   error?: string | null;
   search: string;
   onSearchChange: (value: string) => void;
+  sortBy: InventorySortField;
+  sortOrder: SortOrder;
+  onSortChange: (field: InventorySortField, order: SortOrder) => void;
   pageMeta: PaginationMeta;
   pageSize: number;
   onPageChange: (page: number) => void;
   onPageSizeChange: (size: number) => void;
+  viewMode?: ProductsViewMode;
+  onViewModeChange?: (mode: ProductsViewMode) => void;
   onRetry: () => void;
   onAddProduct: () => void;
   canCreate?: boolean;
@@ -62,29 +154,6 @@ interface ProductsCatalogViewProps {
   onViewStockLevels: (skuOrSearch: string) => void;
   onViewStockMovements: (skuOrSearch: string) => void;
 }
-
-const formatMoney = (n: any) =>
-  `₹${Number(n || 0).toLocaleString("en-IN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-
-const formatRangeBound = (n: number) => {
-  const num = Number(n || 0);
-  const isWhole = Math.abs(num - Math.round(num)) < 0.005;
-  return `₹${num.toLocaleString("en-IN", {
-    minimumFractionDigits: isWhole ? 0 : 2,
-    maximumFractionDigits: isWhole ? 0 : 2,
-  })}`;
-};
-
-const formatPriceRange = (values: number[]): string => {
-  if (!values.length) return "—";
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  if (Math.abs(max - min) < 0.005) return formatMoney(min);
-  return `${formatRangeBound(min)} – ${formatRangeBound(max)}`;
-};
 
 const formatVariantAttributes = (variant: any): string => {
   if (Array.isArray(variant?.attributes) && variant.attributes.length > 0) {
@@ -97,97 +166,56 @@ const formatVariantAttributes = (variant: any): string => {
   return raw.replace(/\s*[,|/]\s*/g, " · ");
 };
 
-const getActiveVariants = (product: any): any[] => {
-  const all = product.variants || [];
-  if (product.hasVariants) {
-    const combo = all.filter((v: any) => v.combinationKey);
-    return combo.length ? combo : all;
-  }
-  const std = all.find((v: any) => v.name === "Standard");
-  return std ? [std] : all.slice(0, 1);
-};
-
-const getVariantStockStatus = (variant: any, product: any): StockStatusKey => {
-  const stock = Number(variant?.totalStock || 0);
-  if (stock <= 0) return "OUT_OF_STOCK";
-  const min = Number(variant?.minStockLevel ?? product?.minStockLevel ?? 0);
-  if (variant?.isLowStock || (min > 0 && stock <= min)) return "LOW_STOCK";
-  return "IN_STOCK";
-};
-
-const getParentStockStatus = (product: any): StockStatusKey => {
-  const total = Number(product?.totalStock || 0);
-  if (total <= 0) return "OUT_OF_STOCK";
-  if (product.hasVariants) {
-    const variants = getActiveVariants(product);
-    const totalMin = variants.reduce(
-      (sum: number, v: any) =>
-        sum + Number(v.minStockLevel ?? product.minStockLevel ?? 0),
-      0,
-    );
-    if (totalMin > 0 && total <= totalMin) return "LOW_STOCK";
-    return "IN_STOCK";
-  }
-  const min = Number(product?.minStockLevel || 0);
-  if (product?.isLowStock || (min > 0 && total <= min)) return "LOW_STOCK";
-  return "IN_STOCK";
-};
-
 const StockStatusBadge = ({ status }: { status: StockStatusKey }) => {
+  const label = getStockStatusLabel(status);
   if (status === "OUT_OF_STOCK") {
     return (
-      <Badge size="sm" variant="danger">
-        Out of Stock
+      <Badge size="sm" variant="danger" className="min-w-[84px] justify-center whitespace-nowrap">
+        {label}
       </Badge>
     );
   }
   if (status === "LOW_STOCK") {
     return (
-      <Badge size="sm" variant="warning">
-        Low Stock
+      <Badge size="sm" variant="warning" className="min-w-[84px] justify-center whitespace-nowrap">
+        {label}
       </Badge>
     );
   }
   return (
-    <Badge size="sm" variant="success">
-      In Stock
+    <Badge size="sm" variant="success" className="min-w-[84px] justify-center whitespace-nowrap">
+      {label}
     </Badge>
   );
 };
 
-const getParentGstDisplay = (product: any) => {
-  const variants = getActiveVariants(product);
-  const rates = variants
-    .map((v: any) => v.taxRate?.name || (v.taxRate?.rate != null ? `${v.taxRate.rate}%` : null))
-    .filter(Boolean);
-  const unique = Array.from(new Set(rates));
-  if (unique.length > 1) {
-    return { label: "Multiple Rates", sub: `${unique.length} GST slabs` };
-  }
-  if (unique.length === 1) {
-    const v = variants[0];
-    return {
-      label: unique[0] as string,
-      sub: v?.isTaxInclusive ? "Inclusive" : "Exclusive",
-    };
-  }
-  return {
-    label: product.taxRate?.name || "—",
-    sub: "",
-  };
-};
+function matchesVariantQuery(variant: any, q: string): boolean {
+  if (!q) return false;
+  return (
+    String(variant?.sku || "").toLowerCase().includes(q) ||
+    String(variant?.barcode || "").toLowerCase().includes(q) ||
+    String(variant?.attributeSearch || variant?.name || "").toLowerCase().includes(q)
+  );
+}
 
 export function ProductsCatalogView({
   products,
   taxRates,
   loading,
+  isFetching = false,
+  isSearchFetching = false,
   error,
   search,
   onSearchChange,
+  sortBy,
+  sortOrder,
+  onSortChange,
   pageMeta,
   pageSize,
   onPageChange,
   onPageSizeChange,
+  viewMode: controlledViewMode,
+  onViewModeChange,
   onRetry,
   onAddProduct,
   canCreate = true,
@@ -198,32 +226,66 @@ export function ProductsCatalogView({
   onViewStockLevels,
   onViewStockMovements,
 }: ProductsCatalogViewProps) {
-  const [viewMode, setViewMode] = useState<ProductsViewMode>("grouped");
+  const [internalViewMode, setInternalViewMode] = useState<ProductsViewMode>("grouped");
+  const viewMode = controlledViewMode ?? internalViewMode;
+  const setViewMode = (nextMode: ProductsViewMode) => {
+    if (onViewModeChange) onViewModeChange(nextMode);
+    else setInternalViewMode(nextMode);
+  };
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
+  const [openGstId, setOpenGstId] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState("ALL");
   const [gstFilter, setGstFilter] = useState("ALL");
   const [stockFilter, setStockFilter] = useState("ALL");
   const [typeFilter, setTypeFilter] = useState("ALL");
-  const [sortBy, setSortBy] = useState<
-    | "name_asc"
-    | "name_desc"
-    | "stock_desc"
-    | "stock_asc"
-    | "price_desc"
-    | "price_asc"
-    | "sku_asc"
-  >("name_asc");
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [menuPos, setMenuPos] = useState<{
     top: number;
     left: number;
     openUp: boolean;
   } | null>(null);
+  const [searchInput, setSearchInput] = useState(search);
+  const searchDebounceRef = useRef<number | null>(null);
+  const lastCommittedSearchRef = useRef(search);
 
-  // Close action menus on outside click or scroll
   useEffect(() => {
-    if (!openMenuId) return;
-    const close = () => setOpenMenuId(null);
+    if (search !== lastCommittedSearchRef.current) {
+      lastCommittedSearchRef.current = search;
+      setSearchInput(search);
+    }
+  }, [search]);
+
+  useEffect(() => {
+    return () => {
+      if (searchDebounceRef.current) window.clearTimeout(searchDebounceRef.current);
+    };
+  }, []);
+
+  const commitSearch = (nextVal: string, immediate = false) => {
+    setSearchInput(nextVal);
+    if (searchDebounceRef.current) {
+      window.clearTimeout(searchDebounceRef.current);
+      searchDebounceRef.current = null;
+    }
+    if (immediate) {
+      lastCommittedSearchRef.current = nextVal;
+      onSearchChange(nextVal);
+      return;
+    }
+    searchDebounceRef.current = window.setTimeout(() => {
+      searchDebounceRef.current = null;
+      lastCommittedSearchRef.current = nextVal;
+      onSearchChange(nextVal);
+    }, 320);
+  };
+
+  // Close action menus and GST popovers on outside click or scroll
+  useEffect(() => {
+    if (!openMenuId && !openGstId) return;
+    const close = () => {
+      setOpenMenuId(null);
+      setOpenGstId(null);
+    };
     window.addEventListener("click", close);
     window.addEventListener("scroll", close, true);
     window.addEventListener("resize", close);
@@ -232,7 +294,7 @@ export function ProductsCatalogView({
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("resize", close);
     };
-  }, [openMenuId]);
+  }, [openMenuId, openGstId]);
 
   // Unique category options derived from loaded catalog
   const categoryOptions = useMemo(() => {
@@ -243,26 +305,24 @@ export function ProductsCatalogView({
     return Array.from(names).sort((a, b) => a.localeCompare(b));
   }, [products]);
 
-  // Auto-expand parents whose variants match the active search query
+  const isPending = searchInput.trim() !== search.trim() || isFetching;
+  const activeQuery = search.trim().toLowerCase();
+
+  // Auto-expand parents whose variants match the active search query, and collapse when cleared
   useEffect(() => {
-    const q = search.trim().toLowerCase();
-    if (!q || viewMode !== "grouped") return;
+    if (!activeQuery || viewMode !== "grouped") {
+      setExpandedIds([]);
+      return;
+    }
     const matchedParents = products
       .filter((p) => {
         if (!p.hasVariants) return false;
         const variants = getActiveVariants(p);
-        return variants.some(
-          (v) =>
-            String(v.sku || "").toLowerCase().includes(q) ||
-            String(v.barcode || "").toLowerCase().includes(q) ||
-            String(v.attributeSearch || v.name || "").toLowerCase().includes(q),
-        );
+        return variants.some((v) => matchesVariantQuery(v, activeQuery));
       })
       .map((p) => p.id);
-    if (matchedParents.length > 0) {
-      setExpandedIds((prev) => Array.from(new Set([...prev, ...matchedParents])));
-    }
-  }, [search, products, viewMode]);
+    setExpandedIds(matchedParents);
+  }, [activeQuery, products, viewMode]);
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -303,30 +363,8 @@ export function ProductsCatalogView({
       return true;
     });
 
-    return [...list].sort((a, b) => {
-      const aVariants = getActiveVariants(a);
-      const bVariants = getActiveVariants(b);
-      const aPrice = aVariants[0]?.retailPrice ?? 0;
-      const bPrice = bVariants[0]?.retailPrice ?? 0;
-      switch (sortBy) {
-        case "name_desc":
-          return String(b.name || "").localeCompare(String(a.name || ""));
-        case "stock_desc":
-          return Number(b.totalStock || 0) - Number(a.totalStock || 0);
-        case "stock_asc":
-          return Number(a.totalStock || 0) - Number(b.totalStock || 0);
-        case "price_desc":
-          return Number(bPrice) - Number(aPrice);
-        case "price_asc":
-          return Number(aPrice) - Number(bPrice);
-        case "sku_asc":
-          return String(a.sku || "").localeCompare(String(b.sku || ""));
-        case "name_asc":
-        default:
-          return String(a.name || "").localeCompare(String(b.name || ""));
-      }
-    });
-  }, [products, search, typeFilter, categoryFilter, gstFilter, stockFilter, sortBy]);
+    return list;
+  }, [products, search, typeFilter, categoryFilter, gstFilter, stockFilter]);
 
   const flatRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -356,44 +394,46 @@ export function ProductsCatalogView({
       });
     });
 
-    return rows.sort((a, b) => {
-      switch (sortBy) {
-        case "name_desc":
-          return String(b.product.name || "").localeCompare(
-            String(a.product.name || ""),
-          );
-        case "stock_desc":
-          return (
-            Number(b.variant.totalStock || 0) -
-            Number(a.variant.totalStock || 0)
-          );
-        case "stock_asc":
-          return (
-            Number(a.variant.totalStock || 0) -
-            Number(b.variant.totalStock || 0)
-          );
-        case "price_desc":
-          return (
-            Number(b.variant.retailPrice || 0) -
-            Number(a.variant.retailPrice || 0)
-          );
-        case "price_asc":
-          return (
-            Number(a.variant.retailPrice || 0) -
-            Number(b.variant.retailPrice || 0)
-          );
-        case "sku_asc":
-          return String(a.variant.sku || "").localeCompare(
-            String(b.variant.sku || ""),
-          );
-        case "name_asc":
-        default:
-          return String(a.product.name || "").localeCompare(
-            String(b.product.name || ""),
-          );
+    const dir = sortOrder === "desc" ? -1 : 1;
+    rows.sort((a, b) => {
+      let cmp = 0;
+      if (sortBy === "sku") {
+        cmp = String(a.variant.sku || a.product.sku || "").localeCompare(
+          String(b.variant.sku || b.product.sku || ""),
+        );
+      } else if (sortBy === "name") {
+        const aName = a.product.hasVariants
+          ? String(a.variant.attributeSearch || a.variant.name || a.product.name || "")
+          : String(a.product.name || "");
+        const bName = b.product.hasVariants
+          ? String(b.variant.attributeSearch || b.variant.name || b.product.name || "")
+          : String(b.product.name || "");
+        cmp = aName.localeCompare(bName);
+      } else if (sortBy === "purchasePrice") {
+        cmp = Number(a.variant.purchasePrice || 0) - Number(b.variant.purchasePrice || 0);
+      } else if (sortBy === "mrp") {
+        cmp = Number(a.variant.mrp || 0) - Number(b.variant.mrp || 0);
+      } else if (sortBy === "retailPrice") {
+        cmp = Number(a.variant.retailPrice || 0) - Number(b.variant.retailPrice || 0);
+      } else if (sortBy === "totalStock") {
+        cmp = Number(a.variant.totalStock || 0) - Number(b.variant.totalStock || 0);
       }
+      if (cmp !== 0) return cmp * dir;
+      return (
+        String(a.variant.sku || "").localeCompare(String(b.variant.sku || "")) ||
+        String(a.variant.id || "").localeCompare(String(b.variant.id || ""))
+      );
     });
-  }, [filteredProducts, gstFilter, stockFilter, search, sortBy]);
+    return rows;
+  }, [filteredProducts, gstFilter, stockFilter, search, sortBy, sortOrder]);
+
+  const isSearchSpinnerActive = searchInput.trim() !== search.trim() || isSearchFetching;
+
+  const handleHeaderSort = (field: InventorySortField) => {
+    const next = getNextSortState(sortBy, sortOrder, field);
+    onSortChange(next.sortBy, next.sortOrder);
+    onPageChange(1);
+  };
 
   const hasActiveFilters =
     Boolean(search.trim()) ||
@@ -401,16 +441,17 @@ export function ProductsCatalogView({
     gstFilter !== "ALL" ||
     stockFilter !== "ALL" ||
     typeFilter !== "ALL" ||
-    sortBy !== "name_asc";
+    sortBy !== "sku" ||
+    sortOrder !== "asc";
 
   const clearFilters = () => {
     onSearchChange("");
+    onSortChange("sku", "asc");
     onPageChange(1);
     setCategoryFilter("ALL");
     setGstFilter("ALL");
     setStockFilter("ALL");
     setTypeFilter("ALL");
-    setSortBy("name_asc");
   };
 
   const toggleExpand = (id: string) => {
@@ -419,126 +460,29 @@ export function ProductsCatalogView({
     );
   };
 
-  const renderParentActionsMenu = (product: any) => {
-    const isOpen = openMenuId === `p-${product.id}`;
-    return (
-      <div className="relative inline-flex items-center justify-end gap-1">
-        {canEdit && <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => onEditProduct(product)}
-          className="h-7 px-2.5 text-xs"
-        >
-          <Pencil className="mr-1 h-3 w-3" />
-          Edit
-        </Button>}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (isOpen) {
-              setOpenMenuId(null);
-              return;
-            }
-            const rect = e.currentTarget.getBoundingClientRect();
-            const menuWidth = 192;
-            const menuHeight = 220;
-            const openUp =
-              window.innerHeight - rect.bottom < menuHeight &&
-              rect.top > menuHeight;
-            setMenuPos({
-              top: openUp ? rect.top - 6 : rect.bottom + 6,
-              left: Math.max(
-                8,
-                Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth),
-              ),
-              openUp,
-            });
-            setOpenMenuId(`p-${product.id}`);
-          }}
-          aria-label={`More actions for ${product.name}`}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border/80 bg-white text-text-secondary hover:bg-surface-secondary hover:text-text-primary dark:bg-surface"
-        >
-          <MoreHorizontal className="h-3.5 w-3.5" />
-        </button>
-        {isOpen &&
-          menuPos &&
-          typeof document !== "undefined" &&
-          createPortal(
-            <div
-              onClick={(e) => e.stopPropagation()}
-              style={{
-                top: menuPos.top,
-                left: menuPos.left,
-                transform: menuPos.openUp ? "translateY(-100%)" : undefined,
-              }}
-              className="fixed z-[9999] w-48 rounded-lg border border-border bg-white p-1 shadow-xl dark:bg-surface"
-            >
-              {canEdit && <button
-                type="button"
-                onClick={() => {
-                  setOpenMenuId(null);
-                  onViewProduct(product);
-                }}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
-              >
-                <Eye className="h-3.5 w-3.5 text-text-secondary" />
-                View Product
-              </button>}
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenMenuId(null);
-                  onEditProduct(product);
-                }}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
-              >
-                <Pencil className="h-3.5 w-3.5 text-text-secondary" />
-                {product.hasVariants ? "Edit & Manage Variants" : "Edit Product"}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenMenuId(null);
-                  onViewStockLevels(product.sku || product.name);
-                }}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
-              >
-                <Boxes className="h-3.5 w-3.5 text-text-secondary" />
-                View Stock Levels
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenMenuId(null);
-                  onViewStockMovements(product.sku || product.name);
-                }}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
-              >
-                <Activity className="h-3.5 w-3.5 text-text-secondary" />
-                View Stock Movements
-              </button>
-              {onDeleteProduct && (
-                <>
-                  <div className="my-1 border-t border-border/60" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenMenuId(null);
-                      onDeleteProduct(product);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Delete Product
-                  </button>
-                </>
-              )}
-            </div>,
-            document.body,
-          )}
-      </div>
-    );
+  const openMenuAt = (menuKey: string, rect: DOMRect) => {
+    if (openMenuId === menuKey) {
+      setOpenMenuId(null);
+      return;
+    }
+    const menuWidth = 224;
+    const menuHeight = 156;
+    const collisionPadding = 12;
+    const openUp =
+      window.innerHeight - rect.bottom < menuHeight + collisionPadding &&
+      rect.top > menuHeight + collisionPadding;
+    setMenuPos({
+      top: openUp ? rect.top - 6 : rect.bottom + 6,
+      left: Math.max(
+        collisionPadding,
+        Math.min(
+          window.innerWidth - menuWidth - collisionPadding,
+          rect.right - menuWidth,
+        ),
+      ),
+      openUp,
+    });
+    setOpenMenuId(menuKey);
   };
 
   return (
@@ -550,21 +494,22 @@ export function ProductsCatalogView({
             <Input
               aria-label="Search products by name, SKU, or barcode"
               placeholder="Search by product name, SKU, or barcode..."
-              value={search}
-              onChange={(e) => {
-                onSearchChange(e.target.value);
-                onPageChange(1);
+              value={searchInput}
+              onChange={(e) => commitSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  commitSearch(searchInput, true);
+                }
               }}
               prefixIcon={<Search className="h-3.5 w-3.5" />}
               suffixIcon={
-                search ? (
+                isSearchSpinnerActive ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-text-tertiary" aria-label="Searching" />
+                ) : searchInput ? (
                   <button
                     type="button"
                     aria-label="Clear search"
-                    onClick={() => {
-                      onSearchChange("");
-                      onPageChange(1);
-                    }}
+                    onClick={() => commitSearch("", true)}
                     className="rounded p-0.5 text-text-tertiary hover:text-text-primary"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -662,19 +607,27 @@ export function ProductsCatalogView({
               ]}
             />
           </div>
-          <div className="w-44">
+          <div className="min-w-[215px]">
             <Select
               aria-label="Sort products"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              value={`${sortBy}:${sortOrder}`}
+              onChange={(e) => {
+                const [field, order] = e.target.value.split(":") as [
+                  InventorySortField,
+                  SortOrder,
+                ];
+                onSortChange(field, order);
+                onPageChange(1);
+              }}
               options={[
-                { value: "name_asc", label: "Sort: Name (A–Z)" },
-                { value: "name_desc", label: "Sort: Name (Z–A)" },
-                { value: "stock_desc", label: "Sort: Stock (High–Low)" },
-                { value: "stock_asc", label: "Sort: Stock (Low–High)" },
-                { value: "price_desc", label: "Sort: Price (High–Low)" },
-                { value: "price_asc", label: "Sort: Price (Low–High)" },
-                { value: "sku_asc", label: "Sort: SKU (A–Z)" },
+                { value: "sku:asc", label: "SKU: A → Z" },
+                { value: "sku:desc", label: "SKU: Z → A" },
+                { value: "name:asc", label: "Product: A → Z" },
+                { value: "name:desc", label: "Product: Z → A" },
+                { value: "totalStock:desc", label: "Stock: High → Low" },
+                { value: "totalStock:asc", label: "Stock: Low → High" },
+                { value: "retailPrice:desc", label: "Retail: High → Low" },
+                { value: "retailPrice:asc", label: "Retail: Low → High" },
               ]}
             />
           </div>
@@ -694,7 +647,7 @@ export function ProductsCatalogView({
       </div>
 
       {/* Loading / Error / Empty / Table States */}
-      {loading ? (
+      {loading && products.length === 0 ? (
         <div className="space-y-3 rounded-xl border border-border/80 bg-white p-4 dark:bg-surface">
           <Skeleton className="h-10 w-full" />
           <Skeleton className="h-12 w-full" />
@@ -750,521 +703,401 @@ export function ProductsCatalogView({
       ) : (
         <>
           {/* Desktop & Tablet Table */}
-          <div className="hidden md:block overflow-hidden rounded-xl border border-border/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:bg-surface">
-            <div className="max-h-[640px] overflow-x-auto overflow-y-auto [scrollbar-gutter:stable]">
-              {viewMode === "grouped" ? (
-                <table className="w-full min-w-[1478px] table-fixed border-collapse text-left text-xs">
-                  <colgroup>
-                    <col className="w-[48px]" />
-                    <col className="w-[200px]" />
-                    <col className="w-[260px]" />
-                    <col className="w-[130px]" />
-                    <col className="w-[150px]" />
-                    <col className="w-[150px]" />
-                    <col className="w-[170px]" />
-                    <col className="w-[110px]" />
-                    <col className="w-[120px]" />
-                    <col className="w-[140px]" />
-                  </colgroup>
-                  <thead className="sticky top-0 z-10 border-b border-border bg-[#F8F8F6] text-[11px] font-semibold uppercase tracking-wider text-text-secondary dark:bg-surface-secondary">
-                    <tr>
-                      <th className="px-3 py-2.5 text-center" aria-label="Expand" />
-                      <th className="px-4 py-2.5 whitespace-nowrap">SKU</th>
-                      <th className="px-4 py-2.5">Product</th>
-                      <th className="px-4 py-2.5 whitespace-nowrap">GST</th>
-                      <th className="px-4 py-2.5 whitespace-nowrap text-right">
-                        Purchase Price
-                      </th>
-                      <th className="px-4 py-2.5 whitespace-nowrap text-right">
-                        MRP
-                      </th>
-                      <th className="px-4 py-2.5 whitespace-nowrap text-right">
-                        Retail Price
-                      </th>
-                      <th className="px-4 py-2.5 whitespace-nowrap text-right">
-                        Total Stock
-                      </th>
-                      <th className="px-4 py-2.5 whitespace-nowrap text-center">
-                        Status
-                      </th>
-                      <th className="px-4 py-2.5 whitespace-nowrap text-right">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/70">
-                    {filteredProducts.map((product) => {
-                      const variants = getActiveVariants(product);
-                      const isExpanded =
-                        product.hasVariants && expandedIds.includes(product.id);
-                      const gstInfo = getParentGstDisplay(product);
-                      const purchasePrices = variants
-                        .map((v) => Number(v.purchasePrice || 0))
-                        .filter((n) => Number.isFinite(n));
-                      const mrps = variants
-                        .map((v) => Number(v.mrp || 0))
-                        .filter((n) => Number.isFinite(n));
-                      const retailPrices = variants
-                        .map((v) => Number(v.retailPrice || 0))
-                        .filter((n) => Number.isFinite(n));
-                      const hasRetailExceedsMrp = variants.some(
-                        (v) =>
-                          Number(v.mrp || 0) > 0 &&
-                          Number(v.retailPrice || 0) > Number(v.mrp || 0),
-                      );
-                      const purchaseRangeText = formatPriceRange(purchasePrices);
-                      const mrpRangeText = formatPriceRange(mrps);
-                      const retailRangeText = formatPriceRange(retailPrices);
-                      const parentStatus = getParentStockStatus(product);
+          <div className={`hidden md:block rounded-xl border border-border/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:bg-surface transition-opacity duration-150 motion-reduce:transition-none ${isPending ? "opacity-60 pointer-events-none" : "opacity-100"}`}>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[1296px] table-fixed border-collapse text-left text-xs">
+                <colgroup>
+                  {PRODUCT_COLUMNS.map((col) => (
+                    <col key={col.key} className={col.width} />
+                  ))}
+                </colgroup>
+                <thead className="sticky top-0 z-20 border-b border-border bg-[#F8F8F6] text-[11px] font-semibold uppercase tracking-wider text-text-secondary dark:bg-surface-secondary">
+                  <tr>
+                    {PRODUCT_COLUMNS.map((col, idx) => (
+                      <SortableHeader
+                        key={col.key}
+                        column={col}
+                        sortBy={sortBy}
+                        sortOrder={sortOrder}
+                        onSort={handleHeaderSort}
+                        className={
+                          col.key === "sku"
+                            ? "rounded-tl-xl max-xl:sticky max-xl:left-0 max-xl:z-30 max-xl:bg-[#F8F8F6] dark:max-xl:bg-surface-secondary"
+                            : col.key === "name"
+                              ? "max-xl:sticky max-xl:left-[198px] max-xl:z-30 max-xl:bg-[#F8F8F6] dark:max-xl:bg-surface-secondary"
+                              : idx === PRODUCT_COLUMNS.length - 1
+                                ? "rounded-tr-xl max-xl:sticky max-xl:right-0 max-xl:z-30 max-xl:bg-[#F8F8F6] dark:max-xl:bg-surface-secondary"
+                                : ""
+                        }
+                      />
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {viewMode === "grouped"
+                    ? filteredProducts.map((product) => {
+                        const variants = getActiveVariants(product);
+                        const matchingVariants = activeQuery
+                          ? variants.filter((v) => matchesVariantQuery(v, activeQuery))
+                          : variants;
+                        const visibleVariants =
+                          activeQuery && matchingVariants.length > 0
+                            ? matchingVariants
+                            : variants;
+                        const hasExpandableVariants =
+                          Boolean(product.hasVariants) && variants.length > 1;
+                        const isExpanded =
+                          hasExpandableVariants && expandedIds.includes(product.id);
+                        const gstInfo = getParentGstDisplay(product);
+                        const purchasePrices = variants
+                          .map((v) => Number(v.purchasePrice || 0))
+                          .filter((n) => Number.isFinite(n));
+                        const mrps = variants
+                          .map((v) => Number(v.mrp || 0))
+                          .filter((n) => Number.isFinite(n));
+                        const retailPrices = variants
+                          .map((v) => Number(v.retailPrice || 0))
+                          .filter((n) => Number.isFinite(n));
+                        const hasRetailExceedsMrp = variants.some(
+                          (v) =>
+                            Number(v.mrp || 0) > 0 &&
+                            Number(v.retailPrice || 0) > Number(v.mrp || 0),
+                        );
+                        const purchaseRangeText = formatPriceRange(purchasePrices);
+                        const mrpRangeText = formatPriceRange(mrps);
+                        const retailRangeText = formatPriceRange(retailPrices);
+                        const parentStatus = getParentStockStatus(product);
+                        const parentMenuKey = `p-${product.id}`;
+                        const isMenuOpen = openMenuId === parentMenuKey;
+                        const parentSecondaryLine = product.hasVariants
+                          ? [
+                              `${variants.length} ${variants.length === 1 ? "variant" : "variants"}`,
+                              product.category?.name,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")
+                          : [product.barcode, product.category?.name]
+                              .filter(Boolean)
+                              .join(" · ");
 
-                      return (
-                        <React.Fragment key={product.id}>
-                          <tr className="group transition-colors hover:bg-[#FAFAF8] dark:hover:bg-surface-secondary/30">
-                            <td className="px-3 py-2.5 text-center">
-                              {product.hasVariants ? (
-                                <button
-                                  type="button"
-                                  onClick={() => toggleExpand(product.id)}
-                                  aria-label={`${isExpanded ? "Collapse" : "Expand"} variants for ${product.name}`}
-                                  aria-expanded={isExpanded}
-                                  className="inline-flex h-6 w-6 items-center justify-center rounded border border-border/70 bg-white text-text-secondary transition-colors hover:border-accent hover:text-accent dark:bg-surface"
-                                >
-                                  <ChevronRight
-                                    className={`h-3.5 w-3.5 transition-transform duration-150 ${
-                                      isExpanded ? "rotate-90" : ""
-                                    }`}
-                                  />
-                                </button>
-                              ) : (
-                                <span className="inline-block h-1.5 w-1.5 rounded-full bg-border" />
-                              )}
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-xs font-medium text-accent">
-                              <button
-                                type="button"
-                                onClick={() => onViewProduct(product)}
-                                title={product.sku}
-                                className="block w-full truncate text-left hover:underline"
-                              >
-                                {product.sku}
-                              </button>
-                            </td>
-                            <td className="px-4 py-2.5">
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                {product.imageUrl ? (
-                                  <img
-                                    src={product.imageUrl}
-                                    alt={product.name}
-                                    className="h-8 w-8 shrink-0 rounded-md border border-border object-cover"
-                                  />
-                                ) : (
-                                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border/70 bg-[#F8F8F6] text-text-tertiary dark:bg-surface-secondary">
-                                    <Package className="h-4 w-4" />
-                                  </div>
-                                )}
-                                <div className="min-w-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => onViewProduct(product)}
-                                    className="block truncate text-left font-medium text-text-primary hover:text-accent hover:underline"
-                                  >
-                                    {product.name}
-                                  </button>
-                                  <div className="flex items-center gap-1.5 text-[11px] text-text-tertiary">
-                                    {product.hasVariants ? (
-                                      <span>
-                                        {variants.length}{" "}
-                                        {variants.length === 1
-                                          ? "variant"
-                                          : "variants"}
-                                      </span>
-                                    ) : (
-                                      <span>
-                                        {product.barcode || "Simple product"}
-                                      </span>
-                                    )}
-                                    {product.category?.name && (
-                                      <>
-                                        <span>·</span>
-                                        <span className="truncate">
-                                          {product.category.name}
-                                        </span>
-                                      </>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="px-4 py-2.5 whitespace-nowrap">
-                              <div className="truncate font-medium text-text-primary">
-                                {gstInfo.label}
-                              </div>
-                              {gstInfo.sub && (
-                                <div className="truncate text-[10px] text-text-tertiary">
-                                  {gstInfo.sub}
-                                </div>
-                              )}
-                            </td>
-                            <td className="px-4 py-2.5 whitespace-nowrap text-right font-mono tabular-nums text-text-secondary">
-                              <span className="block truncate" title={purchaseRangeText}>
-                                {purchaseRangeText}
-                              </span>
-                            </td>
-                            <td className="px-4 py-2.5 whitespace-nowrap text-right font-mono tabular-nums text-text-secondary">
-                              <span className="block truncate" title={mrpRangeText}>
-                                {mrpRangeText}
-                              </span>
-                            </td>
-                            <td className="px-4 py-2.5 whitespace-nowrap text-right font-mono tabular-nums font-medium text-text-primary">
-                              <div className="inline-flex max-w-full items-center justify-end gap-1.5">
-                                {hasRetailExceedsMrp && (
-                                  <span
-                                    title="Retail price exceeds MRP"
-                                    className="inline-flex shrink-0 text-amber-500"
-                                  >
-                                    <AlertTriangle className="h-3.5 w-3.5" />
-                                  </span>
-                                )}
-                                <span className="truncate" title={retailRangeText}>
-                                  {retailRangeText}
-                                </span>
-                              </div>
-                            </td>
-                            <td className="pl-6 pr-4 py-2.5 whitespace-nowrap text-right font-mono tabular-nums text-text-primary">
-                              <div className="inline-flex min-w-[90px] items-baseline justify-end gap-1">
-                                <span className="font-medium">
-                                  {formatUnitQuantity(product.totalStock, product.unit)}
-                                </span>
-                                <span className="text-[11px] font-normal text-text-tertiary">
-                                  {product.unit?.symbol || "pcs"}
-                                </span>
-                              </div>
-                            </td>
-                            <td className="px-4 py-2.5 whitespace-nowrap text-center">
-                              <StockStatusBadge status={parentStatus} />
-                            </td>
-                            <td className="px-4 py-2.5 whitespace-nowrap text-right">
-                              {renderParentActionsMenu(product)}
-                            </td>
-                          </tr>
-
-                          {/* Nested Expandable Variant Rows */}
-                          {isExpanded &&
-                            variants.map((variant, vIdx) => {
-                              const vStatus = getVariantStockStatus(
-                                variant,
-                                product,
-                              );
-                              const vGstLabel =
-                                variant.taxRate?.name ||
-                                (variant.taxRate?.rate != null
-                                  ? `${variant.taxRate.rate}%`
-                                  : "—");
-                              const sameGstAsParent =
-                                gstInfo.label !== "Multiple Rates" &&
-                                vGstLabel === gstInfo.label;
-                              const vRetailExceedsMrp =
-                                Number(variant.mrp || 0) > 0 &&
-                                Number(variant.retailPrice || 0) > Number(variant.mrp || 0);
-                              const vMenuKey = `v-${variant.id || `${product.id}-${vIdx}`}`;
-                              const vMenuOpen = openMenuId === vMenuKey;
-                              const attrText = formatVariantAttributes(variant);
-                              return (
-                                <tr
-                                  key={variant.id || `${product.id}-${vIdx}`}
-                                  className="bg-[#F6F6F3] transition-colors hover:bg-[#EFEFEA] dark:bg-surface-secondary/50 dark:hover:bg-surface-secondary/70"
-                                >
-                                  <td className="px-3 py-2 text-center">
-                                    <div className="mx-auto h-5 w-px bg-border" />
-                                  </td>
-                                  <td className="border-l-2 border-l-accent/40 px-4 py-2 font-mono text-xs text-accent">
-                                    <span className="block truncate" title={variant.sku}>
-                                      {variant.sku}
-                                    </span>
-                                  </td>
-                                  <td className="px-4 py-2">
-                                    <div className="min-w-0 pl-2">
-                                      <div
-                                        className="truncate text-xs font-medium text-text-primary"
-                                        title={attrText}
-                                      >
-                                        {attrText}
-                                      </div>
-                                      <div className="truncate font-mono text-[10px] text-text-tertiary">
-                                        {variant.barcode
-                                          ? `Barcode: ${variant.barcode}`
-                                          : "No barcode"}
-                                      </div>
-                                    </div>
-                                  </td>
-                                  <td className="px-4 py-2 whitespace-nowrap text-[11px] text-text-secondary">
-                                    {sameGstAsParent ? (
-                                      <span className="text-text-tertiary">—</span>
-                                    ) : (
-                                      <>
-                                        <div className="truncate">{vGstLabel}</div>
-                                        <div className="text-[10px] text-text-tertiary">
-                                          {variant.isTaxInclusive
-                                            ? "Inclusive"
-                                            : "Exclusive"}
-                                        </div>
-                                      </>
-                                    )}
-                                  </td>
-                                  <td className="px-4 py-2 whitespace-nowrap text-right font-mono tabular-nums text-[11px] text-text-secondary">
-                                    <span className="block truncate" title={formatMoney(variant.purchasePrice)}>
-                                      {formatMoney(variant.purchasePrice)}
-                                    </span>
-                                  </td>
-                                  <td className="px-4 py-2 whitespace-nowrap text-right font-mono tabular-nums text-[11px] text-text-secondary">
-                                    <span className="block truncate" title={formatMoney(variant.mrp)}>
-                                      {formatMoney(variant.mrp)}
-                                    </span>
-                                  </td>
-                                  <td className="px-4 py-2 whitespace-nowrap text-right font-mono tabular-nums text-[11px] font-medium text-text-primary">
-                                    <div className="inline-flex max-w-full items-center justify-end gap-1.5">
-                                      {vRetailExceedsMrp && (
-                                        <span
-                                          title="Retail price exceeds MRP"
-                                          className="inline-flex shrink-0 text-amber-500"
-                                        >
-                                          <AlertTriangle className="h-3.5 w-3.5" />
-                                        </span>
-                                      )}
-                                      <span className="truncate" title={formatMoney(variant.retailPrice)}>
-                                        {formatMoney(variant.retailPrice)}
-                                      </span>
-                                    </div>
-                                  </td>
-                                  <td className="pl-6 pr-4 py-2 whitespace-nowrap text-right font-mono tabular-nums text-xs text-text-primary">
-                                    <div className="inline-flex min-w-[90px] items-baseline justify-end gap-1">
-                                      <span className="font-medium">
-                                        {formatUnitQuantity(variant.totalStock, product.unit)}
-                                      </span>
-                                      <span className="text-[11px] font-normal text-text-tertiary">
-                                        {product.unit?.symbol || "pcs"}
-                                      </span>
-                                    </div>
-                                  </td>
-                                  <td className="px-4 py-2 whitespace-nowrap text-center">
-                                    {!variant.isActive ? (
-                                      <Badge size="sm" variant="neutral">
-                                        Inactive
-                                      </Badge>
-                                    ) : (
-                                      <StockStatusBadge status={vStatus} />
-                                    )}
-                                  </td>
-                                  <td className="px-4 py-2 whitespace-nowrap text-right">
-                                    <div className="inline-flex items-center justify-end gap-1.5">
-                                      <Button
-                                        size="sm"
-                                        variant="secondary"
-                                        onClick={() => onEditProduct(product)}
-                                        className="h-6 px-2 text-[11px]"
-                                      >
-                                        <Pencil className="mr-1 h-3 w-3" />
-                                        Edit
-                                      </Button>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          if (vMenuOpen) {
-                                            setOpenMenuId(null);
-                                            return;
-                                          }
-                                          const rect = e.currentTarget.getBoundingClientRect();
-                                          const menuWidth = 176;
-                                          const menuHeight = 140;
-                                          const openUp =
-                                            window.innerHeight - rect.bottom < menuHeight &&
-                                            rect.top > menuHeight;
-                                          setMenuPos({
-                                            top: openUp ? rect.top - 6 : rect.bottom + 6,
-                                            left: Math.max(
-                                              8,
-                                              Math.min(
-                                                window.innerWidth - menuWidth - 8,
-                                                rect.right - menuWidth,
-                                              ),
-                                            ),
-                                            openUp,
-                                          });
-                                          setOpenMenuId(vMenuKey);
-                                        }}
-                                        aria-label={`More actions for ${variant.sku}`}
-                                        className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border/80 bg-white text-text-secondary hover:bg-surface-secondary hover:text-text-primary dark:bg-surface"
-                                      >
-                                        <MoreHorizontal className="h-3.5 w-3.5" />
-                                      </button>
-                                      {vMenuOpen &&
-                                        menuPos &&
-                                        typeof document !== "undefined" &&
-                                        createPortal(
-                                          <div
-                                            onClick={(e) => e.stopPropagation()}
-                                            style={{
-                                              top: menuPos.top,
-                                              left: menuPos.left,
-                                              transform: menuPos.openUp
-                                                ? "translateY(-100%)"
-                                                : undefined,
-                                            }}
-                                            className="fixed z-[9999] w-44 rounded-lg border border-border bg-white p-1 shadow-xl dark:bg-surface"
-                                          >
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                setOpenMenuId(null);
-                                                onViewStockLevels(variant.sku);
-                                              }}
-                                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
-                                            >
-                                              <Boxes className="h-3.5 w-3.5 text-text-secondary" />
-                                              View Stock Levels
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                setOpenMenuId(null);
-                                                onViewStockMovements(variant.sku);
-                                              }}
-                                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary hover:bg-surface-secondary"
-                                            >
-                                              <Activity className="h-3.5 w-3.5 text-text-secondary" />
-                                              View Stock Movements
-                                            </button>
-                                          </div>,
-                                          document.body,
-                                        )}
-                                    </div>
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                        </React.Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              ) : (
-                /* Flat View Table */
-                <table className="w-full min-w-[1040px] border-collapse text-left text-xs">
-                  <thead className="sticky top-0 z-10 border-b border-border bg-[#F8F8F6] text-[11px] font-semibold uppercase tracking-wider text-text-secondary dark:bg-surface-secondary">
-                    <tr>
-                      <th className="w-[14%] px-3 py-2.5 whitespace-nowrap">SKU</th>
-                      <th className="w-[24%] px-3 py-2.5">Variant / Product</th>
-                      <th className="w-[12%] px-3 py-2.5 whitespace-nowrap">
-                        Barcode
-                      </th>
-                      <th className="w-[10%] px-3 py-2.5 whitespace-nowrap">GST</th>
-                      <th className="w-[9%] px-3 py-2.5 whitespace-nowrap text-right">
-                        Purchase
-                      </th>
-                      <th className="w-[8%] px-3 py-2.5 whitespace-nowrap text-right">
-                        MRP
-                      </th>
-                      <th className="w-[9%] px-3 py-2.5 whitespace-nowrap text-right">
-                        Retail
-                      </th>
-                      <th className="w-[7%] px-3 py-2.5 whitespace-nowrap text-right">
-                        Stock
-                      </th>
-                      <th className="w-[8%] px-3 py-2.5 whitespace-nowrap text-center">
-                        Status
-                      </th>
-                      <th className="w-[9%] px-3 py-2.5 whitespace-nowrap text-right">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/70">
-                    {flatRows.map(({ product, variant }) => {
-                      const vStatus = getVariantStockStatus(variant, product);
-                      return (
-                        <tr
-                          key={variant.id || `${product.id}-${variant.sku}`}
-                          className="transition-colors hover:bg-[#FAFAF8] dark:hover:bg-surface-secondary/30"
-                        >
-                          <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs font-medium text-accent">
-                            {variant.sku || product.sku}
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <div className="font-medium text-text-primary">
-                              {product.hasVariants
-                                ? variant.attributeSearch || variant.name
-                                : product.name}
-                            </div>
-                            <div className="text-[11px] text-text-tertiary">
-                              {product.hasVariants
-                                ? `${product.name} · ${product.sku}`
-                                : "Simple product"}
-                            </div>
-                          </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[11px] text-text-secondary">
-                            {variant.barcode || product.barcode || "—"}
-                          </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap text-text-secondary">
-                            <div>{variant.taxRate?.name || "—"}</div>
-                            <div className="text-[10px] text-text-tertiary">
-                              {variant.isTaxInclusive
-                                ? "Inclusive"
-                                : "Exclusive"}
-                            </div>
-                          </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono text-text-secondary">
-                            {formatMoney(variant.purchasePrice)}
-                          </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono text-text-secondary">
-                            {formatMoney(variant.mrp)}
-                          </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono font-medium text-text-primary">
-                            {formatMoney(variant.retailPrice)}
-                          </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap text-right font-mono font-semibold text-text-primary">
-                            {formatUnitQuantity(variant.totalStock, product.unit)}{" "}
-                            <span className="text-[10px] font-normal text-text-tertiary">
-                              {product.unit?.symbol || ""}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap text-center">
-                            {!variant.isActive ? (
-                              <Badge size="sm" variant="neutral">
-                                Inactive
-                              </Badge>
-                            ) : (
-                              <StockStatusBadge status={vStatus} />
-                            )}
-                          </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap text-right">
-                            <div className="inline-flex items-center gap-1">
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                onClick={() => onEditProduct(product)}
-                                className="h-7 px-2 text-xs"
-                              >
-                                Edit
-                              </Button>
-                              <button
-                                type="button"
-                                title="View Stock Movements"
-                                onClick={() =>
-                                  onViewStockMovements(variant.sku || product.sku)
+                        return (
+                          <React.Fragment key={product.id}>
+                            <tr
+                              tabIndex={0}
+                              onClick={() => onViewProduct(product)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" && e.target === e.currentTarget) {
+                                  onViewProduct(product);
                                 }
-                                className="inline-flex h-7 w-7 items-center justify-center rounded border border-border/70 text-text-secondary hover:bg-surface-secondary hover:text-accent"
-                              >
-                                <Activity className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              )}
+                              }}
+                              className={`group min-h-[72px] cursor-pointer transition-colors hover:bg-[#FAFAF8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent dark:hover:bg-surface-secondary/30 ${
+                                isMenuOpen
+                                  ? "bg-surface-secondary/60"
+                                  : "bg-white dark:bg-surface"
+                              }`}
+                            >
+                              <SkuCell
+                                sku={product.sku}
+                                query={activeQuery}
+                                hasExpandableVariants={hasExpandableVariants}
+                                isExpanded={isExpanded}
+                                productName={product.name}
+                                onToggleExpand={() => toggleExpand(product.id)}
+                                stickyClassName="max-xl:sticky max-xl:left-0 max-xl:z-10 max-xl:bg-white dark:max-xl:bg-surface"
+                              />
+                              <ProductCell
+                                productName={product.name}
+                                imageUrl={product.imageUrl}
+                                secondaryLine={parentSecondaryLine}
+                                query={activeQuery}
+                                highlightSecondary={!product.hasVariants}
+                                stickyClassName="max-xl:sticky max-xl:left-[198px] max-xl:z-10 max-xl:bg-white dark:max-xl:bg-surface"
+                              />
+                              <GstCell
+                                label={gstInfo.label}
+                                sub={gstInfo.sub}
+                                isMultiRate={gstInfo.isMultiRate}
+                                breakdown={gstInfo.breakdown}
+                                breakdownText={gstInfo.breakdownText}
+                                isPopoverOpen={openGstId === product.id}
+                                onTogglePopover={() =>
+                                  setOpenGstId((prev) =>
+                                    prev === product.id ? null : product.id,
+                                  )
+                                }
+                              />
+                              <PriceCell text={purchaseRangeText} />
+                              <PriceCell text={mrpRangeText} />
+                              <PriceCell
+                                text={retailRangeText}
+                                emphasized
+                                warningTitle={
+                                  hasRetailExceedsMrp
+                                    ? "Retail price exceeds MRP"
+                                    : undefined
+                                }
+                              />
+                              <StockCell
+                                quantity={product.totalStock}
+                                unit={product.unit}
+                              />
+                              <StatusBadge status={parentStatus} />
+                              <RowActions
+                                itemName={product.name}
+                                canEdit={canEdit}
+                                isMenuOpen={isMenuOpen}
+                                menuPos={menuPos}
+                                onEdit={() => onEditProduct(product)}
+                                onToggleMenu={(rect) => openMenuAt(parentMenuKey, rect)}
+                                onCloseMenu={() => setOpenMenuId(null)}
+                                onViewStockLevels={() => onViewStockLevels(product.sku)}
+                                onViewStockMovements={() =>
+                                  onViewStockMovements(product.sku)
+                                }
+                                onDelete={
+                                  onDeleteProduct
+                                    ? () => onDeleteProduct(product)
+                                    : undefined
+                                }
+                                stickyClassName="max-xl:sticky max-xl:right-0 max-xl:z-10 max-xl:bg-white dark:max-xl:bg-surface"
+                              />
+                            </tr>
+
+                            {/* Nested Expandable Variant Rows */}
+                            {isExpanded &&
+                              visibleVariants.map((variant, vIdx) => {
+                                const vStatus = getVariantStockStatus(
+                                  variant,
+                                  product,
+                                );
+                                const vGstLabel =
+                                  variant.taxRate?.name ||
+                                  (variant.taxRate?.rate != null
+                                    ? `${variant.taxRate.rate}%`
+                                    : "—");
+                                const vIsZeroGst = isZeroGstRate(
+                                  vGstLabel,
+                                  variant.taxRate?.rate,
+                                );
+                                const vGstSub = vIsZeroGst
+                                  ? ""
+                                  : variant.isTaxInclusive
+                                    ? "Inclusive"
+                                    : "Exclusive";
+                                const vRetailExceedsMrp =
+                                  Number(variant.mrp || 0) > 0 &&
+                                  Number(variant.retailPrice || 0) >
+                                    Number(variant.mrp || 0);
+                                const vMenuKey = `v-${variant.id || `${product.id}-${vIdx}`}`;
+                                const vMenuOpen = openMenuId === vMenuKey;
+                                const attrText = formatVariantAttributes(variant);
+                                const variantSecondary = [
+                                  attrText,
+                                  variant.barcode || product.barcode,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ");
+                                return (
+                                  <tr
+                                    key={variant.id || `${product.id}-${vIdx}`}
+                                    onClick={() => onViewProduct(product)}
+                                    className="group min-h-[72px] cursor-pointer bg-[#F6F6F3] transition-colors hover:bg-[#EFEFEA] dark:bg-surface-secondary/50 dark:hover:bg-surface-secondary/70"
+                                  >
+                                    <SkuCell
+                                      sku={variant.sku || product.sku}
+                                      query={activeQuery}
+                                      isNested
+                                      stickyClassName="max-xl:sticky max-xl:left-0 max-xl:z-10 max-xl:bg-[#F6F6F3] dark:max-xl:bg-surface-secondary/50"
+                                    />
+                                    <ProductCell
+                                      productName={product.name}
+                                      imageUrl={variant.imageUrl || product.imageUrl}
+                                      secondaryLine={variantSecondary}
+                                      query={activeQuery}
+                                      highlightSecondary
+                                      stickyClassName="max-xl:sticky max-xl:left-[198px] max-xl:z-10 max-xl:bg-[#F6F6F3] dark:max-xl:bg-surface-secondary/50"
+                                    />
+                                    <GstCell label={vGstLabel} sub={vGstSub} />
+                                    <PriceCell
+                                      text={formatInrCurrency(variant.purchasePrice)}
+                                    />
+                                    <PriceCell text={formatInrCurrency(variant.mrp)} />
+                                    <PriceCell
+                                      text={formatInrCurrency(variant.retailPrice)}
+                                      emphasized
+                                      warningTitle={
+                                        vRetailExceedsMrp
+                                          ? "Retail price exceeds MRP"
+                                          : undefined
+                                      }
+                                    />
+                                    <StockCell
+                                      quantity={variant.totalStock}
+                                      unit={product.unit}
+                                    />
+                                    <StatusBadge
+                                      status={vStatus}
+                                      isActive={variant.isActive !== false}
+                                    />
+                                    <RowActions
+                                      itemName={variant.sku || product.name}
+                                      canEdit={canEdit}
+                                      isMenuOpen={vMenuOpen}
+                                      menuPos={menuPos}
+                                      onEdit={() => onEditProduct(product)}
+                                      onToggleMenu={(rect) =>
+                                        openMenuAt(vMenuKey, rect)
+                                      }
+                                      onCloseMenu={() => setOpenMenuId(null)}
+                                      onViewStockLevels={() =>
+                                        onViewStockLevels(variant.sku || product.sku)
+                                      }
+                                      onViewStockMovements={() =>
+                                        onViewStockMovements(variant.sku || product.sku)
+                                      }
+                                      onDelete={
+                                        onDeleteProduct
+                                          ? () => onDeleteProduct(product)
+                                          : undefined
+                                      }
+                                      deleteLabel={
+                                        product.hasVariants
+                                          ? "Delete variant"
+                                          : "Delete Product"
+                                      }
+                                      deleteDisabled={
+                                        Boolean(product.hasVariants) &&
+                                        variants.length <= 1
+                                      }
+                                      stickyClassName="max-xl:sticky max-xl:right-0 max-xl:z-10 max-xl:bg-[#F6F6F3] dark:max-xl:bg-surface-secondary/50"
+                                    />
+                                  </tr>
+                                );
+                              })}
+                          </React.Fragment>
+                        );
+                      })
+                    : flatRows.map(({ product, variant }) => {
+                        const activeVariants = getActiveVariants(product);
+                        const vStatus = getVariantStockStatus(variant, product);
+                        const vGstLabel =
+                          variant.taxRate?.name ||
+                          (variant.taxRate?.rate != null
+                            ? `${variant.taxRate.rate}%`
+                            : "—");
+                        const vIsZeroGst = isZeroGstRate(
+                          vGstLabel,
+                          variant.taxRate?.rate,
+                        );
+                        const vGstSub = vIsZeroGst
+                          ? ""
+                          : variant.isTaxInclusive
+                            ? "Inclusive"
+                            : "Exclusive";
+                        const vRetailExceedsMrp =
+                          Number(variant.mrp || 0) > 0 &&
+                          Number(variant.retailPrice || 0) > Number(variant.mrp || 0);
+                        const flatMenuKey = `flat-${variant.id || `${product.id}-${variant.sku}`}`;
+                        const isMenuOpen = openMenuId === flatMenuKey;
+                        const barcodeVal = variant.barcode || product.barcode;
+                        const flatSecondaryLine = product.hasVariants
+                          ? [formatVariantAttributes(variant), barcodeVal]
+                              .filter(Boolean)
+                              .join(" · ")
+                          : [barcodeVal, product.category?.name]
+                              .filter(Boolean)
+                              .join(" · ");
+
+                        return (
+                          <tr
+                            key={variant.id || `${product.id}-${variant.sku}`}
+                            tabIndex={0}
+                            onClick={() => onViewProduct(product)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && e.target === e.currentTarget) {
+                                onViewProduct(product);
+                              }
+                            }}
+                            className={`group min-h-[72px] cursor-pointer transition-colors hover:bg-[#FAFAF8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent dark:hover:bg-surface-secondary/30 ${
+                              isMenuOpen
+                                ? "bg-surface-secondary/60"
+                                : "bg-white dark:bg-surface"
+                            }`}
+                          >
+                            <SkuCell
+                              sku={variant.sku || product.sku}
+                              query={activeQuery}
+                              stickyClassName="max-xl:sticky max-xl:left-0 max-xl:z-10 max-xl:bg-white dark:max-xl:bg-surface"
+                            />
+                            <ProductCell
+                              productName={product.name}
+                              imageUrl={variant.imageUrl || product.imageUrl}
+                              secondaryLine={flatSecondaryLine}
+                              query={activeQuery}
+                              highlightSecondary
+                              stickyClassName="max-xl:sticky max-xl:left-[198px] max-xl:z-10 max-xl:bg-white dark:max-xl:bg-surface"
+                            />
+                            <GstCell label={vGstLabel} sub={vGstSub} />
+                            <PriceCell
+                              text={formatInrCurrency(variant.purchasePrice)}
+                            />
+                            <PriceCell text={formatInrCurrency(variant.mrp)} />
+                            <PriceCell
+                              text={formatInrCurrency(variant.retailPrice)}
+                              emphasized
+                              warningTitle={
+                                vRetailExceedsMrp
+                                  ? "Retail price exceeds MRP"
+                                  : undefined
+                              }
+                            />
+                            <StockCell
+                              quantity={variant.totalStock}
+                              unit={product.unit}
+                            />
+                            <StatusBadge
+                              status={vStatus}
+                              isActive={variant.isActive !== false}
+                            />
+                            <RowActions
+                              itemName={
+                                product.hasVariants
+                                  ? `${product.name} (${formatVariantAttributes(variant)})`
+                                  : product.name
+                              }
+                              canEdit={canEdit}
+                              isMenuOpen={isMenuOpen}
+                              menuPos={menuPos}
+                              onEdit={() => onEditProduct(product)}
+                              onToggleMenu={(rect) => openMenuAt(flatMenuKey, rect)}
+                              onCloseMenu={() => setOpenMenuId(null)}
+                              onViewStockLevels={() =>
+                                onViewStockLevels(variant.sku || product.sku)
+                              }
+                              onViewStockMovements={() =>
+                                onViewStockMovements(variant.sku || product.sku)
+                              }
+                              onDelete={
+                                onDeleteProduct
+                                  ? () => onDeleteProduct(product)
+                                  : undefined
+                              }
+                              deleteLabel={
+                                product.hasVariants
+                                  ? "Delete variant"
+                                  : "Delete Product"
+                              }
+                              deleteDisabled={
+                                Boolean(product.hasVariants) &&
+                                activeVariants.length <= 1
+                              }
+                              stickyClassName="max-xl:sticky max-xl:right-0 max-xl:z-10 max-xl:bg-white dark:max-xl:bg-surface"
+                            />
+                          </tr>
+                        );
+                      })}
+                </tbody>
+              </table>
             </div>
           </div>
 
@@ -1378,7 +1211,7 @@ export function ProductsCatalogView({
                                     {product.unit?.symbol || ""}
                                   </div>
                                   <div className="text-[10px] text-text-secondary">
-                                    {formatMoney(variant.retailPrice)}
+                                    {formatInrCurrency(variant.retailPrice)}
                                   </div>
                                 </div>
                                 <StockStatusBadge
@@ -1424,7 +1257,7 @@ export function ProductsCatalogView({
                           {product.unit?.symbol || ""}
                         </div>
                         <div className="text-[11px] text-text-secondary">
-                          {formatMoney(variant.retailPrice)}
+                          {formatInrCurrency(variant.retailPrice)}
                         </div>
                       </div>
                     </div>
@@ -1432,54 +1265,17 @@ export function ProductsCatalogView({
                 ))}
           </div>
 
-          {/* Pagination & Rows per page */}
-          <div className="flex flex-col gap-2 rounded-xl border border-border/80 bg-[#FAFAF8] px-3 py-2 text-xs text-text-secondary sm:flex-row sm:items-center sm:justify-between dark:bg-surface-secondary/30">
-            <div className="flex items-center gap-2">
-              <span>
-                Page <strong className="text-text-primary">{pageMeta.page}</strong>{" "}
-                of <strong className="text-text-primary">{pageMeta.totalPages}</strong>{" "}
-                · {pageMeta.total} total products
-              </span>
-              <div className="w-28">
-                <Select
-                  aria-label="Rows per page"
-                  value={String(pageSize)}
-                  onChange={(e) => {
-                    onPageSizeChange(Number(e.target.value));
-                    onPageChange(1);
-                  }}
-                  options={[
-                    { value: "10", label: "10 / page" },
-                    { value: "25", label: "25 / page" },
-                    { value: "50", label: "50 / page" },
-                    { value: "100", label: "100 / page" },
-                  ]}
-                />
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!pageMeta.hasPrevPage}
-                onClick={() => onPageChange(pageMeta.page - 1)}
-                className="h-7 px-2 text-xs bg-white dark:bg-surface"
-              >
-                <ChevronLeft className="mr-1 h-3.5 w-3.5" />
-                Previous
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!pageMeta.hasNextPage}
-                onClick={() => onPageChange(pageMeta.page + 1)}
-                className="h-7 px-2 text-xs bg-white dark:bg-surface"
-              >
-                Next
-                <ChevronRight className="ml-1 h-3.5 w-3.5" />
-              </Button>
-            </div>
-          </div>
+          <DataTablePagination
+            currentPage={pageMeta.page}
+            pageSize={pageSize}
+            totalRecords={pageMeta.total}
+            totalPages={pageMeta.totalPages}
+            onPageChange={onPageChange}
+            onPageSizeChange={onPageSizeChange}
+            recordLabel="products"
+            showPageNumbers
+            className="mt-4 border-border/80"
+          />
         </>
       )}
     </div>

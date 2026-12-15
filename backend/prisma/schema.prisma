@@ -560,6 +560,9 @@ model Product {
   variants ProductVariant[]
 
   @@unique([businessId, sku])
+  @@index([businessId, isActive, sku])
+  @@index([businessId, isActive, name])
+  @@index([businessId, barcode])
   @@map("products")
 }
 
@@ -599,6 +602,7 @@ model ProductVariant {
   purchaseReturnItems  PurchaseReturnItem[]
 
   @@unique([productId, combinationKey])
+  @@index([productId, isActive])
   @@map("product_variants")
 }
 
@@ -722,6 +726,7 @@ model StockMovement {
   variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
 
   @@index([branchId])
+  @@index([branchId, createdAt])
   @@map("stock_movements")
 }
 
@@ -1059,6 +1064,7 @@ model SalesInvoice {
 
   @@unique([branchId, invoiceNumber])
   @@index([relatedInvoiceId])
+  @@index([branchId, documentStatus, invoiceDate])
   @@index([incomeAccountId])
   @@map("sales_invoices")
 }
@@ -1485,6 +1491,7 @@ model PurchaseInvoice {
   @@index([chainId])
   @@index([purchaseOrderId])
   @@index([grnId])
+  @@index([branchId, isDeleted, status, invoiceDate])
   @@map("purchase_invoices")
 }
 
@@ -1817,6 +1824,7 @@ model Payment {
   allocations PaymentAllocation[]
 
   @@unique([branchId, idempotencyKey])
+  @@index([branchId, paymentDate])
   @@map("payments")
 }
 

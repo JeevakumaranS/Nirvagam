@@ -1,13 +1,16 @@
 "use client";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { formatUnitQuantity, isUnitDecimalAllowed } from "@nirvagam/shared";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
+import { DataTablePagination } from "@/components/ui/DataTablePagination";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Collapse } from "@/components/ui/collapse";
 import { Modal } from "@/components/ui/modal";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -26,8 +29,6 @@ import { useAuth } from "@/lib/auth-context";
 import {
   AlertTriangle,
   Boxes,
-  ChevronLeft,
-  ChevronRight,
   ClipboardList,
   Layers,
   Package,
@@ -38,7 +39,15 @@ import {
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ImportExportActions } from "@/components/import-export/import-export-actions";
-import { ProductsCatalogView } from "@/components/inventory/products-catalog-view";
+import {
+  InventorySortField,
+  ProductsCatalogView,
+  ProductsViewMode,
+  SortOrder,
+} from "@/components/inventory/products-catalog-view";
+import { formatInrCurrency } from "@/components/inventory/inventory-table-utils";
+import { ProductFormDialog } from "@/components/inventory/product-form-dialog";
+import { LAST_UNIT_STORAGE_KEY } from "@/components/inventory/product-form-utils";
 import { gstService } from "@/services/gst/gst.service";
 
 type Tab =
@@ -75,8 +84,7 @@ const tabs = [
   id,
   label: id === "levels" ? "Stock Levels" : id[0].toUpperCase() + id.slice(1),
 }));
-const money = (n: any) =>
-  `₹ ${Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const money = (n: any) => formatInrCurrency(n);
 const standardVariant = (product: any) =>
   (product.variants || []).find((variant: any) => variant.name === "Standard");
 const emptyVariant = (taxRateId = "") => ({
@@ -99,7 +107,41 @@ export default function InventoryPage() {
   const canTransferStock = isInventoryAdmin || Boolean(user?.permissions?.includes("inventory:stock_transfer"));
   const canImportExportStock = isInventoryAdmin || Boolean(user?.permissions?.includes("inventory:stock_import_export"));
   const { t } = useI18n();
-  const [tab, setTab] = useState<Tab>("overview");
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+
+  const initialTabParam = searchParams.get("tab");
+  const initialTab: Tab =
+    initialTabParam === "products" ||
+    initialTabParam === "levels" ||
+    initialTabParam === "movements" ||
+    initialTabParam === "transfers" ||
+    initialTabParam === "overview"
+      ? initialTabParam
+      : "overview";
+  const initialPage = Math.max(1, Number(searchParams.get("page") || 1) || 1);
+  const initialLimitRaw = Number(searchParams.get("limit") || PAGE_SIZE);
+  const initialLimit = [10, 25, 50, 100].includes(initialLimitRaw)
+    ? initialLimitRaw
+    : PAGE_SIZE;
+  const initialSortByParam = searchParams.get("sortBy");
+  const initialSortBy: InventorySortField =
+    initialSortByParam === "sku" ||
+    initialSortByParam === "name" ||
+    initialSortByParam === "purchasePrice" ||
+    initialSortByParam === "mrp" ||
+    initialSortByParam === "retailPrice" ||
+    initialSortByParam === "totalStock"
+      ? initialSortByParam
+      : "sku";
+  const initialSortOrder: SortOrder =
+    searchParams.get("sortOrder") === "desc" ? "desc" : "asc";
+  const initialViewMode: ProductsViewMode =
+    searchParams.get("view") === "flat" ? "flat" : "grouped";
+  const initialSearch = searchParams.get("search") || "";
+
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [products, setProducts] = useState<any[]>([]);
   const [inventoryVariants, setInventoryVariants] = useState<any[]>([]);
   const [balances, setBalances] = useState<any[]>([]);
@@ -107,24 +149,43 @@ export default function InventoryPage() {
   const [branches, setBranches] = useState<any[]>([]);
   const [overview, setOverview] = useState<any>({});
   const [loading, setLoading] = useState(true);
+  const [isProductsFetching, setIsProductsFetching] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [productPageSize, setProductPageSize] = useState(PAGE_SIZE);
-  const [search, setSearch] = useState("");
+  const lastPushedParamsRef = useRef<string | null>(null);
+  const productsCacheRef = useRef<
+    Map<string, { fetchedAt: number; data: any[]; meta: PaginationMeta }>
+  >(new Map());
+  const PRODUCTS_STALE_TIME_MS = 30_000;
+  const [pageSizes, setPageSizes] = useState<Record<PaginatedList, number>>({
+    products: initialTab === "products" ? initialLimit : PAGE_SIZE,
+    levels: initialTab === "levels" ? initialLimit : PAGE_SIZE,
+    movements: initialTab === "movements" ? initialLimit : PAGE_SIZE,
+    transfers: initialTab === "transfers" ? initialLimit : PAGE_SIZE,
+  });
+  const [sortBy, setSortBy] = useState<InventorySortField>(initialSortBy);
+  const [sortOrder, setSortOrder] = useState<SortOrder>(initialSortOrder);
+  const [viewMode, setViewMode] = useState<ProductsViewMode>(initialViewMode);
+  const [search, setSearch] = useState(initialSearch);
+  const [debouncedSearch, setDebouncedSearch] = useState(initialSearch.trim());
   const [modal, setModal] = useState<
     "product" | "operation" | "transfer" | null
   >(null);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
+  const [deleteTargetProduct, setDeleteTargetProduct] = useState<any>(null);
+  const [deletingProduct, setDeletingProduct] = useState(false);
   const [editingProduct, setEditingProduct] = useState<any>(null);
   const [submitting, setSubmitting] = useState(false);
   const [units, setUnits] = useState<any[]>([]);
+  const [categories, setCategories] = useState<any[]>([]);
   const [taxRates, setTaxRates] = useState<any[]>([]);
+  const addProductTriggerRef = useRef<HTMLButtonElement | null>(null);
   const { toast } = useToast();
   const [transferMovements, setTransferMovements] = useState<any[]>([]);
   const [pages, setPages] = useState<Record<PaginatedList, number>>({
-    products: 1,
-    levels: 1,
-    movements: 1,
-    transfers: 1,
+    products: initialTab === "products" ? initialPage : 1,
+    levels: initialTab === "levels" ? initialPage : 1,
+    movements: initialTab === "movements" ? initialPage : 1,
+    transfers: initialTab === "transfers" ? initialPage : 1,
   });
   const [pageMeta, setPageMeta] = useState<
     Record<PaginatedList, PaginationMeta>
@@ -190,73 +251,113 @@ export default function InventoryPage() {
       });
     }
   };
-  const load = async () => {
+  const loadMeta = useCallback(async () => {
+    try {
+      const [br, u, t, cat] = await Promise.all([
+        apiFetch("/products/inventory/branches"),
+        apiFetch("/products/meta/units"),
+        apiFetch("/products/meta/tax-rates"),
+        apiFetch("/products/meta/categories").catch(() => []),
+      ]);
+      setBranches(br || []);
+      setUnits(u || []);
+      setTaxRates(t || []);
+      setCategories(Array.isArray(cat) ? cat : cat?.data || []);
+      setForm((x: any) => {
+        if (x.unitId) return x;
+        const rememberedUnitId =
+          typeof window !== "undefined"
+            ? localStorage.getItem(LAST_UNIT_STORAGE_KEY)
+            : null;
+        const validRememberedUnit =
+          rememberedUnitId && (u || []).some((unit: any) => unit.id === rememberedUnitId)
+            ? rememberedUnitId
+            : null;
+        const taxRateId =
+          t?.find((tax: any) => tax.isDefault)?.id || t?.[0]?.id || "";
+        return {
+          ...x,
+          unitId:
+            validRememberedUnit ||
+            u?.find((unit: any) => unit.isDefault)?.id ||
+            u?.[0]?.id ||
+            "",
+          taxRateId,
+          variants: x.variants.length
+            ? x.variants.map((variant: any, index: number) =>
+                index === 0 && !variant.taxRateId
+                  ? { ...variant, taxRateId }
+                  : variant,
+              )
+            : [emptyVariant(taxRateId)],
+        };
+      });
+    } catch {
+      // Secondary metadata failure should not block product listing
+    }
+  }, []);
+
+  const load = useCallback(async () => {
+    productsCacheRef.current.clear();
+    unfilteredCacheRef.current = null;
+    if (tab === "products") {
+      setLoadError(null);
+      try {
+        const p = await apiFetch("/products", {
+          params: {
+            search: debouncedSearch,
+            page: pages.products,
+            limit: pageSizes.products,
+            sortBy,
+            sortOrder,
+          },
+          skipCache: true,
+        });
+        const rows = p?.data || [];
+        const meta = p?.meta || { ...emptyPaginationMeta };
+        setProducts(rows);
+        setPageMeta((prev) => ({ ...prev, products: meta }));
+        const key = `${debouncedSearch}|${pages.products}|${pageSizes.products}|${sortBy}|${sortOrder}`;
+        productsCacheRef.current.set(key, { fetchedAt: Date.now(), data: rows, meta });
+      } catch (e: any) {
+        setLoadError(e.message || "Unable to load inventory");
+      } finally {
+        setLoading(false);
+        setIsProductsFetching(false);
+      }
+      return;
+    }
+
     setLoading(true);
     setLoadError(null);
     try {
-      const [p, o, b, m, tr, br, u, t] = await Promise.all([
-        apiFetch("/products", {
-          params: { search: debouncedSearch, page: pages.products, limit: productPageSize },
-        }),
+      const [o, b, m, tr] = await Promise.all([
         apiFetch("/products/inventory/overview"),
         apiFetch("/products/inventory/balances", {
-          params: { search: debouncedSearch, page: pages.levels, limit: PAGE_SIZE },
+          params: { search: debouncedSearch, page: pages.levels, limit: pageSizes.levels },
         }),
         apiFetch("/products/inventory/movements", {
-          params: { search: debouncedSearch, page: pages.movements, limit: PAGE_SIZE },
+          params: { search: debouncedSearch, page: pages.movements, limit: pageSizes.movements },
         }),
         apiFetch("/products/inventory/movements", {
           params: {
             search: debouncedSearch,
             page: pages.transfers,
-            limit: PAGE_SIZE,
+            limit: pageSizes.transfers,
             transfersOnly: true,
           },
         }),
-        apiFetch("/products/inventory/branches"),
-        apiFetch("/products/meta/units"),
-        apiFetch("/products/meta/tax-rates"),
       ]);
-      setProducts(p?.data || []);
-      if (!debouncedSearch) {
-        unfilteredCacheRef.current = {
-          page: pages.products,
-          limit: productPageSize,
-          data: p?.data || [],
-          meta: p?.meta || { ...emptyPaginationMeta },
-        };
-      }
       setOverview(o || {});
       setBalances(b?.data || []);
       setMovements(m?.data || []);
       setTransferMovements(tr?.data || []);
-      setPageMeta({
-        products: p?.meta || { ...emptyPaginationMeta },
+      setPageMeta((prev) => ({
+        ...prev,
         levels: b?.meta || { ...emptyPaginationMeta },
         movements: m?.meta || { ...emptyPaginationMeta },
         transfers: tr?.meta || { ...emptyPaginationMeta },
-      });
-      setBranches(br || []);
-      setUnits(u || []);
-      setTaxRates(t || []);
-      if (!form.unitId)
-        setForm((x: any) => {
-          const taxRateId =
-            t?.find((tax: any) => tax.isDefault)?.id || t?.[0]?.id || "";
-          return {
-            ...x,
-            unitId:
-              u?.find((unit: any) => unit.isDefault)?.id || u?.[0]?.id || "",
-            taxRateId,
-            variants: x.variants.length
-              ? x.variants.map((variant: any, index: number) =>
-                  index === 0 && !variant.taxRateId
-                    ? { ...variant, taxRateId }
-                    : variant,
-                )
-              : [emptyVariant(taxRateId)],
-          };
-        });
+      }));
     } catch (e: any) {
       setLoadError(e.message || "Unable to load inventory");
       toast({
@@ -267,7 +368,7 @@ export default function InventoryPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [tab, debouncedSearch, pages.products, pages.levels, pages.movements, pages.transfers, pageSizes.products, pageSizes.levels, pageSizes.movements, pageSizes.transfers, sortBy, sortOrder, toast]);
   const hasLoadedRef = useRef(false);
   const fullCatalogLoadedRef = useRef(false);
   const searchSeqRef = useRef(0);
@@ -275,95 +376,180 @@ export default function InventoryPage() {
   const unfilteredCacheRef = useRef<{
     page: number;
     limit: number;
+    sortKey: string;
     data: any[];
     meta: PaginationMeta;
   } | null>(null);
-  const [debouncedSearch, setDebouncedSearch] = useState(search);
-  useEffect(() => {
-    const trimmed = search.trim();
-    if (
-      !trimmed &&
-      tab === "products" &&
-      unfilteredCacheRef.current &&
-      unfilteredCacheRef.current.page === pages.products &&
-      unfilteredCacheRef.current.limit === productPageSize
-    ) {
-      searchAbortRef.current?.abort();
-      searchSeqRef.current += 1;
-      setProducts(unfilteredCacheRef.current.data);
-      setPageMeta((prev) => ({ ...prev, products: unfilteredCacheRef.current!.meta }));
-      setDebouncedSearch("");
-      return;
-    }
-    const timer = setTimeout(() => setDebouncedSearch(trimmed), 150);
-    return () => clearTimeout(timer);
-  }, [search, tab, pages.products, productPageSize]);
-  useAutoRefresh(load);
 
   useEffect(() => {
-    if (!hasLoadedRef.current) {
-      hasLoadedRef.current = true;
-      load();
+    const activeList: PaginatedList = tab === "overview" ? "products" : tab;
+    const activePage = pages[activeList];
+    const activeLimit = pageSizes[activeList];
+    const params = new URLSearchParams();
+    if (tab !== "overview") params.set("tab", tab);
+    if (activePage > 1) params.set("page", String(activePage));
+    if (activeLimit !== PAGE_SIZE) params.set("limit", String(activeLimit));
+    if (tab === "products" || sortBy !== "sku" || sortOrder !== "asc") {
+      params.set("sortBy", sortBy);
+      params.set("sortOrder", sortOrder);
+    }
+    if (viewMode === "flat") params.set("view", "flat");
+    if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
+    const qs = params.toString();
+    const signature = `${tab}|${activePage}|${activeLimit}|${sortBy}|${sortOrder}|${viewMode}|${debouncedSearch.trim()}`;
+    if (lastPushedParamsRef.current === signature) return;
+    lastPushedParamsRef.current = signature;
+    const nextUrl = qs ? `${pathname}?${qs}` : pathname;
+    startTransition(() => {
+      router.replace(nextUrl, { scroll: false });
+    });
+  }, [tab, pages, pageSizes, sortBy, sortOrder, viewMode, debouncedSearch, pathname, router]);
+
+  useEffect(() => {
+    const urlTabRaw = searchParams.get("tab");
+    const urlTab: Tab =
+      urlTabRaw === "products" ||
+      urlTabRaw === "levels" ||
+      urlTabRaw === "movements" ||
+      urlTabRaw === "transfers" ||
+      urlTabRaw === "overview"
+        ? urlTabRaw
+        : "overview";
+    const activeList: PaginatedList = urlTab === "overview" ? "products" : urlTab;
+    const urlSearch = searchParams.get("search") || "";
+    const urlPage = Math.max(1, Number(searchParams.get("page") || 1) || 1);
+    const rawLimitParam = searchParams.get("limit");
+    const urlLimitRaw = Number(rawLimitParam || PAGE_SIZE);
+    const isValidLimit = !rawLimitParam || [10, 25, 50, 100].includes(urlLimitRaw);
+    const urlLimit = [10, 25, 50, 100].includes(urlLimitRaw) ? urlLimitRaw : PAGE_SIZE;
+    const urlSortByRaw = searchParams.get("sortBy");
+    const urlSortBy: InventorySortField =
+      urlSortByRaw === "sku" ||
+      urlSortByRaw === "name" ||
+      urlSortByRaw === "purchasePrice" ||
+      urlSortByRaw === "mrp" ||
+      urlSortByRaw === "retailPrice" ||
+      urlSortByRaw === "totalStock"
+        ? urlSortByRaw
+        : "sku";
+    const urlSortOrder: SortOrder = searchParams.get("sortOrder") === "desc" ? "desc" : "asc";
+    const urlViewMode: ProductsViewMode = searchParams.get("view") === "flat" ? "flat" : "grouped";
+    const signature = `${urlTab}|${urlPage}|${urlLimit}|${urlSortBy}|${urlSortOrder}|${urlViewMode}|${urlSearch.trim()}`;
+    if (lastPushedParamsRef.current === null) {
+      if (isValidLimit) {
+        lastPushedParamsRef.current = signature;
+        return;
+      }
+      // Invalid ?limit= in initial URL: trigger URL normalization on next render
+      lastPushedParamsRef.current = "";
+    }
+    if (lastPushedParamsRef.current === signature) return;
+    lastPushedParamsRef.current = signature;
+    setTab((prev) => (prev === urlTab ? prev : urlTab));
+    setSearch((prev) => (prev === urlSearch ? prev : urlSearch));
+    setDebouncedSearch((prev) => (prev === urlSearch.trim() ? prev : urlSearch.trim()));
+    setPages((prev) => (prev[activeList] === urlPage ? prev : { ...prev, [activeList]: urlPage }));
+    setPageSizes((prev) => (prev[activeList] === urlLimit ? prev : { ...prev, [activeList]: urlLimit }));
+    setSortBy((prev) => (prev === urlSortBy ? prev : urlSortBy));
+    setSortOrder((prev) => (prev === urlSortOrder ? prev : urlSortOrder));
+    setViewMode((prev) => (prev === urlViewMode ? prev : urlViewMode));
+  }, [searchParams]);
+
+  useEffect(() => {
+    const trimmed = search.trim();
+    const delayMs = tab === "products" ? 0 : 320;
+    if (delayMs === 0) {
+      setDebouncedSearch((prev) => (prev === trimmed ? prev : trimmed));
       return;
     }
+    const timer = setTimeout(() => setDebouncedSearch(trimmed), delayMs);
+    return () => clearTimeout(timer);
+  }, [search, tab]);
+
+  useEffect(() => {
+    void loadMeta();
+  }, [loadMeta]);
+
+  useAutoRefresh(load, { refreshOnFocus: false, matchEndpoints: ["/products"] });
+
+  useEffect(() => {
     const query = debouncedSearch.trim();
     if (tab === "products") {
-      // Only skip the network call if we still hold the complete unfiltered catalog in memory.
-      if (
-        fullCatalogLoadedRef.current &&
-        pages.products === 1 &&
-        pageMeta.products.total <= productPageSize
-      ) {
+      const cacheKey = `${query}|${pages.products}|${pageSizes.products}|${sortBy}|${sortOrder}`;
+      const cached = productsCacheRef.current.get(cacheKey);
+      if (cached && Date.now() - cached.fetchedAt < PRODUCTS_STALE_TIME_MS) {
+        setProducts(cached.data);
+        setPageMeta((prev) => ({ ...prev, products: cached.meta }));
+        setLoading(false);
+        setIsProductsFetching(false);
         return;
       }
-      if (
-        !query &&
-        unfilteredCacheRef.current &&
-        unfilteredCacheRef.current.page === pages.products &&
-        unfilteredCacheRef.current.limit === productPageSize
-      ) {
-        searchAbortRef.current?.abort();
-        searchSeqRef.current += 1;
-        setProducts(unfilteredCacheRef.current.data);
-        setPageMeta((prev) => ({ ...prev, products: unfilteredCacheRef.current!.meta }));
-        return;
-      }
-      if (query) fullCatalogLoadedRef.current = false;
+
       searchAbortRef.current?.abort();
       const controller = new AbortController();
       searchAbortRef.current = controller;
       const seq = ++searchSeqRef.current;
+      if (hasLoadedRef.current) {
+        setIsProductsFetching(true);
+      }
       apiFetch("/products", {
-        params: { search: query, page: pages.products, limit: productPageSize },
+        params: {
+          search: query,
+          page: pages.products,
+          limit: pageSizes.products,
+          sortBy,
+          sortOrder,
+        },
         signal: controller.signal,
       })
         .then((p) => {
           if (seq !== searchSeqRef.current) return;
-          setProducts(p?.data || []);
-          if (p?.meta) setPageMeta((prev) => ({ ...prev, products: p.meta }));
-          if (!query) {
-            unfilteredCacheRef.current = {
-              page: pages.products,
-              limit: productPageSize,
-              data: p?.data || [],
-              meta: p?.meta || { ...emptyPaginationMeta },
-            };
+          hasLoadedRef.current = true;
+          const rows = p?.data || [];
+          const meta = p?.meta || { ...emptyPaginationMeta };
+          setProducts(rows);
+          setPageMeta((prev) => ({ ...prev, products: meta }));
+          const clamped = Math.min(pages.products, Math.max(1, meta.totalPages || 1));
+          if (clamped !== pages.products) {
+            setPages((current) => ({ ...current, products: clamped }));
           }
-          fullCatalogLoadedRef.current =
-            !query &&
-            pages.products === 1 &&
-            Boolean(p?.meta && p.meta.total <= productPageSize);
+          productsCacheRef.current.set(cacheKey, {
+            fetchedAt: Date.now(),
+            data: rows,
+            meta,
+          });
         })
-        .catch(() => undefined);
+        .catch((err: any) => {
+          if (err?.name === "AbortError" || seq !== searchSeqRef.current) return;
+          setLoadError(err?.message || "Unable to load products");
+        })
+        .finally(() => {
+          if (seq === searchSeqRef.current) {
+            setLoading(false);
+            setIsProductsFetching(false);
+          }
+        });
       return () => controller.abort();
     }
+
+    if (tab === "overview") {
+      if (!hasLoadedRef.current) {
+        hasLoadedRef.current = true;
+      }
+      apiFetch("/products/inventory/overview")
+        .then((o) => setOverview(o || {}))
+        .catch(() => undefined)
+        .finally(() => setLoading(false));
+      return;
+    }
+
     const endpoint =
       tab === "levels"
-        ? { url: "/products/inventory/balances", key: "levels" as const, page: pages.levels, extra: {} }
+        ? { url: "/products/inventory/balances", key: "levels" as const, page: pages.levels, limit: pageSizes.levels, extra: {} }
         : tab === "movements"
-          ? { url: "/products/inventory/movements", key: "movements" as const, page: pages.movements, extra: {} }
+          ? { url: "/products/inventory/movements", key: "movements" as const, page: pages.movements, limit: pageSizes.movements, extra: {} }
           : tab === "transfers"
-            ? { url: "/products/inventory/movements", key: "transfers" as const, page: pages.transfers, extra: { transfersOnly: true } }
+            ? { url: "/products/inventory/movements", key: "transfers" as const, page: pages.transfers, limit: pageSizes.transfers, extra: { transfersOnly: true } }
             : null;
     if (!endpoint) return;
     searchAbortRef.current?.abort();
@@ -371,7 +557,7 @@ export default function InventoryPage() {
     searchAbortRef.current = controller;
     const seq = ++searchSeqRef.current;
     apiFetch(endpoint.url, {
-      params: { search: query, page: endpoint.page, limit: PAGE_SIZE, ...endpoint.extra },
+      params: { search: query, page: endpoint.page, limit: endpoint.limit, ...endpoint.extra },
       signal: controller.signal,
     })
       .then((res) => {
@@ -379,27 +565,73 @@ export default function InventoryPage() {
         if (endpoint.key === "levels") setBalances(res?.data || []);
         else if (endpoint.key === "movements") setMovements(res?.data || []);
         else setTransferMovements(res?.data || []);
-        if (res?.meta) setPageMeta((prev) => ({ ...prev, [endpoint.key]: res.meta }));
+        if (res?.meta) {
+          setPageMeta((prev) => ({ ...prev, [endpoint.key]: res.meta }));
+          const clamped = Math.min(endpoint.page, Math.max(1, res.meta.totalPages || 1));
+          if (clamped !== endpoint.page) {
+            setPages((current) => ({ ...current, [endpoint.key]: clamped }));
+          }
+        }
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => setLoading(false));
     return () => controller.abort();
-  }, [debouncedSearch, pages, productPageSize, tab]);
+  }, [
+    debouncedSearch,
+    tab,
+    pages.products,
+    pages.levels,
+    pages.movements,
+    pages.transfers,
+    pageSizes.products,
+    pageSizes.levels,
+    pageSizes.movements,
+    pageSizes.transfers,
+    sortBy,
+    sortOrder,
+  ]);
   useEffect(() => {
-    loadInventoryVariants();
+    if (tab !== "products" || modal === "operation" || modal === "transfer") {
+      void loadInventoryVariants();
+    }
+  }, [tab, modal]);
+  const handleProductSearchChange = useCallback((val: string) => {
+    setSearch(val);
+    setPages((current) => (current.products === 1 ? current : { ...current, products: 1 }));
   }, []);
-  useEffect(() => {
-    window.addEventListener("focus", refreshUnits);
-    return () => window.removeEventListener("focus", refreshUnits);
-  }, [refreshUnits]);
+  const handleProductSortChange = useCallback(
+    (nextField: InventorySortField, nextOrder: SortOrder) => {
+      setSortBy(nextField);
+      setSortOrder(nextOrder);
+    },
+    [],
+  );
+  const handleProductPageChange = useCallback((page: number) => {
+    setPages((current) => ({ ...current, products: page }));
+  }, []);
+  const handleProductPageSizeChange = useCallback((size: number) => {
+    setPageSizes((current) => ({ ...current, products: size }));
+    setPages((current) => ({ ...current, products: 1 }));
+  }, []);
+  const handleViewModeChange = useCallback((nextMode: ProductsViewMode) => {
+    setViewMode((prev) => (prev === nextMode ? prev : nextMode));
+    setPages((current) => (current.products === 1 ? current : { ...current, products: 1 }));
+  }, []);
+
   const changePage = (list: PaginatedList, page: number) =>
     setPages((current) => ({ ...current, [list]: page }));
+  const changePageSize = (list: PaginatedList, size: number) => {
+    setPageSizes((current) => ({ ...current, [list]: size }));
+    setPages((current) => ({ ...current, [list]: 1 }));
+  };
   const variants = inventoryVariants;
   const submit = async (
     url: string,
     body: any,
     title: string,
     method = "POST",
-  ) => {
+    options: { addAnother?: boolean } = {},
+  ): Promise<boolean> => {
     try {
       setSubmitting(true);
       let payload =
@@ -414,6 +646,9 @@ export default function InventoryPage() {
             : body;
       if (url === "/products" || method === "PATCH") {
         const productFields = { ...body };
+        const activeVariants = body.hasVariants
+          ? body.variants || []
+          : [body.variantDefaults || body.variants?.[0] || emptyVariant(body.taxRateId)];
         delete productFields.attributeDefinitions;
         delete productFields.variantDefaults;
         delete productFields.purchasePrice;
@@ -422,9 +657,10 @@ export default function InventoryPage() {
         delete productFields.isTaxInclusive;
         payload = {
           ...productFields,
-          taxRateId: body.variants?.[0]?.taxRateId || body.taxRateId,
+          barcode: body.hasVariants ? null : body.barcode,
+          taxRateId: activeVariants?.[0]?.taxRateId || body.taxRateId,
           minStockLevel: numberValue(body.minStockLevel),
-          variants: (body.variants || []).map((variant: any) => ({
+          variants: activeVariants.map((variant: any) => ({
             ...variant,
             purchasePrice: numberValue(variant.purchasePrice),
             mrp: numberValue(variant.mrp),
@@ -451,6 +687,10 @@ export default function InventoryPage() {
             : "Balances and movement history updated.",
       });
       if (url === "/products" || method === "PATCH") {
+        const defaultTaxId =
+          taxRates.find((tax: any) => tax.isDefault)?.id ||
+          taxRates[0]?.id ||
+          "";
         setForm({
           name: "",
           sku: "",
@@ -458,31 +698,28 @@ export default function InventoryPage() {
           hsnCode: "",
           description: "",
           minStockLevel: "",
-          unitId:
-            units.find((unit: any) => unit.isDefault)?.id || units[0]?.id || "",
-          taxRateId:
-            taxRates.find((tax: any) => tax.isDefault)?.id ||
-            taxRates[0]?.id ||
-            "",
+          categoryId: options.addAnother ? body.categoryId || "" : "",
+          unitId: options.addAnother
+            ? body.unitId
+            : units.find((unit: any) => unit.isDefault)?.id || units[0]?.id || "",
+          taxRateId: defaultTaxId,
           isTaxInclusive: false,
           hasVariants: false,
-          variants: [
-            emptyVariant(
-              taxRates.find((tax: any) => tax.isDefault)?.id ||
-                taxRates[0]?.id ||
-                "",
-            ),
-          ],
+          variants: [emptyVariant(defaultTaxId)],
           attributeDefinitions: [],
           stockAllocations: [],
         });
         setEditingProduct(null);
         await loadInventoryVariants();
       }
-      setModal(null);
+      if (!options.addAnother) {
+        setModal(null);
+      }
       load();
+      return true;
     } catch (e: any) {
       toast({ type: "error", title: "Operation failed", message: e.message });
+      return false;
     } finally {
       setSubmitting(false);
     }
@@ -491,52 +728,83 @@ export default function InventoryPage() {
     value === "" || value === undefined || value === null
       ? fallback
       : Number(value);
-  const saveProduct = (e: any) => {
-    e.preventDefault();
-    if (!form.name.trim() || !form.sku.trim())
-      return toast({
+  const saveProduct = async (opts: { addAnother?: boolean } = {}): Promise<boolean> => {
+    if (!form.name.trim() || !form.sku.trim()) {
+      toast({
         type: "warning",
         title: "Required fields",
         message: "Product name and SKU are required.",
       });
-    if (!form.unitId)
-      return toast({
+      return false;
+    }
+    if (!form.unitId) {
+      toast({
         type: "warning",
         title: "Metadata required",
         message: "Select a unit before saving.",
       });
-    if (form.hasVariants && !form.variants.length)
-      return toast({
+      return false;
+    }
+    if (form.hasVariants && !form.variants.length) {
+      toast({
         type: "warning",
         title: "Variants required",
         message: "Generate at least one product variant.",
       });
+      return false;
+    }
+    if (form.hasVariants) {
+      const missingVariantField = (form.variants || []).find(
+        (v: any) =>
+          !String(v.sku || "").trim() ||
+          v.retailPrice === "" ||
+          v.retailPrice == null,
+      );
+      if (missingVariantField) {
+        toast({
+          type: "warning",
+          title: "Required variant fields",
+          message: "SKU and Retail price are required for every variant.",
+        });
+        return false;
+      }
+    }
     if (
       (form.variants || []).some(
         (variant: any) => !variant.taxRateId && !form.taxRateId,
       )
-    )
-      return toast({
+    ) {
+      toast({
         type: "warning",
         title: "GST rate required",
         message: "Select a GST rate for each product variant.",
       });
-    submit(
+      return false;
+    }
+    return submit(
       editingProduct ? `/products/${editingProduct.id}` : "/products",
       form,
       editingProduct ? "Product updated" : "Product created",
       editingProduct ? "PATCH" : "POST",
+      opts,
     );
   };
-  const handleDeleteProduct = async (product: any) => {
-    if (!window.confirm(`Delete "${product.name}" (${product.sku})?`)) return;
+  const handleDeleteProduct = (product: any) => {
+    setDeleteTargetProduct(product);
+  };
+  const confirmDeleteProduct = async () => {
+    if (!deleteTargetProduct) return;
     try {
-      await apiFetch(`/products/${product.id}`, { method: "DELETE" });
-      if (selectedProduct?.id === product.id) setSelectedProduct(null);
+      setDeletingProduct(true);
+      await apiFetch(`/products/${deleteTargetProduct.id}`, { method: "DELETE" });
+      if (selectedProduct?.id === deleteTargetProduct.id) setSelectedProduct(null);
       toast({ title: "Product deleted", type: "success" });
+      setDeleteTargetProduct(null);
       load();
     } catch (error: any) {
       toast({ title: "Delete failed", message: error.message, type: "error" });
+    } finally {
+      setDeletingProduct(false);
     }
   };
   const openEditProduct = (product: any) => {
@@ -673,6 +941,7 @@ export default function InventoryPage() {
             Refresh
           </Button>}
           <Button
+            ref={addProductTriggerRef}
             size="sm"
             variant="primary"
             onClick={() => {
@@ -713,12 +982,12 @@ export default function InventoryPage() {
         </div>
       </header>
 
-      <div className="min-w-0 overflow-hidden">
+      <div className="min-w-0 overflow-x-auto overflow-y-hidden">
         <Tabs
           tabs={tabs}
           activeTab={tab}
           onChange={(id) => setTab(id as Tab)}
-          className="w-full overflow-x-auto whitespace-nowrap"
+          className="w-full overflow-x-auto overflow-y-hidden whitespace-nowrap"
         />
       </div>
 
@@ -1009,16 +1278,20 @@ export default function InventoryPage() {
               products={products}
               taxRates={taxRates}
               loading={loading}
+              isFetching={isProductsFetching}
+              isSearchFetching={isProductsFetching && Boolean(debouncedSearch.trim())}
               error={loadError}
               search={search}
-              onSearchChange={(val) => {
-                setSearch(val);
-                setPages((current) => ({ ...current, products: 1 }));
-              }}
+              onSearchChange={handleProductSearchChange}
+              sortBy={sortBy}
+              sortOrder={sortOrder}
+              onSortChange={handleProductSortChange}
               pageMeta={pageMeta.products}
-              pageSize={productPageSize}
-              onPageChange={(page) => changePage("products", page)}
-              onPageSizeChange={(size) => setProductPageSize(size)}
+              pageSize={pageSizes.products}
+              onPageChange={handleProductPageChange}
+              onPageSizeChange={handleProductPageSizeChange}
+              viewMode={viewMode}
+              onViewModeChange={handleViewModeChange}
               onRetry={load}
               onAddProduct={() => {
                 setEditingProduct(null);
@@ -1125,7 +1398,9 @@ export default function InventoryPage() {
               </Table>
               <Pagination
                 meta={pageMeta.levels}
+                pageSize={pageSizes.levels}
                 onPageChange={(page) => changePage("levels", page)}
+                onPageSizeChange={(size) => changePageSize("levels", size)}
               />
             </div>
           )}
@@ -1139,10 +1414,17 @@ export default function InventoryPage() {
                 meta={
                   tab === "transfers" ? pageMeta.transfers : pageMeta.movements
                 }
+                pageSize={tab === "transfers" ? pageSizes.transfers : pageSizes.movements}
                 onPageChange={(page) =>
                   changePage(
                     tab === "transfers" ? "transfers" : "movements",
                     page,
+                  )
+                }
+                onPageSizeChange={(size) =>
+                  changePageSize(
+                    tab === "transfers" ? "transfers" : "movements",
+                    size,
                   )
                 }
               />
@@ -1161,12 +1443,14 @@ export default function InventoryPage() {
         form={form}
         setForm={setForm}
         units={units}
+        categories={categories}
         taxes={taxRates}
         branches={branches}
         product={editingProduct}
         submit={saveProduct}
         submitting={submitting}
         editing={Boolean(editingProduct)}
+        triggerRef={addProductTriggerRef}
       />
       <ProductDetailsModal
         product={selectedProduct}
@@ -1209,6 +1493,38 @@ export default function InventoryPage() {
         }}
         submitting={submitting}
       />
+      <Modal
+        isOpen={Boolean(deleteTargetProduct)}
+        onClose={() => {
+          if (!deletingProduct) setDeleteTargetProduct(null);
+        }}
+        title="Delete Product"
+        description={
+          deleteTargetProduct
+            ? `Are you sure you want to delete "${deleteTargetProduct.name}" (${deleteTargetProduct.sku})? This action cannot be undone.`
+            : ""
+        }
+        maxWidth="sm"
+      >
+        <div className="flex items-center justify-end gap-2 pt-2">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={deletingProduct}
+            onClick={() => setDeleteTargetProduct(null)}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="danger"
+            loading={deletingProduct}
+            onClick={confirmDeleteProduct}
+          >
+            Delete Product
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 }
@@ -1270,42 +1586,25 @@ function MovementTable({ rows }: { rows: any[] }) {
 
 function Pagination({
   meta,
+  pageSize,
   onPageChange,
+  onPageSizeChange,
 }: {
   meta: PaginationMeta;
+  pageSize: number;
   onPageChange: (page: number) => void;
+  onPageSizeChange: (pageSize: number) => void;
 }) {
-  const firstRecord = meta.total ? (meta.page - 1) * meta.limit + 1 : 0;
-  const lastRecord = Math.min(meta.page * meta.limit, meta.total);
   return (
-    <div className="flex flex-col gap-2 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between">
-      <p className="text-xs text-text-secondary">
-        Showing {firstRecord}-{lastRecord} of {meta.total}
-      </p>
-      <div className="flex items-center justify-between gap-2 sm:justify-end">
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={!meta.hasPrevPage}
-          onClick={() => onPageChange(meta.page - 1)}
-          icon={<ChevronLeft className="h-3.5 w-3.5" />}
-        >
-          Previous
-        </Button>
-        <span className="min-w-[5rem] text-center text-xs text-text-secondary">
-          Page {meta.page} of {meta.totalPages}
-        </span>
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={!meta.hasNextPage}
-          onClick={() => onPageChange(meta.page + 1)}
-          icon={<ChevronRight className="h-3.5 w-3.5" />}
-        >
-          Next
-        </Button>
-      </div>
-    </div>
+    <DataTablePagination
+      currentPage={meta.page}
+      pageSize={pageSize}
+      totalRecords={meta.total}
+      totalPages={meta.totalPages}
+      onPageChange={onPageChange}
+      onPageSizeChange={onPageSizeChange}
+      recordLabel="inventory records"
+    />
   );
 }
 
@@ -1331,30 +1630,6 @@ function Field({ form, setForm, k, label, type = "text", step, min }: any) {
     />
   );
 }
-function UnitPicker({ units, value, onChange }: any) {
-  const selectableUnits = units.filter(
-    (unit: any) => unit.isActive || unit.id === value,
-  );
-
-  return (
-    <div className="space-y-1">
-      <Select
-        id="product-unit-picker"
-        label="Unit *"
-        value={value || ""}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        <option value="">Select a unit</option>
-        {selectableUnits.map((unit: any) => (
-          <option key={unit.id} value={unit.id}>
-            {unit.symbol} - {unit.name}
-            {!unit.isActive ? " (inactive)" : ""}
-          </option>
-        ))}
-      </Select>
-    </div>
-  );
-}
 
 function ProductModal({
   open,
@@ -1362,316 +1637,87 @@ function ProductModal({
   form,
   setForm,
   units,
+  categories = [],
   taxes,
   branches,
   product,
   submit,
   submitting,
   editing,
+  triggerRef,
 }: any) {
-  const { toast } = useToast();
   const selectedFormUnit = units.find((u: any) => u.id === form.unitId);
   const formUnitStep = isUnitDecimalAllowed(selectedFormUnit) ? "0.001" : "1";
   const [gstRules, setGstRules] = useState<any[]>([]);
   useEffect(() => {
     if (!open) return;
     let active = true;
-    void gstService.loadFromApi().then((loaded) => {
-      if (active) setGstRules(loaded.rules || []);
-    }).catch(() => {
-      if (active) setGstRules([]);
-    });
-    return () => { active = false; };
+    void gstService
+      .loadFromApi()
+      .then((loaded) => {
+        if (active) setGstRules(loaded.rules || []);
+      })
+      .catch(() => {
+        if (active) setGstRules([]);
+      });
+    return () => {
+      active = false;
+    };
   }, [open]);
+
   const hsnTaxRate = useMemo(() => {
-    const code = String(form.hsnCode || '').trim();
+    const code = String(form.hsnCode || "").trim();
     if (!code) return null;
     const rule = gstRules
-      .filter((item: any) => item.ruleType === 'TAX_RATE' && item.status === 'ACTIVE' && item.hsnOrSacPattern && item.taxRatePercent != null && code.startsWith(String(item.hsnOrSacPattern)))
-      .sort((a: any, b: any) => String(b.hsnOrSacPattern).length - String(a.hsnOrSacPattern).length)[0];
+      .filter(
+        (item: any) =>
+          item.ruleType === "TAX_RATE" &&
+          item.status === "ACTIVE" &&
+          item.hsnOrSacPattern &&
+          item.taxRatePercent != null &&
+          code.startsWith(String(item.hsnOrSacPattern)),
+      )
+      .sort(
+        (a: any, b: any) =>
+          String(b.hsnOrSacPattern).length - String(a.hsnOrSacPattern).length,
+      )[0];
     if (!rule) return null;
-    const tax = taxes.find((item: any) => Math.abs(Number(item.rate) - Number(rule.taxRatePercent)) < 0.001);
+    const tax = taxes.find(
+      (item: any) => Math.abs(Number(item.rate) - Number(rule.taxRatePercent)) < 0.001,
+    );
     return tax ? { tax, rule } : null;
   }, [form.hsnCode, gstRules, taxes]);
-  useEffect(() => {
-    const taxRateId = hsnTaxRate?.tax.id;
-    if (!taxRateId) return;
-    setForm((current: any) => ({
-      ...current,
-      taxRateId,
-      variantDefaults: { ...(current.variantDefaults || current.variants?.[0] || {}), taxRateId },
-      variants: (current.variants || []).map((variant: any) => ({ ...variant, taxRateId })),
-    }));
-  }, [hsnTaxRate?.tax.id, setForm]);
-  const updateHsnCode = (hsnCode: string) => {
-    setForm((current: any) => {
-      const next = { ...current, hsnCode };
-      const code = hsnCode.trim();
-      const rule = gstRules
-        .filter((item: any) => item.ruleType === 'TAX_RATE' && item.status === 'ACTIVE' && item.hsnOrSacPattern && item.taxRatePercent != null && code.startsWith(String(item.hsnOrSacPattern)))
-        .sort((a: any, b: any) => String(b.hsnOrSacPattern).length - String(a.hsnOrSacPattern).length)[0];
-      const tax = rule ? taxes.find((item: any) => Math.abs(Number(item.rate) - Number(rule.taxRatePercent)) < 0.001) : null;
-      if (!tax) return next;
-      return {
-        ...next,
-        taxRateId: tax.id,
-        variantDefaults: { ...(current.variantDefaults || current.variants?.[0] || {}), taxRateId: tax.id },
-        variants: (current.variants || []).map((variant: any) => ({ ...variant, taxRateId: tax.id })),
-      };
-    });
-  };
-  const handleImageUpload = (file?: File) => {
-    if (!file) return;
-    if (
-      !["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
-      file.size > 1024 * 1024
-    ) {
-      toast({
-        type: "error",
-        title: "Unsupported file",
-        message: "Please choose a PNG, JPEG, or WebP image up to 1 MB.",
-      });
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== "string") {
-        toast({
-          type: "error",
-          title: "Upload failed",
-          message: "The selected image could not be read.",
-        });
-        return;
-      }
-      setForm((current: any) => ({ ...current, imageUrl: reader.result }));
-    };
-    reader.onerror = () =>
-      toast({
-        type: "error",
-        title: "Upload failed",
-        message: "The selected image could not be read.",
-      });
-    reader.readAsDataURL(file);
-  };
+
   return (
-    <Modal
-      isOpen={open}
+    <ProductFormDialog
+      open={open}
+      mode={editing ? "edit" : "create"}
+      product={product}
+      form={form}
+      setForm={setForm}
+      units={units}
+      categories={categories}
+      taxes={taxes}
+      gstRules={gstRules}
+      formUnitStep={formUnitStep}
+      emptyVariant={emptyVariant}
       onClose={close}
-      title={editing ? "Edit inventory product" : "Create inventory product"}
-      description={
-        editing
-          ? "Update the product master details."
-          : "Product master details."
+      onSave={submit}
+      submitting={submitting}
+      triggerRef={triggerRef}
+      variantBuilder={
+        <VariantBuilder
+          form={form}
+          setForm={setForm}
+          editing={editing}
+          product={product}
+          branches={branches}
+          taxes={taxes}
+          formUnitStep={formUnitStep}
+          hsnTaxRateId={hsnTaxRate?.tax.id}
+        />
       }
-      maxWidth="3xl"
-    >
-      <form
-        onSubmit={submit}
-        className="flex max-h-[calc(100dvh-12rem)] flex-col"
-      >
-        <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-          <div className="space-y-3">
-            <section className="space-y-3 rounded-xl border border-border bg-surface p-4">
-              <div>
-                <h4 className="text-sm font-semibold text-text-primary">
-                  Product details
-                </h4>
-              </div>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <Field
-                    form={form}
-                    setForm={setForm}
-                    k="name"
-                    label="Product name *"
-                  />
-                </div>
-                <Field form={form} setForm={setForm} k="sku" label="SKU *" />
-                {!form.hasVariants && (
-                  <Field
-                    form={form}
-                    setForm={setForm}
-                    k="barcode"
-                    label="Barcode"
-                  />
-                )}
-                <div>
-                  <Input label="HSN code" value={form.hsnCode || ""} onChange={(event) => updateHsnCode(event.target.value)} placeholder="Enter HSN code" />
-                  <p className={`mt-1 text-[11px] ${hsnTaxRate ? "text-success" : "text-text-tertiary"}`}>
-                    {hsnTaxRate ? `GST ${Number(hsnTaxRate.tax.rate)}% selected from HSN rule.` : "Leave blank or use a code without a rule to choose GST manually."}
-                  </p>
-                </div>
-                <UnitPicker
-                  units={units}
-                  value={form.unitId}
-                  onChange={(unitId: string) =>
-                    setForm((current: any) => ({ ...current, unitId }))
-                  }
-                />
-              </div>
-            </section>
-
-            <section className="space-y-3 rounded-xl border border-border bg-surface p-4">
-              <div>
-                <h4 className="text-sm font-semibold text-text-primary">
-                  Product variants
-                </h4>
-              </div>
-              <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-surface px-4 py-3">
-                <p className="text-xs text-text-secondary">
-                  This product comes in multiple options
-                </p>
-                <Switch
-                  checked={Boolean(form.hasVariants)}
-                  disabled={Boolean(product?.hasVariants)}
-                  onChange={(hasVariants: boolean) =>
-                    setForm((current: any) => ({
-                      ...current,
-                      hasVariants,
-                      barcode: hasVariants ? "" : current.barcode,
-                      variantDefaults: hasVariants
-                        ? current.variants?.[0]
-                        : current.variantDefaults,
-                      variants: hasVariants
-                        ? []
-                        : [
-                            current.variantDefaults ||
-                              current.variants?.[0] ||
-                              emptyVariant(current.taxRateId),
-                          ],
-                    }))
-                  }
-                  label={form.hasVariants ? "On" : "Off"}
-                />
-              </div>
-              {form.hasVariants && (
-                <VariantBuilder
-                  form={form}
-                  setForm={setForm}
-                  editing={editing}
-                  product={product}
-                  branches={branches}
-                  taxes={taxes}
-                  formUnitStep={formUnitStep}
-                  hsnTaxRateId={hsnTaxRate?.tax.id}
-                />
-              )}
-              {!form.hasVariants && (
-                <StandardVariantFields
-                  form={form}
-                  setForm={setForm}
-                  taxes={taxes}
-                  hsnTaxRateId={hsnTaxRate?.tax.id}
-                />
-              )}
-            </section>
-
-            <details open={editing} className="rounded-xl border border-border bg-surface">
-              <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-text-primary marker:hidden">Optional product settings <span className="ml-1 text-xs font-normal text-text-tertiary">Stock, image and description</span></summary>
-              <div className="grid grid-cols-1 items-stretch gap-3 border-t border-border p-4 md:grid-cols-2">
-              <section className="space-y-3 rounded-lg border border-border bg-surface-secondary/20 p-3">
-                <div>
-                  <h4 className="text-sm font-semibold text-text-primary">
-                    Stock threshold
-                  </h4>
-                </div>
-                {!form.hasVariants && (
-                  <Field
-                    form={form}
-                    setForm={setForm}
-                    k="minStockLevel"
-                    label="Minimum stock"
-                    type="number"
-                    min="0"
-                    step={formUnitStep}
-                  />
-                )}
-                {form.hasVariants && (
-                  <p className="rounded-md border border-border bg-surface px-3 py-2 text-xs text-text-secondary">
-                    Minimum stock is configured separately for each variant.
-                  </p>
-                )}
-              </section>
-
-              <section className="space-y-3 rounded-lg border border-border bg-surface-secondary/20 p-3">
-                <div>
-                  <h4 className="text-sm font-semibold text-text-primary">
-                    Product image
-                  </h4>
-                </div>
-                <div className="flex min-h-[104px] flex-col gap-3 rounded-lg border border-border bg-surface p-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex items-center gap-3">
-                    <label className="flex h-14 w-14 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border bg-surface-secondary hover:border-accent">
-                      {form.imageUrl ? (
-                        <img
-                          src={form.imageUrl}
-                          alt="Product image preview"
-                          className="h-full w-full object-contain p-1"
-                        />
-                      ) : (
-                        <Upload className="h-5 w-5 text-text-tertiary" />
-                      )}
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        aria-label="Upload product image"
-                        className="sr-only"
-                        onChange={(event) => {
-                          const file = event.target.files?.[0];
-                          event.target.value = "";
-                          handleImageUpload(file);
-                        }}
-                      />
-                    </label>
-                    <div className="space-y-1">
-                      <p className="text-xs font-medium text-text-primary">
-                        Click the preview to upload or replace
-                      </p>
-                      <p className="text-[11px] text-text-tertiary">
-                        PNG, JPG, or WebP · Max size: 1 MB
-                      </p>
-                    </div>
-                  </div>
-                  {form.imageUrl && (
-                    <button
-                      type="button"
-                      className="self-start text-[11px] font-medium text-danger hover:underline sm:self-center"
-                      onClick={() =>
-                        setForm((current: any) => ({
-                          ...current,
-                          imageUrl: "",
-                        }))
-                      }
-                    >
-                      Remove image
-                    </button>
-                  )}
-                </div>
-              </section>
-              <section className="space-y-3 rounded-lg border border-border bg-surface-secondary/20 p-3 md:col-span-2">
-                <h4 className="text-sm font-semibold text-text-primary">Description</h4>
-                <Field
-                  form={form}
-                  setForm={setForm}
-                  k="description"
-                  label="Product description"
-                />
-              </section>
-              </div>
-
-            </details>
-          </div>
-        </div>
-        <div className="mt-4 flex shrink-0 justify-end gap-2 border-t border-border bg-surface pt-3">
-          <Button type="button" onClick={close}>
-            Cancel
-          </Button>
-          <Button type="submit" variant="primary" loading={submitting}>
-            {editing ? "Save changes" : "Save product"}
-          </Button>
-        </div>
-      </form>
-    </Modal>
+    />
   );
 }
 
@@ -1705,6 +1751,7 @@ function VariantPriceTaxFields({ variant, update, taxes, hsnTaxRateId }: any) {
         />
         <Input
           label="Retail price"
+          required
           type="number"
           min="0"
           value={variant.retailPrice ?? ""}
@@ -1732,57 +1779,27 @@ function VariantPriceTaxFields({ variant, update, taxes, hsnTaxRateId }: any) {
             </option>
           ))}
         </Select>
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3 py-2">
-          <div>
-            <p className="text-xs font-medium text-text-primary">
-              Inclusive GST
-            </p>
-            <p className="mt-0.5 text-[11px] text-text-tertiary">
-              {variant.isTaxInclusive
-                ? "Variant price includes GST."
-                : "GST is exclusive of variant price."}
-            </p>
-          </div>
-          <Switch
-            checked={Boolean(variant.isTaxInclusive)}
-            onChange={(isTaxInclusive: boolean) =>
-              update("isTaxInclusive", isTaxInclusive)
-            }
-            label={variant.isTaxInclusive ? "On" : "Off"}
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-text-primary">
+            Tax calculation
+          </p>
+          <SegmentedControl<"exclusive" | "inclusive">
+            ariaLabel="Tax calculation"
+            fullWidth
+            value={variant.isTaxInclusive ? "inclusive" : "exclusive"}
+            onChange={(val) => update("isTaxInclusive", val === "inclusive")}
+            options={[
+              { value: "exclusive", label: "Tax exclusive" },
+              { value: "inclusive", label: "Tax inclusive" },
+            ]}
           />
+          <p className="text-[11px] text-text-tertiary">
+            {variant.isTaxInclusive
+              ? "Retail price already includes GST"
+              : "GST is added on top of retail price"}
+          </p>
         </div>
       </div>
-    </div>
-  );
-}
-
-function StandardVariantFields({ form, setForm, taxes, hsnTaxRateId }: any) {
-  const variant = form.variants?.[0] || emptyVariant(form.taxRateId);
-  const update = (key: string, value: any) =>
-    setForm((current: any) => {
-      const standard = current.variants?.[0] || emptyVariant(current.taxRateId);
-      return {
-        ...current,
-        variants: [{ ...standard, [key]: value }, ...current.variants.slice(1)],
-      };
-    });
-
-  return (
-    <div className="space-y-3 rounded-md border border-border bg-surface px-3 py-3">
-      <div>
-        <h5 className="text-xs font-semibold text-text-primary">
-          Standard variant
-        </h5>
-        <p className="mt-0.5 text-[11px] text-text-tertiary">
-          Configure the price and GST for this product’s standard variant.
-        </p>
-      </div>
-      <VariantPriceTaxFields
-        variant={variant}
-        update={update}
-        taxes={taxes}
-        hsnTaxRateId={hsnTaxRateId}
-      />
     </div>
   );
 }

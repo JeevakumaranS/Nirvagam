@@ -1,4 +1,5 @@
 import { validateSync } from 'class-validator';
+import { plainToInstance } from 'class-transformer';
 import { CreateCustomerDto } from './dto/create-customer.dto';
 import { CreateSupplierDto } from './dto/create-supplier.dto';
 
@@ -46,6 +47,24 @@ describe('partner create DTOs', () => {
     });
 
     expect(validateSync(dto).length).toBeGreaterThan(0);
+  });
+
+  it('accepts optional city and six-digit pincode on customer billing addresses', () => {
+    const dto = plainToInstance(CreateCustomerDto, {
+      name: 'Customer',
+      phone: '9876543210',
+      billingAddresses: [
+        {
+          address: 'Cross Cut Road',
+          state: 'Tamil Nadu',
+          stateCode: '33',
+          city: 'Coimbatore',
+          pincode: '641012',
+        },
+      ],
+    });
+
+    expect(validateSync(dto)).toHaveLength(0);
   });
 
   it('accepts a supplier without address, GSTIN, or location when state is provided', () => {

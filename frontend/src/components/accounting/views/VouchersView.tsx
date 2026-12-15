@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
+import { DataTablePagination } from '@/components/ui/DataTablePagination';
 import { Download, Eye, Plus, Search, Trash2, Edit2 } from 'lucide-react';
 import { exportToExcel, formatINR } from '../format';
 
@@ -46,9 +47,10 @@ export function VouchersView({
   const [page, setPage] = useState(1);
   const [serverRows, setServerRows] = useState<Voucher[]>(state.vouchers);
   const [serverTotalPages, setServerTotalPages] = useState(1);
+  const [serverTotalRecords, setServerTotalRecords] = useState(0);
   const [loadError, setLoadError] = useState('');
   const [retryKey, setRetryKey] = useState(0);
-  const pageSize = 15;
+  const [pageSize, setPageSize] = useState(10);
 
   const sourceTypes = useMemo(() => {
     if (!allowedTypes) return undefined;
@@ -73,16 +75,22 @@ export function VouchersView({
           setLoadError('');
           setServerRows(result.data);
           setServerTotalPages(Math.max(1, result.meta?.totalPages || 1));
+          setServerTotalRecords(result.meta?.total || 0);
+          if (page > Math.max(1, result.meta?.totalPages || 1)) {
+            setPage(Math.max(1, result.meta?.totalPages || 1));
+          }
         }
       })
       .catch(() => {
         if (!cancelled) {
           setServerRows([]);
+          setServerTotalRecords(0);
+          setServerTotalPages(1);
           setLoadError('Unable to load vouchers.');
         }
       });
     return () => { cancelled = true; };
-  }, [branchId, page, pageSize, retryKey, search, sourceTypes, statusFilter]);
+  }, [branchId, page, pageSize, retryKey, search, sourceTypes, state.vouchers, statusFilter]);
 
   const filtered = useMemo(() => {
     const list = serverRows.filter((v) => !allowedTypes || allowedTypes.includes(v.voucherType));
@@ -90,6 +98,7 @@ export function VouchersView({
   }, [allowedTypes, serverRows, sortOrder]);
 
   const totalPages = serverTotalPages;
+  const safePage = Math.min(page, totalPages);
   const paged = filtered;
 
   const handleDeleteDraft = async (id: string) => {
@@ -307,33 +316,15 @@ export function VouchersView({
         </table>
       </div>
 
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between text-xs text-text-secondary">
-          <span>
-            Page {page} of {totalPages}
-          </span>
-          <div className="flex gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => p - 1)}
-            >
-              Prev
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              Next
-            </Button>
-          </div>
-        </div>
-      )}
+      <DataTablePagination
+        currentPage={safePage}
+        pageSize={pageSize}
+        totalRecords={serverTotalRecords}
+        totalPages={totalPages}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+        recordLabel="vouchers"
+      />
     </div>
   );
 }
