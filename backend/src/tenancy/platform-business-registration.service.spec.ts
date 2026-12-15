@@ -17,8 +17,6 @@ const registration: SaveBusinessProfileDto = {
   state: 'Tamil Nadu',
   stateCode: '33',
   pincode: '600001',
-  financialYearStart: '2026-04-01',
-  financialYearEnd: '2027-03-31',
   invoicePrefix: 'INV-',
   currency: 'INR',
   branches: [],

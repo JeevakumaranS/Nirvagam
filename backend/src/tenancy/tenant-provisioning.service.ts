@@ -62,7 +62,6 @@ export class TenantProvisioningService {
   constructor(private readonly tenantDb: TenantDatabaseService) {}
 
   async provision(input: ProvisionTenantInput): Promise<TenantProvisionResult> {
-    const currentYear = new Date().getFullYear();
     const ownerName = `${input.ownerFirstName} ${input.ownerLastName}`.trim();
     return this.provisionBusiness({
       legalName: input.displayName,
@@ -74,8 +73,6 @@ export class TenantProvisioningService {
       state: input.state,
       stateCode: input.stateCode,
       pincode: input.pincode,
-      financialYearStart: `${currentYear}-04-01`,
-      financialYearEnd: `${currentYear + 1}-03-31`,
       invoicePrefix: 'INV-',
       currency: 'INR',
       branches: [{
@@ -102,6 +99,15 @@ export class TenantProvisioningService {
     });
   }
 
+  private currentFinancialYear() {
+    const now = new Date();
+    const startYear = now.getUTCMonth() >= 3 ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
+    return {
+      start: `${startYear}-04-01`,
+      end: `${startYear + 1}-03-31`,
+    };
+  }
+
   async provisionBusiness(
     dto: SaveBusinessProfileDto,
     actor?: AuthUser,
@@ -113,13 +119,10 @@ export class TenantProvisioningService {
 
     const requiredFields = [
       dto.legalName, dto.tradeName, dto.addressLine1, dto.city, dto.state,
-      dto.stateCode, dto.pincode, dto.financialYearStart, dto.financialYearEnd,
+      dto.stateCode, dto.pincode,
     ];
     if (requiredFields.some((value) => typeof value !== 'string' || !value.trim())) {
       throw new BadRequestException('Business identity and address details are required');
-    }
-    if (new Date(dto.financialYearEnd) <= new Date(dto.financialYearStart)) {
-      throw new BadRequestException('Financial year end must be after its start date');
     }
 
     const normalizedEmail = dto.username.trim().toLowerCase();
@@ -142,6 +145,7 @@ export class TenantProvisioningService {
     validateSchemaName(schemaName);
 
     const tenantId = randomUUID();
+    const financialYear = this.currentFinancialYear();
     const branches = this.normalizeBranches(dto);
     const businessPanSource =
       branches.find((branch) => branch.isHeadOffice && branch.pan?.trim()) ||
@@ -318,9 +322,9 @@ export class TenantProvisioningService {
          ON CONFLICT (business_id, name) DO NOTHING;`,
         [
           businessId,
-          `FY ${new Date(dto.financialYearStart).getUTCFullYear()}-${new Date(dto.financialYearEnd).getUTCFullYear()}`,
-          dto.financialYearStart,
-          dto.financialYearEnd,
+          `FY ${financialYear.start.slice(0, 4)}-${financialYear.end.slice(0, 4)}`,
+          financialYear.start,
+          financialYear.end,
         ]
       );
 
@@ -382,9 +386,9 @@ export class TenantProvisioningService {
         ) VALUES ($1::uuid, $2, $3::date, $4::date, TRUE, NOW(), NOW());`,
         [
           businessId,
-          `FY ${dto.financialYearStart.slice(0, 4)}-${dto.financialYearEnd.slice(0, 4)}`,
-          dto.financialYearStart,
-          dto.financialYearEnd,
+          `FY ${financialYear.start.slice(0, 4)}-${financialYear.end.slice(0, 4)}`,
+          financialYear.start,
+          financialYear.end,
         ]
       );
 

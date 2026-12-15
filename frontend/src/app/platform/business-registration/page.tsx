@@ -64,8 +64,6 @@ interface RegistrationForm {
   stateCode: string;
   jurisdiction: string;
   pincode: string;
-  financialYearStart: string;
-  financialYearEnd: string;
   invoicePrefix: string;
   currency: string;
   taxSettings: Record<string, boolean>;
@@ -202,18 +200,7 @@ const STATE_GST_CODES: Record<string, string> = {
   LADAKH: "38",
 };
 
-function getFinancialYear() {
-  const today = new Date();
-  const startYear =
-    today.getMonth() >= 3 ? today.getFullYear() : today.getFullYear() - 1;
-  return {
-    start: `${startYear}-04-01`,
-    end: `${startYear + 1}-03-31`,
-  };
-}
-
 function emptyForm(defaultModules: string[] = []): RegistrationForm {
-  const fy = getFinancialYear();
   return {
     legalName: "",
     tradeName: "",
@@ -230,8 +217,6 @@ function emptyForm(defaultModules: string[] = []): RegistrationForm {
     stateCode: "33",
     jurisdiction: "State Ward",
     pincode: "",
-    financialYearStart: fy.start,
-    financialYearEnd: fy.end,
     invoicePrefix: "INV-",
     currency: "INR",
     taxSettings: {
@@ -716,17 +701,6 @@ export default function PlatformBusinessRegistrationPage() {
         missing.push("2-digit State Code");
       if (!/^\d{6}$/.test(form.pincode.trim()))
         missing.push("6-digit PIN Code");
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(form.financialYearStart))
-        missing.push("Financial Year Start (YYYY-MM-DD)");
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(form.financialYearEnd))
-        missing.push("Financial Year End (YYYY-MM-DD)");
-      if (
-        form.financialYearStart &&
-        form.financialYearEnd &&
-        new Date(form.financialYearEnd) <= new Date(form.financialYearStart)
-      ) {
-        missing.push("Financial Year End must be after Start");
-      }
       if (!form.invoicePrefix.trim()) missing.push("Invoice Prefix");
       if (!/^INR$/i.test(form.currency.trim()))
         missing.push("Currency Code (INR)");
@@ -897,8 +871,6 @@ export default function PlatformBusinessRegistrationPage() {
         stateCode: form.stateCode.trim(),
         jurisdiction: form.jurisdiction.trim() || undefined,
         pincode: form.pincode.trim(),
-        financialYearStart: form.financialYearStart,
-        financialYearEnd: form.financialYearEnd,
         invoicePrefix: form.invoicePrefix.trim() || "INV-",
         currency: form.currency.trim() || "INR",
         taxSettings: form.taxSettings,
@@ -1228,7 +1200,7 @@ export default function PlatformBusinessRegistrationPage() {
               <div className="grid shrink-0 grid-cols-6 border-b border-border bg-surface px-5">
                 {[
                   { key: "IDENTITY", label: "1. Identity & Structure" },
-                  { key: "STATUTORY", label: "2. Address & Fiscal" },
+                  { key: "STATUTORY", label: "2. Address & Registration" },
                   { key: "TAX_BRANDING", label: "3. Tax & Branding" },
                   {
                     key: "BRANCHES",
@@ -1359,11 +1331,10 @@ export default function PlatformBusinessRegistrationPage() {
                     <div className="mx-auto w-full max-w-5xl space-y-6">
                       <div className="border-b border-border pb-2">
                         <h3 className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                          Registered Address & Fiscal Configuration
+                          Registered Address & Configuration
                         </h3>
                         <p className="text-[11px] text-text-tertiary">
-                          Official correspondence address, state jurisdiction,
-                          and financial year boundaries.
+                          Official correspondence address and state jurisdiction.
                         </p>
                       </div>
 
@@ -1456,43 +1427,7 @@ export default function PlatformBusinessRegistrationPage() {
                         />
                       </div>
 
-                      <div className="border-t border-border pt-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-                        <Input
-                          label="Financial Year Starts *"
-                          type="text"
-                          placeholder="YYYY-MM-DD"
-                          inputMode="numeric"
-                          maxLength={10}
-                          pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"
-                          value={form.financialYearStart}
-                          required
-                          onChange={(e) =>
-                            setForm({
-                              ...form,
-                              financialYearStart: e.target.value
-                                .replace(/[^0-9-]/g, "")
-                                .slice(0, 10),
-                            })
-                          }
-                        />
-                        <Input
-                          label="Financial Year Ends *"
-                          type="text"
-                          placeholder="YYYY-MM-DD"
-                          inputMode="numeric"
-                          maxLength={10}
-                          pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"
-                          value={form.financialYearEnd}
-                          required
-                          onChange={(e) =>
-                            setForm({
-                              ...form,
-                              financialYearEnd: e.target.value
-                                .replace(/[^0-9-]/g, "")
-                                .slice(0, 10),
-                            })
-                          }
-                        />
+                      <div className="border-t border-border pt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <Input
                           label="Invoice Prefix *"
                           placeholder="e.g. INV-"

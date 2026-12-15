@@ -59,7 +59,6 @@ export class PlatformBusinessRegistrationService {
   async create(dto: SaveBusinessProfileDto, actor?: AuthUser) {
     this.validateImage(dto.logoUrl, 'Logo');
     this.validateImage(dto.digitalSignatureUrl, 'Digital signature');
-    this.validateFinancialYear(dto);
     this.validateHeadOfficeCount(dto.branches);
     if (!dto.ownerName?.trim() || !dto.username?.trim() || !dto.temporaryPassword) {
       throw new BadRequestException(
@@ -159,14 +158,6 @@ export class PlatformBusinessRegistrationService {
          LIMIT 1;`,
         [business.id]
       );
-      const fiscalPeriod = await tx.queryOne<{ startDate: string; endDate: string }>(
-        `SELECT start_date::date::text AS "startDate", end_date::date::text AS "endDate"
-         FROM fiscal_periods
-         WHERE business_id = $1 AND is_active = TRUE
-         ORDER BY start_date DESC
-         LIMIT 1;`,
-        [business.id]
-      );
       const owner = await tx.queryOne<{
         firstName: string;
         lastName: string;
@@ -195,14 +186,10 @@ export class PlatformBusinessRegistrationService {
             [business.id, primaryBranch.id]
           )
         : null;
-      const financialYear = this.currentFinancialYear();
-
       return {
         tenantId,
         ...business,
         gstin: gstRegistration?.gstin || '',
-        financialYearStart: fiscalPeriod?.startDate || financialYear.start,
-        financialYearEnd: fiscalPeriod?.endDate || financialYear.end,
         invoicePrefix: documentSequence?.prefix || 'INV-',
         enabledModules: business.enabledModules || [],
         taxSettings: business.taxSettings || {},
@@ -218,7 +205,6 @@ export class PlatformBusinessRegistrationService {
   async updateTenantBusinessProfile(tenantId: string, dto: SaveBusinessProfileDto, actor?: AuthUser) {
     this.validateImage(dto.logoUrl, 'Logo');
     this.validateImage(dto.digitalSignatureUrl, 'Digital signature');
-    this.validateFinancialYear(dto);
     this.validateHeadOfficeCount(dto.branches);
     if (!dto.ownerName?.trim() || !dto.username?.trim()) {
       throw new BadRequestException('Business owner name and username are required');
@@ -281,36 +267,6 @@ export class PlatformBusinessRegistrationService {
       );
       if (duplicateOwner) {
         throw new ConflictException('That email address is already used by another user in this workspace');
-      }
-
-      const fiscalPeriod = await tx.queryOne<{ id: string; isLocked: boolean }>(
-        `SELECT id, is_locked AS "isLocked"
-         FROM fiscal_periods
-         WHERE business_id = $1 AND is_active = TRUE
-         ORDER BY start_date DESC
-         LIMIT 1
-         FOR UPDATE;`,
-        [business.id]
-      );
-      if (fiscalPeriod?.isLocked) {
-        const existingDates = await tx.queryOne<{ matches: boolean }>(
-          `SELECT start_date::date = $2::date AND end_date::date = $3::date AS matches
-           FROM fiscal_periods WHERE id = $1;`,
-          [fiscalPeriod.id, dto.financialYearStart, dto.financialYearEnd]
-        );
-        if (!existingDates?.matches) {
-          throw new BadRequestException('The active financial year is locked and cannot be changed');
-        }
-      }
-      const periodName = `FY ${dto.financialYearStart.slice(0, 4)}-${dto.financialYearEnd.slice(0, 4)}`;
-      const duplicatePeriod = await tx.queryOne<{ id: string }>(
-        `SELECT id FROM fiscal_periods
-         WHERE business_id = $1 AND name = $2 AND ($3::uuid IS NULL OR id <> $3::uuid)
-         LIMIT 1;`,
-        [business.id, periodName, fiscalPeriod?.id || null]
-      );
-      if (duplicatePeriod) {
-        throw new BadRequestException('A financial period with those dates already exists');
       }
 
       await tx.execute(
@@ -504,22 +460,6 @@ export class PlatformBusinessRegistrationService {
         [owner.id, primaryBranchId]
       );
 
-      if (fiscalPeriod) {
-        await tx.execute(
-          `UPDATE fiscal_periods SET name = $2, start_date = $3::date, end_date = $4::date,
-             updated_at = NOW()
-           WHERE id = $1;`,
-          [fiscalPeriod.id, periodName, dto.financialYearStart, dto.financialYearEnd]
-        );
-      } else {
-        await tx.execute(
-          `INSERT INTO fiscal_periods (
-             business_id, name, start_date, end_date, is_active, created_at, updated_at
-           ) VALUES ($1, $2, $3::date, $4::date, TRUE, NOW(), NOW());`,
-          [business.id, periodName, dto.financialYearStart, dto.financialYearEnd]
-        );
-      }
-
       await tx.execute(
         `UPDATE users SET email = $2, first_name = $3, last_name = $4,
            must_change_password = COALESCE($5, must_change_password), updated_at = NOW()
@@ -634,15 +574,6 @@ export class PlatformBusinessRegistrationService {
     };
   }
 
-  private currentFinancialYear() {
-    const now = new Date();
-    const startYear = now.getUTCMonth() >= 3 ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
-    return {
-      start: `${startYear}-04-01`,
-      end: `${startYear + 1}-03-31`,
-    };
-  }
-
   private validateImage(value: string | null | undefined, label: string) {
     if (!value) {
       return;
@@ -651,16 +582,6 @@ export class PlatformBusinessRegistrationService {
     const isHttpsUrl = /^https:\/\/[^\s]+$/i.test(value);
     if (!isDataImage && !isHttpsUrl) {
       throw new BadRequestException(`${label} must be a PNG, JPEG, or WebP upload, or an HTTPS URL`);
-    }
-  }
-
-  private validateFinancialYear(dto: SaveBusinessProfileDto) {
-    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-    if (!datePattern.test(dto.financialYearStart) || !datePattern.test(dto.financialYearEnd)) {
-      throw new BadRequestException('Financial year dates must use the YYYY-MM-DD format');
-    }
-    if (new Date(dto.financialYearEnd) <= new Date(dto.financialYearStart)) {
-      throw new BadRequestException('Financial year end must be after its start date');
     }
   }
 
