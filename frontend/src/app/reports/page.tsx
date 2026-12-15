@@ -234,9 +234,6 @@ function ReportsHomeContent() {
           <h1 className="text-lg font-bold text-text-primary">
             {activeGroup ? activeGroup.label : t('page_reportsTitle')}
           </h1>
-          <p className="text-xs text-text-secondary mt-0.5">
-            {activeGroup ? activeGroup.description : t('page_reportsSub')}
-          </p>
         </div>
 
         <div className="flex items-center gap-2 w-full md:w-auto">

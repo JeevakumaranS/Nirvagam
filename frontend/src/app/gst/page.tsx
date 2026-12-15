@@ -755,13 +755,6 @@ export default function GstManagementPage() {
               </Badge>
             )}
           </div>
-          <p className="mt-1 text-sm text-text-secondary">
-            {returnMode === "GSTR1"
-              ? "Prepare, validate, and export GSTN-ready outward supply tables from posted sales invoices."
-              : returnMode === "GSTR3B"
-                ? "Monthly summary of outward liability, eligible ITC (purchases & expenses), reversals, and Rule 88A cash payable."
-                : "Generate, cancel, and export NIC E-Way Bill payloads for posted sales documents exceeding ₹50,000."}
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">

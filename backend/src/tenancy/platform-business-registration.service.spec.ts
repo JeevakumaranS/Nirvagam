@@ -135,6 +135,8 @@ describe('PlatformBusinessRegistrationService', () => {
         code: 'HQ',
         name: 'Head Office',
         isHeadOffice: true,
+        gstin: '33ABCDE1234F1Z5',
+        pan: 'ABCDE1234F',
         addressLine1: '1 Market Street',
         city: 'Chennai',
         district: 'Chennai',
@@ -154,6 +156,14 @@ describe('PlatformBusinessRegistrationService', () => {
       ['owner-id', 'new-owner@example.com', 'New', 'Business Owner', null, 'tenant-id'],
     ]);
     expect(ownerUpdate?.[0]).not.toContain('password_hash');
+    const branchUpdate = tx.execute.mock.calls.find(([sql]) =>
+      sql.includes('UPDATE branches SET') && sql.includes('pan = $6')
+    );
+    expect(branchUpdate?.[1]).toContain('ABCDE1234F');
+    const gstinUpdate = tx.execute.mock.calls.find(([sql]) =>
+      sql.includes('UPDATE gst_registrations SET gstin')
+    );
+    expect(gstinUpdate?.[1]).toContain('33ABCDE1234F1Z5');
     expect(invalidateTenant).toHaveBeenCalledWith('tenant-id', 'tenant-a');
   });
 

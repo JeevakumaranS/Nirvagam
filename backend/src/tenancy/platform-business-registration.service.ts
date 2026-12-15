@@ -133,6 +133,7 @@ export class PlatformBusinessRegistrationService {
         name: string;
         isHeadOffice: boolean;
         gstin: string | null;
+        pan: string | null;
         addressLine1: string;
         addressLine2: string | null;
         city: string;
@@ -141,7 +142,7 @@ export class PlatformBusinessRegistrationService {
         stateCode: string;
         pincode: string;
       }>(
-        `SELECT id, code, name, is_head_office AS "isHeadOffice", gstin,
+        `SELECT id, code, name, is_head_office AS "isHeadOffice", gstin, pan,
                 address_line1 AS "addressLine1", address_line2 AS "addressLine2",
                 city, district, state, state_code AS "stateCode", pincode
          FROM branches
@@ -233,6 +234,15 @@ export class PlatformBusinessRegistrationService {
     if (new Set(branches.map((branch) => branch.code.trim().toUpperCase())).size !== branches.length) {
       throw new BadRequestException('Branch codes must be unique within the business');
     }
+    const businessPanSource =
+      branches.find((branch) => branch.isHeadOffice && branch.pan?.trim()) ||
+      branches.find((branch) => branch.pan?.trim());
+    const businessGstinSource =
+      branches.find((branch) => branch.isHeadOffice && branch.gstin?.trim()) ||
+      branches.find((branch) => branch.gstin?.trim());
+    const businessPan =
+      businessPanSource?.pan?.trim().toUpperCase() || dto.pan?.trim().toUpperCase() || null;
+    const businessGstin = businessGstinSource?.gstin?.trim() || dto.gstin?.trim();
 
     await this.tenantDb.withTenant(context, async (tx) => {
       const business = await tx.queryOne<{ id: string }>(
@@ -315,7 +325,7 @@ export class PlatformBusinessRegistrationService {
           dto.tradeName.trim(),
           dto.businessType,
           dto.industry,
-          dto.pan?.trim().toUpperCase() || null,
+          businessPan,
           dto.addressLine1.trim(),
           dto.addressLine2?.trim() || null,
           dto.city.trim(),
@@ -341,7 +351,7 @@ export class PlatformBusinessRegistrationService {
          FOR UPDATE;`,
         [business.id]
       );
-      if (dto.gstin?.trim()) {
+      if (businessGstin) {
         if (gstRegistration) {
           await tx.execute(
             `UPDATE gst_registrations SET gstin = $2, legal_name = $3, state = $4,
@@ -349,7 +359,7 @@ export class PlatformBusinessRegistrationService {
              WHERE id = $1;`,
             [
               gstRegistration.id,
-              dto.gstin.trim().toUpperCase(),
+              businessGstin.toUpperCase(),
               dto.legalName.trim(),
               dto.state.trim(),
               dto.stateCode.trim(),
@@ -362,7 +372,7 @@ export class PlatformBusinessRegistrationService {
              ) VALUES ($1, $2, $3, $4, $5, TRUE, NOW(), NOW());`,
             [
               business.id,
-              dto.gstin.trim().toUpperCase(),
+              businessGstin.toUpperCase(),
               dto.legalName.trim(),
               dto.state.trim(),
               dto.stateCode.trim(),
@@ -396,16 +406,17 @@ export class PlatformBusinessRegistrationService {
           branchId = matchingBranch.id;
           await tx.execute(
             `UPDATE branches SET
-               name = $2, code = $3, is_head_office = $4, gstin = $5,
-               address_line1 = $6, address_line2 = $7, city = $8, district = $9,
-               state = $10, state_code = $11, pincode = $12, is_active = TRUE, updated_at = NOW()
-             WHERE id = $1 AND business_id = $13;`,
+               name = $2, code = $3, is_head_office = $4, gstin = $5, pan = $6,
+               address_line1 = $7, address_line2 = $8, city = $9, district = $10,
+               state = $11, state_code = $12, pincode = $13, is_active = TRUE, updated_at = NOW()
+             WHERE id = $1 AND business_id = $14;`,
             [
               branchId,
               branch.name.trim(),
               branch.code.trim().toUpperCase(),
               branch.isHeadOffice ?? false,
               branch.gstin?.trim().toUpperCase() || null,
+              branch.pan?.trim().toUpperCase() || null,
               branch.addressLine1.trim(),
               branch.addressLine2?.trim() || null,
               branch.city.trim(),
@@ -419,9 +430,9 @@ export class PlatformBusinessRegistrationService {
         } else {
           const insertedBranch = await tx.queryOne<{ id: string }>(
             `INSERT INTO branches (
-               business_id, name, code, is_head_office, gstin, address_line1,
+               business_id, name, code, is_head_office, gstin, pan, address_line1,
                address_line2, city, district, state, state_code, pincode, created_at, updated_at
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW())
              RETURNING id;`,
             [
               business.id,
@@ -429,6 +440,7 @@ export class PlatformBusinessRegistrationService {
               branch.code.trim().toUpperCase(),
               branch.isHeadOffice ?? false,
               branch.gstin?.trim().toUpperCase() || null,
+              branch.pan?.trim().toUpperCase() || null,
               branch.addressLine1.trim(),
               branch.addressLine2?.trim() || null,
               branch.city.trim(),

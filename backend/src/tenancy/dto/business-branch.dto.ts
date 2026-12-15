@@ -30,6 +30,12 @@ export class BusinessBranchDto {
   @MaxLength(15)
   gstin?: string;
 
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
+  @MaxLength(10)
+  pan?: string;
+
   @ApiProperty()
   @IsString()
   @IsNotEmpty()
