@@ -157,6 +157,8 @@ export function ReportLayout({
               title={result.chart.title}
               type={result.chart.type}
               data={result.chart.data}
+              primaryLabel={result.chart.primaryLabel}
+              secondaryLabel={result.chart.secondaryLabel}
             />
           )}
 

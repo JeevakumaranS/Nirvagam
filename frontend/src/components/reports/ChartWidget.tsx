@@ -8,6 +8,8 @@ interface ChartWidgetProps {
   title: string;
   type: 'bar' | 'line' | 'pie';
   data: ChartDataPoint[];
+  primaryLabel?: string;
+  secondaryLabel?: string;
 }
 
 const CHART_COLORS = [
@@ -21,12 +23,25 @@ const CHART_COLORS = [
   '#64748b', // Slate
 ];
 
-export function ChartWidget({ title, type, data }: ChartWidgetProps) {
+export function ChartWidget({
+  title,
+  type,
+  data,
+  primaryLabel,
+  secondaryLabel,
+}: ChartWidgetProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   if (!data || data.length === 0) return null;
 
-  const maxVal = Math.max(1, ...data.map((d) => Math.abs(d.value)));
+  const maxVal = Math.max(
+    1,
+    ...data.flatMap((d) =>
+      d.secondaryValue === undefined
+        ? [Math.abs(d.value)]
+        : [Math.abs(d.value), Math.abs(d.secondaryValue)],
+    ),
+  );
 
   if (type === 'pie') {
     const sorted = [...data].sort((a, b) => Math.max(0, b.value) - Math.max(0, a.value));
@@ -178,15 +193,22 @@ export function ChartWidget({ title, type, data }: ChartWidgetProps) {
     const h = 180;
     const padX = 28;
     const padY = 18;
-    const points = data.map((d, i) => {
+    const hasSecondarySeries = data.some((d) => d.secondaryValue !== undefined);
+    const primaryPoints = data.map((d, i) => {
       const x = data.length === 1 ? w / 2 : padX + (i / (data.length - 1)) * (w - padX * 2);
       const y = h - padY - (Math.max(0, d.value) / maxVal) * (h - padY * 2);
       return { x, y, ...d };
     });
-    const polyline = points.map((p) => `${p.x},${p.y}`).join(' ');
+    const secondaryPoints = data.map((d, i) => {
+      const x = data.length === 1 ? w / 2 : padX + (i / (data.length - 1)) * (w - padX * 2);
+      const y = h - padY - (Math.max(0, d.secondaryValue || 0) / maxVal) * (h - padY * 2);
+      return { x, y, ...d };
+    });
+    const primaryPolyline = primaryPoints.map((p) => `${p.x},${p.y}`).join(' ');
+    const secondaryPolyline = secondaryPoints.map((p) => `${p.x},${p.y}`).join(' ');
     const areaPath =
-      points.length > 0
-        ? `M ${points[0].x},${h - padY} L ${points.map((p) => `${p.x},${p.y}`).join(' L ')} L ${points[points.length - 1].x},${h - padY} Z`
+      primaryPoints.length > 0
+        ? `M ${primaryPoints[0].x},${h - padY} L ${primaryPoints.map((p) => `${p.x},${p.y}`).join(' L ')} L ${primaryPoints[primaryPoints.length - 1].x},${h - padY} Z`
         : '';
 
     return (
@@ -195,6 +217,18 @@ export function ChartWidget({ title, type, data }: ChartWidgetProps) {
           <h3 className="text-sm font-semibold text-text-primary">{title}</h3>
           <span className="text-xs font-mono text-text-tertiary">Peak: {formatCurrency(maxVal)}</span>
         </div>
+        {hasSecondarySeries && (
+          <div className="mb-2 flex gap-4 text-[11px] text-text-secondary">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-accent" />
+              {primaryLabel || 'Income'}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-rose-500" />
+              {secondaryLabel || 'Expenses'}
+            </span>
+          </div>
+        )}
         <div className="w-full overflow-x-auto">
           <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-44 min-w-[360px]">
             <defs>
@@ -226,10 +260,20 @@ export function ChartWidget({ title, type, data }: ChartWidgetProps) {
               strokeWidth="2.5"
               strokeLinejoin="round"
               strokeLinecap="round"
-              points={polyline}
+              points={primaryPolyline}
             />
-            {points.map((p) => (
-              <g key={p.label}>
+            {hasSecondarySeries && (
+              <polyline
+                fill="none"
+                stroke="#f43f5e"
+                strokeWidth="2.5"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                points={secondaryPolyline}
+              />
+            )}
+            {primaryPoints.map((p) => (
+              <g key={`primary-${p.label}`}>
                 <circle
                   cx={p.x}
                   cy={p.y}
@@ -238,7 +282,20 @@ export function ChartWidget({ title, type, data }: ChartWidgetProps) {
                   stroke="var(--color-accent)"
                   strokeWidth="2.5"
                 />
-                <title>{`${p.label}: ${formatCurrency(p.value)}`}</title>
+                <title>{`${p.label} ${primaryLabel || 'Value'}: ${formatCurrency(p.value)}`}</title>
+              </g>
+            ))}
+            {hasSecondarySeries && secondaryPoints.map((p) => (
+              <g key={`secondary-${p.label}`}>
+                <circle
+                  cx={p.x}
+                  cy={p.y}
+                  r="4"
+                  fill="var(--color-surface)"
+                  stroke="#f43f5e"
+                  strokeWidth="2.5"
+                />
+                <title>{`${p.label} ${secondaryLabel || 'Comparison'}: ${formatCurrency(p.secondaryValue || 0)}`}</title>
               </g>
             ))}
           </svg>

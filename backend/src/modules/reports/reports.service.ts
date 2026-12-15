@@ -93,7 +93,9 @@ export class ReportsService {
 
   async getReportDataset(businessId: string, branchId?: string) {
     const branchWhere = branchId ? { branchId } : { branch: { businessId } };
-    const branchScope = branchId ? { id: branchId, businessId } : { businessId };
+    const branchScope = branchId
+      ? { id: branchId, businessId }
+      : { businessId, isActive: true };
 
     const [
       branches,
