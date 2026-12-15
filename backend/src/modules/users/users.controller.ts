@@ -32,7 +32,7 @@ export class UsersController {
   @ApiOperation({ summary: 'List all users with pagination and search' })
   @ApiResponse({ status: 200, description: 'Paginated user list' })
   async findAll(@CurrentUser() user: AuthUser, @Query() query: PaginationParams) {
-    return this.usersService.findAll(user.tenantId, query);
+    return this.usersService.findAll(user, query);
   }
 
   @Post()
@@ -48,7 +48,7 @@ export class UsersController {
   @ApiOperation({ summary: 'Get branch-based team member hierarchy tree' })
   @ApiResponse({ status: 200, description: 'Hierarchical branch tree with teams, managers, and employees' })
   async getHierarchy(@CurrentUser() user: AuthUser) {
-    return this.usersService.getBranchHierarchy(user.tenantId);
+    return this.usersService.getBranchHierarchy(user);
   }
 
   @Get(':id')

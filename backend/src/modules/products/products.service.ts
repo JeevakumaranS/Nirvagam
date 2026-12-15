@@ -270,13 +270,32 @@ export class ProductsService {
     };
   }
 
-  async findAll(businessId: string, params: PaginationParams) {
+  /**
+   * Product visibility follows the current persisted head-office flag. A
+   * normal branch is represented by its stock balances because products do
+   * not have a separate branch-assignment table. Head-office status is looked
+   * up for every request so branch profile edits take effect immediately.
+   */
+  async getBranchScope(businessId: string, branchId?: string): Promise<string | undefined> {
+    if (!businessId || !branchId) return undefined;
+    const branch = await this.prisma.branch.findFirst({
+      where: { id: branchId, businessId },
+      select: { id: true, isHeadOffice: true },
+    });
+    if (branch?.isHeadOffice) return undefined;
+    return branchId;
+  }
+
+  async findAll(businessId: string, params: PaginationParams, branchId?: string) {
     const { page, limit, skip } = this.getPagination(params);
     const searchTerm = params.search?.trim();
 
     const where: any = {
       businessId,
       isActive: true,
+      ...(branchId
+        ? { variants: { some: { stockBalances: { some: { branchId } } } } }
+        : {}),
       ...(searchTerm && {
         OR: [
           { name: { contains: searchTerm, mode: "insensitive" } },
@@ -314,12 +333,20 @@ export class ProductsService {
           taxRate: true,
           category: true,
           brand: true,
-          variants: {
-            include: {
-              taxRate: true,
-              stockBalances: { include: { branch: true } },
-            },
-          },
+          variants: branchId
+            ? {
+                where: { stockBalances: { some: { branchId } } },
+                include: {
+                  taxRate: true,
+                  stockBalances: { where: { branchId }, include: { branch: true } },
+                },
+              }
+            : {
+                include: {
+                  taxRate: true,
+                  stockBalances: { include: { branch: true } },
+                },
+              },
         },
         orderBy: { createdAt: "desc" },
       }),
@@ -689,9 +716,16 @@ export class ProductsService {
     });
   }
 
-  async inventoryVariants(businessId: string) {
+  async inventoryVariants(businessId: string, branchId?: string) {
     const variants = await this.prisma.productVariant.findMany({
-      where: { isActive: true, product: { businessId, isActive: true } },
+      where: {
+        isActive: true,
+        ...(branchId ? { stockBalances: { some: { branchId } } } : {}),
+        product: {
+          businessId,
+          isActive: true,
+        },
+      },
       include: {
         product: {
           select: {
@@ -1408,10 +1442,24 @@ export class ProductsService {
     });
   }
 
-  async overview(businessId: string) {
+  async overview(businessId: string, branchId?: string) {
     const products = await this.prisma.product.findMany({
-      where: { businessId, isActive: true },
-      include: { unit: true, variants: { include: { stockBalances: true } } },
+      where: {
+        businessId,
+        isActive: true,
+        ...(branchId
+          ? { variants: { some: { stockBalances: { some: { branchId } } } } }
+          : {}),
+      },
+      include: {
+        unit: true,
+        variants: branchId
+          ? {
+              where: { stockBalances: { some: { branchId } } },
+              include: { stockBalances: { where: { branchId } } },
+            }
+          : { include: { stockBalances: true } },
+      },
     });
     const unitTotals = new Map<
       string,
@@ -1494,7 +1542,7 @@ export class ProductsService {
       };
     });
     const recentMovements = await this.prisma.stockMovement.findMany({
-      where: { branch: { businessId } },
+      where: { branch: { businessId, ...(branchId ? { id: branchId } : {}) } },
       include: { variant: { include: { product: true } }, branch: true },
       orderBy: { createdAt: "desc" },
       take: 8,
@@ -1556,12 +1604,12 @@ export class ProductsService {
     };
   }
 
-  async balancesPage(businessId: string, params: PaginationParams) {
+  async balancesPage(businessId: string, params: PaginationParams, branchId?: string) {
     const { page, limit, skip } = this.getPagination(params);
     const term = params.search?.trim();
     const variantSearch = this.buildVariantSearchFilter(term);
     const where: Prisma.StockBalanceWhereInput = {
-      branch: { businessId },
+      branch: { businessId, ...(branchId ? { id: branchId } : {}) },
       ...(term && variantSearch
         ? {
             OR: [
@@ -1593,12 +1641,13 @@ export class ProductsService {
     businessId: string,
     params: PaginationParams,
     transfersOnly = false,
+    branchId?: string,
   ) {
     const { page, limit, skip } = this.getPagination(params);
     const term = params.search?.trim();
     const variantSearch = this.buildVariantSearchFilter(term);
     const where: Prisma.StockMovementWhereInput = {
-      branch: { businessId },
+      branch: { businessId, ...(branchId ? { id: branchId } : {}) },
       ...(term && variantSearch
         ? {
             OR: [

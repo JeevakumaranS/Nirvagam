@@ -23,13 +23,15 @@ export class ProductsController {
   @ApiOperation({ summary: 'List all products with stock balances and valuation' })
   @ApiResponse({ status: 200, description: 'Paginated product list' })
   async findAll(@CurrentUser() user: AuthUser, @Query() query: PaginationParams) {
-    return this.productsService.findAll(user.businessId, query);
+    const branchId = await this.productsService.getBranchScope(user.businessId, user.branchId);
+    return this.productsService.findAll(user.businessId, query, branchId);
   }
 
   @Get('pos-catalog')
   @RequirePosPermissions('access_terminal')
   async posCatalog(@CurrentUser() user: AuthUser, @Query() query: PaginationParams) {
-    return this.productsService.findAll(user.businessId, query);
+    const branchId = await this.productsService.getBranchScope(user.businessId, user.branchId);
+    return this.productsService.findAll(user.businessId, query, branchId);
   }
 
   @Post()
@@ -121,7 +123,10 @@ export class ProductsController {
 
   @Get('inventory/overview')
   @RequireInventoryPermissions('access_inventory')
-  async overview(@CurrentUser() user: AuthUser) { return this.productsService.overview(user.businessId); }
+  async overview(@CurrentUser() user: AuthUser) {
+    const branchId = await this.productsService.getBranchScope(user.businessId, user.branchId);
+    return this.productsService.overview(user.businessId, branchId);
+  }
 
   @Get('inventory/branches')
   @RequireInventoryPermissions('access_inventory')
@@ -132,13 +137,15 @@ export class ProductsController {
   @Get('inventory/variants')
   @RequireInventoryPermissions('access_inventory')
   async inventoryVariants(@CurrentUser() user: AuthUser) {
-    return this.productsService.inventoryVariants(user.businessId);
+    const branchId = await this.productsService.getBranchScope(user.businessId, user.branchId);
+    return this.productsService.inventoryVariants(user.businessId, branchId);
   }
 
   @Get('inventory/balances')
   @RequireInventoryPermissions('access_inventory')
   async balances(@CurrentUser() user: AuthUser, @Query() query: PaginationParams) {
-    return this.productsService.balancesPage(user.businessId, query);
+    const branchId = await this.productsService.getBranchScope(user.businessId, user.branchId);
+    return this.productsService.balancesPage(user.businessId, query, branchId);
   }
 
   @Get('inventory/movements')
@@ -148,7 +155,8 @@ export class ProductsController {
     @Query() query: PaginationParams,
     @Query('transfersOnly') transfersOnly?: string,
   ) {
-    return this.productsService.movementsPage(user.businessId, query, transfersOnly === 'true');
+    const branchId = await this.productsService.getBranchScope(user.businessId, user.branchId);
+    return this.productsService.movementsPage(user.businessId, query, transfersOnly === 'true', branchId);
   }
 
   @Post('inventory/operations')

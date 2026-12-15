@@ -4,13 +4,14 @@ import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
-import { PaginationParams } from '@nirvagam/shared';
+import { AuthUser, PaginationParams } from '@nirvagam/shared';
 
 @Injectable()
 export class UsersService {
   constructor(private prisma: PrismaService) {}
 
-  async findAll(tenantId: string, params: PaginationParams) {
+  async findAll(user: Pick<AuthUser, 'id' | 'tenantId' | 'businessId' | 'branchId'>, params: PaginationParams) {
+    const tenantId = user.tenantId;
     if (!tenantId) {
       return { items: [], total: 0, page: 1, limit: 20, totalPages: 0 };
     }
@@ -19,8 +20,10 @@ export class UsersService {
     const limit = Math.min(100, Math.max(1, Number(params.limit) || 20));
     const skip = (page - 1) * limit;
 
+    const teamBranchIds = await this.getTeamBranchIds(user);
     const where: any = {
       tenantId,
+      ...(teamBranchIds ? { branchAssignments: { some: { branchId: { in: teamBranchIds } } } } : {}),
       ...(params.search && {
         OR: [
           { email: { contains: params.search, mode: 'insensitive' } },
@@ -316,13 +319,18 @@ export class UsersService {
     }
   }
 
-  async getBranchHierarchy(tenantId: string) {
+  async getBranchHierarchy(user: Pick<AuthUser, 'id' | 'tenantId' | 'businessId' | 'branchId'>) {
+    const tenantId = user.tenantId;
     if (!tenantId) {
       return [];
     }
 
     const businesses = await this.prisma.business.findMany({
-      where: { tenantId, isActive: true },
+      where: {
+        tenantId,
+        isActive: true,
+        ...(user.businessId ? { id: user.businessId } : {}),
+      },
       select: { id: true, tradeName: true, legalName: true },
     });
     const businessIds = businesses.map((b) => b.id);
@@ -330,8 +338,13 @@ export class UsersService {
       return [];
     }
 
+    const teamBranchIds = await this.getTeamBranchIds(user);
     const branches = await this.prisma.branch.findMany({
-      where: { businessId: { in: businessIds }, isActive: true },
+      where: {
+        businessId: { in: businessIds },
+        isActive: true,
+        ...(teamBranchIds ? { id: { in: teamBranchIds } } : {}),
+      },
       include: {
         owner: {
           select: {
@@ -686,5 +699,40 @@ export class UsersService {
         tree: branchTree,
       };
     });
+  }
+
+  /**
+   * Team visibility follows the currently persisted branch configuration.
+   * This intentionally does not trust the JWT's branch/head-office state: when
+   * an administrator promotes a branch to head office, the next request picks
+   * up that change without requiring a new login token.
+   */
+  private async getTeamBranchIds(
+    user: Pick<AuthUser, 'id' | 'businessId' | 'branchId'>,
+  ): Promise<string[] | null> {
+    if (!user.businessId) {
+      return null;
+    }
+
+    const currentBranch = await this.prisma.branch.findFirst({
+      where: {
+        businessId: user.businessId,
+        isActive: true,
+        OR: [
+          ...(user.branchId ? [{ id: user.branchId }] : []),
+          { ownerId: user.id },
+        ],
+      },
+      select: { id: true, isHeadOffice: true },
+    });
+
+    // Head-office users can manage the complete business team. For a normal
+    // branch owner/manager, constrain both the hierarchy and flat user list to
+    // the branch currently assigned to them.
+    if (!currentBranch || currentBranch.isHeadOffice) {
+      return null;
+    }
+
+    return [currentBranch.id];
   }
 }
