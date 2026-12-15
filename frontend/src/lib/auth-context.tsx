@@ -165,6 +165,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }).catch(() => {});
       window.addEventListener('focus', handleFocus);
+      // Keep access changes reliable even if the SSE connection is interrupted
+      // or the role was edited from another server instance.
+      const accessCheckInterval = window.setInterval(() => {
+        void refreshProfile().catch(() => {});
+      }, 10000);
       refreshProfile()
         .catch(() => {
           localStorage.removeItem('nirvagam_access_token');
@@ -175,6 +180,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         .finally(() => setLoading(false));
       return () => {
         window.removeEventListener('focus', handleFocus);
+        window.clearInterval(accessCheckInterval);
         eventController.abort();
       };
     } else {

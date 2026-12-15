@@ -1,16 +1,20 @@
-import { BadRequestException, Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, ConflictException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { AuthUser, PaginationParams } from '@nirvagam/shared';
+import { AccessChangeService } from '../../common/access/access-change.service';
 
 @Injectable()
 export class UsersService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private readonly accessChangeService?: AccessChangeService,
+  ) {}
 
-  async findAll(user: Pick<AuthUser, 'id' | 'tenantId' | 'businessId' | 'branchId'>, params: PaginationParams) {
+  async findAll(user: Pick<AuthUser, 'id' | 'tenantId' | 'businessId' | 'branchId' | 'roles'>, params: PaginationParams) {
     const tenantId = user.tenantId;
     if (!tenantId) {
       return { items: [], total: 0, page: 1, limit: 20, totalPages: 0 };
@@ -234,7 +238,7 @@ export class UsersService {
   async update(tenantId: string, businessId: string, userId: string, dto: UpdateUserDto) {
     await this.findOne(tenantId, userId);
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       if (dto.roleIds) {
         await this.validateRoleIds(tx, businessId, dto.roleIds);
       }
@@ -274,6 +278,11 @@ export class UsersService {
       const { passwordHash: _, ...result } = updated;
       return result;
     });
+
+    if (dto.roleIds) {
+      this.accessChangeService?.notifyUser(userId);
+    }
+    return result;
   }
 
   async deactivate(tenantId: string, userId: string) {
@@ -319,7 +328,7 @@ export class UsersService {
     }
   }
 
-  async getBranchHierarchy(user: Pick<AuthUser, 'id' | 'tenantId' | 'businessId' | 'branchId'>) {
+  async getBranchHierarchy(user: Pick<AuthUser, 'id' | 'tenantId' | 'businessId' | 'branchId' | 'roles'>) {
     const tenantId = user.tenantId;
     if (!tenantId) {
       return [];
@@ -420,25 +429,31 @@ export class UsersService {
           ) || null;
       }
 
-      const ownerData = ownerUser
+      const fullBranchAccess = this.hasFullTeamVisibility(user, ownerUser, branch.isHeadOffice);
+      const visibleMembers = fullBranchAccess
+        ? rawMembers
+        : this.getVisibleTeamMembers(rawMembers, user.id);
+
+      const visibleOwner = fullBranchAccess ? ownerUser : null;
+      const ownerData = visibleOwner
         ? {
-            id: ownerUser.id,
-            name: `${ownerUser.firstName} ${ownerUser.lastName}`.trim(),
-            firstName: ownerUser.firstName,
-            lastName: ownerUser.lastName,
-            email: ownerUser.email,
-            phone: ownerUser.phone || '',
-            avatarUrl: ownerUser.avatarUrl,
-            initials: getInitials(ownerUser.firstName, ownerUser.lastName),
-            role: ownerUser.userRoles?.[0]?.role?.name || 'Branch Owner',
-            designation: ownerUser.designation || 'Branch Owner / Director',
-            status: (ownerUser.status as 'ACTIVE' | 'INACTIVE' | 'ON_LEAVE') || 'ACTIVE',
-            joiningDate: ownerUser.joiningDate ? new Date(ownerUser.joiningDate).toISOString() : null,
+            id: visibleOwner.id,
+            name: `${visibleOwner.firstName} ${visibleOwner.lastName}`.trim(),
+            firstName: visibleOwner.firstName,
+            lastName: visibleOwner.lastName,
+            email: visibleOwner.email,
+            phone: visibleOwner.phone || '',
+            avatarUrl: visibleOwner.avatarUrl,
+            initials: getInitials(visibleOwner.firstName, visibleOwner.lastName),
+            role: visibleOwner.userRoles?.[0]?.role?.name || 'Branch Owner',
+            designation: visibleOwner.designation || 'Branch Owner / Director',
+            status: (visibleOwner.status as 'ACTIVE' | 'INACTIVE' | 'ON_LEAVE') || 'ACTIVE',
+            joiningDate: visibleOwner.joiningDate ? new Date(visibleOwner.joiningDate).toISOString() : null,
           }
         : null;
 
       // 3. Build teams from non-owner members
-      const nonOwnerMembers = rawMembers.filter((m) => !ownerUser || m.id !== ownerUser.id);
+      const nonOwnerMembers = visibleMembers.filter((m) => !visibleOwner || m.id !== visibleOwner.id);
 
       const teamMembers = nonOwnerMembers.filter((m) => Boolean(m.team && m.team.trim()));
       const directMembersWithoutTeam = nonOwnerMembers.filter((m) => !m.team || !m.team.trim());
@@ -693,12 +708,49 @@ export class UsersService {
         state: branch.state,
         location: `${branch.city}, ${branch.state}`,
         isHeadOffice: branch.isHeadOffice,
-        memberCount: rawMembers.length,
+        memberCount: visibleMembers.length,
         teamCount: distinctTeams.size,
+        hasOwner: Boolean(ownerUser),
         owner: ownerData,
         tree: branchTree,
       };
     });
+  }
+
+  private hasFullTeamVisibility(
+    user: Pick<AuthUser, 'id' | 'roles'>,
+    owner: { id: string } | null,
+    isHeadOffice: boolean,
+  ): boolean {
+    if (owner?.id === user.id) {
+      return true;
+    }
+
+    const roles = user.roles || [];
+    if (roles.some((role) => ['SUPER_ADMIN', 'BUSINESS_OWNER', 'BUSINESS_ADMIN'].includes(role))) {
+      return true;
+    }
+
+    // Head-office/head roles can see the complete hierarchy for their branch.
+    return isHeadOffice && roles.some((role) => /(^|_)(HEAD|DIRECTOR)(_|$)/i.test(role));
+  }
+
+  private getVisibleTeamMembers<T extends { id: string; reportsToId: string | null }>(
+    members: T[],
+    viewerId: string,
+  ): T[] {
+    const visibleIds = new Set<string>([viewerId]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const member of members) {
+        if (member.reportsToId && visibleIds.has(member.reportsToId) && !visibleIds.has(member.id)) {
+          visibleIds.add(member.id);
+          changed = true;
+        }
+      }
+    }
+    return members.filter((member) => visibleIds.has(member.id));
   }
 
   /**
@@ -708,7 +760,7 @@ export class UsersService {
    * up that change without requiring a new login token.
    */
   private async getTeamBranchIds(
-    user: Pick<AuthUser, 'id' | 'businessId' | 'branchId'>,
+    user: Pick<AuthUser, 'id' | 'businessId' | 'branchId' | 'roles'>,
   ): Promise<string[] | null> {
     if (!user.businessId) {
       return null;
@@ -723,13 +775,24 @@ export class UsersService {
           { ownerId: user.id },
         ],
       },
-      select: { id: true, isHeadOffice: true },
+      select: { id: true, isHeadOffice: true, ownerId: true },
     });
 
     // Head-office users can manage the complete business team. For a normal
     // branch owner/manager, constrain both the hierarchy and flat user list to
     // the branch currently assigned to them.
-    if (!currentBranch || currentBranch.isHeadOffice) {
+    if (!currentBranch) {
+      return null;
+    }
+
+    if (
+      currentBranch.isHeadOffice &&
+      this.hasFullTeamVisibility(
+        user,
+        currentBranch.ownerId ? { id: currentBranch.ownerId } : null,
+        true,
+      )
+    ) {
       return null;
     }
 

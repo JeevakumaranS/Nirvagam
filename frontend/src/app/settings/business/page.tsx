@@ -113,6 +113,7 @@ function emptyBranchForm(defaultStateCode = '33'): BranchFormValues {
     gstin: '',
     pan: '',
     phone: '',
+    email: '',
     addressLine1: '',
     city: '',
     state: getStateNameByCode(code) || 'Tamil Nadu',
@@ -413,6 +414,7 @@ export default function BusinessSettingsPage() {
       gstin: branch.gstin || '',
       pan: branch.pan || '',
       phone: normalizePhoneDigits(branch.phone || ''),
+      email: branch.email || '',
       addressLine1: branch.addressLine1 || '',
       city: branch.city || '',
       state: branch.state || getStateNameByCode(branch.stateCode) || 'Tamil Nadu',
@@ -511,7 +513,6 @@ export default function BusinessSettingsPage() {
       const trimmedLegal = String(business.legalName || '').trim();
       const trimmedTrade = String(business.tradeName || '').trim();
       const cleanPan = String(business.pan || '').trim().toUpperCase();
-      const cleanCin = String(business.cin || '').trim().toUpperCase();
       const cleanEmail = String(business.email || '').trim();
       const cleanPhone = normalizePhoneDigits(business.phone || '');
       const stateCode = String(business.stateCode || '33').padStart(2, '0');
@@ -525,7 +526,6 @@ export default function BusinessSettingsPage() {
           tradeName: trimmedTrade,
           businessType: business.businessType,
           pan: cleanPan || undefined,
-          cin: cleanCin || undefined,
           phone: cleanPhone || undefined,
           email: cleanEmail,
           state: stateName,
@@ -541,7 +541,6 @@ export default function BusinessSettingsPage() {
         legalName: trimmedLegal,
         tradeName: trimmedTrade,
         pan: cleanPan,
-        cin: cleanCin,
         email: cleanEmail,
         phone: cleanPhone,
         state: stateName,
@@ -669,24 +668,6 @@ export default function BusinessSettingsPage() {
         </div>
 
         <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto">
-          <button
-            type="button"
-            onClick={handleDiscard}
-            disabled={!isDirty || saving}
-            className="min-h-[40px] h-11 flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-surface px-4 text-[15px] font-medium text-text-primary transition-colors hover:bg-surface-secondary disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-background"
-          >
-            <RotateCcw className="h-4 w-4" aria-hidden="true" />
-            Discard
-          </button>
-          <button
-            type="button"
-            onClick={handleSaveProfile}
-            disabled={!isDirty || saving}
-            className="min-h-[40px] h-11 flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-5 text-[15px] font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-background"
-          >
-            <Save className="h-4 w-4" aria-hidden="true" />
-            {saving ? 'Saving...' : 'Save changes'}
-          </button>
           {canEditLegalEntity && <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
             <button
               type="button"
@@ -1109,13 +1090,9 @@ export default function BusinessSettingsPage() {
                 type="text"
                 maxLength={21}
                 value={business?.cin || ''}
-                onChange={(e) =>
-                  setBusiness({
-                    ...business,
-                    cin: e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase(),
-                  })
-                }
                 placeholder="U62090TZ2026PTC038755"
+                readOnly
+                aria-readonly="true"
                 aria-invalid={Boolean(fieldErrors.cin)}
                 aria-describedby={
                   fieldErrors.cin
@@ -1124,7 +1101,7 @@ export default function BusinessSettingsPage() {
                       ? 'hint-cin'
                       : undefined
                 }
-                className={`${CONTROL_BASE} font-mono uppercase ${
+                className={`${CONTROL_BASE} cursor-not-allowed bg-surface-secondary font-mono uppercase ${
                   fieldErrors.cin ? 'border-danger focus:ring-danger' : ''
                 }`}
               />
@@ -1134,7 +1111,7 @@ export default function BusinessSettingsPage() {
                 </p>
               ) : isEmptyFieldValue(business?.cin) ? (
                 <p id="hint-cin" className="text-[13px] text-text-secondary">
-                  21-character MCA registration number for companies.
+                  Provided during business registration and cannot be edited here.
                 </p>
               ) : null}
             </div>
@@ -1358,57 +1335,61 @@ export default function BusinessSettingsPage() {
           aria-labelledby="branch-details-heading"
           className="overflow-hidden rounded-xl border border-border bg-surface shadow-subtle"
         >
-          <div className="flex items-center gap-2.5 border-b border-border bg-surface-secondary/45 px-5 py-4 sm:px-6">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-subtle text-accent">
-              <Store className="h-4 w-4" aria-hidden="true" />
+          <div className="flex flex-col gap-3 border-b border-border bg-surface-secondary/45 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-subtle text-accent">
+                <Store className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h2 id="branch-details-heading" className="text-[17px] font-semibold leading-5 text-text-primary">
+                  Branch details
+                </h2>
+                <p className="mt-1 text-[13px] leading-4 text-text-secondary">
+                  Details for your assigned operating branch.
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 id="branch-details-heading" className="text-[17px] font-semibold text-text-primary">
-                Branch details
-              </h2>
-              <p className="mt-0.5 text-[13px] text-text-secondary">
-                Details for your assigned operating branch.
-              </p>
-            </div>
+            <button
+              type="button"
+              onClick={() => openBranchEditor(branches[0])}
+              className="min-h-[40px] shrink-0 self-start inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-surface px-4 text-[14px] font-semibold text-text-primary transition-colors hover:bg-surface-secondary focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-surface sm:self-auto"
+            >
+              <Edit3 className="h-4 w-4" aria-hidden="true" />
+              Edit branch details
+            </button>
           </div>
-          <dl className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 sm:p-6">
-            <div>
+          <dl className="grid grid-cols-1 gap-x-8 gap-y-5 px-5 py-5 sm:grid-cols-2 sm:px-6 sm:py-6">
+            <div className="min-w-0">
               <dt className="text-[13px] font-semibold text-text-secondary">Branch name</dt>
-              <dd className="mt-1 text-[15px] font-semibold text-text-primary">{branches[0].name}</dd>
+              <dd className="mt-1.5 break-words text-[15px] font-semibold text-text-primary">{branches[0].name}</dd>
             </div>
-            <div>
+            <div className="min-w-0">
               <dt className="text-[13px] font-semibold text-text-secondary">Branch code</dt>
-              <dd className="mt-1 font-mono text-[15px] font-semibold text-accent">{branches[0].code}</dd>
+              <dd className="mt-1.5 break-all font-mono text-[15px] font-semibold text-accent">{branches[0].code}</dd>
             </div>
-            <div>
+            <div className="min-w-0">
               <dt className="text-[13px] font-semibold text-text-secondary">GSTIN</dt>
-              <dd className="mt-1 font-mono text-[15px] text-text-primary">{branches[0].gstin || 'Not configured'}</dd>
+              <dd className="mt-1.5 break-all font-mono text-[15px] text-text-primary">{branches[0].gstin || 'Not configured'}</dd>
             </div>
-            <div>
+            <div className="min-w-0">
               <dt className="text-[13px] font-semibold text-text-secondary">PAN</dt>
-              <dd className="mt-1 font-mono text-[15px] text-text-primary">{branches[0].pan || 'Not configured'}</dd>
+              <dd className="mt-1.5 break-all font-mono text-[15px] text-text-primary">{branches[0].pan || 'Not configured'}</dd>
             </div>
-            <div>
+            <div className="min-w-0">
+              <dt className="text-[13px] font-semibold text-text-secondary">Branch email</dt>
+              <dd className="mt-1.5 break-words text-[15px] text-text-primary">{branches[0].email || 'Not configured'}</dd>
+            </div>
+            <div className="min-w-0">
               <dt className="text-[13px] font-semibold text-text-secondary">Location</dt>
-              <dd className="mt-1 text-[15px] text-text-primary">
-                {branches[0].city}, {branches[0].state}
+              <dd className="mt-1.5 break-words text-[15px] text-text-primary">
+                {[branches[0].city, branches[0].state].filter(Boolean).join(', ') || 'Not configured'}
               </dd>
             </div>
-            <div className="sm:col-span-2">
+            <div className="min-w-0">
               <dt className="text-[13px] font-semibold text-text-secondary">Address</dt>
-              <dd className="mt-1 text-[15px] text-text-primary">
+              <dd className="mt-1.5 break-words text-[15px] text-text-primary">
                 {branches[0].addressLine1 || 'Not configured'}
               </dd>
-            </div>
-            <div className="sm:col-span-2">
-              <button
-                type="button"
-                onClick={() => openBranchEditor(branches[0])}
-                className="min-h-[40px] inline-flex items-center gap-2 rounded-lg border border-border bg-surface px-4 text-[14px] font-semibold text-text-primary transition-colors hover:bg-surface-secondary focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-surface"
-              >
-                <Edit3 className="h-4 w-4" aria-hidden="true" />
-                Edit branch details
-              </button>
             </div>
           </dl>
         </section>
@@ -1476,6 +1457,12 @@ export default function BusinessSettingsPage() {
                   >
                     <div className="min-w-0">
                       <p className="font-semibold text-text-primary truncate">{b.name}</p>
+                      <p
+                        className="mt-0.5 truncate text-[13px] text-text-secondary"
+                        title={b.email || undefined}
+                      >
+                        {b.email || 'No branch email'}
+                      </p>
                       {cityWarn && (
                         <p className="mt-0.5 text-[13px] font-medium text-warning">
                           {cityWarn}
@@ -1580,6 +1567,10 @@ export default function BusinessSettingsPage() {
                           State {gstinState}, expected {expectedCode}
                         </span>
                       )}
+                    </div>
+                    <div>
+                      <dt className="text-[13px] font-semibold text-text-secondary">Branch email</dt>
+                      <dd className="break-words text-text-primary">{b.email || 'Not configured'}</dd>
                     </div>
                     <div>
                       <dt className="text-[13px] font-semibold text-text-secondary">Location</dt>

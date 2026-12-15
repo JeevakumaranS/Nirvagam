@@ -32,6 +32,11 @@ export class CreateBranchDto {
   @IsOptional()
   phone?: string;
 
+  @ApiProperty({ example: 'namakkal@company.in', required: false })
+  @IsString()
+  @IsOptional()
+  email?: string;
+
   @ApiProperty({ example: 'Anna Salai' })
   @IsString()
   @IsNotEmpty()

@@ -11,6 +11,7 @@ import {
   extractPanFromGstin,
   pan as validatePan,
   panMatchesGstin,
+  email as validateEmail,
   phone as validatePhone,
   normalizePhoneDigits,
   normalizeTitleCase,
@@ -24,6 +25,7 @@ export interface BranchFormValues {
   gstin: string;
   pan: string;
   phone: string;
+  email: string;
   addressLine1: string;
   city: string;
   state: string;
@@ -188,6 +190,13 @@ export function BranchDialog({
       }
     }
 
+    if (values.email.trim()) {
+      const emailRes = validateEmail(values.email, false);
+      if (!emailRes.valid && emailRes.error) {
+        next.email = emailRes.error;
+      }
+    }
+
     if (
       values.isHeadOffice &&
       existingHeadOffice &&
@@ -215,6 +224,7 @@ export function BranchDialog({
       stateCode: true,
       pincode: true,
       phone: true,
+      email: true,
       isHeadOffice: true,
     });
 
@@ -234,6 +244,7 @@ export function BranchDialog({
       gstin: form.gstin.trim().toUpperCase(),
       pan: form.pan.trim().toUpperCase(),
       phone: form.phone ? normalizePhoneDigits(form.phone) : '',
+      email: form.email.trim().toLowerCase(),
       addressLine1: form.addressLine1.trim(),
       city: normalizeTitleCase(form.city),
       state: stateName,
@@ -604,6 +615,34 @@ export function BranchDialog({
               </p>
             )}
           </div>
+        </div>
+
+        {/* Branch Email */}
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="branch-email" className="text-[14px] font-semibold text-text-primary">
+            Branch email
+          </label>
+          <input
+            id="branch-email"
+            data-branch-field="email"
+            type="email"
+            value={form.email}
+            onChange={(e) => updateField('email', e.target.value)}
+            onBlur={() => setTouched((t) => ({ ...t, email: true }))}
+            placeholder="branch@company.in"
+            aria-invalid={Boolean(errors.email)}
+            aria-describedby={errors.email ? 'branch-email-error' : 'branch-email-hint'}
+            className={`${CONTROL_BASE} ${errors.email ? 'border-danger focus:ring-danger' : ''}`}
+          />
+          {errors.email ? (
+            <p id="branch-email-error" role="alert" className="text-sm text-danger">
+              {errors.email}
+            </p>
+          ) : (
+            <p id="branch-email-hint" className="text-[13px] text-text-secondary">
+              Optional email address for this branch.
+            </p>
+          )}
         </div>
 
         {/* Head Office Switch */}

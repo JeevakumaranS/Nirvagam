@@ -140,7 +140,8 @@ export class BusinessesService {
 
     return this.prisma.business.update({
       where: { id: businessId },
-      data: dto as any,
+      // CIN is captured during registration and is intentionally immutable here.
+      data: { ...dto, cin: undefined } as any,
     });
   }
 
@@ -401,6 +402,7 @@ export class BusinessesService {
           gstin: dto.gstin,
           pan: dto.pan?.trim().toUpperCase() || null,
           phone: dto.phone,
+          email: dto.email?.trim().toLowerCase() || null,
           addressLine1: dto.addressLine1,
           city: dto.city,
           state: dto.state,
@@ -461,6 +463,7 @@ export class BusinessesService {
           ...dto,
           ...(code ? { code } : {}),
           ...(dto.pan !== undefined ? { pan: dto.pan?.trim().toUpperCase() || null } : {}),
+          ...(dto.email !== undefined ? { email: dto.email?.trim().toLowerCase() || null } : {}),
         },
       });
     });
