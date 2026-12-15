@@ -7,6 +7,7 @@ const businessRegistration = {
   tradeName: 'Example Business',
   businessType: BusinessType.PRIVATE_LIMITED,
   industry: IndustryType.RETAIL,
+  cin: 'U62090TZ2026PTC038755',
   addressLine1: '1 Market Street',
   city: 'Chennai',
   state: 'Tamil Nadu',
@@ -84,6 +85,7 @@ describe('TenantProvisioningService', () => {
         isHeadOffice: true,
         gstin: '33ABCDE1234F1Z5',
         pan: 'ABCDE1234F',
+        email: 'headoffice@gmail.com',
         addressLine1: '1 Market Street',
         city: 'Chennai',
         state: 'Tamil Nadu',
@@ -96,6 +98,7 @@ describe('TenantProvisioningService', () => {
       sql.includes('INSERT INTO businesses')
     );
     expect(businessInsert?.[1]).toContain('ABCDE1234F');
+    expect(businessInsert?.[1]).toContain('U62090TZ2026PTC038755');
     const gstinInsert = client.query.mock.calls.find(([sql]) =>
       sql.includes('INSERT INTO gst_registrations')
     );
@@ -103,10 +106,11 @@ describe('TenantProvisioningService', () => {
     const branchInsert = client.query.mock.calls.find(([sql]) =>
       sql.includes('INSERT INTO branches')
     );
-    expect(branchInsert?.[0]).toContain('gstin, pan, address_line1');
+    expect(branchInsert?.[0]).toContain('gstin, pan, email, address_line1');
     expect(branchInsert?.[1]).toEqual(expect.arrayContaining([
       '33ABCDE1234F1Z5',
       'ABCDE1234F',
+      'headoffice@gmail.com',
     ]));
   });
 
