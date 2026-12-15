@@ -1,9 +1,15 @@
 import {
   formatCurrency,
   formatPeriodKey,
+  fromPaise,
   getAgingBucket,
+  getIstDaysDiff,
   isDateInRange,
   round2,
+  safePercent,
+  sumPaise,
+  toIstDateKey,
+  toPaise,
 } from './date-utils';
 import { getSharedDataset } from './live-dataset';
 import {
@@ -19,26 +25,106 @@ import {
  *
  * All report aggregations, ageing buckets, ledger running balances, and stock valuations
  * live here, reading the tenant-scoped snapshot loaded from `/reports/dataset`.
+ *
+ * GST rounding rule: half-up to nearest paisa (2 decimal places) per line item.
  */
 
-function summarizeSaleBill(bill: SaleBillRecord) {
-  let gross = 0;
-  let discounts = 0;
-  let tax = 0;
-  for (const it of bill.items) {
-    const lineGross = it.qty * it.rate;
-    const net = Math.max(0, lineGross - it.discount);
-    gross += lineGross;
-    discounts += it.discount;
-    tax += (net * it.taxRate) / 100;
+const EXCLUDED_DOC_STATUSES = new Set(['CANCELLED', 'VOID', 'DRAFT', 'DELETED']);
+
+export function isValidSaleBill(bill: SaleBillRecord): boolean {
+  if (bill.isCancelled || bill.isDraft || bill.isDeleted) return false;
+  if (bill.status && EXCLUDED_DOC_STATUSES.has(bill.status.toUpperCase())) return false;
+  return true;
+}
+
+export function isValidPurchaseBill(bill: PurchaseBillRecord): boolean {
+  if (bill.isCancelled || bill.isDraft || bill.isDeleted) return false;
+  if (bill.status && EXCLUDED_DOC_STATUSES.has(bill.status.toUpperCase())) return false;
+  return true;
+}
+
+function isBranchAllowed(branchId: string, filters: ReportFilterState): boolean {
+  if (filters.allowedBranchIds && filters.allowedBranchIds.length > 0) {
+    if (!filters.allowedBranchIds.includes(branchId)) return false;
   }
-  const net = round2(bill.grandTotal ?? gross - discounts + tax);
-  const paid = round2(bill.paidAmount ?? bill.payments.reduce((s, p) => s + p.amount, 0));
-  const balance = round2(Math.max(0, net - paid));
+  return filters.branchId === 'ALL' || branchId === filters.branchId;
+}
+
+function computeLineAmounts(
+  qty: number,
+  rate: number,
+  discount: number,
+  taxRate: number,
+  pricesIncludeTax?: boolean,
+) {
+  const grossPaise = toPaise(qty * rate);
+  const discountPaise = toPaise(discount);
+  const netAfterDiscountPaise = Math.max(0, grossPaise - discountPaise);
+
+  if (pricesIncludeTax && taxRate > 0) {
+    const taxablePaise = Math.round(netAfterDiscountPaise / (1 + taxRate / 100));
+    const taxPaise = netAfterDiscountPaise - taxablePaise;
+    return {
+      gross: fromPaise(grossPaise),
+      discount: fromPaise(discountPaise),
+      taxable: fromPaise(taxablePaise),
+      tax: fromPaise(taxPaise),
+      total: fromPaise(netAfterDiscountPaise),
+    };
+  }
+
+  const taxPaise = Math.round((netAfterDiscountPaise * taxRate) / 100);
   return {
-    gross: round2(bill.taxableAmount !== undefined ? bill.taxableAmount + (bill.discountAmount || 0) : gross),
-    discounts: round2(bill.discountAmount ?? discounts),
-    tax: round2(bill.taxAmount ?? tax),
+    gross: fromPaise(grossPaise),
+    discount: fromPaise(discountPaise),
+    taxable: fromPaise(netAfterDiscountPaise),
+    tax: fromPaise(taxPaise),
+    total: fromPaise(netAfterDiscountPaise + taxPaise),
+  };
+}
+
+function summarizeSaleBill(bill: SaleBillRecord) {
+  let grossPaise = 0;
+  let discountsPaise = 0;
+  let taxPaise = 0;
+  let totalPaise = 0;
+
+  for (const it of bill.items) {
+    const line = computeLineAmounts(
+      it.qty,
+      it.rate,
+      it.discount,
+      it.taxRate,
+      bill.pricesIncludeTax,
+    );
+    grossPaise += toPaise(line.gross);
+    discountsPaise += toPaise(line.discount);
+    taxPaise += toPaise(line.tax);
+    totalPaise += toPaise(line.total);
+  }
+
+  const net = round2(
+    bill.grandTotal !== undefined ? Math.abs(bill.grandTotal) : fromPaise(totalPaise),
+  );
+  const paid = round2(
+    bill.paidAmount !== undefined
+      ? Math.abs(bill.paidAmount)
+      : sumPaise(bill.payments.map((p) => p.amount)),
+  );
+  const balance = round2(Math.max(0, fromPaise(toPaise(net) - toPaise(paid))));
+  const taxableVal =
+    bill.taxableAmount !== undefined
+      ? Math.abs(bill.taxableAmount)
+      : fromPaise(Math.max(0, grossPaise - discountsPaise));
+  const discVal =
+    bill.discountAmount !== undefined
+      ? Math.abs(bill.discountAmount)
+      : fromPaise(discountsPaise);
+
+  return {
+    gross: round2(taxableVal + discVal),
+    discounts: round2(discVal),
+    tax: round2(bill.taxAmount !== undefined ? Math.abs(bill.taxAmount) : fromPaise(taxPaise)),
     net,
     paid,
     balance,
@@ -46,18 +132,26 @@ function summarizeSaleBill(bill: SaleBillRecord) {
 }
 
 function summarizePurchaseBill(bill: PurchaseBillRecord) {
-  let gross = 0;
-  let tax = 0;
+  let grossPaise = 0;
+  let taxPaise = 0;
   for (const it of bill.items) {
-    const lineGross = it.qty * it.cost;
-    gross += lineGross;
-    tax += (lineGross * it.taxRate) / 100;
+    const lineGrossPaise = toPaise(it.qty * it.cost);
+    grossPaise += lineGrossPaise;
+    taxPaise += Math.round((lineGrossPaise * it.taxRate) / 100);
   }
-  const net = round2(bill.grandTotal ?? gross + tax);
-  const balance = round2(bill.balanceAmount ?? Math.max(0, net - bill.paidAmount));
+  const net = round2(
+    bill.grandTotal !== undefined
+      ? Math.abs(bill.grandTotal)
+      : fromPaise(grossPaise + taxPaise),
+  );
+  const balance = round2(
+    bill.balanceAmount !== undefined
+      ? Math.max(0, bill.balanceAmount)
+      : Math.max(0, fromPaise(toPaise(net) - toPaise(bill.paidAmount))),
+  );
   return {
-    gross: round2(bill.taxableAmount ?? gross),
-    tax: round2(bill.taxAmount ?? tax),
+    gross: round2(bill.taxableAmount !== undefined ? Math.abs(bill.taxableAmount) : fromPaise(grossPaise)),
+    tax: round2(bill.taxAmount !== undefined ? Math.abs(bill.taxAmount) : fromPaise(taxPaise)),
     net,
     balance,
   };
@@ -69,9 +163,18 @@ function filterByBranchAndDate<T extends { branchId: string; date: string }>(
 ): T[] {
   return rows.filter(
     (r) =>
-      (filters.branchId === 'ALL' || r.branchId === filters.branchId) &&
+      isBranchAllowed(r.branchId, filters) &&
       isDateInRange(r.date, filters.from, filters.to),
   );
+}
+
+function isProductAssignedToBranch(
+  p: { isActive?: boolean; branchStock: Record<string, number> },
+  filters: ReportFilterState,
+): boolean {
+  if (p.isActive === false) return false;
+  if (filters.branchId === 'ALL') return true;
+  return Object.prototype.hasOwnProperty.call(p.branchStock, filters.branchId);
 }
 
 export const ReportsService = {
@@ -175,7 +278,7 @@ export const ReportsService = {
   getSalesSummary(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
     const period = filters.period || 'DAILY';
-    const bills = filterByBranchAndDate(ds.salesBills, filters);
+    const bills = filterByBranchAndDate(ds.salesBills, filters).filter(isValidSaleBill);
     const map = new Map<string, { period: string; bills: number; gross: number; discounts: number; tax: number; returns: number; net: number }>();
 
     for (const b of bills) {
@@ -184,6 +287,7 @@ export const ReportsService = {
       const cur = map.get(key) || { period: key, bills: 0, gross: 0, discounts: 0, tax: 0, returns: 0, net: 0 };
       if (b.isReturn) {
         cur.returns = round2(cur.returns + s.net);
+        cur.tax = round2(cur.tax - s.tax);
         cur.net = round2(cur.net - s.net);
       } else {
         cur.bills += 1;
@@ -246,7 +350,7 @@ export const ReportsService = {
 
   getProductSales(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
-    const bills = filterByBranchAndDate(ds.salesBills, filters);
+    const bills = filterByBranchAndDate(ds.salesBills, filters).filter(isValidSaleBill);
     const map = new Map<string, any>();
 
     for (const p of ds.products) {
@@ -270,22 +374,26 @@ export const ReportsService = {
         const cur = map.get(it.productId);
         if (!cur) continue;
         const prod = ds.products.find((p) => p.id === it.productId);
-        const gross = it.qty * it.rate;
-        const netBeforeTax = Math.max(0, gross - it.discount);
-        const tax = (netBeforeTax * it.taxRate) / 100;
-        const lineTotal = netBeforeTax + tax;
+        const line = computeLineAmounts(
+          it.qty,
+          it.rate,
+          it.discount,
+          it.taxRate,
+          b.pricesIncludeTax,
+        );
 
         if (b.isReturn) {
           cur.qtySold -= it.qty;
-          cur.returns = round2(cur.returns + lineTotal);
-          cur.netSales = round2(cur.netSales - lineTotal);
+          cur.returns = round2(cur.returns + line.total);
+          cur.tax = round2(cur.tax - line.tax);
+          cur.netSales = round2(cur.netSales - line.total);
           cur.costTotal = round2(cur.costTotal - it.qty * (prod?.avgCost || 0));
         } else {
           cur.qtySold += it.qty;
-          cur.salesAmount = round2(cur.salesAmount + gross);
-          cur.discount = round2(cur.discount + it.discount);
-          cur.tax = round2(cur.tax + tax);
-          cur.netSales = round2(cur.netSales + lineTotal);
+          cur.salesAmount = round2(cur.salesAmount + line.gross);
+          cur.discount = round2(cur.discount + line.discount);
+          cur.tax = round2(cur.tax + line.tax);
+          cur.netSales = round2(cur.netSales + line.total);
           cur.costTotal = round2(cur.costTotal + it.qty * (prod?.avgCost || 0));
         }
       }
@@ -294,15 +402,20 @@ export const ReportsService = {
     let rows = Array.from(map.values())
       .filter((r) => r.qtySold !== 0 || r.salesAmount > 0 || r.returns > 0)
       .map((r) => {
-        const netExTax = round2(r.salesAmount - r.discount - r.returns);
-        const marginPct = netExTax > 0 ? round2(((netExTax - r.costTotal) / netExTax) * 100) : 0;
+        const netExTax = round2(r.netSales - r.tax);
+        const marginPct = safePercent(netExTax - r.costTotal, netExTax);
         return { ...r, marginPct };
       })
-      .sort((a, b) => b.netSales - a.netSales);
+      .sort((a, b) => b.netSales - a.netSales || String(a.id).localeCompare(String(b.id)));
 
     if (filters.topBottom === 'TOP_5') rows = rows.slice(0, 5);
     if (filters.topBottom === 'TOP_10') rows = rows.slice(0, 10);
-    if (filters.topBottom === 'BOTTOM_5') rows = [...rows].sort((a, b) => a.netSales - b.netSales).slice(0, 5);
+    if (filters.topBottom === 'BOTTOM_5') {
+      rows = [...rows]
+        .filter((r) => r.salesAmount > 0 && r.qtySold > 0)
+        .sort((a, b) => a.netSales - b.netSales || String(a.id).localeCompare(String(b.id)))
+        .slice(0, 5);
+    }
 
     const totalQty = rows.reduce((s, r) => s + r.qtySold, 0);
     const totalSales = round2(rows.reduce((s, r) => s + r.salesAmount, 0));
@@ -353,13 +466,13 @@ export const ReportsService = {
 
   getCustomerSales(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
-    const bills = filterByBranchAndDate(ds.salesBills, filters).filter((b) => !b.isReturn);
+    const bills = filterByBranchAndDate(ds.salesBills, filters).filter(isValidSaleBill);
     const map = new Map<string, any>();
 
     for (const c of ds.customers) {
       map.set(c.id, {
         id: c.id,
-        name: c.name,
+        name: c.isWalkIn ? 'Walk-in' : c.name,
         isWalkIn: Boolean(c.isWalkIn),
         bills: 0,
         totalSales: 0,
@@ -370,10 +483,15 @@ export const ReportsService = {
     }
 
     for (const b of bills) {
-      const cur = map.get(b.customerId) || {
-        id: b.customerId,
-        name: 'Walk-in Customer',
-        isWalkIn: true,
+      const custRecord = b.customerId
+        ? ds.customers.find((c) => c.id === b.customerId)
+        : undefined;
+      const isWalkIn = !b.customerId || Boolean(custRecord?.isWalkIn);
+      const key = isWalkIn ? 'WALK_IN' : String(b.customerId);
+      const cur = map.get(key) || {
+        id: key,
+        name: isWalkIn ? 'Walk-in' : custRecord?.name || 'Walk-in',
+        isWalkIn,
         bills: 0,
         totalSales: 0,
         totalPaid: 0,
@@ -381,20 +499,26 @@ export const ReportsService = {
         lastPurchaseDate: '—',
       };
       const s = summarizeSaleBill(b);
-      cur.bills += 1;
-      cur.totalSales = round2(cur.totalSales + s.net);
-      cur.totalPaid = round2(cur.totalPaid + s.paid);
-      cur.outstanding = round2(cur.outstanding + s.balance);
-      const day = b.date.slice(0, 10);
-      if (cur.lastPurchaseDate === '—' || day > cur.lastPurchaseDate) {
-        cur.lastPurchaseDate = day;
+      if (b.isReturn) {
+        cur.totalSales = round2(cur.totalSales - s.net);
+        cur.totalPaid = round2(cur.totalPaid - s.paid);
+        cur.outstanding = round2(Math.max(0, cur.outstanding - (s.net - s.paid)));
+      } else {
+        cur.bills += 1;
+        cur.totalSales = round2(cur.totalSales + s.net);
+        cur.totalPaid = round2(cur.totalPaid + s.paid);
+        cur.outstanding = round2(cur.outstanding + s.balance);
+        const day = toIstDateKey(b.date);
+        if (cur.lastPurchaseDate === '—' || day > cur.lastPurchaseDate) {
+          cur.lastPurchaseDate = day;
+        }
       }
-      map.set(cur.id, cur);
+      map.set(key, cur);
     }
 
     const rows = Array.from(map.values())
-      .filter((r) => r.bills > 0)
-      .sort((a, b) => b.totalSales - a.totalSales);
+      .filter((r) => r.bills > 0 || r.totalSales !== 0)
+      .sort((a, b) => b.totalSales - a.totalSales || String(a.id).localeCompare(String(b.id)));
 
     const walkInRow = rows.find((r) => r.isWalkIn);
     const totalSales = round2(rows.reduce((s, r) => s + r.totalSales, 0));
@@ -431,10 +555,11 @@ export const ReportsService = {
 
   getBranchSales(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
-    const bills = filterByBranchAndDate(ds.salesBills, filters);
+    const bills = filterByBranchAndDate(ds.salesBills, filters).filter(isValidSaleBill);
     const map = new Map<string, any>();
 
     for (const br of ds.branches) {
+      if (!isBranchAllowed(br.id, filters)) continue;
       map.set(br.id, { id: br.id, branch: br.name, bills: 0, gross: 0, returns: 0, net: 0, sharePct: 0 });
     }
 
@@ -453,10 +578,12 @@ export const ReportsService = {
     }
 
     const totalNet = round2(Array.from(map.values()).reduce((s, r) => s + r.net, 0));
-    const rows = Array.from(map.values()).map((r) => ({
-      ...r,
-      sharePct: totalNet > 0 ? round2((r.net / totalNet) * 100) : 0,
-    }));
+    const rows = Array.from(map.values())
+      .map((r) => ({
+        ...r,
+        sharePct: safePercent(r.net, totalNet),
+      }))
+      .sort((a, b) => b.net - a.net || String(a.id).localeCompare(String(b.id)));
 
     return {
       title: 'Branch-wise Sales',
@@ -494,10 +621,12 @@ export const ReportsService = {
 
   getPaymentModeReport(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
+    const allBills = filterByBranchAndDate(ds.salesBills, filters).filter(isValidSaleBill);
+    const bills = allBills.filter((bill) => !bill.isReturn);
+    const hasEmbeddedPayments = allBills.some((b) => (b.payments || []).length > 0);
     const receipts = filterByBranchAndDate(ds.payments, filters).filter(
-      (payment) => payment.type === 'CUSTOMER_RECEIPT',
+      (payment) => payment.type === 'CUSTOMER_RECEIPT' || payment.type === 'CUSTOMER_REFUND',
     );
-    const bills = filterByBranchAndDate(ds.salesBills, filters).filter((bill) => !bill.isReturn);
     let cash = 0;
     let upi = 0;
     let card = 0;
@@ -514,7 +643,7 @@ export const ReportsService = {
     }>();
 
     const rowForDate = (date: string) => {
-      const day = date.slice(0, 10);
+      const day = toIstDateKey(date);
       const current = dayMap.get(day) || {
         date: day,
         cash: 0,
@@ -527,20 +656,34 @@ export const ReportsService = {
       return current;
     };
 
-    for (const payment of receipts) {
-      const row = rowForDate(payment.date);
-      if (payment.mode === 'CASH') {
-        cash = round2(cash + payment.amount);
-        row.cash = round2(row.cash + payment.amount);
-      } else if (payment.mode === 'UPI') {
-        upi = round2(upi + payment.amount);
-        row.upi = round2(row.upi + payment.amount);
-      } else if (payment.mode === 'CARD') {
-        card = round2(card + payment.amount);
-        row.card = round2(row.card + payment.amount);
-      } else {
-        other = round2(other + payment.amount);
-        row.other = round2(row.other + payment.amount);
+    const addPayment = (date: string, mode: string, amount: number) => {
+      const row = rowForDate(date);
+      if (mode === 'CASH') {
+        cash = round2(cash + amount);
+        row.cash = round2(row.cash + amount);
+      } else if (mode === 'UPI') {
+        upi = round2(upi + amount);
+        row.upi = round2(row.upi + amount);
+      } else if (mode === 'CARD') {
+        card = round2(card + amount);
+        row.card = round2(row.card + amount);
+      } else if (mode !== 'CREDIT') {
+        other = round2(other + amount);
+        row.other = round2(row.other + amount);
+      }
+    };
+
+    if (hasEmbeddedPayments) {
+      for (const b of allBills) {
+        const sign = b.isReturn ? -1 : 1;
+        for (const p of b.payments || []) {
+          addPayment(b.date, p.mode, p.amount * sign);
+        }
+      }
+    } else {
+      for (const payment of receipts) {
+        const sign = payment.type === 'CUSTOMER_REFUND' ? -1 : 1;
+        addPayment(payment.date, payment.mode, payment.amount * sign);
       }
     }
 
@@ -602,7 +745,7 @@ export const ReportsService = {
   getPurchaseSummary(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
     const period = filters.period || 'MONTHLY';
-    const bills = filterByBranchAndDate(ds.purchaseBills, filters);
+    const bills = filterByBranchAndDate(ds.purchaseBills, filters).filter(isValidPurchaseBill);
     const map = new Map<string, any>();
 
     for (const b of bills) {
@@ -611,6 +754,7 @@ export const ReportsService = {
       const cur = map.get(key) || { period: key, bills: 0, gross: 0, tax: 0, returns: 0, net: 0 };
       if (b.isReturn) {
         cur.returns = round2(cur.returns + s.net);
+        cur.tax = round2(cur.tax - s.tax);
         cur.net = round2(cur.net - s.net);
       } else {
         cur.bills += 1;
@@ -660,26 +804,34 @@ export const ReportsService = {
 
   getSupplierPurchases(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
-    const bills = filterByBranchAndDate(ds.purchaseBills, filters).filter((b) => !b.isReturn);
+    const bills = filterByBranchAndDate(ds.purchaseBills, filters).filter(isValidPurchaseBill);
     const map = new Map<string, any>();
 
     for (const sup of ds.suppliers) {
-      map.set(sup.id, { id: sup.id, supplier: sup.name, bills: 0, total: 0, paid: 0, outstanding: 0, lastDate: '—' });
+      map.set(sup.id, { id: sup.id, supplier: sup.name, bills: 0, total: 0, paid: 0, returns: 0, outstanding: 0, lastDate: '—' });
     }
 
     for (const b of bills) {
       const cur = map.get(b.supplierId);
       if (!cur) continue;
       const s = summarizePurchaseBill(b);
-      cur.bills += 1;
-      cur.total = round2(cur.total + s.net);
-      cur.paid = round2(cur.paid + b.paidAmount);
-      cur.outstanding = round2(cur.outstanding + s.balance);
-      const day = b.date.slice(0, 10);
-      if (cur.lastDate === '—' || day > cur.lastDate) cur.lastDate = day;
+      if (b.isReturn) {
+        cur.returns = round2(cur.returns + s.net);
+        cur.total = round2(cur.total - s.net);
+        cur.outstanding = round2(Math.max(0, cur.outstanding - s.net));
+      } else {
+        cur.bills += 1;
+        cur.total = round2(cur.total + s.net);
+        cur.paid = round2(cur.paid + b.paidAmount);
+        cur.outstanding = round2(Math.max(0, cur.outstanding + s.balance));
+        const day = toIstDateKey(b.date);
+        if (cur.lastDate === '—' || day > cur.lastDate) cur.lastDate = day;
+      }
     }
 
-    const rows = Array.from(map.values()).filter((r) => r.bills > 0);
+    const rows = Array.from(map.values())
+      .filter((r) => r.bills > 0 || r.returns > 0)
+      .sort((a, b) => b.total - a.total || String(a.id).localeCompare(String(b.id)));
     return {
       title: 'Supplier-wise Purchases',
       summaryCards: [
@@ -812,25 +964,34 @@ export const ReportsService = {
 
   getOutstandingPurchases(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
-    const todayStr = filters.to || new Date().toISOString().slice(0, 10);
-    const bills = filterByBranchAndDate(ds.purchaseBills, filters).filter((b) => !b.isReturn);
+    const todayStr = filters.to || toIstDateKey(new Date());
+    const allBills = filterByBranchAndDate(ds.purchaseBills, filters).filter(isValidPurchaseBill);
+    const bills = allBills.filter((b) => !b.isReturn);
+    const returnsByOrig = new Map<string, number>();
+    for (const r of allBills.filter((b) => b.isReturn && b.originalBillNumber)) {
+      const key = r.originalBillNumber!;
+      returnsByOrig.set(key, round2((returnsByOrig.get(key) || 0) + summarizePurchaseBill(r).net));
+    }
 
     const rows = bills
       .map((b) => {
         const s = summarizePurchaseBill(b);
-        if (s.balance <= 0) return null;
+        const returnCredit = returnsByOrig.get(b.billNumber) || 0;
+        const effectiveBalance = round2(Math.max(0, s.net - b.paidAmount - returnCredit));
+        if (effectiveBalance <= 0) return null;
         const sup = ds.suppliers.find((x) => x.id === b.supplierId);
+        const bucket = getAgingBucket(b.dueDate, todayStr);
         return {
           id: b.id,
           sourceDoc: b.billNumber,
           billNumber: b.billNumber,
           supplier: sup?.name || 'Supplier',
-          billDate: b.date.slice(0, 10),
-          dueDate: b.dueDate,
+          billDate: toIstDateKey(b.date),
+          dueDate: toIstDateKey(b.dueDate),
           amount: s.net,
           paid: b.paidAmount,
-          balance: s.balance,
-          ageing: `${getAgingBucket(b.dueDate, todayStr)} days`,
+          balance: effectiveBalance,
+          ageing: bucket === 'NOT_YET_DUE' ? 'Not yet due' : `${bucket} days`,
         };
       })
       .filter(Boolean) as any[];
@@ -916,6 +1077,29 @@ export const ReportsService = {
       operatingExpenseRows.reduce((sum, expense) => sum + expense.amount, 0),
     );
     const netProfit = round2(grossProfit - totalOperatingExpenses);
+
+    // Period-over-period comparison (safe 0 denominator handling)
+    let prevNetProfit = 0;
+    if (filters.from && filters.to) {
+      const spanDays = Math.max(1, getIstDaysDiff(filters.from, filters.to) + 1);
+      const prevToDate = new Date(Date.parse(`${filters.from}T00:00:00Z`) - 86_400_000);
+      const prevFromDate = new Date(prevToDate.getTime() - (spanDays - 1) * 86_400_000);
+      const prevFrom = prevFromDate.toISOString().slice(0, 10);
+      const prevTo = prevToDate.toISOString().slice(0, 10);
+      const prevEntries = ds.journalEntries.filter(
+        (j) =>
+          isBranchAllowed(j.branchId, filters) &&
+          isDateInRange(j.date, prevFrom, prevTo),
+      );
+      for (const j of prevEntries) {
+        for (const l of j.lines) {
+          const acc = accountById.get(l.accountId);
+          if (acc?.group === 'INCOME') prevNetProfit = round2(prevNetProfit + (l.credit - l.debit));
+          else if (acc?.group === 'EXPENSE') prevNetProfit = round2(prevNetProfit - (l.debit - l.credit));
+        }
+      }
+    }
+    const netProfitChangePct = safePercent(netProfit - prevNetProfit, Math.abs(prevNetProfit));
     const trendMonths = new Set(trendByMonth.keys());
     const fromMonth = filters.from.slice(0, 7);
     const toMonth = filters.to.slice(0, 7);
@@ -989,7 +1173,7 @@ export const ReportsService = {
         {
           label: 'Net Profit',
           value: formatCurrency(netProfit),
-          hint: `Gross Profit ${formatCurrency(grossProfit)} − Operating Expenses ${formatCurrency(totalOperatingExpenses)}`,
+          hint: `Prev period: ${formatCurrency(prevNetProfit)} (${prevNetProfit === 0 ? '—' : `${netProfitChangePct >= 0 ? '+' : ''}${netProfitChangePct}%`})`,
           tone: netProfit >= 0 ? 'success' : 'danger',
         },
       ],
@@ -1012,44 +1196,51 @@ export const ReportsService = {
   getTrialBalance(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
     const entries = ds.journalEntries.filter(
-      (j) => (filters.branchId === 'ALL' || j.branchId === filters.branchId) && (!filters.to || j.date <= filters.to),
+      (j) =>
+        isBranchAllowed(j.branchId, filters) &&
+        (!filters.to || toIstDateKey(j.date) <= filters.to),
     );
-    const netMap = new Map<string, number>();
+    const netPaiseMap = new Map<string, number>();
     for (const acc of ds.accounts) {
       const sign = acc.group === 'ASSET' || acc.group === 'EXPENSE' ? 1 : -1;
-      netMap.set(acc.id, round2(acc.openingBalance * sign));
+      netPaiseMap.set(acc.id, toPaise(acc.openingBalance * sign));
     }
     for (const j of entries) {
       for (const l of j.lines) {
-        netMap.set(l.accountId, round2((netMap.get(l.accountId) || 0) + l.debit - l.credit));
+        netPaiseMap.set(
+          l.accountId,
+          (netPaiseMap.get(l.accountId) || 0) + toPaise(l.debit) - toPaise(l.credit),
+        );
       }
     }
 
     const rows = ds.accounts.map((acc) => {
-      const net = netMap.get(acc.id) || 0;
+      const netPaise = netPaiseMap.get(acc.id) || 0;
       return {
+        id: acc.id,
         code: acc.code,
         name: acc.name,
         group: acc.group,
-        debit: net > 0 ? round2(net) : 0,
-        credit: net < 0 ? round2(-net) : 0,
+        debit: netPaise > 0 ? fromPaise(netPaise) : 0,
+        credit: netPaise < 0 ? fromPaise(-netPaise) : 0,
       };
     });
 
-    const totalDr = round2(rows.reduce((s, r) => s + r.debit, 0));
-    const totalCr = round2(rows.reduce((s, r) => s + r.credit, 0));
+    const totalDr = sumPaise(rows.map((r) => r.debit));
+    const totalCr = sumPaise(rows.map((r) => r.credit));
+    const diff = round2(Math.abs(totalDr - totalCr));
 
     return {
       title: 'Trial Balance',
-      subtitle: Math.abs(totalDr - totalCr) < 0.01 ? 'Balanced (Debits = Credits)' : 'Out of Balance',
+      subtitle: diff < 0.01 ? 'Balanced (Debits = Credits)' : 'Out of Balance',
       summaryCards: [
         { label: 'Accounts', value: String(rows.length) },
         { label: 'Total Debit', value: formatCurrency(totalDr), tone: 'accent' },
         { label: 'Total Credit', value: formatCurrency(totalCr), tone: 'accent' },
         {
           label: 'Difference',
-          value: formatCurrency(Math.abs(totalDr - totalCr)),
-          tone: Math.abs(totalDr - totalCr) < 0.01 ? 'success' : 'danger',
+          value: formatCurrency(diff),
+          tone: diff < 0.01 ? 'success' : 'danger',
         },
       ],
       columns: [
@@ -1069,38 +1260,42 @@ export const ReportsService = {
     const ds = getSharedDataset();
     const rowByCode = new Map(tb.rows.map((r: any) => [r.code, r]));
 
-    let assets = 0;
-    let liabilities = 0;
-    let equity = 0;
-    let netProfit = 0;
+    let assetsPaise = 0;
+    let liabilitiesPaise = 0;
+    let equityPaise = 0;
+    let netProfitPaise = 0;
 
     const rows: any[] = [];
     for (const acc of ds.accounts) {
       const tbRow: any = rowByCode.get(acc.code);
-      const val = tbRow ? round2(tbRow.debit - tbRow.credit) : 0;
+      const valPaise = tbRow ? toPaise(tbRow.debit) - toPaise(tbRow.credit) : 0;
       if (acc.group === 'ASSET') {
-        assets = round2(assets + val);
-        rows.push({ group: 'Assets', account: `${acc.code} - ${acc.name}`, amount: val });
+        assetsPaise += valPaise;
+        rows.push({ id: acc.id, group: 'Assets', account: `${acc.code} - ${acc.name}`, amount: fromPaise(valPaise) });
       } else if (acc.group === 'LIABILITY') {
-        const liabVal = round2(-val);
-        liabilities = round2(liabilities + liabVal);
-        rows.push({ group: 'Liabilities', account: `${acc.code} - ${acc.name}`, amount: liabVal });
+        const liabPaise = -valPaise;
+        liabilitiesPaise += liabPaise;
+        rows.push({ id: acc.id, group: 'Liabilities', account: `${acc.code} - ${acc.name}`, amount: fromPaise(liabPaise) });
       } else if (acc.group === 'EQUITY') {
-        const eqVal = round2(-val);
-        equity = round2(equity + eqVal);
-        rows.push({ group: 'Equity', account: `${acc.code} - ${acc.name}`, amount: eqVal });
+        const eqPaise = -valPaise;
+        equityPaise += eqPaise;
+        rows.push({ id: acc.id, group: 'Equity', account: `${acc.code} - ${acc.name}`, amount: fromPaise(eqPaise) });
       } else if (acc.group === 'INCOME') {
-        netProfit = round2(netProfit + (-val));
+        netProfitPaise += -valPaise;
       } else if (acc.group === 'EXPENSE') {
-        netProfit = round2(netProfit - val);
+        netProfitPaise -= valPaise;
       }
     }
 
-    equity = round2(equity + netProfit);
-    rows.push({ group: 'Equity', account: 'Current Period Net Profit / (Loss)', amount: netProfit });
+    equityPaise += netProfitPaise;
+    const assets = fromPaise(assetsPaise);
+    const liabilities = fromPaise(liabilitiesPaise);
+    const equity = fromPaise(equityPaise);
+    const netProfit = fromPaise(netProfitPaise);
+    rows.push({ id: 'current-year-profit', group: 'Equity', account: 'Current Period Net Profit / (Loss)', amount: netProfit });
 
-    const totalLiabEq = round2(liabilities + equity);
-    const matched = Math.abs(assets - totalLiabEq) < 0.05;
+    const totalLiabEq = fromPaise(liabilitiesPaise + equityPaise);
+    const matched = Math.abs(assets - totalLiabEq) < 0.01;
 
     return {
       title: 'Balance Sheet',
@@ -1123,33 +1318,36 @@ export const ReportsService = {
   getCashFlow(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
     const cashIds = new Set(ds.accounts.filter((a) => a.isCash || a.isBank).map((a) => a.id));
-    const openingBalance = ds.accounts
+    let openingPaise = ds.accounts
       .filter((account) => cashIds.has(account.id))
-      .reduce((sum, account) => sum + account.openingBalance, 0);
+      .reduce((sum, account) => sum + toPaise(account.openingBalance), 0);
 
-    let opIn = 0;
-    let opOut = 0;
-    let openingMovements = 0;
     for (const entry of ds.journalEntries) {
-      if (filters.branchId !== 'ALL' && entry.branchId !== filters.branchId) continue;
-      if (filters.from && entry.date >= filters.from) continue;
+      if (!isBranchAllowed(entry.branchId, filters)) continue;
+      if (filters.from && toIstDateKey(entry.date) >= filters.from) continue;
       for (const line of entry.lines) {
-        if (cashIds.has(line.accountId)) openingMovements += line.debit - line.credit;
+        if (cashIds.has(line.accountId)) {
+          openingPaise += toPaise(line.debit) - toPaise(line.credit);
+        }
       }
     }
-    const opening = round2(openingBalance + openingMovements);
+    const opening = fromPaise(openingPaise);
+    let opInPaise = 0;
+    let opOutPaise = 0;
     const entries = filterByBranchAndDate(ds.journalEntries, filters);
     for (const j of entries) {
       for (const l of j.lines) {
         if (!cashIds.has(l.accountId)) continue;
-        opIn = round2(opIn + l.debit);
-        opOut = round2(opOut + l.credit);
+        opInPaise += toPaise(l.debit);
+        opOutPaise += toPaise(l.credit);
       }
     }
-    const netOperating = round2(opIn - opOut);
+    const opIn = fromPaise(opInPaise);
+    const opOut = fromPaise(opOutPaise);
+    const netOperatingPaise = opInPaise - opOutPaise;
     const investing = 0;
     const financing = 0;
-    const closing = round2(opening + netOperating + investing + financing);
+    const closing = fromPaise(openingPaise + netOperatingPaise);
 
     const rows = [
       { activity: 'Opening Balance', particulars: 'Opening Cash & Bank Balances', amount: opening },
@@ -1190,37 +1388,48 @@ export const ReportsService = {
       };
     }
     const sign = account.group === 'ASSET' || account.group === 'EXPENSE' ? 1 : -1;
-    let running = round2(account.openingBalance * sign);
+    let runningPaise = toPaise(account.openingBalance * sign);
 
     const sorted = ds.journalEntries
-      .filter((j) => filters.branchId === 'ALL' || j.branchId === filters.branchId)
-      .sort((a, b) => a.date.localeCompare(b.date));
+      .filter((j) => isBranchAllowed(j.branchId, filters))
+      .sort(
+        (a, b) =>
+          toIstDateKey(a.date).localeCompare(toIstDateKey(b.date)) ||
+          a.voucherNo.localeCompare(b.voucherNo) ||
+          a.id.localeCompare(b.id),
+      );
 
     const rows: any[] = [];
     for (const j of sorted) {
+      const entryDateKey = toIstDateKey(j.date);
       for (const l of j.lines) {
         if (l.accountId !== account.id) continue;
-        if (filters.from && j.date < filters.from) {
-          running = round2(running + l.debit - l.credit);
+        const deltaPaise = toPaise(l.debit) - toPaise(l.credit);
+        if (filters.from && entryDateKey < filters.from) {
+          runningPaise += deltaPaise;
         } else if (isDateInRange(j.date, filters.from, filters.to)) {
-          running = round2(running + l.debit - l.credit);
+          runningPaise += deltaPaise;
           rows.push({
             id: `${j.id}-${l.accountId}`,
             sourceDoc: j.voucherNo,
-            date: j.date,
+            date: entryDateKey,
             voucher: j.voucherNo,
             narration: j.narration,
             debit: l.debit,
             credit: l.credit,
-            balance: running,
+            balance: fromPaise(runningPaise),
           });
         }
       }
     }
 
-    const opening = rows.length > 0 ? round2(rows[0].balance - rows[0].debit + rows[0].credit) : running;
-    const totalDr = round2(rows.reduce((s, r) => s + r.debit, 0));
-    const totalCr = round2(rows.reduce((s, r) => s + r.credit, 0));
+    const opening =
+      rows.length > 0
+        ? fromPaise(toPaise(rows[0].balance) - toPaise(rows[0].debit) + toPaise(rows[0].credit))
+        : fromPaise(runningPaise);
+    const running = fromPaise(runningPaise);
+    const totalDr = sumPaise(rows.map((r) => r.debit));
+    const totalCr = sumPaise(rows.map((r) => r.credit));
 
     return {
       title: titleOverride || `General Ledger — ${account.code} ${account.name}`,
@@ -1263,15 +1472,19 @@ export const ReportsService = {
 
   getAccountsPayable(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
-    const refDate = filters.to || new Date().toISOString().slice(0, 10);
-    const bills = filterByBranchAndDate(ds.purchaseBills, filters).filter((b) => !b.isReturn);
-    const map = new Map<string, { id: string; name: string; total: number; current: number; d31_60: number; d61_90: number; d90Plus: number }>();
+    const refDate = filters.to || toIstDateKey(new Date());
+    const bills = filterByBranchAndDate(ds.purchaseBills, filters).filter(isValidPurchaseBill);
+    const map = new Map<
+      string,
+      { id: string; name: string; notYetDue: number; total: number; current: number; d31_60: number; d61_90: number; d90Plus: number }
+    >();
 
     for (const sup of ds.suppliers) {
-      const openingBalance = Number(sup.openingBalance || 0);
+      const openingBalance = round2(Number(sup.openingBalance || 0));
       map.set(sup.id, {
         id: sup.id,
         name: sup.name,
+        notYetDue: 0,
         total: openingBalance,
         current: openingBalance,
         d31_60: 0,
@@ -1282,44 +1495,55 @@ export const ReportsService = {
 
     for (const b of bills) {
       const s = summarizePurchaseBill(b);
-      if (s.balance <= 0) continue;
       const cur = map.get(b.supplierId);
       if (!cur) continue;
-      const bucket = getAgingBucket(b.dueDate, refDate);
-      cur.total = round2(cur.total + s.balance);
-      if (bucket === '0-30') cur.current = round2(cur.current + s.balance);
-      if (bucket === '31-60') cur.d31_60 = round2(cur.d31_60 + s.balance);
-      if (bucket === '61-90') cur.d61_90 = round2(cur.d61_90 + s.balance);
-      if (bucket === '90+') cur.d90Plus = round2(cur.d90Plus + s.balance);
+      if (b.isReturn) {
+        const creditAmt = s.net;
+        if (creditAmt <= 0) continue;
+        cur.total = fromPaise(toPaise(cur.total) - toPaise(creditAmt));
+        cur.current = fromPaise(toPaise(cur.current) - toPaise(creditAmt));
+        continue;
+      }
+      if (s.balance <= 0) continue;
+      const bucket = getAgingBucket(b.dueDate || b.date, refDate);
+      cur.total = fromPaise(toPaise(cur.total) + toPaise(s.balance));
+      if (bucket === 'NOT_YET_DUE') cur.notYetDue = fromPaise(toPaise(cur.notYetDue) + toPaise(s.balance));
+      if (bucket === '0-30') cur.current = fromPaise(toPaise(cur.current) + toPaise(s.balance));
+      if (bucket === '31-60') cur.d31_60 = fromPaise(toPaise(cur.d31_60) + toPaise(s.balance));
+      if (bucket === '61-90') cur.d61_90 = fromPaise(toPaise(cur.d61_90) + toPaise(s.balance));
+      if (bucket === '91+') cur.d90Plus = fromPaise(toPaise(cur.d90Plus) + toPaise(s.balance));
     }
 
     const ageingRows = Array.from(map.values()).filter((r) => r.total > 0);
-    const total = round2(ageingRows.reduce((s, r) => s + r.total, 0));
+    const total = sumPaise(ageingRows.map((r) => r.total));
 
     return {
       title: 'Accounts Payable (Supplier Ageing)',
       summaryCards: [
         { label: 'Suppliers with Dues', value: String(ageingRows.length) },
-        { label: '0–30 Days', value: formatCurrency(ageingRows.reduce((s, r) => s + r.current, 0)) },
-        { label: '31–90 Days', value: formatCurrency(ageingRows.reduce((s, r) => s + r.d31_60 + r.d61_90, 0)), tone: 'warning' },
+        { label: 'Not Yet Due', value: formatCurrency(sumPaise(ageingRows.map((r) => r.notYetDue))) },
+        { label: '0–30 Days', value: formatCurrency(sumPaise(ageingRows.map((r) => r.current))) },
+        { label: '31–90+ Days', value: formatCurrency(sumPaise(ageingRows.map((r) => r.d31_60 + r.d61_90 + r.d90Plus))), tone: 'warning' },
         { label: 'Total Payable', value: formatCurrency(total), tone: 'danger' },
       ],
       columns: [
         { key: 'name', label: 'Supplier', sortable: true },
+        { key: 'notYetDue', label: 'Not Yet Due', align: 'right', format: (v) => formatCurrency(v) },
         { key: 'current', label: '0–30 Days', align: 'right', format: (v) => formatCurrency(v) },
         { key: 'd31_60', label: '31–60 Days', align: 'right', format: (v) => formatCurrency(v) },
         { key: 'd61_90', label: '61–90 Days', align: 'right', format: (v) => formatCurrency(v) },
-        { key: 'd90Plus', label: '90+ Days', align: 'right', format: (v) => formatCurrency(v) },
+        { key: 'd90Plus', label: '91+ Days', align: 'right', format: (v) => formatCurrency(v) },
         { key: 'total', label: 'Total Payable', align: 'right', format: (v) => formatCurrency(v) },
       ],
       rows: ageingRows,
       ageingRows,
       totalsRow: {
         name: 'TOTAL',
-        current: round2(ageingRows.reduce((s, r) => s + r.current, 0)),
-        d31_60: round2(ageingRows.reduce((s, r) => s + r.d31_60, 0)),
-        d61_90: round2(ageingRows.reduce((s, r) => s + r.d61_90, 0)),
-        d90Plus: round2(ageingRows.reduce((s, r) => s + r.d90Plus, 0)),
+        notYetDue: sumPaise(ageingRows.map((r) => r.notYetDue)),
+        current: sumPaise(ageingRows.map((r) => r.current)),
+        d31_60: sumPaise(ageingRows.map((r) => r.d31_60)),
+        d61_90: sumPaise(ageingRows.map((r) => r.d61_90)),
+        d90Plus: sumPaise(ageingRows.map((r) => r.d90Plus)),
         total,
       },
     };
@@ -1327,15 +1551,19 @@ export const ReportsService = {
 
   getAccountsReceivable(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
-    const refDate = filters.to || new Date().toISOString().slice(0, 10);
-    const bills = filterByBranchAndDate(ds.salesBills, filters).filter((b) => !b.isReturn);
-    const map = new Map<string, { id: string; name: string; total: number; current: number; d31_60: number; d61_90: number; d90Plus: number }>();
+    const refDate = filters.to || toIstDateKey(new Date());
+    const bills = filterByBranchAndDate(ds.salesBills, filters).filter(isValidSaleBill);
+    const map = new Map<
+      string,
+      { id: string; name: string; notYetDue: number; total: number; current: number; d31_60: number; d61_90: number; d90Plus: number }
+    >();
 
     for (const c of ds.customers) {
-      const openingBalance = Number(c.openingBalance || 0);
+      const openingBalance = round2(Number(c.openingBalance || 0));
       map.set(c.id, {
         id: c.id,
         name: c.name,
+        notYetDue: 0,
         total: openingBalance,
         current: openingBalance,
         d31_60: 0,
@@ -1346,44 +1574,67 @@ export const ReportsService = {
 
     for (const b of bills) {
       const s = summarizeSaleBill(b);
+      const custKey = b.customerId || 'WALK_IN';
+      if (!map.has(custKey)) {
+        map.set(custKey, {
+          id: custKey,
+          name: b.customerId ? 'Unknown Customer' : 'Walk-in',
+          notYetDue: 0,
+          total: 0,
+          current: 0,
+          d31_60: 0,
+          d61_90: 0,
+          d90Plus: 0,
+        });
+      }
+      const cur = map.get(custKey)!;
+      if (b.isReturn) {
+        const creditAmt = s.net;
+        if (creditAmt <= 0) continue;
+        cur.total = fromPaise(toPaise(cur.total) - toPaise(creditAmt));
+        cur.current = fromPaise(toPaise(cur.current) - toPaise(creditAmt));
+        continue;
+      }
       if (s.balance <= 0) continue;
-      const cur = map.get(b.customerId);
-      if (!cur) continue;
-      const bucket = getAgingBucket(b.date.slice(0, 10), refDate);
-      cur.total = round2(cur.total + s.balance);
-      if (bucket === '0-30') cur.current = round2(cur.current + s.balance);
-      if (bucket === '31-60') cur.d31_60 = round2(cur.d31_60 + s.balance);
-      if (bucket === '61-90') cur.d61_90 = round2(cur.d61_90 + s.balance);
-      if (bucket === '90+') cur.d90Plus = round2(cur.d90Plus + s.balance);
+      const bucket = getAgingBucket(b.dueDate || b.date, refDate);
+      cur.total = fromPaise(toPaise(cur.total) + toPaise(s.balance));
+      if (bucket === 'NOT_YET_DUE') cur.notYetDue = fromPaise(toPaise(cur.notYetDue) + toPaise(s.balance));
+      if (bucket === '0-30') cur.current = fromPaise(toPaise(cur.current) + toPaise(s.balance));
+      if (bucket === '31-60') cur.d31_60 = fromPaise(toPaise(cur.d31_60) + toPaise(s.balance));
+      if (bucket === '61-90') cur.d61_90 = fromPaise(toPaise(cur.d61_90) + toPaise(s.balance));
+      if (bucket === '91+') cur.d90Plus = fromPaise(toPaise(cur.d90Plus) + toPaise(s.balance));
     }
 
     const ageingRows = Array.from(map.values()).filter((r) => r.total > 0);
-    const total = round2(ageingRows.reduce((s, r) => s + r.total, 0));
+    const total = sumPaise(ageingRows.map((r) => r.total));
 
     return {
       title: 'Accounts Receivable (Customer Ageing)',
       summaryCards: [
         { label: 'Customers with Dues', value: String(ageingRows.length) },
-        { label: '0–30 Days', value: formatCurrency(ageingRows.reduce((s, r) => s + r.current, 0)) },
-        { label: '31–90 Days', value: formatCurrency(ageingRows.reduce((s, r) => s + r.d31_60 + r.d61_90, 0)), tone: 'warning' },
+        { label: 'Not Yet Due', value: formatCurrency(sumPaise(ageingRows.map((r) => r.notYetDue))) },
+        { label: '0–30 Days', value: formatCurrency(sumPaise(ageingRows.map((r) => r.current))) },
+        { label: '31–90+ Days', value: formatCurrency(sumPaise(ageingRows.map((r) => r.d31_60 + r.d61_90 + r.d90Plus))), tone: 'warning' },
         { label: 'Total Receivable', value: formatCurrency(total), tone: 'accent' },
       ],
       columns: [
         { key: 'name', label: 'Customer', sortable: true },
+        { key: 'notYetDue', label: 'Not Yet Due', align: 'right', format: (v) => formatCurrency(v) },
         { key: 'current', label: '0–30 Days', align: 'right', format: (v) => formatCurrency(v) },
         { key: 'd31_60', label: '31–60 Days', align: 'right', format: (v) => formatCurrency(v) },
         { key: 'd61_90', label: '61–90 Days', align: 'right', format: (v) => formatCurrency(v) },
-        { key: 'd90Plus', label: '90+ Days', align: 'right', format: (v) => formatCurrency(v) },
+        { key: 'd90Plus', label: '91+ Days', align: 'right', format: (v) => formatCurrency(v) },
         { key: 'total', label: 'Total Receivable', align: 'right', format: (v) => formatCurrency(v) },
       ],
       rows: ageingRows,
       ageingRows,
       totalsRow: {
         name: 'TOTAL',
-        current: round2(ageingRows.reduce((s, r) => s + r.current, 0)),
-        d31_60: round2(ageingRows.reduce((s, r) => s + r.d31_60, 0)),
-        d61_90: round2(ageingRows.reduce((s, r) => s + r.d61_90, 0)),
-        d90Plus: round2(ageingRows.reduce((s, r) => s + r.d90Plus, 0)),
+        notYetDue: sumPaise(ageingRows.map((r) => r.notYetDue)),
+        current: sumPaise(ageingRows.map((r) => r.current)),
+        d31_60: sumPaise(ageingRows.map((r) => r.d31_60)),
+        d61_90: sumPaise(ageingRows.map((r) => r.d61_90)),
+        d90Plus: sumPaise(ageingRows.map((r) => r.d90Plus)),
         total,
       },
     };
@@ -1504,14 +1755,19 @@ export const ReportsService = {
 
   getStockSummary(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
-    const activeSkus = ds.products.filter((p) => p.isActive !== false);
+    const activeSkus = ds.products.filter((p) => isProductAssignedToBranch(p, filters));
     const rows = activeSkus.map((p) => {
       const qty = round2(
         filters.branchId === 'ALL'
           ? p.totalStock ?? Object.values(p.branchStock).reduce((s, q) => s + q, 0)
           : p.branchStock[filters.branchId] || 0,
       );
-      const status = qty <= 0 ? 'Out of stock' : qty <= p.reorderLevel ? 'Low' : 'In stock';
+      const status =
+        qty <= 0
+          ? 'Out of stock'
+          : p.reorderLevel > 0 && qty <= p.reorderLevel
+            ? 'Low'
+            : 'In stock';
       const category = (p.category || '').trim() || 'Uncategorized';
       return {
         id: p.id,
@@ -1559,31 +1815,46 @@ export const ReportsService = {
     const ds = getSharedDataset();
     const method = filters.valuationMethod || 'AVERAGE';
 
-    const rows = ds.products.map((p) => {
+    const rows = ds.products
+      .filter((p) => isProductAssignedToBranch(p, filters))
+      .map((p) => {
       const qty =
         filters.branchId === 'ALL'
-          ? Object.values(p.branchStock).reduce((s, q) => s + q, 0)
+          ? Object.entries(p.branchStock)
+              .filter(([bId]) => isBranchAllowed(bId, filters))
+              .reduce((s, [, q]) => s + q, 0)
           : p.branchStock[filters.branchId] || 0;
       const cost = method === 'LATEST' ? p.latestCost : p.avgCost;
-      const value = round2(qty * cost);
+      const value = fromPaise(Math.round(qty * toPaise(cost)));
       const category = (p.category || '').trim() || 'Uncategorized';
-      return { id: p.id, product: p.name, category, qty, cost, value };
+      return {
+        id: p.id,
+        product: p.name,
+        category,
+        unit: p.unit || 'PCS',
+        qty,
+        cost,
+        value,
+      };
     });
 
-    rows.sort((a, b) => b.value - a.value || b.qty - a.qty);
+    rows.sort((a, b) => b.value - a.value || b.qty - a.qty || a.id.localeCompare(b.id));
 
-    const grandTotal = round2(rows.reduce((s, r) => s + r.value, 0));
+    const negativeCount = rows.filter((r) => r.qty < 0).length;
+    const grandTotal = sumPaise(rows.map((r) => r.value));
     return {
       title: `Stock Valuation (${method === 'LATEST' ? 'Latest Cost' : 'Average Cost'})`,
+      subtitle: negativeCount > 0 ? `${negativeCount} SKU(s) have negative stock` : undefined,
       summaryCards: [
         { label: 'Products Valued', value: String(rows.length) },
-        { label: 'Total Units', value: String(rows.reduce((s, r) => s + r.qty, 0)) },
+        { label: 'Total Units', value: String(round2(rows.reduce((s, r) => s + r.qty, 0))) },
         { label: 'Valuation Method', value: method === 'LATEST' ? 'Latest Cost' : 'Average Cost' },
         { label: 'Grand Total Value', value: formatCurrency(grandTotal), tone: 'accent' },
       ],
       columns: [
         { key: 'product', label: 'Product', sortable: true },
         { key: 'category', label: 'Category', sortable: true },
+        { key: 'unit', label: 'Unit', sortable: true },
         { key: 'qty', label: 'Quantity', align: 'right', sortable: true },
         { key: 'cost', label: 'Unit Cost', align: 'right', sortable: true, format: (v) => formatCurrency(v) },
         { key: 'value', label: 'Stock Value', align: 'right', sortable: true, format: (v) => formatCurrency(v) },
@@ -1592,7 +1863,8 @@ export const ReportsService = {
       totalsRow: {
         product: 'GRAND TOTAL',
         category: '',
-        qty: rows.reduce((s, r) => s + r.qty, 0),
+        unit: '',
+        qty: round2(rows.reduce((s, r) => s + r.qty, 0)),
         cost: '',
         value: grandTotal,
       },
@@ -1601,19 +1873,39 @@ export const ReportsService = {
 
   getStockMovement(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
-    const movements = filterByBranchAndDate(ds.stockMovements, filters).filter(
-      (m) => !filters.productId || filters.productId === 'ALL' || m.productId === filters.productId,
+    const byProductAndBranch = ds.stockMovements.filter(
+      (m) =>
+        isBranchAllowed(m.branchId, filters) &&
+        (!filters.productId || filters.productId === 'ALL' || m.productId === filters.productId),
     );
 
-    const rows = movements
-      .sort((a, b) => b.date.localeCompare(a.date))
+    const openingQty = byProductAndBranch
+      .filter((m) => filters.from && toIstDateKey(m.date) < filters.from)
+      .reduce((s, m) => s + m.qtyDelta, 0);
+
+    const periodMovements = byProductAndBranch.filter((m) =>
+      isDateInRange(m.date, filters.from, filters.to),
+    );
+
+    // When viewing ALL branches, internal transfers cancel out and must not inflate In/Out
+    const effectiveMovements =
+      filters.branchId === 'ALL'
+        ? periodMovements.filter((m) => m.type !== 'TRANSFER_IN' && m.type !== 'TRANSFER_OUT')
+        : periodMovements;
+
+    const rows = effectiveMovements
+      .slice()
+      .sort(
+        (a, b) =>
+          toIstDateKey(b.date).localeCompare(toIstDateKey(a.date)) || b.id.localeCompare(a.id),
+      )
       .map((m) => {
         const prod = ds.products.find((p) => p.id === m.productId);
         const br = ds.branches.find((b) => b.id === m.branchId);
         return {
           id: m.id,
           sourceDoc: m.sourceDoc,
-          date: m.date.slice(0, 10),
+          date: toIstDateKey(m.date),
           product: prod?.name || m.productId,
           branch: br?.name || '',
           type: m.type,
@@ -1621,17 +1913,21 @@ export const ReportsService = {
         };
       });
 
-    const purchasesIn = movements.filter((m) => m.type === 'PURCHASE').reduce((s, m) => s + m.qtyDelta, 0);
-    const salesOut = movements.filter((m) => m.type === 'SALE').reduce((s, m) => s + Math.abs(m.qtyDelta), 0);
-    const netDelta = movements.reduce((s, m) => s + m.qtyDelta, 0);
+    const inQty = effectiveMovements
+      .filter((m) => m.qtyDelta > 0)
+      .reduce((s, m) => s + m.qtyDelta, 0);
+    const outQty = effectiveMovements
+      .filter((m) => m.qtyDelta < 0)
+      .reduce((s, m) => s + Math.abs(m.qtyDelta), 0);
+    const closingQty = round2(openingQty + inQty - outQty);
 
     return {
       title: 'Stock Movement Ledger',
       summaryCards: [
-        { label: 'Movements', value: String(rows.length) },
-        { label: 'Purchases In', value: `+${purchasesIn}`, tone: 'success' },
-        { label: 'Sales Out', value: `-${salesOut}`, tone: 'danger' },
-        { label: 'Net Change', value: `${netDelta >= 0 ? '+' : ''}${netDelta}`, tone: 'accent' },
+        { label: 'Opening Qty', value: String(round2(openingQty)) },
+        { label: 'Stock In', value: `+${round2(inQty)}`, tone: 'success' },
+        { label: 'Stock Out', value: `-${round2(outQty)}`, tone: 'danger' },
+        { label: 'Closing Qty', value: String(closingQty), tone: 'accent' },
       ],
       columns: [
         { key: 'date', label: 'Date', sortable: true },
@@ -1648,13 +1944,17 @@ export const ReportsService = {
   getLowStock(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
     const rows = ds.products
+      .filter((p) => isProductAssignedToBranch(p, filters))
       .map((p) => {
+        if (p.reorderLevel == null || p.reorderLevel <= 0) return null;
         const qty =
           filters.branchId === 'ALL'
-            ? Object.values(p.branchStock).reduce((s, q) => s + q, 0)
+            ? Object.entries(p.branchStock)
+                .filter(([bId]) => isBranchAllowed(bId, filters))
+                .reduce((s, [, q]) => s + q, 0)
             : p.branchStock[filters.branchId] || 0;
         if (qty > p.reorderLevel) return null;
-        const suggestedOrder = Math.max(10, p.reorderLevel * 2 - qty);
+        const suggestedOrder = Math.max(0, round2(p.reorderLevel * 2 - qty));
         return {
           id: p.id,
           product: p.name,
@@ -1662,7 +1962,7 @@ export const ReportsService = {
           qty,
           reorderLevel: p.reorderLevel,
           suggestedOrder,
-          estCost: round2(suggestedOrder * p.latestCost),
+          estCost: fromPaise(Math.round(suggestedOrder * toPaise(p.latestCost))),
         };
       })
       .filter(Boolean) as any[];
@@ -1673,8 +1973,8 @@ export const ReportsService = {
       summaryCards: [
         { label: 'Items Below Reorder', value: String(rows.length), tone: 'warning' },
         { label: 'Out of Stock', value: String(rows.filter((r) => r.qty <= 0).length), tone: 'danger' },
-        { label: 'Suggested Reorder Units', value: String(rows.reduce((s, r) => s + r.suggestedOrder, 0)) },
-        { label: 'Est. Reorder Cost', value: formatCurrency(rows.reduce((s, r) => s + r.estCost, 0)), tone: 'accent' },
+        { label: 'Suggested Reorder Units', value: String(round2(rows.reduce((s, r) => s + r.suggestedOrder, 0))) },
+        { label: 'Est. Reorder Cost', value: formatCurrency(sumPaise(rows.map((r) => r.estCost))), tone: 'accent' },
       ],
       columns: [
         { key: 'product', label: 'Product', sortable: true },
@@ -1691,14 +1991,16 @@ export const ReportsService = {
   getExpiryStock(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
     const tracked = ds.products.filter((p) => p.trackExpiry && (p.batches || []).length > 0);
-    const todayMs = new Date().setHours(0, 0, 0, 0);
+    const todayIst = toIstDateKey(new Date());
     const rows: any[] = [];
 
     for (const p of tracked) {
       for (const batch of p.batches || []) {
-        if (filters.branchId !== 'ALL' && batch.branchId !== filters.branchId) continue;
-        const expMs = new Date(batch.expiryDate).getTime();
-        const daysLeft = Math.ceil((expMs - todayMs) / 86400000);
+        if (!isBranchAllowed(batch.branchId, filters)) continue;
+        if (batch.qty <= 0) continue;
+        if (!batch.expiryDate) continue;
+        const daysLeft = getIstDaysDiff(todayIst, batch.expiryDate);
+        if (Number.isNaN(daysLeft)) continue;
         const bucket =
           daysLeft < 0
             ? 'Expired'
@@ -1709,10 +2011,10 @@ export const ReportsService = {
             : 'Expiring in 90 days';
         if (daysLeft <= 90) {
           rows.push({
-            id: `${p.id}-${batch.batchNumber}`,
+            id: `${p.id}-${batch.batchNumber}-${batch.branchId}`,
             product: p.name,
             batchNumber: batch.batchNumber,
-            expiryDate: batch.expiryDate,
+            expiryDate: toIstDateKey(batch.expiryDate),
             daysLeft,
             qty: batch.qty,
             bucket,
@@ -1739,7 +2041,7 @@ export const ReportsService = {
         { key: 'qty', label: 'Qty', align: 'right', sortable: true },
         { key: 'bucket', label: 'Status Bucket', sortable: true },
       ],
-      rows: rows.sort((a, b) => a.daysLeft - b.daysLeft),
+      rows: rows.sort((a, b) => a.daysLeft - b.daysLeft || a.id.localeCompare(b.id)),
     };
   },
 
@@ -1796,15 +2098,13 @@ export const ReportsService = {
   getDeadStock(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
     const daysThreshold = filters.deadStockDays || 60;
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - daysThreshold);
-    const cutoffIso = cutoff.toISOString().slice(0, 10);
+    const todayIst = toIstDateKey(new Date());
 
     const lastSoldMap = new Map<string, string>();
     for (const b of ds.salesBills) {
-      if (b.isReturn) continue;
-      if (filters.branchId !== 'ALL' && b.branchId !== filters.branchId) continue;
-      const day = b.date.slice(0, 10);
+      if (!isValidSaleBill(b) || b.isReturn) continue;
+      if (!isBranchAllowed(b.branchId, filters)) continue;
+      const day = toIstDateKey(b.date);
       for (const it of b.items) {
         const cur = lastSoldMap.get(it.productId);
         if (!cur || day > cur) lastSoldMap.set(it.productId, day);
@@ -1812,30 +2112,34 @@ export const ReportsService = {
     }
 
     const rows = ds.products
+      .filter((p) => isProductAssignedToBranch(p, filters))
       .map((p) => {
         const qty =
           filters.branchId === 'ALL'
-            ? Object.values(p.branchStock).reduce((s, q) => s + q, 0)
+            ? Object.entries(p.branchStock)
+                .filter(([bId]) => isBranchAllowed(bId, filters))
+                .reduce((s, [, q]) => s + q, 0)
             : p.branchStock[filters.branchId] || 0;
         const lastSold = lastSoldMap.get(p.id);
-        if (qty <= 0 || (lastSold && lastSold >= cutoffIso)) return null;
+        if (qty <= 0) return null;
+        if (lastSold && getIstDaysDiff(lastSold, todayIst) <= daysThreshold) return null;
         return {
           id: p.id,
           product: p.name,
           sku: p.sku,
           qty,
-          stockValue: round2(qty * p.avgCost),
+          stockValue: fromPaise(Math.round(qty * toPaise(p.avgCost))),
           lastSoldDate: lastSold || 'Never sold',
         };
       })
       .filter(Boolean) as any[];
 
-    const totalVal = round2(rows.reduce((s, r) => s + r.stockValue, 0));
+    const totalVal = sumPaise(rows.map((r) => r.stockValue));
     return {
       title: `Dead Stock (No Sales in ${daysThreshold}+ Days)`,
       summaryCards: [
         { label: 'Dead Stock SKUs', value: String(rows.length), tone: 'warning' },
-        { label: 'Unsold Units', value: String(rows.reduce((s, r) => s + r.qty, 0)) },
+        { label: 'Unsold Units', value: String(round2(rows.reduce((s, r) => s + r.qty, 0))) },
         { label: 'Locked Capital', value: formatCurrency(totalVal), tone: 'danger' },
       ],
       columns: [
@@ -1849,7 +2153,7 @@ export const ReportsService = {
       totalsRow: {
         product: 'TOTAL',
         sku: '',
-        qty: rows.reduce((s, r) => s + r.qty, 0),
+        qty: round2(rows.reduce((s, r) => s + r.qty, 0)),
         stockValue: totalVal,
         lastSoldDate: '',
       },
@@ -1862,70 +2166,166 @@ export const ReportsService = {
 
   getTaxReport(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
-    const sales = filterByBranchAndDate(ds.salesBills, filters);
-    const purchases = filterByBranchAndDate(ds.purchaseBills, filters);
-    const slabMap = new Map<number, { rate: string; outputTax: number; inputTax: number }>();
+    const sales = filterByBranchAndDate(ds.salesBills, filters).filter(isValidSaleBill);
+    const purchases = filterByBranchAndDate(ds.purchaseBills, filters).filter(isValidPurchaseBill);
+    const branchStateById = new Map(ds.branches.map((br) => [br.id, br.stateCode]));
+    const customerMap = new Map(ds.customers.map((c) => [c.id, c]));
+    const supplierMap = new Map(ds.suppliers.map((s) => [s.id, s]));
+
+    type SlabAcc = {
+      id: string;
+      rate: string;
+      taxableOutPaise: number;
+      cgstOutPaise: number;
+      sgstOutPaise: number;
+      igstOutPaise: number;
+      outputTaxPaise: number;
+      inputTaxPaise: number;
+    };
+    const slabMap = new Map<string, SlabAcc>();
+    const getSlabKeyAndLabel = (taxRate: number, treatment?: string) => {
+      if (treatment === 'NIL' || treatment === 'EXEMPT' || treatment === 'NON_GST') {
+        return { key: treatment, label: treatment === 'NON_GST' ? 'Non-GST' : treatment === 'EXEMPT' ? 'Exempt' : 'Nil Rated' };
+      }
+      return { key: `RATE_${taxRate}`, label: `${taxRate}% GST` };
+    };
+
+    let b2bOutPaise = 0;
+    let b2cOutPaise = 0;
+    const hsnSet = new Set<string>();
 
     for (const b of sales) {
+      const sign = b.isReturn ? -1 : 1;
+      const cust = b.customerId ? customerMap.get(b.customerId) : undefined;
+      const branchState = branchStateById.get(b.branchId);
+      const posState = b.placeOfSupplyCode || cust?.stateCode || branchState;
+      const isInterState = Boolean(branchState && posState && branchState !== posState);
+      const isB2B = Boolean(cust?.gstin && cust.gstin.trim().length >= 15);
+
       for (const it of b.items) {
-        const net = Math.max(0, it.qty * it.rate - it.discount);
-        const tax = round2((net * it.taxRate) / 100);
-        const cur = slabMap.get(it.taxRate) || { rate: `${it.taxRate}% GST`, outputTax: 0, inputTax: 0 };
-        cur.outputTax = round2(cur.outputTax + (b.isReturn ? -tax : tax));
-        slabMap.set(it.taxRate, cur);
+        if (it.hsnCode) hsnSet.add(it.hsnCode);
+        const line = computeLineAmounts(it.qty, it.rate, it.discount, it.taxRate, b.pricesIncludeTax);
+        const taxPaise = toPaise(line.tax);
+        const taxablePaise = toPaise(line.taxable);
+        const { key, label } = getSlabKeyAndLabel(it.taxRate, it.taxTreatment);
+        const cur = slabMap.get(key) || {
+          id: key,
+          rate: label,
+          taxableOutPaise: 0,
+          cgstOutPaise: 0,
+          sgstOutPaise: 0,
+          igstOutPaise: 0,
+          outputTaxPaise: 0,
+          inputTaxPaise: 0,
+        };
+        cur.taxableOutPaise += sign * taxablePaise;
+        cur.outputTaxPaise += sign * taxPaise;
+        if (isInterState) {
+          cur.igstOutPaise += sign * taxPaise;
+        } else {
+          const half = Math.round(taxPaise / 2);
+          cur.cgstOutPaise += sign * half;
+          cur.sgstOutPaise += sign * (taxPaise - half);
+        }
+        if (isB2B) b2bOutPaise += sign * taxPaise;
+        else b2cOutPaise += sign * taxPaise;
+        slabMap.set(key, cur);
       }
     }
+
     for (const b of purchases) {
+      if (b.itcEligible === false) continue;
+      const sign = b.isReturn ? -1 : 1;
+      const sup = supplierMap.get(b.supplierId);
+      const branchState = branchStateById.get(b.branchId);
+      const posState = b.placeOfSupplyCode || sup?.stateCode || branchState;
+      void posState;
+
       for (const it of b.items) {
-        const tax = round2((it.qty * it.cost * it.taxRate) / 100);
-        const cur = slabMap.get(it.taxRate) || { rate: `${it.taxRate}% GST`, outputTax: 0, inputTax: 0 };
-        cur.inputTax = round2(cur.inputTax + (b.isReturn ? -tax : tax));
-        slabMap.set(it.taxRate, cur);
+        if (it.itcEligible === false) continue;
+        const line = computeLineAmounts(it.qty, it.cost, 0, it.taxRate, false);
+        const taxPaise = toPaise(line.tax);
+        const { key, label } = getSlabKeyAndLabel(it.taxRate, undefined);
+        const cur = slabMap.get(key) || {
+          id: key,
+          rate: label,
+          taxableOutPaise: 0,
+          cgstOutPaise: 0,
+          sgstOutPaise: 0,
+          igstOutPaise: 0,
+          outputTaxPaise: 0,
+          inputTaxPaise: 0,
+        };
+        cur.inputTaxPaise += sign * taxPaise;
+        slabMap.set(key, cur);
       }
     }
 
     const rows = Array.from(slabMap.values()).map((r) => ({
-      ...r,
-      netPayable: round2(r.outputTax - r.inputTax),
+      id: r.id,
+      rate: r.rate,
+      taxableOut: fromPaise(r.taxableOutPaise),
+      cgstOut: fromPaise(r.cgstOutPaise),
+      sgstOut: fromPaise(r.sgstOutPaise),
+      igstOut: fromPaise(r.igstOutPaise),
+      outputTax: fromPaise(r.outputTaxPaise),
+      inputTax: fromPaise(r.inputTaxPaise),
+      netPayable: fromPaise(r.outputTaxPaise - r.inputTaxPaise),
     }));
-    const outTotal = round2(rows.reduce((s, r) => s + r.outputTax, 0));
-    const inTotal = round2(rows.reduce((s, r) => s + r.inputTax, 0));
+    const outTotal = sumPaise(rows.map((r) => r.outputTax));
+    const inTotal = sumPaise(rows.map((r) => r.inputTax));
+    const netTotal = fromPaise(toPaise(outTotal) - toPaise(inTotal));
 
     return {
       title: 'Tax Report (GSTR-1 & GSTR-3B)',
+      subtitle: `B2B Output Tax: ${formatCurrency(fromPaise(b2bOutPaise))} • B2C Output Tax: ${formatCurrency(fromPaise(b2cOutPaise))} • HSN Codes: ${hsnSet.size}`,
       summaryCards: [
         { label: 'Output GST (Sales)', value: formatCurrency(outTotal), tone: 'accent' },
-        { label: 'Input Tax Credit (Purchases)', value: formatCurrency(inTotal), tone: 'success' },
-        { label: 'Net GST Liability', value: formatCurrency(round2(outTotal - inTotal)), tone: outTotal - inTotal >= 0 ? 'warning' : 'success' },
+        { label: 'Eligible Input ITC', value: formatCurrency(inTotal), tone: 'success' },
+        { label: 'Net GST Liability', value: formatCurrency(netTotal), tone: netTotal >= 0 ? 'warning' : 'success' },
       ],
       columns: [
         { key: 'rate', label: 'GST Slab', sortable: true },
+        { key: 'taxableOut', label: 'Taxable Out', align: 'right', sortable: true, format: (v) => formatCurrency(v) },
+        { key: 'cgstOut', label: 'Output CGST', align: 'right', sortable: true, format: (v) => formatCurrency(v) },
+        { key: 'sgstOut', label: 'Output SGST', align: 'right', sortable: true, format: (v) => formatCurrency(v) },
+        { key: 'igstOut', label: 'Output IGST', align: 'right', sortable: true, format: (v) => formatCurrency(v) },
         { key: 'outputTax', label: 'Output GST', align: 'right', sortable: true, format: (v) => formatCurrency(v) },
         { key: 'inputTax', label: 'Input ITC', align: 'right', sortable: true, format: (v) => formatCurrency(v) },
         { key: 'netPayable', label: 'Net Payable', align: 'right', sortable: true, format: (v) => formatCurrency(v) },
       ],
       rows,
-      totalsRow: { rate: 'TOTAL', outputTax: outTotal, inputTax: inTotal, netPayable: round2(outTotal - inTotal) },
+      totalsRow: {
+        rate: 'TOTAL',
+        taxableOut: sumPaise(rows.map((r) => r.taxableOut)),
+        cgstOut: sumPaise(rows.map((r) => r.cgstOut)),
+        sgstOut: sumPaise(rows.map((r) => r.sgstOut)),
+        igstOut: sumPaise(rows.map((r) => r.igstOut)),
+        outputTax: outTotal,
+        inputTax: inTotal,
+        netPayable: netTotal,
+      },
     };
   },
 
   getCashierSales(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
-    const bills = filterByBranchAndDate(ds.salesBills, filters);
+    const bills = filterByBranchAndDate(ds.salesBills, filters).filter(isValidSaleBill);
     const map = new Map<string, any>();
 
     for (const b of bills) {
       const s = summarizeSaleBill(b);
-      const cur = map.get(b.cashierName) || { cashier: b.cashierName, bills: 0, gross: 0, returns: 0, net: 0 };
+      const cashierName = b.cashierName || 'Unassigned';
+      const cur = map.get(cashierName) || { id: cashierName, cashier: cashierName, bills: 0, gross: 0, returns: 0, net: 0 };
       if (b.isReturn) {
-        cur.returns = round2(cur.returns + s.net);
-        cur.net = round2(cur.net - s.net);
+        cur.returns = fromPaise(toPaise(cur.returns) + toPaise(s.net));
+        cur.net = fromPaise(toPaise(cur.net) - toPaise(s.net));
       } else {
         cur.bills += 1;
-        cur.gross = round2(cur.gross + s.gross);
-        cur.net = round2(cur.net + s.net);
+        cur.gross = fromPaise(toPaise(cur.gross) + toPaise(s.gross));
+        cur.net = fromPaise(toPaise(cur.net) + toPaise(s.net));
       }
-      map.set(b.cashierName, cur);
+      map.set(cashierName, cur);
     }
 
     const rows = Array.from(map.values()).map((r) => ({
@@ -1935,11 +2335,11 @@ export const ReportsService = {
 
     return {
       title: 'Cashier-wise Sales',
-      subtitle: 'Cashier attribution is not recorded on sales invoices.',
+      subtitle: 'Net of returns, grouped by billed cashier',
       summaryCards: [
         { label: 'Cashiers', value: String(rows.length) },
         { label: 'Total Bills', value: String(rows.reduce((s, r) => s + r.bills, 0)) },
-        { label: 'Net Sales', value: formatCurrency(rows.reduce((s, r) => s + r.net, 0)), tone: 'success' },
+        { label: 'Net Sales', value: formatCurrency(sumPaise(rows.map((r) => r.net))), tone: 'success' },
       ],
       emptyMessage: 'No sales data is available for this period.',
       chart: {
@@ -1963,33 +2363,68 @@ export const ReportsService = {
   getShiftReport(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
     const rows = ds.shifts
-      .filter((sh) => (filters.branchId === 'ALL' || sh.branchId === filters.branchId) && isDateInRange(sh.openedAt, filters.from, filters.to))
+      .filter(
+        (sh) =>
+          isBranchAllowed(sh.branchId, filters) &&
+          isDateInRange(sh.openedAt, filters.from, filters.to),
+      )
       .map((sh) => {
         const branch = ds.branches.find((b) => b.id === sh.branchId);
-        const shiftBills = ds.salesBills.filter((b) => b.shiftId === sh.id);
-        let cashNet = 0;
-        let digital = 0;
+        const shiftBills = ds.salesBills.filter(
+          (b) => isValidSaleBill(b) && b.shiftId === sh.id,
+        );
+        let cashSalesPaise = 0;
+        let cashRefundsPaise = 0;
+        let digitalPaise = 0;
         for (const b of shiftBills) {
           for (const p of b.payments) {
-            const amt = b.isReturn ? -p.amount : p.amount;
-            if (p.mode === 'CASH') cashNet += amt;
-            else digital += amt;
+            const pPaise = toPaise(p.amount);
+            if (p.mode === 'CASH') {
+              if (b.isReturn) cashRefundsPaise += pPaise;
+              else cashSalesPaise += pPaise;
+            } else {
+              digitalPaise += b.isReturn ? -pPaise : pPaise;
+            }
           }
         }
-        const expectedCash = round2(sh.openingCash + cashNet);
-        const variance = round2(sh.countedCash - expectedCash);
+        const openMs = new Date(sh.openedAt).getTime();
+        const closeMs = sh.closedAt ? new Date(sh.closedAt).getTime() : Date.now();
+        let cashExpensesPaise = 0;
+        for (const exp of ds.expenses) {
+          if (exp.branchId !== sh.branchId) continue;
+          if (exp.mode && exp.mode !== 'CASH') continue;
+          const expMs = new Date(exp.date).getTime();
+          if (expMs >= openMs && expMs <= closeMs) {
+            cashExpensesPaise += toPaise(exp.amount);
+          }
+        }
+
+        const expectedCashPaise =
+          toPaise(sh.openingCash) + cashSalesPaise - cashRefundsPaise - cashExpensesPaise;
+        const expectedCash = fromPaise(expectedCashPaise);
+        const isOpen = Boolean(sh.isOpen || sh.countedCash === null || !sh.closedAt);
+        const variance =
+          isOpen || sh.countedCash === null
+            ? null
+            : fromPaise(toPaise(sh.countedCash) - expectedCashPaise);
+
         return {
           id: sh.id,
-          date: sh.openedAt.slice(0, 10),
+          date: toIstDateKey(sh.openedAt),
           branch: branch?.name || '',
           cashier: sh.cashierName,
+          status: isOpen ? 'Open' : 'Closed',
           openingCash: sh.openingCash,
           expectedCash,
           countedCash: sh.countedCash,
-          digital: round2(digital),
+          digital: fromPaise(digitalPaise),
           variance,
         };
       });
+
+    const closedVariances = rows
+      .filter((r) => r.variance !== null)
+      .map((r) => r.variance as number);
 
     return {
       title: 'Shift Report',
@@ -1997,19 +2432,20 @@ export const ReportsService = {
       emptyHint: 'Shift sessions and cash counts are not currently stored in the reporting data sources.',
       summaryCards: [
         { label: 'Shifts', value: String(rows.length) },
-        { label: 'Expected Cash', value: formatCurrency(rows.reduce((s, r) => s + r.expectedCash, 0)) },
-        { label: 'Digital (UPI/Card)', value: formatCurrency(rows.reduce((s, r) => s + r.digital, 0)), tone: 'accent' },
-        { label: 'Total Variance', value: formatCurrency(rows.reduce((s, r) => s + r.variance, 0)), tone: 'warning' },
+        { label: 'Expected Cash', value: formatCurrency(sumPaise(rows.map((r) => r.expectedCash))) },
+        { label: 'Digital (UPI/Card)', value: formatCurrency(sumPaise(rows.map((r) => r.digital))), tone: 'accent' },
+        { label: 'Total Variance', value: formatCurrency(sumPaise(closedVariances)), tone: 'warning' },
       ],
       columns: [
         { key: 'date', label: 'Date', sortable: true },
         { key: 'branch', label: 'Branch', sortable: true },
         { key: 'cashier', label: 'Cashier', sortable: true },
+        { key: 'status', label: 'Status', sortable: true },
         { key: 'openingCash', label: 'Opening Cash', align: 'right', format: (v) => formatCurrency(v) },
         { key: 'expectedCash', label: 'Expected Cash', align: 'right', format: (v) => formatCurrency(v) },
-        { key: 'countedCash', label: 'Counted Cash', align: 'right', format: (v) => formatCurrency(v) },
+        { key: 'countedCash', label: 'Counted Cash', align: 'right', format: (v) => (v == null ? '—' : formatCurrency(v)) },
         { key: 'digital', label: 'UPI/Card', align: 'right', format: (v) => formatCurrency(v) },
-        { key: 'variance', label: 'Variance', align: 'right', format: (v) => formatCurrency(v) },
+        { key: 'variance', label: 'Variance', align: 'right', format: (v) => (v == null ? 'Open' : formatCurrency(v)) },
       ],
       rows,
     };

@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { ChevronDown, Download, FileSpreadsheet, FileText } from 'lucide-react';
+import { formatIndianNumber } from '@/services/reports/date-utils';
 import { ReportColumn } from '@/services/reports/types';
 
 interface ExportMenuProps {
@@ -9,6 +10,7 @@ interface ExportMenuProps {
   title: string;
   columns: ReportColumn[];
   rows: any[];
+  totalsRow?: Record<string, any>;
 }
 
 function toCsvCell(val: unknown): string {
@@ -16,14 +18,25 @@ function toCsvCell(val: unknown): string {
   return `"${str.replace(/"/g, '""')}"`;
 }
 
-export function ExportMenu({ filename, title, columns, rows }: ExportMenuProps) {
+function formatExportCell(col: ReportColumn, row: any): string | number {
+  const raw = col.exportValue ? col.exportValue(row) : row[col.key];
+  if (raw === null || raw === undefined) return '';
+  if (typeof raw === 'number') {
+    return Number.isInteger(raw) ? raw.toLocaleString('en-IN') : formatIndianNumber(raw, 2);
+  }
+  return raw;
+}
+
+export function ExportMenu({ filename, title, columns, rows, totalsRow }: ExportMenuProps) {
   const [open, setOpen] = useState(false);
+
+  const allRows = totalsRow ? [...rows, totalsRow] : rows;
 
   const exportCsv = () => {
     const header = columns.map((c) => toCsvCell(c.label)).join(',');
-    const body = rows.map((row) =>
+    const body = allRows.map((row) =>
       columns
-        .map((c) => toCsvCell(c.exportValue ? c.exportValue(row) : row[c.key]))
+        .map((c) => toCsvCell(formatExportCell(c, row)))
         .join(','),
     );
     const blob = new Blob([[header, ...body].join('\n')], { type: 'text/csv;charset=utf-8;' });
@@ -38,11 +51,11 @@ export function ExportMenu({ filename, title, columns, rows }: ExportMenuProps) 
 
   const exportExcel = () => {
     const thead = `<tr>${columns.map((c) => `<th>${c.label}</th>`).join('')}</tr>`;
-    const tbody = rows
+    const tbody = allRows
       .map(
         (r) =>
           `<tr>${columns
-            .map((c) => `<td>${c.exportValue ? c.exportValue(r) : r[c.key] ?? ''}</td>`)
+            .map((c) => `<td>${formatExportCell(c, r)}</td>`)
             .join('')}</tr>`,
       )
       .join('');

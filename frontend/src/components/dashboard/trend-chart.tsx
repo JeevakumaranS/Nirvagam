@@ -2,8 +2,8 @@
 
 import React, { useId, useMemo, useState } from "react";
 import { clsx } from "clsx";
-import { ChevronLeft, ChevronRight } from "lucide-react";
 import { ChartPoint, ExpenseCategoryItem } from "./types";
+import { DataTablePagination } from "@/components/ui/DataTablePagination";
 
 export interface TrendChartProps {
   title: string;
@@ -408,7 +408,7 @@ export function ExpenseCategoryBreakdown({
   formatCurrency: (value: number) => string;
 }) {
   const [page, setPage] = useState(1);
-  const pageSize = 5;
+  const [pageSize, setPageSize] = useState(10);
   const totalPages = Math.max(1, Math.ceil(categories.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const visibleCategories = categories.slice(
@@ -452,39 +452,20 @@ export function ExpenseCategoryBreakdown({
               </div>
             ))}
           </div>
-          {categories.length > 0 && (
-            <div className="mt-3 flex items-center justify-between border-t border-border pt-2">
-              <span className="text-[11px] text-text-secondary">
-                Page {currentPage} of {totalPages}
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  aria-label="Previous expense category page"
-                  onClick={() =>
-                    setPage((current) => Math.max(1, current - 1))
-                  }
-                  disabled={currentPage <= 1}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-secondary hover:text-text-primary disabled:pointer-events-none disabled:!opacity-100"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Next expense category page"
-                  onClick={() =>
-                    setPage((current) => Math.min(totalPages, current + 1))
-                  }
-                  disabled={currentPage >= totalPages}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-secondary hover:text-text-primary disabled:pointer-events-none disabled:!opacity-100"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-          )}
         </>
       )}
+      <div className="mt-3">
+        <DataTablePagination
+          currentPage={currentPage}
+          pageSize={pageSize}
+          totalRecords={categories.length}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+          recordLabel="categories"
+          compact
+        />
+      </div>
     </div>
   );
 }

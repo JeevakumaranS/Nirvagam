@@ -15,7 +15,8 @@ export function emitDataMutation(endpoint: string, method: string) {
 
 /**
  * Seamlessly refreshes data whenever any mutating API request succeeds
- * anywhere in the app or when the browser tab regains focus/visibility.
+ * anywhere in the app or when the browser tab regains focus/visibility
+ * after a cooldown window (preventing burst 429s).
  */
 export function useAutoRefresh(
   onRefresh: () => void | Promise<void>,
@@ -23,9 +24,17 @@ export function useAutoRefresh(
     enabled?: boolean;
     matchEndpoints?: string[];
     throttleMs?: number;
+    focusCooldownMs?: number;
+    refreshOnFocus?: boolean;
   } = {},
 ) {
-  const { enabled = true, matchEndpoints, throttleMs = 800 } = options;
+  const {
+    enabled = true,
+    matchEndpoints,
+    throttleMs = 1500,
+    focusCooldownMs = 15000,
+    refreshOnFocus = true,
+  } = options;
   const refreshRef = useRef(onRefresh);
   refreshRef.current = onRefresh;
   const lastRunRef = useRef(0);
@@ -35,18 +44,21 @@ export function useAutoRefresh(
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') return;
 
-    const trigger = () => {
+    const trigger = (isFocusEvent = false) => {
+      if (document.visibilityState === 'hidden') return;
       const now = Date.now();
       const elapsed = now - lastRunRef.current;
-      if (elapsed >= throttleMs) {
+      const minGap = isFocusEvent ? Math.max(throttleMs, focusCooldownMs) : throttleMs;
+
+      if (elapsed >= minGap) {
         lastRunRef.current = now;
         void refreshRef.current();
-      } else {
+      } else if (!isFocusEvent) {
         if (timerRef.current) window.clearTimeout(timerRef.current);
         timerRef.current = window.setTimeout(() => {
           lastRunRef.current = Date.now();
           void refreshRef.current();
-        }, throttleMs - elapsed);
+        }, minGap - elapsed);
       }
     };
 
@@ -62,24 +74,28 @@ export function useAutoRefresh(
       }
       if (timerRef.current) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => {
-        trigger();
-      }, 120);
+        trigger(false);
+      }, 150);
     };
 
-    const handleFocus = () => trigger();
+    const handleFocus = () => trigger(true);
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible') trigger();
+      if (document.visibilityState === 'visible') trigger(true);
     };
 
     window.addEventListener(DATA_MUTATED_EVENT, handleMutated);
-    window.addEventListener('focus', handleFocus);
-    document.addEventListener('visibilitychange', handleVisibility);
+    if (refreshOnFocus) {
+      window.addEventListener('focus', handleFocus);
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
 
     return () => {
       window.removeEventListener(DATA_MUTATED_EVENT, handleMutated);
-      window.removeEventListener('focus', handleFocus);
-      document.removeEventListener('visibilitychange', handleVisibility);
+      if (refreshOnFocus) {
+        window.removeEventListener('focus', handleFocus);
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
       if (timerRef.current) window.clearTimeout(timerRef.current);
     };
-  }, [enabled, throttleMs, endpointKey]);
+  }, [enabled, throttleMs, focusCooldownMs, refreshOnFocus, endpointKey]);
 }

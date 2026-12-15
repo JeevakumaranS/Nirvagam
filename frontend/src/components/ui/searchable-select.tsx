@@ -32,8 +32,13 @@ export interface SearchableSelectProps {
   disabled?: boolean;
   required?: boolean;
   className?: string;
+  searchInputClassName?: string;
   id?: string;
   'aria-label'?: string;
+  'aria-describedby'?: string;
+  'aria-invalid'?: boolean;
+  'aria-required'?: boolean;
+  onBlur?: React.FocusEventHandler<HTMLButtonElement>;
 }
 
 export function SearchableSelect({
@@ -53,8 +58,13 @@ export function SearchableSelect({
   disabled = false,
   required = false,
   className,
+  searchInputClassName,
   id,
   'aria-label': ariaLabel,
+  'aria-describedby': ariaDescribedBy,
+  'aria-invalid': ariaInvalid,
+  'aria-required': ariaRequired,
+  onBlur,
 }: SearchableSelectProps) {
   const autoId = useId();
   const selectId = id || (label ? `${label.toLowerCase().replace(/\s+/g, '-')}-${autoId}` : autoId);
@@ -203,6 +213,10 @@ export function SearchableSelect({
           aria-label={ariaLabel || label || placeholder}
           aria-haspopup="listbox"
           aria-expanded={open}
+          aria-describedby={ariaDescribedBy}
+          aria-invalid={ariaInvalid}
+          aria-required={ariaRequired}
+          onBlur={onBlur}
           onClick={() => !disabled && setOpen((prev) => !prev)}
           onKeyDown={handleKeyDown}
           className={clsx(
@@ -276,7 +290,7 @@ export function SearchableSelect({
                   onSearchChange?.(nextQ);
                 }}
                 placeholder={searchPlaceholder}
-                className="w-full bg-transparent text-xs text-text-primary placeholder:text-text-tertiary focus:outline-none"
+                className={clsx("w-full bg-transparent text-xs text-text-primary placeholder:text-text-tertiary focus:outline-none", searchInputClassName)}
               />
             </div>
             <div role="listbox" className="max-h-52 overflow-y-auto py-1">

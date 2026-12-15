@@ -22,7 +22,10 @@ export class ProductsController {
   @RequireInventoryPermissions('access_inventory')
   @ApiOperation({ summary: 'List all products with stock balances and valuation' })
   @ApiResponse({ status: 200, description: 'Paginated product list' })
-  async findAll(@CurrentUser() user: AuthUser, @Query() query: PaginationParams) {
+  async findAll(
+    @CurrentUser() user: AuthUser,
+    @Query() query: PaginationParams & { sortBy?: string; sortOrder?: 'asc' | 'desc' },
+  ) {
     return this.productsService.findAll(user.businessId, query);
   }
 

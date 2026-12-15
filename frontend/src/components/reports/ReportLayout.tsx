@@ -108,6 +108,7 @@ export function ReportLayout({
               title={result.title}
               columns={result.columns}
               rows={result.rows}
+              totalsRow={result.totalsRow}
             />
           )}
           <Button

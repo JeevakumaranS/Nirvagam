@@ -15,6 +15,10 @@ export interface ModalProps {
   maxWidth?: "sm" | "md" | "lg" | "xl" | "2xl" | "3xl" | "5xl";
   panelClassName?: string;
   bodyClassName?: string;
+  headerClassName?: string;
+  titleClassName?: string;
+  descriptionClassName?: string;
+  closeButtonClassName?: string;
 }
 
 export function Modal({
@@ -27,6 +31,10 @@ export function Modal({
   maxWidth = "md",
   panelClassName,
   bodyClassName,
+  headerClassName,
+  titleClassName,
+  descriptionClassName,
+  closeButtonClassName,
 }: ModalProps) {
   const [mounted, setMounted] = useState(false);
 
@@ -88,15 +96,15 @@ export function Modal({
         )}
       >
         {/* macOS Style Title Bar */}
-        <div className="shrink-0 flex items-center justify-between px-5 py-3.5 border-b border-border/70 bg-surface-secondary/60">
+        <div className={clsx("shrink-0 flex items-center justify-between px-5 py-3.5 border-b border-border/70 bg-surface-secondary/60", headerClassName)}>
           <div className="flex items-center gap-2 min-w-0">
             {headerLeft}
             <div className="min-w-0">
-              <h3 className="text-[13px] font-semibold text-text-primary tracking-[-0.01em] truncate">
+              <h3 className={clsx("text-[13px] font-semibold text-text-primary tracking-[-0.01em] truncate", titleClassName)}>
                 {title}
               </h3>
               {description && (
-                <p className="text-[11px] text-text-tertiary mt-0.5">
+                <p className={clsx("text-[11px] text-text-tertiary mt-0.5", descriptionClassName)}>
                   {description}
                 </p>
               )}
@@ -105,7 +113,7 @@ export function Modal({
           <button
             onClick={onClose}
             aria-label="Close"
-            className="w-6 h-6 rounded-md flex items-center justify-center text-text-tertiary hover:text-text-primary hover:bg-black/5 dark:hover:bg-white/5 active:scale-95 transition-all"
+            className={clsx("w-6 h-6 rounded-md flex items-center justify-center text-text-tertiary hover:text-text-primary hover:bg-black/5 dark:hover:bg-white/5 active:scale-95 transition-all", closeButtonClassName)}
           >
             <X className="w-3.5 h-3.5 stroke-[1.5]" />
           </button>

@@ -4,6 +4,7 @@ import React from 'react';
 import { clsx } from 'clsx';
 import { Inbox } from 'lucide-react';
 import { Button } from './button';
+import { DataTablePagination } from './DataTablePagination';
 
 export interface DataTableColumn<T> {
   key: string;
@@ -35,7 +36,7 @@ export interface DataTableProps<T> {
     pageSize: number;
     total: number;
     onPageChange: (page: number) => void;
-    onPageSizeChange?: (pageSize: number) => void;
+    onPageSizeChange: (pageSize: number) => void;
     pageSizeOptions?: number[];
   };
   zebra?: boolean;
@@ -57,18 +58,6 @@ export function DataTable<T>({
   zebra = true,
   className,
 }: DataTableProps<T>) {
-  const totalPages = pagination
-    ? Math.max(1, Math.ceil(pagination.total / pagination.pageSize))
-    : 1;
-  const startIdx = pagination
-    ? pagination.total === 0
-      ? 0
-      : (pagination.page - 1) * pagination.pageSize + 1
-    : 1;
-  const endIdx = pagination
-    ? Math.min(pagination.total, pagination.page * pagination.pageSize)
-    : data.length;
-
   return (
     <div className={clsx('space-y-4', className)}>
       {/* Desktop Table */}
@@ -228,60 +217,15 @@ export function DataTable<T>({
       </div>
 
       {/* Pagination Footer */}
-      {pagination && pagination.total > 0 && (
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 shadow-subtle text-sm text-text-secondary">
-          <div className="tabular-nums">
-            Showing <span className="font-medium text-text-primary">{startIdx}</span>–
-            <span className="font-medium text-text-primary">{endIdx}</span> of{' '}
-            <span className="font-medium text-text-primary">{pagination.total}</span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            {pagination.onPageSizeChange && (
-              <label className="inline-flex items-center gap-2 text-sm">
-                <span>Rows:</span>
-                <select
-                  aria-label="Rows per page"
-                  value={pagination.pageSize}
-                  onChange={(e) => pagination.onPageSizeChange?.(Number(e.target.value))}
-                  className="h-10 rounded-lg border border-border bg-surface px-2.5 text-sm text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                >
-                  {(pagination.pageSizeOptions || [10, 20, 50]).map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-
-            <div className="inline-flex items-center gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={pagination.page <= 1}
-                onClick={() => pagination.onPageChange(pagination.page - 1)}
-                className="min-h-[2.5rem] px-3"
-              >
-                Previous
-              </Button>
-              <span className="text-sm tabular-nums px-1">
-                Page {pagination.page} / {totalPages}
-              </span>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={pagination.page >= totalPages}
-                onClick={() => pagination.onPageChange(pagination.page + 1)}
-                className="min-h-[2.5rem] px-3"
-              >
-                Next
-              </Button>
-            </div>
-          </div>
-        </div>
+      {pagination && (
+        <DataTablePagination
+          currentPage={pagination.page}
+          pageSize={pagination.pageSize}
+          totalRecords={pagination.total}
+          onPageChange={pagination.onPageChange}
+          onPageSizeChange={pagination.onPageSizeChange}
+          pageSizeOptions={pagination.pageSizeOptions}
+        />
       )}
     </div>
   );

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Download, Printer, Search } from 'lucide-react';
 import { exportToExcel, formatINR } from './format';
+import { DataTablePagination } from '@/components/ui/DataTablePagination';
 
 interface LedgerTableProps {
   title: string;
@@ -26,7 +27,7 @@ export function LedgerTable({
   const [search, setSearch] = useState('');
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
   const [page, setPage] = useState(1);
-  const pageSize = 15;
+  const [pageSize, setPageSize] = useState(10);
 
   const q = search.trim().toLowerCase();
   const orderedEntries = sortOrder === 'oldest' ? [...entries].reverse() : entries;
@@ -39,7 +40,8 @@ export function LedgerTable({
   );
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const safePage = Math.min(page, totalPages);
+  const paged = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const totalDr = entries.reduce((s, e) => s + e.debit, 0);
   const totalCr = entries.reduce((s, e) => s + e.credit, 0);
@@ -197,33 +199,15 @@ export function LedgerTable({
         </table>
       </div>
 
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between text-xs text-text-secondary">
-          <span>
-            Page {page} of {totalPages} ({filtered.length} entries)
-          </span>
-          <div className="flex gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => p - 1)}
-            >
-              Previous
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              Next
-            </Button>
-          </div>
-        </div>
-      )}
+      <DataTablePagination
+        currentPage={safePage}
+        pageSize={pageSize}
+        totalRecords={filtered.length}
+        totalPages={totalPages}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+        recordLabel="ledger entries"
+      />
     </div>
   );
 }

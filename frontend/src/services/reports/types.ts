@@ -19,6 +19,7 @@ export interface ReportFilterState {
   from: string; // YYYY-MM-DD
   to: string;   // YYYY-MM-DD
   branchId: string; // 'ALL' | branch id
+  allowedBranchIds?: string[];
   period?: PeriodGranularity;
   topBottom?: 'ALL' | 'TOP_5' | 'TOP_10' | 'BOTTOM_5';
   accountId?: string;
@@ -33,12 +34,14 @@ export interface BranchRecord {
   name: string;
   code: string;
   warehouseName: string;
+  stateCode?: string;
 }
 
 export interface ProductRecord {
   id: string;
   name: string;
   sku: string;
+  hsnCode?: string;
   isActive?: boolean;
   totalStock?: number;
   category: string;
@@ -62,6 +65,8 @@ export interface CustomerRecord {
   id: string;
   name: string;
   phone: string;
+  gstin?: string;
+  stateCode?: string;
   isWalkIn?: boolean;
   openingBalance?: number;
 }
@@ -71,6 +76,7 @@ export interface SupplierRecord {
   name: string;
   phone: string;
   gstin: string;
+  stateCode?: string;
   openingBalance?: number;
 }
 
@@ -80,22 +86,35 @@ export interface SaleBillRecord {
   id: string;
   billNumber: string;
   date: string; // ISO
+  dueDate?: string; // YYYY-MM-DD
   branchId: string;
   cashierName: string;
   shiftId: string;
-  customerId: string;
+  customerId: string | null;
+  invoiceType?: string;
+  status?: string;
+  isCancelled?: boolean;
+  isDraft?: boolean;
+  isDeleted?: boolean;
+  pricesIncludeTax?: boolean;
+  placeOfSupplyCode?: string;
   grandTotal?: number;
   taxableAmount?: number;
   discountAmount?: number;
+  cgstAmount?: number;
+  sgstAmount?: number;
+  igstAmount?: number;
   taxAmount?: number;
   paidAmount?: number;
   additionalCharges?: number;
   items: Array<{
     productId: string;
+    hsnCode?: string;
     qty: number;
     rate: number;
     discount: number;
     taxRate: number;
+    taxTreatment?: 'TAXABLE' | 'NIL' | 'EXEMPT' | 'NON_GST';
   }>;
   payments: Array<{ mode: PaymentMode; amount: number }>;
   isReturn?: boolean;
@@ -110,15 +129,26 @@ export interface PurchaseBillRecord {
   dueDate: string; // YYYY-MM-DD
   branchId: string;
   supplierId: string;
+  status?: string;
+  isCancelled?: boolean;
+  isDraft?: boolean;
+  isDeleted?: boolean;
+  placeOfSupplyCode?: string;
+  itcEligible?: boolean;
   grandTotal?: number;
   taxableAmount?: number;
+  cgstAmount?: number;
+  sgstAmount?: number;
+  igstAmount?: number;
   taxAmount?: number;
   balanceAmount?: number;
   items: Array<{
     productId: string;
+    hsnCode?: string;
     qty: number;
     cost: number;
     taxRate: number;
+    itcEligible?: boolean;
   }>;
   paidAmount: number;
   isReturn?: boolean;
@@ -186,9 +216,10 @@ export interface ShiftSummaryRecord {
   branchId: string;
   cashierName: string;
   openedAt: string;
-  closedAt: string;
+  closedAt: string | null;
+  isOpen?: boolean;
   openingCash: number;
-  countedCash: number;
+  countedCash: number | null;
 }
 
 export interface ReportDefinition {
@@ -196,6 +227,7 @@ export interface ReportDefinition {
   title: string;
   group: ReportGroupId;
   description: string;
+  keywords?: string[];
   iconName: string;
   decision: 'Kept' | 'Merged' | 'Reused';
   decisionNote: string;
@@ -254,6 +286,7 @@ export interface ReportResult<T = Record<string, any>> {
     id: string;
     name: string;
     total: number;
+    notYetDue?: number;
     current: number;
     d31_60: number;
     d61_90: number;

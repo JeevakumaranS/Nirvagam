@@ -61,7 +61,7 @@ export function Tabs({ tabs, activeTab, onChange, className, variant = 'line' }:
   }
 
   return (
-    <div className={clsx('flex items-center gap-1 border-b border-border select-none', className)}>
+    <div className={clsx('flex items-center gap-1 border-b border-border select-none overflow-y-hidden', className)}>
       {tabs.map((tab) => {
         const isActive = tab.id === activeTab;
         return (

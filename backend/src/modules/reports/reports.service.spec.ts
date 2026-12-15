@@ -321,7 +321,7 @@ describe('ReportsService', () => {
 
     expect(prisma.branch.findMany).toHaveBeenCalledWith({
       where: { id: 'branch-id', businessId: 'business-id' },
-      select: { id: true, name: true, code: true },
+      select: { id: true, name: true, code: true, stateCode: true },
     });
     expect(prisma.salesInvoice.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ branchId: 'branch-id' }) }),

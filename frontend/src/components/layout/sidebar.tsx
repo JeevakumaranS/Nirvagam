@@ -202,7 +202,7 @@ export function Sidebar({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-2.5 pt-3 pb-16 space-y-4">
+      <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
         {navGroups.map((group) => (
           <div key={group.title}>
             <div className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-text-secondary">
@@ -249,7 +249,7 @@ export function Sidebar({
         ))}
       </div>
 
-      <div className="p-3 border-t border-border/70 bg-surface-secondary/30 shrink-0">
+      <div className={clsx("p-3 border-t border-border/70 bg-surface-secondary/30 shrink-0", collapsed && "hidden")}>
         <div className="flex items-center justify-between text-[11px] text-text-secondary">
           <span className="font-mono tracking-tight">v1.0.0-PROD</span>
           <span className="flex items-center gap-1.5 text-text-primary font-medium">
@@ -267,7 +267,7 @@ export function Sidebar({
         style={{ width: collapsed ? 0 : width }}
         aria-hidden={collapsed}
         className={clsx(
-          "hidden lg:flex h-screen flex-col macos-vibrancy shrink-0 select-none overflow-hidden",
+          "hidden lg:flex sticky top-0 h-dvh flex-col macos-vibrancy shrink-0 select-none overflow-hidden",
           collapsed
             ? "border-r-0 pointer-events-none"
             : "border-r border-border/80",

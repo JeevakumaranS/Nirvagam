@@ -209,12 +209,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [loading, user, tenant, isAuthPage, isChangePasswordPage, isPlatformAdmin, pathname, router, platformHome]);
 
   if (isAuthPage || isChangePasswordPage) {
-    return <main className="min-h-screen bg-background">{children}</main>;
+    return <main className="min-h-dvh bg-background">{children}</main>;
   }
 
   if (loading) {
     return (
-      <div className="w-screen h-screen flex items-center justify-center bg-background">
+      <div className="w-full min-h-dvh flex items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-3">
           <div className="w-7 h-7 rounded-lg bg-accent animate-pulse" />
           <p className="text-[12px] text-text-tertiary font-mono tracking-tight">Initializing Nirvagam workspace...</p>
@@ -232,7 +232,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background">
+    <div className="min-h-dvh flex bg-background overflow-x-clip">
       <Sidebar
         mobileOpen={mobileNavOpen}
         onMobileClose={() => setMobileNavOpen(false)}
@@ -249,18 +249,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             e.preventDefault();
             setIsResizing(true);
           }}
-          className={`hidden lg:block w-1 shrink-0 cursor-col-resize transition-colors hover:bg-accent/50 ${
+          className={`hidden lg:block sticky top-0 h-dvh w-1 shrink-0 cursor-col-resize transition-colors hover:bg-accent/50 ${
             isResizing ? 'bg-accent' : 'bg-transparent'
           }`}
         />
       )}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+      <div className="flex-1 flex flex-col min-w-0">
         <Topbar
           onOpenMobileNav={() => setMobileNavOpen(true)}
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={toggleSidebar}
         />
-        <main className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 lg:p-6 page-transition">
+        <main className="flex-1 p-3 sm:p-5 lg:p-6 page-transition">
           {children}
         </main>
       </div>

@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { formatINR } from './format';
+import { DataTablePagination } from '@/components/ui/DataTablePagination';
 import { Link2, Unlink, Lock } from 'lucide-react';
 
 interface ReconciliationMatcherProps {
@@ -28,6 +29,7 @@ export function ReconciliationMatcher({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'MATCHED' | 'UNMATCHED'>('ALL');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const matchedVoucherIds = new Set(
     statements.filter((s) => s.matchedVoucherId).map((s) => s.matchedVoucherId!),
@@ -38,10 +40,11 @@ export function ReconciliationMatcher({
     return (statusFilter === 'ALL' || (statusFilter === 'MATCHED' ? line.isCleared : !line.isCleared)) && haystack.includes(search.toLowerCase());
   });
   const visibleBookEntries = bookEntries.filter((entry) => `${entry.date} ${entry.voucherNumber} ${entry.narration}`.toLowerCase().includes(search.toLowerCase()));
-  const pageSize = 50;
-  const pageCount = Math.max(1, Math.ceil(Math.max(visibleStatements.length, visibleBookEntries.length) / pageSize));
-  const pagedStatements = visibleStatements.slice((page - 1) * pageSize, page * pageSize);
-  const pagedBookEntries = visibleBookEntries.slice((page - 1) * pageSize, page * pageSize);
+  const totalRecords = Math.max(visibleStatements.length, visibleBookEntries.length);
+  const pageCount = Math.max(1, Math.ceil(totalRecords / pageSize));
+  const safePage = Math.min(page, pageCount);
+  const pagedStatements = visibleStatements.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const pagedBookEntries = visibleBookEntries.slice((safePage - 1) * pageSize, safePage * pageSize);
   useEffect(() => setPage(1), [search, statusFilter]);
   const suggestedVoucherIds = useMemo(() => {
     if (!selectedStatement) return new Set<string>();
@@ -179,7 +182,16 @@ export function ReconciliationMatcher({
             );
           })}
         </div>
-        {pageCount > 1 && <div className="flex items-center justify-between border-t border-border px-4 py-2 text-xs text-text-secondary"><span>Page {page} of {pageCount}</span><div className="flex gap-1"><Button type="button" size="sm" variant="ghost" disabled={page === 1} onClick={() => setPage((value) => value - 1)}>Previous</Button><Button type="button" size="sm" variant="ghost" disabled={page === pageCount} onClick={() => setPage((value) => value + 1)}>Next</Button></div></div>}
+        <DataTablePagination
+          currentPage={safePage}
+          pageSize={pageSize}
+          totalRecords={totalRecords}
+          totalPages={pageCount}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+          recordLabel="reconciliation records"
+          className="border-0 border-t border-border rounded-none px-4 py-2"
+        />
       </div>
     </div>
   );

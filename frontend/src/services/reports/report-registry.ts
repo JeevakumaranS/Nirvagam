@@ -3,9 +3,9 @@ import { ReportDefinition, ReportGroupId } from './types';
 export const REPORT_GROUPS: Array<{ id: ReportGroupId; label: string; description: string }> = [
   { id: 'sales', label: 'Sales Reports', description: 'Revenue, product margins, customer bills, branches, and payment modes.' },
   { id: 'purchase', label: 'Purchase Reports', description: 'Procurement spend, suppliers, item costs, returns, and unpaid bills.' },
-  { id: 'financial', label: 'Financial Reports', description: 'Statements, ledgers, cash/bank books, payables, receivables, and expenses.' },
+  { id: 'financial', label: 'Financial Reports', description: 'Statements, ledgers, cash/bank books, payables, receivables, expenses, and GST tax.' },
   { id: 'inventory', label: 'Inventory Reports', description: 'Stock levels, valuation, movements, low stock, expiry, locations, and dead stock.' },
-  { id: 'other', label: 'Other Reports', description: 'Statutory GST compliance, cashier performance, and POS shift summaries.' },
+  { id: 'other', label: 'Other Reports', description: 'POS shift summaries and register reconciliations.' },
 ];
 
 export const REPORT_REGISTRY: ReportDefinition[] = [
@@ -15,6 +15,7 @@ export const REPORT_REGISTRY: ReportDefinition[] = [
     title: 'Sales Summary',
     group: 'sales',
     description: 'Daily, monthly, or yearly bills, gross sales, discounts, tax, returns, and net sales.',
+    keywords: ['daily sales', 'monthly sales', 'yearly sales', 'revenue', 'turnover', 'pos'],
     iconName: 'TrendingUp',
     decision: 'Merged',
     decisionNote: 'Combined Daily, Monthly, and Yearly sales into one report with a period toggle.',
@@ -51,9 +52,20 @@ export const REPORT_REGISTRY: ReportDefinition[] = [
     title: 'Payment-Mode Report',
     group: 'sales',
     description: 'Cash, UPI, Card, split payments, balance due, and refunds by payment mode.',
+    keywords: ['cash', 'upi', 'card', 'split payment', 'tender', 'collections'],
     iconName: 'CreditCard',
     decision: 'Kept',
     decisionNote: 'Breaks down tenders, refunds, and day-wise payment collections.',
+  },
+  {
+    id: 'cashier-sales',
+    title: 'Cashier-wise Sales',
+    group: 'sales',
+    description: 'Bills, gross sales, refunds, net sales, and average bill value per cashier.',
+    keywords: ['cashier', 'staff', 'operator', 'pos', 'user sales'],
+    iconName: 'UserCheck',
+    decision: 'Kept',
+    decisionNote: 'Moved to Sales Reports for unified sales & POS cashier performance.',
   },
 
   // B. PURCHASE REPORTS
@@ -197,9 +209,21 @@ export const REPORT_REGISTRY: ReportDefinition[] = [
     title: 'Expense Summary',
     group: 'financial',
     description: 'Category-wise and month-wise operating expenses with chart and payment modes.',
+    keywords: ['expenses', 'operating cost', 'overheads', 'vouchers'],
     iconName: 'Wallet',
     decision: 'Kept',
     decisionNote: 'Monitors non-inventory operating expenses by category and mode.',
+  },
+  {
+    id: 'tax-report',
+    title: 'Tax Report (GST / GSTR-1 & 3B)',
+    group: 'financial',
+    description: 'Output tax vs Input Tax Credit (ITC), HSN summary, B2B/B2C, and net GST liability.',
+    keywords: ['gst', 'gstr1', 'gstr3b', 'itc', 'hsn', 'b2b', 'b2c', 'cgst', 'sgst', 'igst'],
+    iconName: 'FileText',
+    decision: 'Reused',
+    decisionNote: 'Moved to Financial Reports; powers GST / GSTR-1 & 3B compliance.',
+    sourceLink: '/gst',
   },
 
   // D. INVENTORY REPORTS
@@ -270,31 +294,13 @@ export const REPORT_REGISTRY: ReportDefinition[] = [
     decisionNote: 'Identifies slow-moving capital tied up in inventory.',
   },
 
-  // E. OTHER REPORTS (existing / planned in app)
-  {
-    id: 'tax-report',
-    title: 'Tax Report (GST / GSTR-1 & 3B)',
-    group: 'other',
-    description: 'Output tax vs Input Tax Credit (ITC) and net GST liability summary.',
-    iconName: 'FileText',
-    decision: 'Reused',
-    decisionNote: 'Preserved from existing /reports GST statutory view.',
-    sourceLink: '/reports',
-  },
-  {
-    id: 'cashier-sales',
-    title: 'Cashier-wise Sales',
-    group: 'other',
-    description: 'Bills, gross sales, refunds, net sales, and average bill value per cashier.',
-    iconName: 'UserCheck',
-    decision: 'Kept',
-    decisionNote: 'Preserved planned POS cashier performance report.',
-  },
+  // E. OTHER REPORTS (POS Shifts)
   {
     id: 'shift-report',
     title: 'Shift Report',
     group: 'other',
     description: 'POS shift opening cash, expected cash, counted cash, and variance.',
+    keywords: ['shift', 'pos', 'cash drawer', 'register', 'variance', 'reconciliation'],
     iconName: 'Clock4',
     decision: 'Kept',
     decisionNote: 'Preserved planned POS shift reconciliation report.',

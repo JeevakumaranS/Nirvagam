@@ -75,9 +75,12 @@ export class ReportsController {
     @Query('month') month?: string,
     @Query('branchId') branchId?: string,
   ) {
+    const isBusinessOwner = user.roles?.some((role) =>
+      ['BUSINESS_OWNER', 'SUPER_ADMIN'].includes(role),
+    );
     return this.reportsService.getGstr1Data(user.businessId, {
       month,
-      branchId: branchId || undefined,
+      branchId: isBusinessOwner ? branchId || undefined : user.branchId,
     });
   }
 
@@ -91,9 +94,12 @@ export class ReportsController {
     @Query('month') month?: string,
     @Query('branchId') branchId?: string,
   ) {
+    const isBusinessOwner = user.roles?.some((role) =>
+      ['BUSINESS_OWNER', 'SUPER_ADMIN'].includes(role),
+    );
     return this.reportsService.getGstr3bData(user.businessId, {
       month,
-      branchId: branchId || undefined,
+      branchId: isBusinessOwner ? branchId || undefined : user.branchId,
     });
   }
 
@@ -105,9 +111,12 @@ export class ReportsController {
     @Query('month') month?: string,
     @Query('branchId') branchId?: string,
   ) {
+    const isBusinessOwner = user.roles?.some((role) =>
+      ['BUSINESS_OWNER', 'SUPER_ADMIN'].includes(role),
+    );
     return this.reportsService.getEComplianceList(user.businessId, {
       month,
-      branchId: branchId || undefined,
+      branchId: isBusinessOwner ? branchId || undefined : user.branchId,
     });
   }
 

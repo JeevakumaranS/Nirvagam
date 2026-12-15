@@ -15,8 +15,7 @@ export function FieldLabel({ htmlFor, id, label, className }: FieldLabelProps) {
       {isRequired ? (
         <>
           {label.slice(0, -2)}
-          {' '}
-          <span className="text-danger">*</span>
+          <span className="ml-0.5 text-danger" aria-hidden="true">*</span>
         </>
       ) : (
         label
