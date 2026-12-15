@@ -7,6 +7,7 @@ import { BusinessType, IndustryType } from "@nirvagam/shared";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/lib/auth-context";
+import { extractPanFromGstin } from "@/app/settings/business/validators";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
@@ -21,7 +22,6 @@ import {
   Upload,
   Search,
   X,
-  Sliders,
   Check,
   ArrowRight,
   Briefcase,
@@ -34,6 +34,7 @@ interface Branch {
   name: string;
   isHeadOffice: boolean;
   gstin: string;
+  pan: string;
   addressLine1: string;
   addressLine2: string;
   city: string;
@@ -145,6 +146,7 @@ function emptyBranch(): Branch {
     name: "",
     isHeadOffice: false,
     gstin: "",
+    pan: "",
     addressLine1: "",
     addressLine2: "",
     city: "",
@@ -485,6 +487,7 @@ export default function PlatformBusinessRegistrationPage() {
         branches: (profile.branches || []).map((branch) => ({
           ...branch,
           gstin: branch.gstin || "",
+          pan: branch.pan || "",
           addressLine2: branch.addressLine2 || "",
           district: branch.district || "",
         })),
@@ -553,19 +556,6 @@ export default function PlatformBusinessRegistrationPage() {
       industry: newIndustry,
       enabledModules: defaults.length ? defaults : current.enabledModules,
     }));
-  };
-
-  // Auto-extract PAN from GSTIN if 15 chars
-  const handleGstinChange = (val: string) => {
-    const upper = val.toUpperCase().trim();
-    let pan = form.pan;
-    if (upper.length >= 12) {
-      const extractedPan = upper.substring(2, 12);
-      if (/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(extractedPan)) {
-        pan = extractedPan;
-      }
-    }
-    setForm((prev) => ({ ...prev, gstin: upper, pan }));
   };
 
   const handleImageUpload = (
@@ -725,6 +715,7 @@ export default function PlatformBusinessRegistrationPage() {
         branchDraft.code,
         branchDraft.name,
         branchDraft.gstin,
+        branchDraft.pan,
         branchDraft.addressLine1,
         branchDraft.addressLine2,
         branchDraft.city,
@@ -856,8 +847,6 @@ export default function PlatformBusinessRegistrationPage() {
         tradeName: form.tradeName.trim(),
         businessType: form.businessType,
         industry: form.industry,
-        gstin: form.gstin.trim() || undefined,
-        pan: form.pan.trim() || undefined,
         addressLine1: form.addressLine1.trim(),
         addressLine2: form.addressLine2.trim() || undefined,
         city: form.city.trim(),
@@ -1237,8 +1226,8 @@ export default function PlatformBusinessRegistrationPage() {
                           Business Identity & Structural Classification
                         </h3>
                         <p className="text-[11px] text-text-tertiary">
-                          Select legal constitution and business category to
-                          automatically configure workflows.
+                          Select the legal constitution and business category
+                          for this business.
                         </p>
                       </div>
 
@@ -1296,43 +1285,6 @@ export default function PlatformBusinessRegistrationPage() {
                         </Select>
                       </div>
 
-                      {/* Informational banner regarding category-driven defaults */}
-                      <div className="p-3 bg-accent/5 border border-accent/20 rounded-lg flex items-start gap-2.5">
-                        <Sliders className="w-4 h-4 text-accent shrink-0 mt-0.5" />
-                        <div className="text-[11px] space-y-0.5">
-                          <p className="font-semibold text-text-primary">
-                            Automated Category Workflow Applied: {form.industry}
-                          </p>
-                          <p className="text-text-secondary">
-                            Document templates, default invoicing rules, and
-                            relevant ERP modules are automatically
-                            pre-configured. You can customize individual modules
-                            in Tab 5.
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                        <Input
-                          label="GSTIN Registration (15 Characters)"
-                          placeholder="e.g. 33AAAAA0000A1Z5"
-                          value={form.gstin}
-                          maxLength={15}
-                          onChange={(e) => handleGstinChange(e.target.value)}
-                        />
-                        <Input
-                          label="PAN (Permanent Account Number)"
-                          placeholder="e.g. AAAAA0000A"
-                          value={form.pan}
-                          maxLength={10}
-                          onChange={(e) =>
-                            setForm({
-                              ...form,
-                              pan: e.target.value.toUpperCase(),
-                            })
-                          }
-                        />
-                      </div>
                     </div>
                   )}
 
@@ -1768,6 +1720,11 @@ export default function PlatformBusinessRegistrationPage() {
                                       GSTIN: {b.gstin}
                                     </span>
                                   )}
+                                  {b.pan && (
+                                    <span className="ml-2 font-mono">
+                                      PAN: {b.pan}
+                                    </span>
+                                  )}
                                 </p>
                               </div>
                               <div className="flex items-center gap-1">
@@ -1800,7 +1757,7 @@ export default function PlatformBusinessRegistrationPage() {
                             ? "Add New Branch Location"
                             : "Edit Branch Location"}
                         </p>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                           <Input
                             label="Branch Code *"
                             placeholder="e.g. HO-01"
@@ -1826,11 +1783,29 @@ export default function PlatformBusinessRegistrationPage() {
                           <Input
                             label="Branch GSTIN (Optional)"
                             placeholder="Leave blank if shared"
+                            maxLength={15}
                             value={branchDraft.gstin}
+                            onChange={(e) => {
+                              const gstin = e.target.value.toUpperCase();
+                              const pan = extractPanFromGstin(gstin);
+                              setBranchDraft((current) => ({
+                                ...current,
+                                gstin,
+                                ...(pan ? { pan } : {}),
+                              }));
+                            }}
+                          />
+                          <Input
+                            label="Branch PAN (Optional)"
+                            placeholder="e.g. AAAAA0000A"
+                            value={branchDraft.pan}
+                            maxLength={10}
                             onChange={(e) =>
                               setBranchDraft({
                                 ...branchDraft,
-                                gstin: e.target.value.toUpperCase(),
+                                pan: e.target.value
+                                  .replace(/[^a-zA-Z0-9]/g, "")
+                                  .toUpperCase(),
                               })
                             }
                           />
@@ -1984,9 +1959,9 @@ export default function PlatformBusinessRegistrationPage() {
                           Supported Business Modules & Workflow Permissions
                         </h3>
                         <p className="text-[11px] text-text-tertiary">
-                          During onboarding, selecting category ({form.industry}
-                          ) tailored these modules. The business owner can
-                          manually enable or disable any module below.
+                          Review the modules enabled for this business. The
+                          business owner can manually enable or disable any
+                          module below.
                         </p>
                       </div>
 

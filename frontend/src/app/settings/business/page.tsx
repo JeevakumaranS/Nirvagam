@@ -68,7 +68,11 @@ interface FixItem {
 }
 
 const CONTROL_BASE =
-  'w-full h-11 px-3 text-[15px] bg-surface text-text-primary rounded-lg border border-border placeholder:text-text-tertiary transition-shadow focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-background disabled:opacity-50 disabled:bg-surface-secondary';
+  'w-full h-11 px-3 text-[15px] bg-surface text-text-primary rounded-lg border border-border placeholder:text-text-tertiary/50 transition-shadow focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-background disabled:opacity-50 disabled:bg-surface-secondary';
+
+function isEmptyFieldValue(value: unknown): boolean {
+  return String(value ?? '').trim().length === 0;
+}
 
 function normalizeTaxSettings(raw: any): TaxSettings {
   const gstRegistered = Boolean(raw?.gstRegistered);
@@ -631,53 +635,47 @@ export default function BusinessSettingsPage() {
   return (
     <div
       ref={formContainerRef}
-      className="mx-auto w-full max-w-[1040px] p-4 sm:p-6 text-[15px] text-text-primary space-y-6"
+      className="mx-auto w-full max-w-[1040px] p-4 sm:p-6 text-[15px] text-text-primary space-y-5"
     >
-      {/* Sticky Top Bar */}
-      <header className="sticky top-0 z-20 -mx-4 sm:-mx-6 border-b border-border bg-background/95 px-4 py-3.5 backdrop-blur sm:px-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="font-heading text-[22px] font-bold tracking-tight text-text-primary">
-                Business Entity &amp; Branches
-              </h1>
-              {fixItems.length > 0 ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-warning/35 bg-warning/15 px-2.5 py-0.5 text-[13px] font-semibold text-warning">
-                  <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                  {fixItems.length} to fix
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-success/35 bg-success/15 px-2.5 py-0.5 text-[13px] font-semibold text-success">
-                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Profile complete
-                </span>
-              )}
-            </div>
-            <p className="mt-0.5 text-[13px] text-text-secondary">
-              Statutory identifiers, GST preferences, and operating branches.
-            </p>
+      <header className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="font-heading text-[22px] font-bold tracking-tight text-text-primary">
+              Business Entity &amp; Branches
+            </h1>
+            {fixItems.length > 0 ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-warning/35 bg-warning/15 px-2.5 py-0.5 text-[13px] font-semibold text-warning">
+                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                {fixItems.length} to fix
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-success/35 bg-success/15 px-2.5 py-0.5 text-[13px] font-semibold text-success">
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Profile complete
+              </span>
+            )}
           </div>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-            <button
-              type="button"
-              onClick={handleDiscard}
-              disabled={!isDirty || saving}
-              className="min-h-[40px] h-11 flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-surface px-4 text-[15px] font-medium text-text-primary transition-colors hover:bg-surface-secondary disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-background"
-            >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              Discard
-            </button>
-            <button
-              type="button"
-              onClick={handleSaveProfile}
-              disabled={!isDirty || saving}
-              className="min-h-[40px] h-11 flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-5 text-[15px] font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-background"
-            >
-              <Save className="h-4 w-4" aria-hidden="true" />
-              {saving ? 'Saving...' : 'Save changes'}
-            </button>
-          </div>
+        <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto">
+          <button
+            type="button"
+            onClick={handleDiscard}
+            disabled={!isDirty || saving}
+            className="min-h-[40px] h-11 flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-surface px-4 text-[15px] font-medium text-text-primary transition-colors hover:bg-surface-secondary disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-background"
+          >
+            <RotateCcw className="h-4 w-4" aria-hidden="true" />
+            Discard
+          </button>
+          <button
+            type="button"
+            onClick={handleSaveProfile}
+            disabled={!isDirty || saving}
+            className="min-h-[40px] h-11 flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-5 text-[15px] font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-background"
+          >
+            <Save className="h-4 w-4" aria-hidden="true" />
+            {saving ? 'Saving...' : 'Save changes'}
+          </button>
         </div>
       </header>
 
@@ -788,7 +786,11 @@ export default function BusinessSettingsPage() {
                 onChange={(e) => setBusiness({ ...business, legalName: e.target.value })}
                 aria-invalid={Boolean(fieldErrors.legalName)}
                 aria-describedby={
-                  fieldErrors.legalName ? 'error-legalName' : 'hint-legalName'
+                  fieldErrors.legalName
+                    ? 'error-legalName'
+                    : isEmptyFieldValue(business?.legalName)
+                      ? 'hint-legalName'
+                      : undefined
                 }
                 className={`${CONTROL_BASE} ${
                   fieldErrors.legalName ? 'border-danger focus:ring-danger' : ''
@@ -798,11 +800,11 @@ export default function BusinessSettingsPage() {
                 <p id="error-legalName" role="alert" className="text-sm text-danger">
                   {fieldErrors.legalName}
                 </p>
-              ) : (
+              ) : isEmptyFieldValue(business?.legalName) ? (
                 <p id="hint-legalName" className="text-[13px] text-text-secondary">
                   Registered name as per PAN and GST certificate.
                 </p>
-              )}
+              ) : null}
             </div>
 
             {/* Trade Name */}
@@ -817,7 +819,11 @@ export default function BusinessSettingsPage() {
                 onChange={(e) => setBusiness({ ...business, tradeName: e.target.value })}
                 aria-invalid={Boolean(fieldErrors.tradeName)}
                 aria-describedby={
-                  fieldErrors.tradeName ? 'error-tradeName' : 'hint-tradeName'
+                  fieldErrors.tradeName
+                    ? 'error-tradeName'
+                    : isEmptyFieldValue(business?.tradeName)
+                      ? 'hint-tradeName'
+                      : undefined
                 }
                 className={`${CONTROL_BASE} ${
                   fieldErrors.tradeName ? 'border-danger focus:ring-danger' : ''
@@ -827,11 +833,11 @@ export default function BusinessSettingsPage() {
                 <p id="error-tradeName" role="alert" className="text-sm text-danger">
                   {fieldErrors.tradeName}
                 </p>
-              ) : (
+              ) : isEmptyFieldValue(business?.tradeName) ? (
                 <p id="hint-tradeName" className="text-[13px] text-text-secondary">
                   Brand or signboard name shown on invoices.
                 </p>
-              )}
+              ) : null}
             </div>
 
             {/* Entity Type */}
@@ -846,7 +852,11 @@ export default function BusinessSettingsPage() {
                   onChange={(e) => setBusiness({ ...business, businessType: e.target.value })}
                   aria-invalid={Boolean(fieldErrors.businessType)}
                   aria-describedby={
-                    fieldErrors.businessType ? 'error-businessType' : 'hint-businessType'
+                    fieldErrors.businessType
+                      ? 'error-businessType'
+                      : isEmptyFieldValue(business?.businessType)
+                        ? 'hint-businessType'
+                        : undefined
                   }
                   className={`${CONTROL_BASE} appearance-none pr-10 cursor-pointer ${
                     fieldErrors.businessType ? 'border-danger focus:ring-danger' : ''
@@ -864,11 +874,11 @@ export default function BusinessSettingsPage() {
                 <p id="error-businessType" role="alert" className="text-sm text-danger">
                   {fieldErrors.businessType}
                 </p>
-              ) : (
+              ) : isEmptyFieldValue(business?.businessType) ? (
                 <p id="hint-businessType" className="text-[13px] text-text-secondary">
                   Must match your CIN classification (PTC or PLC).
                 </p>
-              )}
+              ) : null}
             </div>
 
             {/* Operating State */}
@@ -887,7 +897,11 @@ export default function BusinessSettingsPage() {
                   }}
                   aria-invalid={Boolean(fieldErrors.stateCode)}
                   aria-describedby={
-                    fieldErrors.stateCode ? 'error-stateCode' : 'hint-stateCode'
+                    fieldErrors.stateCode
+                      ? 'error-stateCode'
+                      : isEmptyFieldValue(business?.stateCode)
+                        ? 'hint-stateCode'
+                        : undefined
                   }
                   className={`${CONTROL_BASE} appearance-none pr-10 cursor-pointer ${
                     fieldErrors.stateCode ? 'border-danger focus:ring-danger' : ''
@@ -905,11 +919,11 @@ export default function BusinessSettingsPage() {
                 <p id="error-stateCode" role="alert" className="text-sm text-danger">
                   {fieldErrors.stateCode}
                 </p>
-              ) : (
+              ) : isEmptyFieldValue(business?.stateCode) ? (
                 <p id="hint-stateCode" className="text-[13px] text-text-secondary">
                   Home state for GST place-of-supply calculations.
                 </p>
-              )}
+              ) : null}
             </div>
 
             {/* Business Email */}
@@ -924,7 +938,13 @@ export default function BusinessSettingsPage() {
                 onChange={(e) => setBusiness({ ...business, email: e.target.value })}
                 placeholder="accounts@company.in"
                 aria-invalid={Boolean(fieldErrors.email)}
-                aria-describedby={fieldErrors.email ? 'error-email' : 'hint-email'}
+                aria-describedby={
+                  fieldErrors.email
+                    ? 'error-email'
+                    : isEmptyFieldValue(business?.email)
+                      ? 'hint-email'
+                      : undefined
+                }
                 className={`${CONTROL_BASE} ${
                   fieldErrors.email ? 'border-danger focus:ring-danger' : ''
                 }`}
@@ -933,11 +953,11 @@ export default function BusinessSettingsPage() {
                 <p id="error-email" role="alert" className="text-sm text-danger">
                   {fieldErrors.email}
                 </p>
-              ) : (
+              ) : isEmptyFieldValue(business?.email) ? (
                 <p id="hint-email" className="text-[13px] text-text-secondary">
                   Used on invoices and GST communication.
                 </p>
-              )}
+              ) : null}
             </div>
 
             {/* Business Phone */}
@@ -960,7 +980,13 @@ export default function BusinessSettingsPage() {
                   }
                   placeholder="9876543210"
                   aria-invalid={Boolean(fieldErrors.phone)}
-                  aria-describedby={fieldErrors.phone ? 'error-phone' : 'hint-phone'}
+                  aria-describedby={
+                    fieldErrors.phone
+                      ? 'error-phone'
+                      : isEmptyFieldValue(business?.phone)
+                        ? 'hint-phone'
+                        : undefined
+                  }
                   className={`${CONTROL_BASE} pl-12 font-mono ${
                     fieldErrors.phone ? 'border-danger focus:ring-danger' : ''
                   }`}
@@ -970,11 +996,11 @@ export default function BusinessSettingsPage() {
                 <p id="error-phone" role="alert" className="text-sm text-danger">
                   {fieldErrors.phone}
                 </p>
-              ) : (
+              ) : isEmptyFieldValue(business?.phone) ? (
                 <p id="hint-phone" className="text-[13px] text-text-secondary">
                   10-digit Indian mobile number starting with 6–9.
                 </p>
-              )}
+              ) : null}
             </div>
 
             {/* PAN */}
@@ -1000,7 +1026,13 @@ export default function BusinessSettingsPage() {
                 }
                 placeholder="ABCDE1234F"
                 aria-invalid={Boolean(fieldErrors.pan)}
-                aria-describedby={fieldErrors.pan ? 'error-pan' : 'hint-pan'}
+                aria-describedby={
+                  fieldErrors.pan
+                    ? 'error-pan'
+                    : isEmptyFieldValue(business?.pan)
+                      ? 'hint-pan'
+                      : undefined
+                }
                 className={`${CONTROL_BASE} font-mono uppercase ${
                   fieldErrors.pan ? 'border-danger focus:ring-danger' : ''
                 }`}
@@ -1009,11 +1041,11 @@ export default function BusinessSettingsPage() {
                 <p id="error-pan" role="alert" className="text-sm text-danger">
                   {fieldErrors.pan}
                 </p>
-              ) : (
+              ) : isEmptyFieldValue(business?.pan) ? (
                 <p id="hint-pan" className="text-[13px] text-text-secondary">
                   Required when GST registered. Must match characters 3–12 of GSTIN.
                 </p>
-              )}
+              ) : null}
               {!String(business?.pan || '').trim() && extractedHoPan && (
                 <button
                   type="button"
@@ -1043,7 +1075,13 @@ export default function BusinessSettingsPage() {
                 }
                 placeholder="U62090TZ2026PTC038755"
                 aria-invalid={Boolean(fieldErrors.cin)}
-                aria-describedby={fieldErrors.cin ? 'error-cin' : 'hint-cin'}
+                aria-describedby={
+                  fieldErrors.cin
+                    ? 'error-cin'
+                    : isEmptyFieldValue(business?.cin)
+                      ? 'hint-cin'
+                      : undefined
+                }
                 className={`${CONTROL_BASE} font-mono uppercase ${
                   fieldErrors.cin ? 'border-danger focus:ring-danger' : ''
                 }`}
@@ -1052,11 +1090,11 @@ export default function BusinessSettingsPage() {
                 <p id="error-cin" role="alert" className="text-sm text-danger">
                   {fieldErrors.cin}
                 </p>
-              ) : (
+              ) : isEmptyFieldValue(business?.cin) ? (
                 <p id="hint-cin" className="text-[13px] text-text-secondary">
                   21-character MCA registration number for companies.
                 </p>
-              )}
+              ) : null}
             </div>
           </div>
 
@@ -1181,9 +1219,6 @@ export default function BusinessSettingsPage() {
           <div className="rounded-xl border border-border bg-surface-secondary/35 p-4 sm:p-5 space-y-4">
             <div>
               <h3 className="text-[17px] font-semibold text-text-primary">Tax settings</h3>
-              <p className="mt-0.5 text-[13px] text-text-secondary">
-                Controls GST calculation, e-invoicing, and e-way bill eligibility across all branches.
-              </p>
             </div>
 
             <div className="grid grid-cols-1 min-[720px]:grid-cols-2 gap-3">
@@ -1289,9 +1324,6 @@ export default function BusinessSettingsPage() {
               <h2 id="branches-heading" className="text-[17px] font-semibold text-text-primary">
                 Operating branches
               </h2>
-              <p className="text-[13px] text-text-secondary mt-0.5">
-                Manage branch locations, codes, and branch-level GSTIN registrations.
-              </p>
             </div>
           </div>
           <button

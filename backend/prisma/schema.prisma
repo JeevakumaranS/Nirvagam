@@ -195,6 +195,7 @@ model Branch {
   code         String
   isHeadOffice Boolean  @default(false) @map("is_head_office")
   gstin        String?
+  pan          String?
   phone        String?
   email        String?
   addressLine1 String   @map("address_line1")

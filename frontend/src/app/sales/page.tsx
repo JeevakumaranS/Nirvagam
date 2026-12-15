@@ -2644,9 +2644,6 @@ export default function SalesPage() {
           <h2 className="text-base font-semibold text-text-primary">
             {t("page_salesTitle")}
           </h2>
-          <p className="text-xs text-text-secondary mt-0.5">
-            {t("page_salesSub")}
-          </p>
         </div>
         <div className="flex items-center gap-2">
           <Button

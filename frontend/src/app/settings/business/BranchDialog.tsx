@@ -256,11 +256,6 @@ export function BranchDialog({
           <h3 id="branch-dialog-title" className="text-[17px] font-semibold text-text-primary">
             {editingBranchId ? 'Edit branch' : 'Add branch'}
           </h3>
-          <p className="mt-0.5 text-[13px] text-text-secondary">
-            {editingBranchId
-              ? 'Update branch details, GSTIN, and operating address.'
-              : 'Register a new branch or outlet under this business entity.'}
-          </p>
         </div>
         <button
           type="button"
