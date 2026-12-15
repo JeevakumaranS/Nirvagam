@@ -1623,6 +1623,7 @@ export class ReportsService {
 
     const b2b: any[] = [];
     const b2cl: any[] = [];
+    const b2csInvoices: any[] = [];
     const b2csMap = new Map<string, any>();
     const cdnr: any[] = [];
     const cdnur: any[] = [];
@@ -1790,9 +1791,10 @@ export class ReportsService {
         }
       } else if (customerGstin) {
         b2b.push(baseRow);
-      } else if (isInterState && total > 250000) {
+      } else if (isInterState && total > 100000) {
         b2cl.push(baseRow);
       } else {
+        b2csInvoices.push(baseRow);
         for (const it of itemBreakdowns) {
           const b2csKey = `${isInterState ? 'INTER' : 'INTRA'}::${posCode}::${it.rate}`;
           const prev = b2csMap.get(b2csKey) || {
@@ -1917,6 +1919,7 @@ export class ReportsService {
         b2b,
         b2cl,
         b2cs,
+        b2csInvoices,
         cdnr,
         cdnur,
         hsn: hsnSummary,
@@ -2022,10 +2025,10 @@ export class ReportsService {
 
     for (const inv of salesInvoices) {
       const sign = SALES_CREDIT_DOCUMENT_TYPES.has(inv.invoiceType) ? -1 : 1;
-      const taxable = roundMoney(sign * Number(inv.taxableAmount || 0));
-      const cgst = roundMoney(sign * Number(inv.cgstAmount || 0));
-      const sgst = roundMoney(sign * Number(inv.sgstAmount || 0));
-      const igst = roundMoney(sign * Number(inv.igstAmount || 0));
+      const taxable = roundMoney(sign * Math.abs(Number(inv.taxableAmount || 0)));
+      const cgst = roundMoney(sign * Math.abs(Number(inv.cgstAmount || 0)));
+      const sgst = roundMoney(sign * Math.abs(Number(inv.sgstAmount || 0)));
+      const igst = roundMoney(sign * Math.abs(Number(inv.igstAmount || 0)));
 
       if (inv.invoiceType === InvoiceType.BILL_OF_SUPPLY) {
         t31NilExempt.taxable = roundMoney(t31NilExempt.taxable + taxable);
@@ -2044,7 +2047,7 @@ export class ReportsService {
         inv.customer?.billingStateCode ||
         inv.branch?.stateCode ||
         supplierStateCode;
-      if (!customerGstin && Number(inv.igstAmount || 0) > 0) {
+      if (!customerGstin && Math.abs(Number(inv.igstAmount || 0)) > 0) {
         const entry = t32Map.get(posCode) || { posCode, taxable: 0, igst: 0 };
         entry.taxable = roundMoney(entry.taxable + taxable);
         entry.igst = roundMoney(entry.igst + igst);
@@ -2052,9 +2055,9 @@ export class ReportsService {
       }
     }
 
-    const table32 = Array.from(t32Map.values()).sort((a, b) =>
-      a.posCode.localeCompare(b.posCode),
-    );
+    const table32 = Array.from(t32Map.values())
+      .filter((r) => Math.abs(r.taxable) > 0 || Math.abs(r.igst) > 0)
+      .sort((a, b) => a.posCode.localeCompare(b.posCode));
 
     // Table 4: Eligible ITC, Reversals & Ineligible
     const itcPurchases = { igst: 0, cgst: 0, sgst: 0, taxable: 0, count: 0 };
@@ -2098,10 +2101,10 @@ export class ReportsService {
     for (const ret of purchaseReturns) {
       if (!(ret.supplier?.gstin || '').trim()) continue;
       itcReversed.count += 1;
-      itcReversed.taxable = roundMoney(itcReversed.taxable + Number(ret.taxableAmount || 0));
-      itcReversed.cgst = roundMoney(itcReversed.cgst + Number(ret.cgstAmount || 0));
-      itcReversed.sgst = roundMoney(itcReversed.sgst + Number(ret.sgstAmount || 0));
-      itcReversed.igst = roundMoney(itcReversed.igst + Number(ret.igstAmount || 0));
+      itcReversed.taxable = roundMoney(itcReversed.taxable + Math.abs(Number(ret.taxableAmount || 0)));
+      itcReversed.cgst = roundMoney(itcReversed.cgst + Math.abs(Number(ret.cgstAmount || 0)));
+      itcReversed.sgst = roundMoney(itcReversed.sgst + Math.abs(Number(ret.sgstAmount || 0)));
+      itcReversed.igst = roundMoney(itcReversed.igst + Math.abs(Number(ret.igstAmount || 0)));
     }
 
     for (const exp of expenses) {
@@ -2125,23 +2128,56 @@ export class ReportsService {
         const sgst = roundMoney(gst - cgst);
         ineligibleItc.cgst = roundMoney(ineligibleItc.cgst + cgst);
         ineligibleItc.sgst = roundMoney(ineligibleItc.sgst + sgst);
+        warnings.push({
+          severity: 'WARNING',
+          code: 'UNREGISTERED_EXPENSE_ITC',
+          message: `Expense (${exp.category || 'Expense'}) has GST ₹${gst} without vendor GSTIN; excluded from eligible ITC.`,
+          href: '/expenses',
+        });
       }
     }
 
+    const rawNetIgst = roundMoney(itcPurchases.igst + itcExpenses.igst - itcReversed.igst);
+    const rawNetCgst = roundMoney(itcPurchases.cgst + itcExpenses.cgst - itcReversed.cgst);
+    const rawNetSgst = roundMoney(itcPurchases.sgst + itcExpenses.sgst - itcReversed.sgst);
+
     const netItc = {
-      igst: roundMoney(Math.max(0, itcPurchases.igst + itcExpenses.igst - itcReversed.igst)),
-      cgst: roundMoney(Math.max(0, itcPurchases.cgst + itcExpenses.cgst - itcReversed.cgst)),
-      sgst: roundMoney(Math.max(0, itcPurchases.sgst + itcExpenses.sgst - itcReversed.sgst)),
+      igst: Math.max(0, rawNetIgst),
+      cgst: Math.max(0, rawNetCgst),
+      sgst: Math.max(0, rawNetSgst),
     };
+
+    const excessRevIgst = rawNetIgst < 0 ? roundMoney(-rawNetIgst) : 0;
+    const excessRevCgst = rawNetCgst < 0 ? roundMoney(-rawNetCgst) : 0;
+    const excessRevSgst = rawNetSgst < 0 ? roundMoney(-rawNetSgst) : 0;
+    if (excessRevIgst + excessRevCgst + excessRevSgst > 0) {
+      warnings.push({
+        severity: 'WARNING',
+        code: 'EXCESS_ITC_REVERSAL',
+        message: `ITC reversals exceed available ITC this period (IGST ₹${excessRevIgst}, CGST ₹${excessRevCgst}, SGST ₹${excessRevSgst}); excess added to tax payable in Table 6.1.`,
+      });
+    }
+    if (
+      t31Taxable.taxable < 0 ||
+      t31Taxable.igst < 0 ||
+      t31Taxable.cgst < 0 ||
+      t31Taxable.sgst < 0
+    ) {
+      warnings.push({
+        severity: 'WARNING',
+        code: 'NEGATIVE_OUTWARD_LIABILITY',
+        message: 'Credit notes exceed outward sales for this period; GSTN GSTR-3B does not accept negative Table 3.1(a) values.',
+      });
+    }
 
     // Table 6.1: Official GSTN Rule 88A ITC Set-off Waterfall
     let remIgstItc = netItc.igst;
     let remCgstItc = netItc.cgst;
     let remSgstItc = netItc.sgst;
 
-    const outIgst = Math.max(0, t31Taxable.igst);
-    const outCgst = Math.max(0, t31Taxable.cgst);
-    const outSgst = Math.max(0, t31Taxable.sgst);
+    const outIgst = roundMoney(Math.max(0, t31Taxable.igst) + excessRevIgst);
+    const outCgst = roundMoney(Math.max(0, t31Taxable.cgst) + excessRevCgst);
+    const outSgst = roundMoney(Math.max(0, t31Taxable.sgst) + excessRevSgst);
 
     // 1. Set off Output IGST using Input IGST -> CGST -> SGST
     const igstPaidByIgst = roundMoney(Math.min(outIgst, remIgstItc));
@@ -2280,7 +2316,7 @@ export class ReportsService {
       }),
       this.prisma.branch.findMany({
         where: { businessId, isActive: true },
-        select: { id: true, name: true, code: true, gstin: true, stateCode: true, addressLine1: true },
+        select: { id: true, name: true, code: true, gstin: true, stateCode: true, addressLine1: true, pincode: true },
         orderBy: { name: 'asc' },
       }),
       this.prisma.salesInvoice.findMany({
@@ -2291,9 +2327,11 @@ export class ReportsService {
           invoiceType: {
             in: [
               InvoiceType.TAX_INVOICE,
+              InvoiceType.POS_RECEIPT,
+              InvoiceType.BILL_OF_SUPPLY,
               InvoiceType.CREDIT_NOTE,
+              InvoiceType.SALES_RETURN,
               InvoiceType.DEBIT_NOTE,
-              InvoiceType.DELIVERY_CHALLAN,
             ],
           },
         },
@@ -2308,11 +2346,12 @@ export class ReportsService {
               billingCity: true,
               billingPincode: true,
               billingStateCode: true,
+              shippingPincode: true,
               shippingStateCode: true,
             },
           },
           branch: {
-            select: { id: true, name: true, code: true, gstin: true, stateCode: true, addressLine1: true },
+            select: { id: true, name: true, code: true, gstin: true, stateCode: true, addressLine1: true, pincode: true },
           },
           items: {
             include: {
@@ -2353,24 +2392,57 @@ export class ReportsService {
     const supplierGstin =
       selectedBranch?.gstin || branches.find((b) => b.gstin)?.gstin || '';
 
+    const gstinRegex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+
     const mapped = invoices.map((inv) => {
       const comp = complianceMap.get(inv.id) || {};
       const customerGstin = (inv.customer?.gstin || '').trim().toUpperCase();
+      const sellerGstin = (inv.branch?.gstin || supplierGstin || '').trim().toUpperCase();
       const total = roundMoney(Number(inv.grandTotal || 0));
-      const eInvoiceEligible =
-        Boolean(customerGstin) && inv.invoiceType !== InvoiceType.DELIVERY_CHALLAN;
-      const ewayBillEligible =
-        total >= 50000 || inv.invoiceType === InvoiceType.DELIVERY_CHALLAN;
+      const absTotal = Math.abs(total);
+      const isTaxableGstDoc =
+        inv.invoiceType === InvoiceType.TAX_INVOICE ||
+        inv.invoiceType === InvoiceType.CREDIT_NOTE ||
+        inv.invoiceType === InvoiceType.SALES_RETURN ||
+        inv.invoiceType === InvoiceType.DEBIT_NOTE ||
+        inv.invoiceType === InvoiceType.POS_RECEIPT;
+      const hasValidBuyerGstin = gstinRegex.test(customerGstin);
+      const hasValidSellerGstin = gstinRegex.test(sellerGstin);
       const missingHsn = (inv.items || []).some(
         (it) => !(it.variant?.product?.hsnCode || '').trim(),
       );
+      const eInvoiceEligible =
+        isTaxableGstDoc &&
+        hasValidBuyerGstin &&
+        hasValidSellerGstin &&
+        !missingHsn &&
+        absTotal > 0;
+      const eInvoiceIneligibleReason = !isTaxableGstDoc
+        ? 'Only GST Tax Invoices, Credit Notes, and Debit Notes require E-Invoice'
+        : !hasValidSellerGstin
+          ? 'Valid 15-digit Seller GSTIN is required'
+          : !customerGstin
+            ? 'B2C supply (Customer GSTIN missing) — E-Invoice not required'
+            : !hasValidBuyerGstin
+              ? 'Customer GSTIN format is invalid'
+              : missingHsn
+                ? 'Missing HSN/SAC code on one or more items'
+                : absTotal <= 0
+                  ? 'Document value must be greater than zero'
+                  : null;
+      const isGoodsMovementDoc =
+        inv.invoiceType === InvoiceType.TAX_INVOICE ||
+        inv.invoiceType === InvoiceType.POS_RECEIPT ||
+        inv.invoiceType === InvoiceType.BILL_OF_SUPPLY ||
+        inv.invoiceType === InvoiceType.SALES_RETURN;
+      const ewayBillEligible = isGoodsMovementDoc && absTotal > 50000;
       const posCode =
+        (hasValidBuyerGstin ? customerGstin.slice(0, 2) : null) ||
         inv.customer?.shippingStateCode ||
         inv.customer?.billingStateCode ||
         inv.branch?.stateCode ||
         business?.stateCode ||
         '33';
-      const sellerGstin = inv.branch?.gstin || supplierGstin;
       const dateStr = new Date(inv.invoiceDate).toISOString().slice(0, 10);
       const [y, m, d] = dateStr.split('-');
       const docDt = `${d}/${m}/${y}`;
@@ -2385,7 +2457,8 @@ export class ReportsService {
         },
         DocDtls: {
           Typ:
-            inv.invoiceType === InvoiceType.CREDIT_NOTE
+            inv.invoiceType === InvoiceType.CREDIT_NOTE ||
+            inv.invoiceType === InvoiceType.SALES_RETURN
               ? 'CRN'
               : inv.invoiceType === InvoiceType.DEBIT_NOTE
                 ? 'DBN'
@@ -2455,7 +2528,10 @@ export class ReportsService {
         totalTax: roundMoney(Number(inv.totalTax || 0)),
         grandTotal: total,
         sellerGstin,
+        sellerPincode: inv.branch?.pincode || business?.pincode || '',
+        buyerPincode: inv.customer?.shippingPincode || inv.customer?.billingPincode || '',
         eInvoiceEligible,
+        eInvoiceIneligibleReason,
         ewayBillEligible,
         missingHsn,
         deliveryMetadata: inv.deliveryMetadata || {},
@@ -2472,21 +2548,29 @@ export class ReportsService {
       };
     });
 
+    const applicableInvoices = mapped.filter(
+      (i) =>
+        i.eInvoiceEligible ||
+        i.ewayBillEligible ||
+        i.irnStatus === 'GENERATED' ||
+        i.ewayBillStatus === 'GENERATED',
+    );
+
     return {
       period: rawMonth,
       gstin: supplierGstin,
       legalName: business?.legalName || business?.tradeName || 'Business',
       branches,
       summary: {
-        totalDocuments: mapped.length,
-        irnEligible: mapped.filter((i) => i.eInvoiceEligible).length,
-        irnGenerated: mapped.filter((i) => i.irnStatus === 'GENERATED').length,
-        irnPending: mapped.filter((i) => i.eInvoiceEligible && i.irnStatus === 'PENDING').length,
-        ewbEligible: mapped.filter((i) => i.ewayBillEligible).length,
-        ewbGenerated: mapped.filter((i) => i.ewayBillStatus === 'GENERATED').length,
-        ewbPending: mapped.filter((i) => i.ewayBillEligible && i.ewayBillStatus === 'PENDING').length,
+        totalDocuments: applicableInvoices.length,
+        irnEligible: applicableInvoices.filter((i) => i.eInvoiceEligible).length,
+        irnGenerated: applicableInvoices.filter((i) => i.irnStatus === 'GENERATED').length,
+        irnPending: applicableInvoices.filter((i) => i.eInvoiceEligible && i.irnStatus === 'PENDING').length,
+        ewbEligible: applicableInvoices.filter((i) => i.ewayBillEligible).length,
+        ewbGenerated: applicableInvoices.filter((i) => i.ewayBillStatus === 'GENERATED').length,
+        ewbPending: applicableInvoices.filter((i) => i.ewayBillEligible && i.ewayBillStatus === 'PENDING').length,
       },
-      invoices: mapped,
+      invoices: applicableInvoices,
     };
   }
 
@@ -2511,13 +2595,35 @@ export class ReportsService {
     if (inv.documentStatus !== DocumentStatus.POSTED) {
       throw new BadRequestException('Only posted invoices can generate an E-Invoice IRN');
     }
+    if (
+      inv.invoiceType === InvoiceType.BILL_OF_SUPPLY ||
+      inv.invoiceType === InvoiceType.NON_GST
+    ) {
+      throw new BadRequestException(
+        'E-Invoice IRN is not applicable for Bill of Supply or Non-GST documents',
+      );
+    }
+    const existingIrnRows = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT irn_status AS "irnStatus" FROM sales_invoices WHERE id = $1::uuid`,
+      inv.id,
+    );
+    if (existingIrnRows?.[0]?.irnStatus === 'GENERATED') {
+      throw new BadRequestException('E-Invoice IRN is already generated for this document');
+    }
+    const gstinRegex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
     const buyerGstin = (inv.customer?.gstin || '').trim().toUpperCase();
     if (!buyerGstin) {
-      throw new BadRequestException('Customer GSTIN is required for E-Invoice IRN generation');
+      throw new BadRequestException('Customer GSTIN is required for E-Invoice IRN generation (B2B only)');
+    }
+    if (!gstinRegex.test(buyerGstin)) {
+      throw new BadRequestException(`Customer GSTIN "${buyerGstin}" is not a valid 15-digit GSTIN`);
     }
     const sellerGstin = (inv.branch?.gstin || '').trim().toUpperCase();
-    if (!sellerGstin) {
-      throw new BadRequestException('Branch GSTIN must be configured before generating an IRN');
+    if (!sellerGstin || !gstinRegex.test(sellerGstin)) {
+      throw new BadRequestException('Valid 15-digit Branch GSTIN must be configured before generating an IRN');
+    }
+    if (Math.abs(Number(inv.grandTotal || 0)) <= 0) {
+      throw new BadRequestException('Document total must be greater than zero for E-Invoice IRN');
     }
     const missingHsnItem = (inv.items || []).find(
       (it) => !(it.variant?.product?.hsnCode || '').trim(),
@@ -2528,6 +2634,13 @@ export class ReportsService {
       );
     }
 
+    const docTypeCode =
+      inv.invoiceType === InvoiceType.CREDIT_NOTE ||
+      inv.invoiceType === InvoiceType.SALES_RETURN
+        ? 'CRN'
+        : inv.invoiceType === InvoiceType.DEBIT_NOTE
+          ? 'DBN'
+          : 'INV';
     const fy = (() => {
       const d = new Date(inv.invoiceDate);
       const y = d.getUTCFullYear();
@@ -2538,7 +2651,7 @@ export class ReportsService {
     const irn =
       body.irn?.trim() ||
       createHash('sha256')
-        .update(`${sellerGstin}|${fy}|INV|${inv.invoiceNumber}|${inv.id}`)
+        .update(`${sellerGstin}|${fy}|${docTypeCode}|${inv.invoiceNumber}|${inv.id}`)
         .digest('hex');
     const ackNo = body.ackNo?.trim() || `1${String(Date.now()).slice(-13)}`;
     const ackDate = new Date();
@@ -2607,44 +2720,130 @@ export class ReportsService {
     businessId: string,
     invoiceId: string,
     body: {
+      subSupplyType?: number;
+      fromPincode?: string;
+      toPincode?: string;
       transportMode?: string;
       distanceKm?: number;
+      vehicleType?: string;
       vehicleNumber?: string;
       transporterId?: string;
       transporterName?: string;
+      transDocNo?: string;
+      transDocDate?: string;
       ewayBillNo?: string;
     },
   ) {
     const inv = await this.prisma.salesInvoice.findFirst({
       where: { id: invoiceId, branch: { businessId } },
-      select: { id: true, invoiceNumber: true, documentStatus: true, deliveryMetadata: true },
+      select: {
+        id: true,
+        invoiceNumber: true,
+        invoiceType: true,
+        grandTotal: true,
+        documentStatus: true,
+        deliveryMetadata: true,
+      },
     });
     if (!inv) throw new NotFoundException('Sales invoice not found');
     if (inv.documentStatus !== DocumentStatus.POSTED) {
       throw new BadRequestException('Only posted documents can generate an E-Way Bill');
     }
-
-    const mode = (body.transportMode || 'ROAD').toUpperCase();
-    const distanceKm = Math.max(1, Number(body.distanceKm || 50));
-    const vehicleNumber = (body.vehicleNumber || '').trim().toUpperCase();
-    if (mode === 'ROAD' && !vehicleNumber && !(body.transporterId || '').trim()) {
+    const absTotal = Math.abs(Number(inv.grandTotal || 0));
+    if (absTotal <= 50000) {
       throw new BadRequestException(
-        'Provide either Vehicle Number or Transporter ID for Road E-Way Bill',
+        'E-Way Bill is required only when consignment value exceeds ₹50,000',
       );
     }
 
+    const fromPincode = (body.fromPincode || '').trim();
+    const toPincode = (body.toPincode || '').trim();
+    if (!/^[1-8]\d{5}$/.test(fromPincode)) {
+      throw new BadRequestException('From Pincode must be 6 digits starting with 1-8');
+    }
+    if (!/^[1-8]\d{5}$/.test(toPincode)) {
+      throw new BadRequestException('To Pincode must be 6 digits starting with 1-8');
+    }
+
+    const mode = (body.transportMode || 'ROAD').toUpperCase();
+    if (!['ROAD', 'RAIL', 'AIR', 'SHIP'].includes(mode)) {
+      throw new BadRequestException('Transport mode must be ROAD, RAIL, AIR, or SHIP');
+    }
+    const distanceKm = Math.round(Number(body.distanceKm || 0));
+    if (!Number.isFinite(distanceKm) || distanceKm < 1 || distanceKm > 4000) {
+      throw new BadRequestException('Approximate distance must be between 1 and 4000 km');
+    }
+    const vehicleType = (body.vehicleType || 'R').toUpperCase() === 'O' ? 'O' : 'R';
+    const vehicleNumber = (body.vehicleNumber || '').trim().toUpperCase();
+    const transporterId = (body.transporterId || '').trim().toUpperCase();
+    const transDocNo = (body.transDocNo || '').trim();
+    const transDocDate = (body.transDocDate || '').trim();
+
+    if (mode === 'ROAD') {
+      if (!vehicleNumber && !transporterId) {
+        throw new BadRequestException(
+          'Provide either Vehicle Number or Transporter ID for Road E-Way Bill',
+        );
+      }
+      if (
+        vehicleNumber &&
+        !/^([A-Z]{2}[0-9]{1,2}[A-Z]{0,3}[0-9]{4}|[0-9]{2}BH[0-9]{4}[A-Z]{1,2}|[A-Z]{2}[0-9]{2}TR[0-9]{4})$/.test(
+          vehicleNumber,
+        )
+      ) {
+        throw new BadRequestException(
+          'Vehicle Number must follow Indian registration format (e.g. TN01AB1234 or 22BH1234AA)',
+        );
+      }
+      if (
+        transporterId &&
+        !/^([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]|[0-9]{15}|[0-9]{2}[A-Z0-9]{13})$/.test(
+          transporterId,
+        )
+      ) {
+        throw new BadRequestException(
+          'Transporter ID must be a valid 15-character GSTIN or 15-digit TRANSIN',
+        );
+      }
+    } else {
+      if (!transDocNo || !transDocDate) {
+        throw new BadRequestException(
+          `Transporter Document No and Date are mandatory for ${mode} transport`,
+        );
+      }
+      if (
+        transporterId &&
+        !/^([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]|[0-9]{15}|[0-9]{2}[A-Z0-9]{13})$/.test(
+          transporterId,
+        )
+      ) {
+        throw new BadRequestException(
+          'Transporter ID must be a valid 15-character GSTIN or 15-digit TRANSIN',
+        );
+      }
+    }
+
+    const subSupplyType = Number(body.subSupplyType || (inv.invoiceType === InvoiceType.SALES_RETURN ? 9 : 1));
     const ewayBillNo =
       body.ewayBillNo?.trim() || `3${String(Date.now()).slice(-11)}`;
     const now = new Date();
-    const validityDays = Math.max(1, Math.ceil(distanceKm / 200));
+    // Rule 138(10) CGST Rules: 1 day per 200 km (Regular) or 20 km (Over Dimensional Cargo)
+    const kmPerDay = vehicleType === 'O' ? 20 : 200;
+    const validityDays = Math.max(1, Math.ceil(distanceKm / kmPerDay));
     const validUpto = new Date(now.getTime() + validityDays * 86400000);
     const mergedMeta = {
       ...((inv.deliveryMetadata as Record<string, any>) || {}),
+      subSupplyType,
+      fromPincode,
+      toPincode,
       transportMode: mode,
       distanceKm,
+      vehicleType,
       vehicleNumber: vehicleNumber || undefined,
-      transporterId: body.transporterId?.trim() || undefined,
+      transporterId: transporterId || undefined,
       transporterName: body.transporterName?.trim() || undefined,
+      transDocNo: transDocNo || undefined,
+      transDocDate: transDocDate || undefined,
       ewayBillNumber: ewayBillNo,
     };
 
@@ -2727,9 +2926,16 @@ export class ReportsService {
         where: {
           ...branchWhere,
           documentStatus: DocumentStatus.POSTED,
+          cancelledAt: null,
           paymentStatus: { in: [PaymentStatus.UNPAID, PaymentStatus.PARTIALLY_PAID] },
           invoiceType: {
-            in: [InvoiceType.TAX_INVOICE, InvoiceType.BILL_OF_SUPPLY, InvoiceType.POS_RECEIPT],
+            in: [
+              InvoiceType.TAX_INVOICE,
+              InvoiceType.BILL_OF_SUPPLY,
+              InvoiceType.NON_GST,
+              InvoiceType.POS_RECEIPT,
+              InvoiceType.DEBIT_NOTE,
+            ],
           },
           dueDate: { lte: dueSoonCutoff },
         },
@@ -2749,7 +2955,9 @@ export class ReportsService {
       date?: string;
     };
 
-    const alerts: AlertItem[] = [];
+    const stockAlerts: AlertItem[] = [];
+    const payableAlerts: AlertItem[] = [];
+    const customerDueAlerts: AlertItem[] = [];
     let outOfStockCount = 0;
     let lowStockCount = 0;
 
@@ -2767,24 +2975,28 @@ export class ReportsService {
 
       if (qty <= 0) {
         outOfStockCount += 1;
-        alerts.push({
-          id: `oos:${sb.id}`,
-          category: 'OUT_OF_STOCK',
-          severity: 'CRITICAL',
-          title: `Out of Stock: ${label}`,
-          message: `${sb.variant.sku} · 0 ${unitSymbol} in ${sb.branch?.name || 'Branch'}`,
-          href: '/inventory',
-        });
+        if (stockAlerts.length < 25) {
+          stockAlerts.push({
+            id: `oos:${sb.id}`,
+            category: 'OUT_OF_STOCK',
+            severity: 'CRITICAL',
+            title: `Out of Stock: ${label}`,
+            message: `${sb.variant.sku} · 0 ${unitSymbol} in ${sb.branch?.name || 'Branch'}`,
+            href: '/inventory',
+          });
+        }
       } else if (minLevel > 0 && qty <= minLevel) {
         lowStockCount += 1;
-        alerts.push({
-          id: `low:${sb.id}`,
-          category: 'LOW_STOCK',
-          severity: 'WARNING',
-          title: `Low Stock: ${label}`,
-          message: `${sb.variant.sku} · ${qty} ${unitSymbol} left (min ${minLevel})`,
-          href: '/inventory',
-        });
+        if (stockAlerts.length < 25) {
+          stockAlerts.push({
+            id: `low:${sb.id}`,
+            category: 'LOW_STOCK',
+            severity: 'WARNING',
+            title: `Low Stock: ${label}`,
+            message: `${sb.variant.sku} · ${qty} ${unitSymbol} left (min ${minLevel})`,
+            href: '/inventory',
+          });
+        }
       }
     }
 
@@ -2796,7 +3008,7 @@ export class ReportsService {
       const due = bill.dueDate ? new Date(bill.dueDate) : null;
       const isOverdue = Boolean(due && due < todayStart);
       const dueStr = due ? due.toISOString().slice(0, 10) : 'Immediate';
-      alerts.push({
+      payableAlerts.push({
         id: `pay:${bill.id}`,
         category: 'SUPPLIER_PAYABLE',
         severity: isOverdue ? 'CRITICAL' : 'WARNING',
@@ -2812,10 +3024,10 @@ export class ReportsService {
       const bal = roundMoney(Number(inv.grandTotal || 0) - Number(inv.paidAmount || 0));
       if (bal <= 0.01) continue;
       customerDueCount += 1;
-      const due = new Date(inv.dueDate);
-      const isOverdue = due < todayStart;
-      const dueStr = due.toISOString().slice(0, 10);
-      alerts.push({
+      const due = inv.dueDate ? new Date(inv.dueDate) : null;
+      const isOverdue = Boolean(due && due < todayStart);
+      const dueStr = due ? due.toISOString().slice(0, 10) : 'Immediate';
+      customerDueAlerts.push({
         id: `due:${inv.id}`,
         category: 'CUSTOMER_DUE',
         severity: isOverdue ? 'CRITICAL' : 'WARNING',
@@ -2826,8 +3038,10 @@ export class ReportsService {
       });
     }
 
+    const alerts: AlertItem[] = [...payableAlerts, ...customerDueAlerts, ...stockAlerts];
     alerts.sort((a, b) => {
       if (a.severity !== b.severity) return a.severity === 'CRITICAL' ? -1 : 1;
+      if (a.date && b.date) return a.date.localeCompare(b.date);
       return 0;
     });
 
@@ -2839,7 +3053,7 @@ export class ReportsService {
         supplierPayables: supplierPayableCount,
         customerDues: customerDueCount,
       },
-      alerts: alerts.slice(0, 50),
+      alerts: alerts.slice(0, 75),
     };
   }
 }

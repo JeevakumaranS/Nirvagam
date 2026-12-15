@@ -28,6 +28,11 @@ export class CreateBusinessDto {
   @IsOptional()
   pan?: string;
 
+  @ApiProperty({ example: 'U62090TZ2026PTC038755', required: false })
+  @IsString()
+  @IsOptional()
+  cin?: string;
+
   @ApiProperty({ required: false })
   @IsString()
   @IsOptional()
