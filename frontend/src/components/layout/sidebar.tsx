@@ -62,11 +62,17 @@ export function Sidebar({
       items: [
         { label: t("nav_inventory"), href: "/inventory", icon: Layers, permission: "inventory:access_inventory" },
         { label: t("nav_partners"), href: "/partners", icon: Users2, permission: "partners:access_customers_vendors" },
-        { label: "Accounting", href: "/books", icon: BookOpen },
+        {
+          label: "Accounting",
+          href: "/books",
+          icon: BookOpen,
+          permission: "accounting:access_accounting",
+        },
         {
           label: "Income & Expense",
           href: "/expense-income",
           icon: ArrowLeftRight,
+          permission: "accounting:access_accounting",
         },
         { label: t("nav_reports"), href: "/reports", icon: PieChart },
       ],
@@ -90,6 +96,7 @@ export function Sidebar({
           label: "Accounting Setup",
           href: "/settings/accounting-setup",
           icon: BookOpen,
+          permission: "accounting:access_accounting",
         },
         {
           label: t("nav_settings"),

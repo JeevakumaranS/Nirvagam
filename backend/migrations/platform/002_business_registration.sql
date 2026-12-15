@@ -14,8 +14,6 @@ CREATE TABLE IF NOT EXISTS platform.business_profiles (
     state_code VARCHAR(2) NOT NULL,
     jurisdiction VARCHAR(150),
     pincode VARCHAR(10) NOT NULL,
-    financial_year_start DATE NOT NULL,
-    financial_year_end DATE NOT NULL,
     invoice_prefix VARCHAR(30) NOT NULL,
     currency VARCHAR(10) NOT NULL DEFAULT 'INR',
     tax_settings JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -23,9 +21,7 @@ CREATE TABLE IF NOT EXISTS platform.business_profiles (
     digital_signature_url TEXT,
     enabled_modules JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT chk_business_profile_financial_year
-        CHECK (financial_year_end > financial_year_start)
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_platform_business_profiles_tenant

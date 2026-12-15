@@ -352,9 +352,6 @@ function PurchasesPageInner() {
           <h1 className="text-lg font-bold text-text-primary tracking-tight">
             {t("page_purchasesTitle")}
           </h1>
-          <p className="text-xs text-text-secondary mt-0.5">
-            {t("page_purchasesSub")}
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canDirectInvoice && <Button

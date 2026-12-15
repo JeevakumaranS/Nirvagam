@@ -7,13 +7,12 @@ const businessRegistration = {
   tradeName: 'Example Business',
   businessType: BusinessType.PRIVATE_LIMITED,
   industry: IndustryType.RETAIL,
+  cin: 'U62090TZ2026PTC038755',
   addressLine1: '1 Market Street',
   city: 'Chennai',
   state: 'Tamil Nadu',
   stateCode: '33',
   pincode: '600001',
-  financialYearStart: '2026-04-01',
-  financialYearEnd: '2027-03-31',
   invoicePrefix: 'INV-',
   currency: 'INR',
   branches: [],
@@ -25,7 +24,7 @@ const businessRegistration = {
 describe('TenantProvisioningService', () => {
   function createService(failAtUserInsert = false) {
     const client = {
-      query: jest.fn(async (sql: string) => {
+      query: jest.fn(async (sql: string, _params?: unknown[]) => {
         if (failAtUserInsert && sql.includes('INSERT INTO users')) {
           throw new Error('simulated user creation failure');
         }
@@ -71,6 +70,46 @@ describe('TenantProvisioningService', () => {
       expect.arrayContaining(['Jane', 'Mary Doe'])
     );
     expect(client.query).toHaveBeenCalledWith('COMMIT;');
+  });
+
+  it('stores branch PAN and uses the head office tax identifiers for the business', async () => {
+    const { service, client } = createService();
+
+    await service.provisionBusiness({
+      ...businessRegistration,
+      branches: [{
+        code: 'HQ',
+        name: 'Head Office',
+        isHeadOffice: true,
+        gstin: '33ABCDE1234F1Z5',
+        pan: 'ABCDE1234F',
+        email: 'headoffice@gmail.com',
+        addressLine1: '1 Market Street',
+        city: 'Chennai',
+        state: 'Tamil Nadu',
+        stateCode: '33',
+        pincode: '600001',
+      }],
+    });
+
+    const businessInsert = client.query.mock.calls.find(([sql]) =>
+      sql.includes('INSERT INTO businesses')
+    );
+    expect(businessInsert?.[1]).toContain('ABCDE1234F');
+    expect(businessInsert?.[1]).toContain('U62090TZ2026PTC038755');
+    const gstinInsert = client.query.mock.calls.find(([sql]) =>
+      sql.includes('INSERT INTO gst_registrations')
+    );
+    expect(gstinInsert?.[1]).toContain('33ABCDE1234F1Z5');
+    const branchInsert = client.query.mock.calls.find(([sql]) =>
+      sql.includes('INSERT INTO branches')
+    );
+    expect(branchInsert?.[0]).toContain('gstin, pan, email, address_line1');
+    expect(branchInsert?.[1]).toEqual(expect.arrayContaining([
+      '33ABCDE1234F1Z5',
+      'ABCDE1234F',
+      'headoffice@gmail.com',
+    ]));
   });
 
   it('rolls back the entire schema and registration if owner creation fails', async () => {

@@ -929,9 +929,6 @@ export default function InventoryPage() {
           <h2 className="text-base font-semibold text-text-primary">
             {t("page_inventoryTitle")}
           </h2>
-          <p className="mt-0.5 text-xs text-text-secondary">
-            {t("page_inventorySub")}
-          </p>
         </div>
         <div className="flex shrink-0 gap-2 self-start sm:self-auto">
           {tab === "products" && <ImportExportActions operation="catalog" canImport={canImportExportStock} onComplete={load} />}

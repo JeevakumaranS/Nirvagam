@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -87,6 +88,7 @@ export interface BranchHierarchy {
   state: string;
   location: string;
   isHeadOffice: boolean;
+  hasOwner: boolean;
   memberCount: number;
   teamCount: number;
   owner?: {
@@ -123,6 +125,24 @@ interface UserProfileRecord {
 
 export default function UsersSettingsPage() {
   const { t } = useI18n();
+  const { user } = useAuth();
+  const canAccessTeam = Boolean(
+    user?.roles?.some((role) =>
+      ["SUPER_ADMIN", "PLATFORM_SUPER_ADMIN", "BUSINESS_OWNER"].includes(role),
+    ) || user?.permissions?.includes("team:access_team_members"),
+  );
+  const canAccessRoles = Boolean(
+    user?.roles?.some((role) =>
+      ["SUPER_ADMIN", "PLATFORM_SUPER_ADMIN", "BUSINESS_OWNER", "BUSINESS_ADMIN"].includes(role),
+    ) || user?.permissions?.includes("roles_access:access_roles"),
+  );
+  const canLoadRoles = Boolean(
+    canAccessRoles ||
+      user?.roles?.some((role) =>
+        ["SUPER_ADMIN", "PLATFORM_SUPER_ADMIN", "BUSINESS_OWNER", "BUSINESS_ADMIN"].includes(role),
+      ) ||
+      user?.permissions?.includes("team:member_create"),
+  );
   const [branches, setBranches] = useState<BranchHierarchy[]>([]);
   const [rawUsers, setRawUsers] = useState<any[]>([]);
   const [roles, setRoles] = useState<any[]>([]);
@@ -177,13 +197,20 @@ export default function UsersSettingsPage() {
   /* ------------------------------ DATA FETCH ------------------------------ */
 
   const loadHierarchyData = useCallback(async () => {
+    if (!canAccessTeam) {
+      setLoading(false);
+      setBranches([]);
+      setRawUsers([]);
+      return;
+    }
+
     try {
       setLoading(true);
       setError(null);
       const [hierarchyRes, usersRes, rolesRes] = await Promise.all([
         apiFetch<BranchHierarchy[]>("/users/hierarchy"),
         apiFetch("/users"),
-        apiFetch("/roles"),
+        canLoadRoles ? apiFetch("/roles") : Promise.resolve([]),
       ]);
 
       const branchList = Array.isArray(hierarchyRes) ? hierarchyRes : [];
@@ -197,8 +224,9 @@ export default function UsersSettingsPage() {
         setFormData((prev) => ({
           ...prev,
           branchId: defaultBranch.id,
-          memberType: defaultBranch.owner ? "EMPLOYEE" : "OWNER",
-          reportsToId: defaultBranch.owner?.id || "",
+          memberType: defaultBranch.hasOwner ? "EMPLOYEE" : "OWNER",
+          reportsToId:
+            defaultBranch.owner?.id || (defaultBranch.hasOwner ? user?.id || "" : ""),
         }));
       }
     } catch (err: any) {
@@ -211,11 +239,13 @@ export default function UsersSettingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [formData.branchId, toast]);
+  }, [canAccessRoles, canAccessTeam, canLoadRoles, formData.branchId, toast, user?.id]);
 
   useEffect(() => {
-    loadHierarchyData();
-  }, [loadHierarchyData]);
+    if (user) {
+      loadHierarchyData();
+    }
+  }, [loadHierarchyData, user]);
 
   /* ------------------------------- SEARCH UX ------------------------------ */
 
@@ -461,7 +491,8 @@ export default function UsersSettingsPage() {
   // Handle dynamic defaulting of reportsToId according to team presence and respective managers
   useEffect(() => {
     if (!selectedBranch) return;
-    const ownerId = selectedBranch.owner?.id || "";
+    const ownerId =
+      selectedBranch.owner?.id || (selectedBranch.hasOwner ? user?.id || "" : "");
 
     // If no team specified: default directly to branch owner
     if (!formData.team?.trim()) {
@@ -492,7 +523,7 @@ export default function UsersSettingsPage() {
         prev.reportsToId !== ownerId ? { ...prev, reportsToId: ownerId } : prev,
       );
     }
-  }, [formData.team, selectedBranch, respectiveTeamManagers]);
+  }, [formData.team, selectedBranch, respectiveTeamManagers, user?.id]);
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -729,6 +760,20 @@ export default function UsersSettingsPage() {
   /* -------------------------------------------------------------------------- */
   /*                                   RENDER                                   */
   /* -------------------------------------------------------------------------- */
+
+  if (!loading && user && !canAccessTeam) {
+    return (
+      <div className="mx-auto flex min-h-[50vh] max-w-xl items-center justify-center px-4 py-10">
+        <section className="w-full rounded-xl border border-border bg-surface p-6 text-center shadow-subtle">
+          <Shield className="mx-auto h-8 w-8 text-text-secondary" aria-hidden="true" />
+          <h1 className="mt-3 text-lg font-semibold text-text-primary">Team access required</h1>
+          <p className="mt-2 text-sm leading-6 text-text-secondary">
+            This role does not have permission to view team members. Ask an administrator to grant Team Members access in Roles &amp; Access.
+          </p>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5 animate-in fade-in-50 duration-200">
@@ -1616,13 +1661,14 @@ export default function UsersSettingsPage() {
                 setFormData((prev) => ({
                   ...prev,
                   branchId: e.target.value,
-                  reportsToId: branch?.owner?.id || "",
-                  memberType: branch?.owner
+                  reportsToId:
+                    branch?.owner?.id || (branch?.hasOwner ? user?.id || "" : ""),
+                  memberType: branch?.hasOwner
                     ? prev.memberType === "OWNER"
                       ? "EMPLOYEE"
                       : prev.memberType
                     : "OWNER",
-                  team: branch?.owner ? prev.team : "",
+                  team: branch?.hasOwner ? prev.team : "",
                 }));
               }}
             >
@@ -1672,7 +1718,7 @@ export default function UsersSettingsPage() {
               >
                 {(["OWNER", "MANAGER", "EMPLOYEE"] as const).map(
                   (memberType) => {
-                    const isDisabled = selectedBranch?.owner
+                    const isDisabled = selectedBranch?.hasOwner
                       ? memberType === "OWNER"
                       : memberType !== "OWNER";
                     return (
@@ -1724,7 +1770,7 @@ export default function UsersSettingsPage() {
                   },
                 )}
               </fieldset>
-              {!selectedBranch?.owner && (
+              {!selectedBranch?.hasOwner && (
                 <p className="text-[11px] text-text-tertiary">
                   Create the branch owner first to enable Manager and Employee.
                 </p>

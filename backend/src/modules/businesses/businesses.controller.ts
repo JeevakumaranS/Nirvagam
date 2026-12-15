@@ -30,7 +30,7 @@ export class BusinessesController {
   @ApiOperation({ summary: 'List all businesses belonging to current tenant' })
   @ApiResponse({ status: 200, description: 'List of businesses' })
   async findAll(@CurrentUser() user: AuthUser) {
-    return this.businessesService.findAll(user.tenantId);
+    return this.businessesService.findAll(user.tenantId, user);
   }
 
   @Post()
@@ -46,7 +46,7 @@ export class BusinessesController {
   @ApiOperation({ summary: 'Get business details by ID' })
   @ApiResponse({ status: 200, description: 'Business details' })
   async findOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.businessesService.findOne(user.tenantId, id);
+    return this.businessesService.findOne(user.tenantId, id, user);
   }
 
   @Put(':id')
@@ -58,7 +58,7 @@ export class BusinessesController {
     @Param('id') id: string,
     @Body() dto: UpdateBusinessDto
   ) {
-    return this.businessesService.update(user.tenantId, id, dto);
+    return this.businessesService.update(user.tenantId, id, dto, user);
   }
 
   @Get(':id/invoice-template')
@@ -132,7 +132,7 @@ export class BusinessesController {
   @ApiOperation({ summary: 'List all branches for a business' })
   @ApiResponse({ status: 200, description: 'List of branches' })
   async findBranches(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.businessesService.findBranches(user.tenantId, id);
+    return this.businessesService.findBranches(user.tenantId, id, user);
   }
 
   @Post(':id/branches')
@@ -144,7 +144,7 @@ export class BusinessesController {
     @Param('id') id: string,
     @Body() dto: CreateBranchDto
   ) {
-    return this.businessesService.createBranch(user.tenantId, id, dto);
+    return this.businessesService.createBranch(user.tenantId, id, dto, user);
   }
 
   @Put(':id/branches/:branchId')
@@ -157,6 +157,6 @@ export class BusinessesController {
     @Param('branchId') branchId: string,
     @Body() dto: UpdateBranchDto
   ) {
-    return this.businessesService.updateBranch(user.tenantId, id, branchId, dto);
+    return this.businessesService.updateBranch(user.tenantId, id, branchId, dto, user);
   }
 }

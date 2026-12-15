@@ -1,5 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsEmail,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  MaxLength,
+} from 'class-validator';
 
 export class BusinessBranchDto {
   @ApiPropertyOptional()
@@ -29,6 +38,21 @@ export class BusinessBranchDto {
   @IsOptional()
   @MaxLength(15)
   gstin?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
+  @MaxLength(10)
+  pan?: string;
+
+  @ApiPropertyOptional({ example: 'branch@gmail.com' })
+  @IsEmail()
+  @Matches(/^[^\s@]+@gmail\.com$/i, {
+    message: 'Branch email must be a valid @gmail.com address',
+  })
+  @IsOptional()
+  @MaxLength(254)
+  email?: string;
 
   @ApiProperty()
   @IsString()

@@ -22,10 +22,20 @@ export class CreateBranchDto {
   @IsOptional()
   gstin?: string;
 
+  @ApiProperty({ example: 'ABCDE1234F', required: false })
+  @IsString()
+  @IsOptional()
+  pan?: string;
+
   @ApiProperty({ example: '+91 9876543211', required: false })
   @IsString()
   @IsOptional()
   phone?: string;
+
+  @ApiProperty({ example: 'namakkal@company.in', required: false })
+  @IsString()
+  @IsOptional()
+  email?: string;
 
   @ApiProperty({ example: 'Anna Salai' })
   @IsString()

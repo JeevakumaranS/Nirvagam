@@ -19,7 +19,7 @@ import { AuthUser, UserRoleName } from '@nirvagam/shared';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { RequireRoleAccessPermissions } from '../../common/decorators/permissions.decorator';
+import { RequireAnyPermissions, RequireRoleAccessPermissions } from '../../common/decorators/permissions.decorator';
 import { CreateRoleDto } from './dto/create-role.dto';
 import { UpdateRoleDto } from './dto/update-role.dto';
 import { UpdateRolePermissionsDto } from './dto/update-role-permissions.dto';
@@ -32,7 +32,7 @@ export class RolesController {
   constructor(private readonly rolesService: RolesService) {}
 
   @Get()
-  @RequireRoleAccessPermissions('access_roles')
+  @RequireAnyPermissions('roles_access:access_roles', 'team:member_create')
   @ApiOperation({ summary: 'List all available roles and mapped permissions' })
   @ApiResponse({ status: 200, description: 'List of roles' })
   async findAll(@CurrentUser() user: AuthUser) {

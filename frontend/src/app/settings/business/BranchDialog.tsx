@@ -8,6 +8,10 @@ import {
   branchCode as validateBranchCode,
   gstin as validateGstinFormat,
   gstinMatchesState,
+  extractPanFromGstin,
+  pan as validatePan,
+  panMatchesGstin,
+  email as validateEmail,
   phone as validatePhone,
   normalizePhoneDigits,
   normalizeTitleCase,
@@ -19,7 +23,9 @@ export interface BranchFormValues {
   name: string;
   code: string;
   gstin: string;
+  pan: string;
   phone: string;
+  email: string;
   addressLine1: string;
   city: string;
   state: string;
@@ -38,6 +44,7 @@ export interface BranchDialogProps {
   submitting: boolean;
   onClose: () => void;
   onSubmit: (normalizedValues: BranchFormValues) => Promise<void> | void;
+  canManageHeadOffice?: boolean;
 }
 
 const CONTROL_BASE =
@@ -53,6 +60,7 @@ export function BranchDialog({
   submitting,
   onClose,
   onSubmit,
+  canManageHeadOffice = true,
 }: BranchDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const firstInputRef = useRef<HTMLInputElement | null>(null);
@@ -61,7 +69,10 @@ export function BranchDialog({
   const [touched, setTouched] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    setForm(initialValues);
+    setForm({
+      ...initialValues,
+      pan: initialValues.pan || extractPanFromGstin(initialValues.gstin) || '',
+    });
     setErrors({});
     setTouched({});
   }, [initialValues, isOpen]);
@@ -136,6 +147,16 @@ export function BranchDialog({
       }
     }
 
+    if (values.pan.trim()) {
+      const panRes = validatePan(values.pan, false);
+      if (!panRes.valid && panRes.error) {
+        next.pan = panRes.error;
+      } else if (values.gstin.trim()) {
+        const panMatch = panMatchesGstin(values.pan, values.gstin);
+        if (!panMatch.valid && panMatch.error) next.pan = panMatch.error;
+      }
+    }
+
     if (!values.addressLine1.trim()) {
       next.addressLine1 = 'Street address is required.';
     }
@@ -169,6 +190,13 @@ export function BranchDialog({
       }
     }
 
+    if (values.email.trim()) {
+      const emailRes = validateEmail(values.email, false);
+      if (!emailRes.valid && emailRes.error) {
+        next.email = emailRes.error;
+      }
+    }
+
     if (
       values.isHeadOffice &&
       existingHeadOffice &&
@@ -190,11 +218,13 @@ export function BranchDialog({
       name: true,
       code: true,
       gstin: true,
+      pan: true,
       addressLine1: true,
       city: true,
       stateCode: true,
       pincode: true,
       phone: true,
+      email: true,
       isHeadOffice: true,
     });
 
@@ -212,7 +242,9 @@ export function BranchDialog({
       name: normalizeTitleCase(form.name),
       code: form.code.trim().toUpperCase(),
       gstin: form.gstin.trim().toUpperCase(),
+      pan: form.pan.trim().toUpperCase(),
       phone: form.phone ? normalizePhoneDigits(form.phone) : '',
+      email: form.email.trim().toLowerCase(),
       addressLine1: form.addressLine1.trim(),
       city: normalizeTitleCase(form.city),
       state: stateName,
@@ -231,6 +263,22 @@ export function BranchDialog({
     if (touched[key]) {
       setErrors(validateAll(updated));
     }
+  };
+
+  const updateGstin = (value: string) => {
+    const gstin = value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    const extractedPan = extractPanFromGstin(gstin);
+    setForm((current) => {
+      const previousDerivedPan = extractPanFromGstin(current.gstin);
+      const shouldSyncPan = !current.pan || current.pan === previousDerivedPan;
+      const next = {
+        ...current,
+        gstin,
+        ...(shouldSyncPan ? { pan: extractedPan || '' } : {}),
+      };
+      if (touched.gstin || touched.pan) setErrors(validateAll(next));
+      return next;
+    });
   };
 
   if (!isOpen) {
@@ -256,11 +304,6 @@ export function BranchDialog({
           <h3 id="branch-dialog-title" className="text-[17px] font-semibold text-text-primary">
             {editingBranchId ? 'Edit branch' : 'Add branch'}
           </h3>
-          <p className="mt-0.5 text-[13px] text-text-secondary">
-            {editingBranchId
-              ? 'Update branch details, GSTIN, and operating address.'
-              : 'Register a new branch or outlet under this business entity.'}
-          </p>
         </div>
         <button
           type="button"
@@ -358,9 +401,7 @@ export function BranchDialog({
             type="text"
             maxLength={15}
             value={form.gstin}
-            onChange={(e) =>
-              updateField('gstin', e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase())
-            }
+            onChange={(e) => updateGstin(e.target.value)}
             onBlur={() => setTouched((t) => ({ ...t, gstin: true }))}
             placeholder="e.g. 33ABCDE1234F1Z5"
             aria-invalid={Boolean(errors.gstin)}
@@ -374,6 +415,37 @@ export function BranchDialog({
           ) : (
             <p id="branch-gstin-hint" className="text-[13px] text-text-secondary">
               Optional. Leave blank if this branch has no separate GSTIN.
+            </p>
+          )}
+        </div>
+
+        {/* PAN */}
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="branch-pan" className="text-[14px] font-semibold text-text-primary">
+            Branch PAN
+          </label>
+          <input
+            id="branch-pan"
+            data-branch-field="pan"
+            type="text"
+            maxLength={10}
+            value={form.pan}
+            onChange={(e) =>
+              updateField('pan', e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase())
+            }
+            onBlur={() => setTouched((t) => ({ ...t, pan: true }))}
+            placeholder="e.g. ABCDE1234F"
+            aria-invalid={Boolean(errors.pan)}
+            aria-describedby={errors.pan ? 'branch-pan-error' : 'branch-pan-hint'}
+            className={`${CONTROL_BASE} font-mono uppercase ${errors.pan ? 'border-danger focus:ring-danger' : ''}`}
+          />
+          {errors.pan ? (
+            <p id="branch-pan-error" role="alert" className="text-sm text-danger">
+              {errors.pan}
+            </p>
+          ) : (
+            <p id="branch-pan-hint" className="text-[13px] text-text-secondary">
+              Auto-filled from the branch GSTIN when available. You can edit it manually.
             </p>
           )}
         </div>
@@ -545,8 +617,36 @@ export function BranchDialog({
           </div>
         </div>
 
+        {/* Branch Email */}
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="branch-email" className="text-[14px] font-semibold text-text-primary">
+            Branch email
+          </label>
+          <input
+            id="branch-email"
+            data-branch-field="email"
+            type="email"
+            value={form.email}
+            onChange={(e) => updateField('email', e.target.value)}
+            onBlur={() => setTouched((t) => ({ ...t, email: true }))}
+            placeholder="branch@company.in"
+            aria-invalid={Boolean(errors.email)}
+            aria-describedby={errors.email ? 'branch-email-error' : 'branch-email-hint'}
+            className={`${CONTROL_BASE} ${errors.email ? 'border-danger focus:ring-danger' : ''}`}
+          />
+          {errors.email ? (
+            <p id="branch-email-error" role="alert" className="text-sm text-danger">
+              {errors.email}
+            </p>
+          ) : (
+            <p id="branch-email-hint" className="text-[13px] text-text-secondary">
+              Optional email address for this branch.
+            </p>
+          )}
+        </div>
+
         {/* Head Office Switch */}
-        <div className="rounded-lg border border-border bg-surface-secondary/35 p-3.5">
+        {canManageHeadOffice && <div className="rounded-lg border border-border bg-surface-secondary/35 p-3.5">
           <div className="flex items-center justify-between gap-4">
             <div>
               <p className="text-[14px] font-semibold text-text-primary">Set as head office</p>
@@ -580,7 +680,7 @@ export function BranchDialog({
               {errors.isHeadOffice}
             </p>
           )}
-        </div>
+        </div>}
 
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4">

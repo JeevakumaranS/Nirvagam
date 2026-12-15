@@ -92,6 +92,7 @@ backend/migrations/platform/005_business_profile_location.sql
 backend/migrations/platform/006_business_branch_location.sql
 backend/migrations/platform/007_single_head_office_per_business.sql
 backend/migrations/platform/008_per_tenant_schema_reset.sql
+backend/migrations/platform/009_remove_super_admin_financial_year_dates.sql
 ```
 
 The CLI implementation is in `backend/src/account-creation/create-super-admin.ts`.

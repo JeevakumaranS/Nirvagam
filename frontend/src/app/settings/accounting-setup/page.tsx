@@ -146,9 +146,6 @@ export default function AccountingSetupPage() {
           <h1 className="text-base font-semibold text-text-primary">
             Settings &gt; Accounting Setup · Opening Balances
           </h1>
-          <p className="text-xs text-text-secondary">
-            One-time setup of opening balances per account, customer, and supplier. Any difference posts to Opening Balance Equity.
-          </p>
         </div>
         {isLocked ? (
           <Badge size="sm" variant="success">

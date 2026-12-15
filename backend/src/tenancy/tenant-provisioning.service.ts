@@ -62,7 +62,6 @@ export class TenantProvisioningService {
   constructor(private readonly tenantDb: TenantDatabaseService) {}
 
   async provision(input: ProvisionTenantInput): Promise<TenantProvisionResult> {
-    const currentYear = new Date().getFullYear();
     const ownerName = `${input.ownerFirstName} ${input.ownerLastName}`.trim();
     return this.provisionBusiness({
       legalName: input.displayName,
@@ -74,8 +73,6 @@ export class TenantProvisioningService {
       state: input.state,
       stateCode: input.stateCode,
       pincode: input.pincode,
-      financialYearStart: `${currentYear}-04-01`,
-      financialYearEnd: `${currentYear + 1}-03-31`,
       invoicePrefix: 'INV-',
       currency: 'INR',
       branches: [{
@@ -102,6 +99,15 @@ export class TenantProvisioningService {
     });
   }
 
+  private currentFinancialYear() {
+    const now = new Date();
+    const startYear = now.getUTCMonth() >= 3 ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
+    return {
+      start: `${startYear}-04-01`,
+      end: `${startYear + 1}-03-31`,
+    };
+  }
+
   async provisionBusiness(
     dto: SaveBusinessProfileDto,
     actor?: AuthUser,
@@ -113,13 +119,10 @@ export class TenantProvisioningService {
 
     const requiredFields = [
       dto.legalName, dto.tradeName, dto.addressLine1, dto.city, dto.state,
-      dto.stateCode, dto.pincode, dto.financialYearStart, dto.financialYearEnd,
+      dto.stateCode, dto.pincode,
     ];
     if (requiredFields.some((value) => typeof value !== 'string' || !value.trim())) {
       throw new BadRequestException('Business identity and address details are required');
-    }
-    if (new Date(dto.financialYearEnd) <= new Date(dto.financialYearStart)) {
-      throw new BadRequestException('Financial year end must be after its start date');
     }
 
     const normalizedEmail = dto.username.trim().toLowerCase();
@@ -142,7 +145,17 @@ export class TenantProvisioningService {
     validateSchemaName(schemaName);
 
     const tenantId = randomUUID();
+    const financialYear = this.currentFinancialYear();
     const branches = this.normalizeBranches(dto);
+    const businessPanSource =
+      branches.find((branch) => branch.isHeadOffice && branch.pan?.trim()) ||
+      branches.find((branch) => branch.pan?.trim());
+    const businessGstinSource =
+      branches.find((branch) => branch.isHeadOffice && branch.gstin?.trim()) ||
+      branches.find((branch) => branch.gstin?.trim());
+    const businessPan =
+      businessPanSource?.pan?.trim().toUpperCase() || dto.pan?.trim().toUpperCase() || null;
+    const businessGstin = businessGstinSource?.gstin?.trim() || dto.gstin?.trim();
     const migrations = getTenantSchemaMigrations();
     const pool = this.tenantDb.getPool();
     const client = await pool.connect();
@@ -205,13 +218,13 @@ export class TenantProvisioningService {
 
       const business = await client.query<{ id: string }>(
         `INSERT INTO businesses (
-          tenant_id, legal_name, trade_name, business_type, industry, pan, logo_url,
+          tenant_id, legal_name, trade_name, business_type, industry, cin, pan, logo_url,
           signature_url, currency, address_line1, address_line2, city, district, state,
           state_code, jurisdiction, pincode, enabled_modules, tax_settings, is_active,
           created_at, updated_at
         ) VALUES (
           $1::uuid, $2, $3, $4::"BusinessType", $5::"IndustryType", $6, $7, $8, $9,
-          $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb, $19::jsonb, TRUE, NOW(), NOW()
+          $10, $11, $12, $13, $14, $15, $16, $17, $18, $19::jsonb, $20::jsonb, TRUE, NOW(), NOW()
         ) RETURNING id;`,
         [
           tenantId,
@@ -219,7 +232,8 @@ export class TenantProvisioningService {
           dto.tradeName.trim(),
           dto.businessType,
           dto.industry,
-          dto.pan?.trim().toUpperCase() || null,
+          dto.cin?.trim().toUpperCase() || null,
+          businessPan,
           dto.logoUrl || null,
           dto.digitalSignatureUrl || null,
           dto.currency?.trim().toUpperCase() || 'INR',
@@ -308,20 +322,20 @@ export class TenantProvisioningService {
          ON CONFLICT (business_id, name) DO NOTHING;`,
         [
           businessId,
-          `FY ${new Date(dto.financialYearStart).getUTCFullYear()}-${new Date(dto.financialYearEnd).getUTCFullYear()}`,
-          dto.financialYearStart,
-          dto.financialYearEnd,
+          `FY ${financialYear.start.slice(0, 4)}-${financialYear.end.slice(0, 4)}`,
+          financialYear.start,
+          financialYear.end,
         ]
       );
 
-      if (dto.gstin?.trim()) {
+      if (businessGstin) {
         await client.query(
           `INSERT INTO gst_registrations (
             business_id, gstin, legal_name, state, state_code, is_default, created_at, updated_at
           ) VALUES ($1::uuid, $2, $3, $4, $5, TRUE, NOW(), NOW());`,
           [
             businessId,
-            dto.gstin.trim().toUpperCase(),
+            businessGstin.toUpperCase(),
             dto.legalName.trim(),
             dto.state.trim(),
             dto.stateCode.trim(),
@@ -332,10 +346,10 @@ export class TenantProvisioningService {
       for (const branch of branches) {
         const insertedBranch = await client.query<{ id: string }>(
           `INSERT INTO branches (
-            business_id, name, code, is_head_office, gstin, address_line1, address_line2,
+            business_id, name, code, is_head_office, gstin, pan, email, address_line1, address_line2,
             city, district, state, state_code, pincode, created_at, updated_at
           ) VALUES (
-            $1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW()
+            $1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW()
           ) RETURNING id;`,
           [
             businessId,
@@ -343,6 +357,8 @@ export class TenantProvisioningService {
             branch.code.trim().toUpperCase(),
             branch.isHeadOffice,
             branch.gstin?.trim().toUpperCase() || null,
+            branch.pan?.trim().toUpperCase() || null,
+            branch.email?.trim().toLowerCase() || null,
             branch.addressLine1.trim(),
             branch.addressLine2?.trim() || null,
             branch.city.trim(),
@@ -370,9 +386,9 @@ export class TenantProvisioningService {
         ) VALUES ($1::uuid, $2, $3::date, $4::date, TRUE, NOW(), NOW());`,
         [
           businessId,
-          `FY ${dto.financialYearStart.slice(0, 4)}-${dto.financialYearEnd.slice(0, 4)}`,
-          dto.financialYearStart,
-          dto.financialYearEnd,
+          `FY ${financialYear.start.slice(0, 4)}-${financialYear.end.slice(0, 4)}`,
+          financialYear.start,
+          financialYear.end,
         ]
       );
 
@@ -574,6 +590,7 @@ export class TenantProvisioningService {
       stateCode: dto.stateCode,
       pincode: dto.pincode,
       gstin: dto.gstin,
+      pan: dto.pan,
     }];
   }
 

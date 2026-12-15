@@ -4,6 +4,7 @@ import {
   NotFoundException,
   ConflictException,
   InternalServerErrorException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateBusinessDto } from './dto/create-business.dto';
@@ -17,19 +18,32 @@ import {
   UpdateCustomInvoiceTemplateMetadataDto,
 } from './dto/import-invoice-template.dto';
 import { normalizeInvoiceTemplateContent } from './invoice-template-css';
+import { AuthUser } from '@nirvagam/shared';
 
 @Injectable()
 export class BusinessesService {
   constructor(private prisma: PrismaService) {}
 
-  async findAll(tenantId: string) {
+  async findAll(tenantId: string, user?: Pick<AuthUser, 'businessId' | 'branchId'>) {
     if (!tenantId) {
       return [];
     }
-    return this.prisma.business.findMany({
-      where: { tenantId, isActive: true },
+    const businessWhere = {
+      tenantId,
+      isActive: true,
+      ...(user?.businessId ? { id: user.businessId } : {}),
+    };
+    const businesses = await this.prisma.business.findMany({
+      where: businessWhere,
       include: {
-        branches: { where: { isActive: true } },
+        branches: {
+          where: {
+            isActive: true,
+            ...(user?.branchId && !await this.isHeadOffice(user.businessId, user.branchId)
+              ? { id: user.branchId }
+              : {}),
+          },
+        },
         gstRegistrations: true,
         _count: {
           select: {
@@ -41,13 +55,25 @@ export class BusinessesService {
       },
       orderBy: { createdAt: 'desc' },
     });
+    return businesses;
   }
 
-  async findOne(tenantId: string, businessId: string) {
+  async findOne(
+    tenantId: string,
+    businessId: string,
+    user?: Pick<AuthUser, 'businessId' | 'branchId'>,
+  ) {
     const business = await this.prisma.business.findFirst({
-      where: { id: businessId, tenantId },
+      where: { id: businessId, tenantId, ...(user?.businessId ? { id: user.businessId } : {}) },
       include: {
-        branches: { where: { isActive: true } },
+        branches: {
+          where: {
+            isActive: true,
+            ...(user?.branchId && !await this.isHeadOffice(businessId, user.branchId)
+              ? { id: user.branchId }
+              : {}),
+          },
+        },
         gstRegistrations: true,
         fiscalPeriods: true,
         documentSequences: true,
@@ -92,19 +118,30 @@ export class BusinessesService {
     });
   }
 
-  async update(tenantId: string, businessId: string, dto: UpdateBusinessDto) {
+  async update(
+    tenantId: string,
+    businessId: string,
+    dto: UpdateBusinessDto,
+    user?: Pick<AuthUser, 'businessId' | 'branchId'>,
+  ) {
     const exists = await this.prisma.business.findFirst({
-      where: { id: businessId, tenantId },
+      where: { id: businessId, tenantId, ...(user?.businessId ? { id: user.businessId } : {}) },
     });
     if (!exists) {
       throw new NotFoundException('Business entity not found');
+    }
+    if (user && !(await this.isHeadOffice(businessId, user.branchId))) {
+      throw new ForbiddenException(
+        'Only the head office can edit the legal entity profile',
+      );
     }
     this.validateImage(dto.logoUrl, 'Logo');
     this.validateImage(dto.signatureUrl, 'Digital signature');
 
     return this.prisma.business.update({
       where: { id: businessId },
-      data: dto as any,
+      // CIN is captured during registration and is intentionally immutable here.
+      data: { ...dto, cin: undefined } as any,
     });
   }
 
@@ -302,10 +339,17 @@ export class BusinessesService {
     return business;
   }
 
-  async findBranches(tenantId: string, businessId: string) {
-    await this.findOne(tenantId, businessId);
+  async findBranches(
+    tenantId: string,
+    businessId: string,
+    user?: Pick<AuthUser, 'businessId' | 'branchId'>,
+  ) {
+    await this.findOne(tenantId, businessId, user);
+    const visibleBranchId = user?.branchId && !(await this.isHeadOffice(businessId, user.branchId))
+      ? user.branchId
+      : undefined;
     return this.prisma.branch.findMany({
-      where: { businessId, isActive: true },
+      where: { businessId, isActive: true, ...(visibleBranchId ? { id: visibleBranchId } : {}) },
       include: {
         _count: {
           select: {
@@ -318,8 +362,16 @@ export class BusinessesService {
     });
   }
 
-  async createBranch(tenantId: string, businessId: string, dto: CreateBranchDto) {
-    await this.findOne(tenantId, businessId);
+  async createBranch(
+    tenantId: string,
+    businessId: string,
+    dto: CreateBranchDto,
+    user?: Pick<AuthUser, 'businessId' | 'branchId'>,
+  ) {
+    await this.findOne(tenantId, businessId, user);
+    if (user && !(await this.isHeadOffice(businessId, user.branchId))) {
+      throw new ForbiddenException('Only the head office can add branches');
+    }
 
     const existingCode = await this.prisma.branch.findUnique({
       where: {
@@ -348,7 +400,9 @@ export class BusinessesService {
           code: dto.code.toUpperCase().trim(),
           isHeadOffice: dto.isHeadOffice || false,
           gstin: dto.gstin,
+          pan: dto.pan?.trim().toUpperCase() || null,
           phone: dto.phone,
+          email: dto.email?.trim().toLowerCase() || null,
           addressLine1: dto.addressLine1,
           city: dto.city,
           state: dto.state,
@@ -365,14 +419,25 @@ export class BusinessesService {
     tenantId: string,
     businessId: string,
     branchId: string,
-    dto: UpdateBranchDto
+    dto: UpdateBranchDto,
+    user?: Pick<AuthUser, 'businessId' | 'branchId'>,
   ) {
-    await this.findOne(tenantId, businessId);
+    await this.findOne(tenantId, businessId, user);
     const branch = await this.prisma.branch.findFirst({
       where: { id: branchId, businessId, isActive: true },
     });
     if (!branch) {
       throw new NotFoundException('Branch not found');
+    }
+
+    const userIsHeadOffice = user ? await this.isHeadOffice(businessId, user.branchId) : true;
+    if (user && !userIsHeadOffice) {
+      if (user.businessId !== businessId || user.branchId !== branchId) {
+        throw new ForbiddenException('You can only edit your assigned branch');
+      }
+      if (dto.isHeadOffice !== undefined && dto.isHeadOffice !== branch.isHeadOffice) {
+        throw new ForbiddenException('Only the head office can change head-office status');
+      }
     }
 
     const code = dto.code?.trim().toUpperCase();
@@ -394,9 +459,23 @@ export class BusinessesService {
       }
       return tx.branch.update({
         where: { id: branchId },
-        data: { ...dto, ...(code ? { code } : {}) },
+        data: {
+          ...dto,
+          ...(code ? { code } : {}),
+          ...(dto.pan !== undefined ? { pan: dto.pan?.trim().toUpperCase() || null } : {}),
+          ...(dto.email !== undefined ? { email: dto.email?.trim().toLowerCase() || null } : {}),
+        },
       });
     });
+  }
+
+  private async isHeadOffice(businessId: string, branchId?: string) {
+    if (!businessId || !branchId) return false;
+    const branch = await this.prisma.branch.findFirst({
+      where: { id: branchId, businessId, isActive: true },
+      select: { isHeadOffice: true },
+    });
+    return Boolean(branch?.isHeadOffice);
   }
 
   private validateImage(value: string | null | undefined, label: string) {

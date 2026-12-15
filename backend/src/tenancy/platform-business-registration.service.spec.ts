@@ -11,13 +11,12 @@ const registration: SaveBusinessProfileDto = {
   tradeName: 'Example Business',
   businessType: BusinessType.PRIVATE_LIMITED,
   industry: IndustryType.RETAIL,
+  cin: 'U62090TZ2026PTC038755',
   addressLine1: '1 Market Street',
   city: 'Chennai',
   state: 'Tamil Nadu',
   stateCode: '33',
   pincode: '600001',
-  financialYearStart: '2026-04-01',
-  financialYearEnd: '2027-03-31',
   invoicePrefix: 'INV-',
   currency: 'INR',
   branches: [],
@@ -135,6 +134,9 @@ describe('PlatformBusinessRegistrationService', () => {
         code: 'HQ',
         name: 'Head Office',
         isHeadOffice: true,
+        gstin: '33ABCDE1234F1Z5',
+        pan: 'ABCDE1234F',
+        email: 'salembranch@gmail.com',
         addressLine1: '1 Market Street',
         city: 'Chennai',
         district: 'Chennai',
@@ -154,6 +156,20 @@ describe('PlatformBusinessRegistrationService', () => {
       ['owner-id', 'new-owner@example.com', 'New', 'Business Owner', null, 'tenant-id'],
     ]);
     expect(ownerUpdate?.[0]).not.toContain('password_hash');
+    const businessUpdate = tx.execute.mock.calls.find(([sql]) =>
+      sql.includes('UPDATE businesses SET')
+    );
+    expect(businessUpdate?.[0]).toContain('cin = $6');
+    expect(businessUpdate?.[1]).toContain('U62090TZ2026PTC038755');
+    const branchUpdate = tx.execute.mock.calls.find(([sql]) =>
+      sql.includes('UPDATE branches SET') && sql.includes('pan = $6')
+    );
+    expect(branchUpdate?.[1]).toContain('ABCDE1234F');
+    expect(branchUpdate?.[1]).toContain('salembranch@gmail.com');
+    const gstinUpdate = tx.execute.mock.calls.find(([sql]) =>
+      sql.includes('UPDATE gst_registrations SET gstin')
+    );
+    expect(gstinUpdate?.[1]).toContain('33ABCDE1234F1Z5');
     expect(invalidateTenant).toHaveBeenCalledWith('tenant-id', 'tenant-a');
   });
 

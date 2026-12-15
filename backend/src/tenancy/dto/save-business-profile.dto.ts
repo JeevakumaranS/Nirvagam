@@ -3,7 +3,6 @@ import { Type } from 'class-transformer';
 import {
   ArrayUnique,
   IsArray,
-  IsDateString,
   IsBoolean,
   IsEmail,
   IsEnum,
@@ -56,6 +55,12 @@ export class SaveBusinessProfileDto {
   @ApiProperty({ enum: IndustryType })
   @IsEnum(IndustryType)
   industry!: IndustryType;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
+  @MaxLength(21)
+  cin?: string;
 
   @ApiPropertyOptional()
   @IsString()
@@ -116,14 +121,6 @@ export class SaveBusinessProfileDto {
   @IsNotEmpty()
   @MaxLength(10)
   pincode!: string;
-
-  @ApiProperty({ example: '2026-04-01' })
-  @IsDateString()
-  financialYearStart!: string;
-
-  @ApiProperty({ example: '2027-03-31' })
-  @IsDateString()
-  financialYearEnd!: string;
 
   @ApiProperty({ example: 'INV-' })
   @IsString()

@@ -267,7 +267,7 @@ export class RolesService {
   }
 
   async updateRole(roleId: string, businessId: string, dto: UpdateRoleDto) {
-    return this.prisma.$transaction(async (tx) => {
+    const updatedRole = await this.prisma.$transaction(async (tx) => {
       const role = await this.findEditableRole(tx, roleId, businessId);
       if (!role) {
         throw new NotFoundException('Role not found');
@@ -294,6 +294,18 @@ export class RolesService {
         include: { rolePermissions: { include: { permission: true } } },
       });
     });
+
+    await this.notifyRoleUsers(roleId);
+    return updatedRole;
+  }
+
+  private async notifyRoleUsers(roleId: string) {
+    if (!this.accessChangeService) return;
+    const affectedUsers = await this.prisma.userRole.findMany({
+      where: { roleId },
+      select: { userId: true },
+    });
+    affectedUsers.forEach(({ userId }) => this.accessChangeService?.notifyUser(userId));
   }
 
   async updateRolePermissions(roleId: string, businessId: string, permissionIds: string[]) {
