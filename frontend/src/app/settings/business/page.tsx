@@ -107,6 +107,7 @@ function emptyBranchForm(defaultStateCode = '33'): BranchFormValues {
     name: '',
     code: '',
     gstin: '',
+    pan: '',
     phone: '',
     addressLine1: '',
     city: '',
@@ -258,6 +259,15 @@ export default function BusinessSettingsPage() {
     [branches],
   );
 
+  // The API returns all branches only for a head-office user. A normal branch
+  // receives its own branch, so this is also safe to use for the UI controls.
+  const canManageBusinessProfile = useMemo(
+    () => branches.some((branch) => Boolean(branch.isHeadOffice)),
+    [branches],
+  );
+  const canEditAssignedBranch = !canManageBusinessProfile && branches.length === 1;
+  const canEditLegalEntity = canManageBusinessProfile;
+
   const headOfficeGstin = useMemo(
     () => String(headOfficeBranch?.gstin || '').trim().toUpperCase(),
     [headOfficeBranch],
@@ -397,6 +407,7 @@ export default function BusinessSettingsPage() {
       name: branch.name || '',
       code: branch.code || '',
       gstin: branch.gstin || '',
+      pan: branch.pan || '',
       phone: normalizePhoneDigits(branch.phone || ''),
       addressLine1: branch.addressLine1 || '',
       city: branch.city || '',
@@ -658,7 +669,7 @@ export default function BusinessSettingsPage() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+          {canEditLegalEntity && <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
             <button
               type="button"
               onClick={handleDiscard}
@@ -677,7 +688,7 @@ export default function BusinessSettingsPage() {
               <Save className="h-4 w-4" aria-hidden="true" />
               {saving ? 'Saving...' : 'Save changes'}
             </button>
-          </div>
+          </div>}
         </div>
       </header>
 
@@ -738,7 +749,7 @@ export default function BusinessSettingsPage() {
                   onClick={() => {
                     if (item.fieldId) {
                       focusField(item.fieldId);
-                    } else if (item.branch) {
+                    } else if (item.branch && canManageBusinessProfile) {
                       openBranchEditor(item.branch);
                     }
                   }}
@@ -746,7 +757,11 @@ export default function BusinessSettingsPage() {
                 >
                   <span>{item.message}</span>
                   <span className="shrink-0 text-[13px] font-semibold text-accent">
-                    {item.branch ? 'Edit branch' : 'Go to field'} →
+                    {item.branch
+                      ? canManageBusinessProfile
+                        ? 'Edit branch'
+                        : 'Branch details'
+                      : 'Go to field'} →
                   </span>
                 </button>
               </li>
@@ -760,7 +775,7 @@ export default function BusinessSettingsPage() {
         aria-labelledby="legal-entity-heading"
         className="overflow-hidden rounded-xl border border-border bg-surface shadow-subtle"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface-secondary/45 px-5 py-4 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface-secondary/45 px-5 py-4 sm:px-6">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-subtle text-accent">
               <Building2 className="h-4 w-4" aria-hidden="true" />
@@ -774,6 +789,13 @@ export default function BusinessSettingsPage() {
           </span>
         </div>
 
+        {!canEditLegalEntity && (
+          <p className="border-b border-border bg-surface-secondary/25 px-5 py-3 text-[13px] text-text-secondary sm:px-6">
+            Company information is maintained by the head office. Branch users can edit their branch details below.
+          </p>
+        )}
+
+        <fieldset disabled={!canEditLegalEntity} className="contents">
         <div className="p-5 sm:p-6 space-y-6">
           <div className="grid grid-cols-1 min-[720px]:grid-cols-2 gap-4">
             {/* Legal Name */}
@@ -1273,9 +1295,72 @@ export default function BusinessSettingsPage() {
             </p>
           )}
         </div>
+        </fieldset>
       </section>
 
+      {!canManageBusinessProfile && branches[0] && (
+        <section
+          aria-labelledby="branch-details-heading"
+          className="overflow-hidden rounded-xl border border-border bg-surface shadow-subtle"
+        >
+          <div className="flex items-center gap-2.5 border-b border-border bg-surface-secondary/45 px-5 py-4 sm:px-6">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-subtle text-accent">
+              <Store className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 id="branch-details-heading" className="text-[17px] font-semibold text-text-primary">
+                Branch details
+              </h2>
+              <p className="mt-0.5 text-[13px] text-text-secondary">
+                Details for your assigned operating branch.
+              </p>
+            </div>
+          </div>
+          <dl className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 sm:p-6">
+            <div>
+              <dt className="text-[13px] font-semibold text-text-secondary">Branch name</dt>
+              <dd className="mt-1 text-[15px] font-semibold text-text-primary">{branches[0].name}</dd>
+            </div>
+            <div>
+              <dt className="text-[13px] font-semibold text-text-secondary">Branch code</dt>
+              <dd className="mt-1 font-mono text-[15px] font-semibold text-accent">{branches[0].code}</dd>
+            </div>
+            <div>
+              <dt className="text-[13px] font-semibold text-text-secondary">GSTIN</dt>
+              <dd className="mt-1 font-mono text-[15px] text-text-primary">{branches[0].gstin || 'Not configured'}</dd>
+            </div>
+            <div>
+              <dt className="text-[13px] font-semibold text-text-secondary">PAN</dt>
+              <dd className="mt-1 font-mono text-[15px] text-text-primary">{branches[0].pan || 'Not configured'}</dd>
+            </div>
+            <div>
+              <dt className="text-[13px] font-semibold text-text-secondary">Location</dt>
+              <dd className="mt-1 text-[15px] text-text-primary">
+                {branches[0].city}, {branches[0].state}
+              </dd>
+            </div>
+            <div className="sm:col-span-2">
+              <dt className="text-[13px] font-semibold text-text-secondary">Address</dt>
+              <dd className="mt-1 text-[15px] text-text-primary">
+                {branches[0].addressLine1 || 'Not configured'}
+              </dd>
+            </div>
+            <div className="sm:col-span-2">
+              <button
+                type="button"
+                onClick={() => openBranchEditor(branches[0])}
+                className="min-h-[40px] inline-flex items-center gap-2 rounded-lg border border-border bg-surface px-4 text-[14px] font-semibold text-text-primary transition-colors hover:bg-surface-secondary focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-surface"
+              >
+                <Edit3 className="h-4 w-4" aria-hidden="true" />
+                Edit branch details
+              </button>
+            </div>
+          </dl>
+        </section>
+      )}
+
       {/* Branches Section */}
+      {canManageBusinessProfile && (
       <section
         aria-labelledby="branches-heading"
         className="overflow-hidden rounded-xl border border-border bg-surface shadow-subtle"
@@ -1470,6 +1555,7 @@ export default function BusinessSettingsPage() {
           )}
         </div>
       </section>
+      )}
 
       {/* Financial Year & GST Statutory Registration Cards */}
       <div className="grid grid-cols-1 min-[720px]:grid-cols-2 gap-4">
@@ -1523,7 +1609,7 @@ export default function BusinessSettingsPage() {
       </div>
 
       {/* Add / Edit Branch Dialog */}
-      <BranchDialog
+      {(canManageBusinessProfile || canEditAssignedBranch) && <BranchDialog
         isOpen={isBranchModalOpen}
         editingBranchId={editingBranchId}
         initialValues={branchForm}
@@ -1542,7 +1628,8 @@ export default function BusinessSettingsPage() {
         submitting={branchSubmitting}
         onClose={closeBranchForm}
         onSubmit={handleSaveBranch}
-      />
+        canManageHeadOffice={canManageBusinessProfile}
+      />}
     </div>
   );
 }
