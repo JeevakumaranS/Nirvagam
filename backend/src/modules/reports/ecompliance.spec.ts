@@ -1,5 +1,10 @@
 import { DocumentStatus, InvoiceType } from '@nirvagam/shared';
 import { ReportsService } from './reports.service';
+import {
+  MockEWayBillProvider,
+  OfficialEWayBillProvider,
+  SAMPLE_EWB_WATERMARK,
+} from './eway-bill.provider';
 
 describe('E-Invoice (IRN) & E-Way Bill (Rule 138) Compliance', () => {
   const buildService = (opts: {
@@ -251,5 +256,80 @@ describe('E-Invoice (IRN) & E-Way Bill (Rule 138) Compliance', () => {
         86400000,
     );
     expect(daysDiff).toBe(3);
+    expect(odc.generationMode).toBe('MOCK');
+    expect(odc.status).toBe('SAMPLE_GENERATED');
+    expect(odc.sampleReferenceNumber).toMatch(/^SAMPLE-EWB-\d{4}-/);
+    expect(odc.documentSnapshot.watermark).toBe(SAMPLE_EWB_WATERMARK);
+    expect(odc.documentSnapshot.isSample).toBe(true);
+  });
+
+  it('4. Supports Delivery Challans, preserves original invoice without mutation, and rejects Official provider until configured', async () => {
+    const { service, prisma } = buildService({
+      singleInvoice: {
+        id: 'dc-1',
+        invoiceNumber: 'DC-1001',
+        invoiceDate: new Date('2026-12-15'),
+        invoiceType: InvoiceType.DELIVERY_CHALLAN,
+        grandTotal: 15000,
+        taxableAmount: 15000,
+        cgstAmount: 0,
+        sgstAmount: 0,
+        igstAmount: 0,
+        totalTax: 0,
+        roundOff: 0,
+        additionalCharges: 0,
+        documentStatus: DocumentStatus.POSTED,
+        branch: {
+          name: 'Main Branch',
+          gstin: '33ABCDE1234F1Z5',
+          state: 'Tamil Nadu',
+          stateCode: '33',
+          pincode: '620001',
+          addressLine1: '10 Main Road',
+          business: { legalName: 'Pothys Tex Pvt Ltd', state: 'Tamil Nadu', stateCode: '33' },
+        },
+        customer: {
+          name: 'Recipient Co',
+          gstin: '29BBBBB1111B1Z5',
+          billingStreet: '12 MG Road',
+          billingCity: 'Bengaluru',
+          billingState: 'Karnataka',
+          billingPincode: '560001',
+        },
+        items: [
+          {
+            quantity: 5,
+            taxableValue: 15000,
+            gstRate: 0,
+            cgstAmount: 0,
+            sgstAmount: 0,
+            igstAmount: 0,
+            totalAmount: 15000,
+            variant: { product: { name: 'Cotton Bale', hsnCode: '5201', unit: { symbol: 'BAG' } } },
+          },
+        ],
+      },
+    });
+
+    const result = await service.generateEwayBill('biz-1', 'dc-1', {
+      supplyType: 'OUTWARD',
+      subSupplyType: 4,
+      fromPincode: '620001',
+      toPincode: '560001',
+      transportMode: 'ROAD',
+      distanceKm: 320,
+      vehicleNumber: 'TN01AB1234',
+    });
+
+    expect(result.status).toBe('SAMPLE_GENERATED');
+    expect(result.generationMode).toBe('MOCK');
+    expect(result.sampleReferenceNumber).toMatch(/^SAMPLE-EWB-/);
+    expect(result.documentSnapshot.documentType).toBe('Delivery Challan');
+    expect(result.documentSnapshot.items[0].hsnCode).toBe('5201');
+    expect(prisma.salesInvoice.update).not.toHaveBeenCalled();
+
+    const official = new OfficialEWayBillProvider();
+    await expect(official.generate()).rejects.toThrow(/not configured/i);
+    expect(new MockEWayBillProvider().mode).toBe('MOCK');
   });
 });

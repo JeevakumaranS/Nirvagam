@@ -106,7 +106,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
           },
         },
         branchAssignments: {
-          where: { isDefault: true },
+          include: {
+            branch: {
+              select: { id: true, isHeadOffice: true, isActive: true },
+            },
+          },
         },
       },
     });
@@ -124,7 +128,19 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       }
     }
 
-    const defaultBranchId = user.branchAssignments[0]?.branchId || payload.branchId;
+    const activeAssignments = (user.branchAssignments || []).filter(
+      (ba: any) => ba.branch?.isActive !== false,
+    );
+    const allowedBranchIds = activeAssignments.map((ba: any) => ba.branchId);
+    const isHeadOffice =
+      roles.some((r) => ['BUSINESS_OWNER', 'BUSINESS_ADMIN'].includes(r)) ||
+      activeAssignments.some((ba: any) => Boolean(ba.branch?.isHeadOffice));
+
+    const defaultAssignment = activeAssignments.find((ba: any) => ba.isDefault);
+    const defaultBranchId = isHeadOffice
+      ? defaultAssignment?.branchId || allowedBranchIds[0] || payload.branchId
+      : defaultAssignment?.branchId || allowedBranchIds[0];
+
     const passwordState = await tenantPrisma.$queryRaw<Array<{ mustChangePassword: boolean }>>`
       SELECT must_change_password AS "mustChangePassword"
       FROM users
@@ -139,6 +155,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       tenantId: user.tenantId,
       businessId: payload.businessId,
       branchId: defaultBranchId,
+      allowedBranchIds,
+      isHeadOffice,
       roles,
       permissions: Array.from(permissionsSet),
       mustChangePassword: passwordState[0]?.mustChangePassword ?? false,

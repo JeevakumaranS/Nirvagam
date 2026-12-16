@@ -291,7 +291,7 @@ export function Topbar({
   }, [alerts, notifFilter]);
 
   return (
-    <header className="sticky top-0 z-30 min-h-12 px-3 sm:px-5 flex items-center gap-3 macos-vibrancy border-b border-border/80 shrink-0 select-none transition-colors duration-200">
+    <header className="sticky top-0 z-30 h-[var(--header-h)] min-h-[var(--header-h)] px-3 sm:px-5 flex items-center gap-3 macos-vibrancy border-b border-border/80 shrink-0 select-none transition-colors duration-200">
       <button
         type="button"
         onClick={onOpenMobileNav}
@@ -322,22 +322,22 @@ export function Topbar({
           onClick={() => {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }));
           }}
-          className="hidden lg:flex items-center gap-2.5 h-7 px-3 text-[12px] text-text-secondary bg-black/5 dark:bg-white/5 hover:bg-black/8 dark:hover:bg-white/10 rounded-full border border-border/60 hover:border-border transition-all duration-150 active:scale-[0.98]"
+          className="hidden lg:flex items-center gap-2.5 h-7 px-3 text-xs text-text-secondary bg-black/5 dark:bg-white/5 hover:bg-black/8 dark:hover:bg-white/10 rounded-full border border-border/60 hover:border-border transition-all duration-150 active:scale-[0.98]"
         >
           <Search className="w-3.5 h-3.5 text-text-tertiary stroke-[1.5]" />
           <span className="text-text-tertiary">{t('quickSearch')}</span>
-          <kbd className="text-[10px] bg-background/80 px-1.5 py-0.5 rounded border border-border/80 text-text-secondary font-mono tracking-tight shadow-sm">
+          <kbd className="text-[0.625rem] bg-background/80 px-1.5 py-0.5 rounded border border-border/80 text-text-secondary font-mono tracking-tight shadow-sm">
             ⌘K
           </kbd>
         </button>
 
-        <div className="inline-flex items-center gap-1.5 h-7 rounded-full border border-border/60 bg-black/5 dark:bg-white/5 px-2.5 text-[12px]">
+        <div className="inline-flex items-center gap-1.5 h-7 rounded-full border border-border/60 bg-black/5 dark:bg-white/5 px-2.5 text-xs">
           <Globe className="w-3.5 h-3.5 text-text-tertiary stroke-[1.5]" />
           <select
             aria-label={t('language')}
             value={locale}
             onChange={(event) => setLocale(event.target.value as SupportedLocale)}
-            className="cursor-pointer bg-transparent text-[12px] font-medium text-text-primary focus:outline-none"
+            className="cursor-pointer appearance-none [-webkit-appearance:none] bg-transparent pr-1 text-xs font-medium text-text-primary focus:outline-none"
           >
             {SUPPORTED_LOCALES.map((item) => (
               <option key={item.code} value={item.code} className="bg-surface text-text-primary">

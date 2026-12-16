@@ -257,11 +257,11 @@ export function Sidebar({
       </div>
 
       <div className={clsx("p-3 border-t border-border/70 bg-surface-secondary/30 shrink-0", collapsed && "hidden")}>
-        <div className="flex items-center justify-between text-[11px] text-text-secondary">
+        <div className="flex items-center justify-between text-[0.6875rem] text-text-secondary">
           <span className="font-mono tracking-tight">v1.0.0-PROD</span>
           <span className="flex items-center gap-1.5 text-text-primary font-medium">
             <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
-            <span className="text-[11px] text-text-secondary">Online</span>
+            <span className="text-[0.6875rem] text-text-secondary">Online</span>
           </span>
         </div>
       </div>
@@ -271,7 +271,7 @@ export function Sidebar({
   return (
     <>
       <aside
-        style={{ width: collapsed ? 0 : width }}
+        style={{ width: collapsed ? 0 : 'var(--sidebar-w, 16rem)' }}
         aria-hidden={collapsed}
         className={clsx(
           "hidden lg:flex sticky top-0 h-dvh flex-col macos-vibrancy shrink-0 select-none overflow-hidden",
@@ -283,7 +283,7 @@ export function Sidebar({
             : "transition-[width] duration-200 ease-out",
         )}
       >
-        <div style={{ width }} className="flex h-full flex-col min-w-0">
+        <div style={{ width: 'var(--sidebar-w, 16rem)' }} className="flex h-full flex-col min-w-0">
           {content}
         </div>
       </aside>

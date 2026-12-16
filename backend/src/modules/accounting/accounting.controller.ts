@@ -13,6 +13,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthUser, PaginationParams, UserRoleName } from '@nirvagam/shared';
+import { resolveBranchScope } from '../../common/utils/branch-scope.util';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermissions, RequireAccountingPermissions } from '../../common/decorators/permissions.decorator';
 
@@ -24,7 +25,14 @@ export class AccountingController {
   constructor(private readonly accountingService: AccountingService) {}
 
   private branchScopedQuery(user: AuthUser, query: any = {}) {
-    return user.branchId ? { ...query, branchId: user.branchId } : query;
+    const scope = resolveBranchScope(user, query?.branchId);
+    if (scope.hasNoBranchAccess) {
+      return { ...query, branchId: '00000000-0000-0000-0000-000000000000' };
+    }
+    if (scope.isHeadOffice) {
+      return query?.branchId ? { ...query, branchId: query.branchId } : { ...query, branchId: undefined };
+    }
+    return { ...query, branchId: scope.activeBranchId };
   }
 
   private assertCanEditManualTransactions(user: AuthUser) {

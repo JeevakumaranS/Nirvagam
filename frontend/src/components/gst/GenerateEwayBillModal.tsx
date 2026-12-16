@@ -15,6 +15,8 @@ import {
   validateVehicleNumber,
 } from "@/lib/eway-bill-validation";
 
+import { SampleEwayBillRecord } from "./SampleEwayBillModal";
+
 export interface EwayBillTargetInvoice {
   id: string;
   invoiceNumber: string;
@@ -31,7 +33,10 @@ export interface EwayBillTargetInvoice {
 interface GenerateEwayBillModalProps {
   invoice: EwayBillTargetInvoice | null;
   onClose: () => void;
-  onGenerated: (invoiceNumber: string) => void | Promise<void>;
+  onGenerated: (
+    invoiceNumber: string,
+    record?: SampleEwayBillRecord,
+  ) => void | Promise<void>;
   formatCurrency: (n: number) => string;
 }
 
@@ -51,6 +56,7 @@ export function GenerateEwayBillModal({
   const modalRef = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState(false);
 
+  const [supplyType, setSupplyType] = useState<"OUTWARD" | "INWARD">("OUTWARD");
   const [subSupplyType, setSubSupplyType] = useState("1");
   const [fromPincode, setFromPincode] = useState("");
   const [toPincode, setToPincode] = useState("");
@@ -79,8 +85,14 @@ export function GenerateEwayBillModal({
   useEffect(() => {
     if (!invoice) return;
     const meta = invoice.deliveryMetadata || {};
+    setSupplyType(
+      String(meta.supplyType || "").toUpperCase() === "INWARD" ||
+        invoice.invoiceType === "SALES_RETURN"
+        ? "INWARD"
+        : "OUTWARD",
+    );
     setSubSupplyType(
-      String(meta.subSupplyType || (invoice.invoiceType === "SALES_RETURN" ? 9 : 1)),
+      String(meta.subSupplyType || (invoice.invoiceType === "SALES_RETURN" ? 7 : 1)),
     );
     setFromPincode(String(meta.fromPincode || invoice.sellerPincode || ""));
     setToPincode(String(meta.toPincode || invoice.buyerPincode || ""));
@@ -260,9 +272,11 @@ export function GenerateEwayBillModal({
     setSubmitting(true);
     setApiError(null);
     try {
-      await apiFetch(`/reports/e-compliance/${invoice.id}/eway-bill`, {
+      const res: any = await apiFetch(`/reports/e-compliance/${invoice.id}/eway-bill`, {
         method: "POST",
         body: JSON.stringify({
+          generationMode: "MOCK",
+          supplyType,
           subSupplyType: Number(subSupplyType || 1),
           fromPincode: fromPincode.trim(),
           toPincode: toPincode.trim(),
@@ -276,8 +290,9 @@ export function GenerateEwayBillModal({
           transDocDate: transportMode !== "ROAD" ? transDocDate.trim() : undefined,
         }),
       });
-      await onGenerated(invoice.invoiceNumber);
+      const created: SampleEwayBillRecord | undefined = res?.data || res;
       onClose();
+      await onGenerated(invoice.invoiceNumber, created);
     } catch (err: any) {
       setApiError(err?.message || "NIC E-Way Bill generation failed. Please verify the inputs.");
     } finally {
@@ -370,30 +385,59 @@ export function GenerateEwayBillModal({
               </div>
             </div>
 
-            {/* Sub-Supply Type */}
-            <div>
-              <label htmlFor="ewb-sub-supply" className={LABEL_CLS}>
-                Sub-Supply Type <span className="ml-1 text-red-500">*</span>
-              </label>
-              <div className="relative">
-                <select
-                  id="ewb-sub-supply"
-                  value={subSupplyType}
-                  onChange={(e) => setSubSupplyType(e.target.value)}
-                  className={`${CONTROL_CLS} appearance-none pr-9`}
-                >
-                  <option value="1">1 — Supply</option>
-                  <option value="2">2 — Export</option>
-                  <option value="3">3 — Job Work</option>
-                  <option value="4">4 — SKD / CKD / Lots</option>
-                  <option value="5">5 — Recipient Not Known</option>
-                  <option value="6">6 — For Own Use</option>
-                  <option value="7">7 — Exhibition or Fairs</option>
-                  <option value="8">8 — Line Sales</option>
-                  <option value="9">9 — Sales Return</option>
-                  <option value="10">10 — Others</option>
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-tertiary" />
+            {/* Mock Mode Notice */}
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-200">
+              <strong>Mock Mode:</strong> Generates a realistic{" "}
+              <span className="font-semibold">SAMPLE – NOT VALID FOR MOVEMENT OF GOODS</span>{" "}
+              Form EWB-01 preview from your invoice/challan data. No official GST/NIC API call is made.
+            </div>
+
+            {/* Supply Type & Sub-Supply Type */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="ewb-supply-type" className={LABEL_CLS}>
+                  Supply Type <span className="ml-1 text-red-500">*</span>
+                </label>
+                <div className="relative">
+                  <select
+                    id="ewb-supply-type"
+                    value={supplyType}
+                    onChange={(e) =>
+                      setSupplyType(e.target.value === "INWARD" ? "INWARD" : "OUTWARD")
+                    }
+                    className={`${CONTROL_CLS} appearance-none pr-9`}
+                  >
+                    <option value="OUTWARD">Outward</option>
+                    <option value="INWARD">Inward</option>
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-tertiary" />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="ewb-sub-supply" className={LABEL_CLS}>
+                  Sub-Supply Type / Reason <span className="ml-1 text-red-500">*</span>
+                </label>
+                <div className="relative">
+                  <select
+                    id="ewb-sub-supply"
+                    value={subSupplyType}
+                    onChange={(e) => setSubSupplyType(e.target.value)}
+                    className={`${CONTROL_CLS} appearance-none pr-9`}
+                  >
+                    <option value="1">1 — Supply</option>
+                    <option value="2">2 — Export</option>
+                    <option value="3">3 — Job Work</option>
+                    <option value="4">4 — SKD / CKD / Lots</option>
+                    <option value="5">5 — Recipient Not Known</option>
+                    <option value="6">6 — For Own Use</option>
+                    <option value="7">7 — Sales Return</option>
+                    <option value="8">8 — Others</option>
+                    <option value="10">10 — Line Sales</option>
+                    <option value="12">12 — Exhibition or Fairs</option>
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-tertiary" />
+                </div>
               </div>
             </div>
 
@@ -745,7 +789,7 @@ export function GenerateEwayBillModal({
               disabled={!isFormValid || submitting}
               loading={submitting}
             >
-              Generate E-Way Bill
+              Generate Sample E-Way Bill
             </Button>
           </div>
         </form>

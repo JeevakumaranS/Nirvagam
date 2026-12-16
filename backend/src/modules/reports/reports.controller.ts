@@ -5,6 +5,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthUser } from '@nirvagam/shared';
+import { resolveBranchScope } from '../../common/utils/branch-scope.util';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 
@@ -14,6 +15,13 @@ import { RequirePermissions } from '../../common/decorators/permissions.decorato
 @Controller('reports')
 export class ReportsController {
   constructor(private readonly reportsService: ReportsService) {}
+
+  private resolveReportBranchId(user: AuthUser, requestedBranchId?: string): string | undefined {
+    const scope = resolveBranchScope(user, requestedBranchId);
+    if (scope.hasNoBranchAccess) return '00000000-0000-0000-0000-000000000000';
+    if (scope.isHeadOffice) return requestedBranchId || undefined;
+    return scope.activeBranchId;
+  }
 
   @Get('dashboard')
   @ApiOperation({ summary: 'Real-time financial dashboard KPIs, charts, and operational insights' })
@@ -27,42 +35,49 @@ export class ReportsController {
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
     @Query('granularity') granularity?: string,
+    @Query('branchId') branchId?: string,
   ) {
-    const isBusinessOwner = user.roles?.some((role) =>
-      ['BUSINESS_OWNER', 'SUPER_ADMIN'].includes(role),
+    const scope = resolveBranchScope(user, branchId);
+    return this.reportsService.getDashboardKpis(
+      user.businessId,
+      this.resolveReportBranchId(user, branchId),
+      {
+        period,
+        startDate,
+        endDate,
+        granularity,
+      },
+      scope.isHeadOffice ? undefined : user.id,
     );
-    return this.reportsService.getDashboardKpis(user.businessId, user.branchId, {
-      period,
-      startDate,
-      endDate,
-      granularity,
-    }, isBusinessOwner ? undefined : user.id);
   }
 
   @Get('dataset')
   @RequirePermissions('report:view', 'report:access_reports')
   @ApiOperation({ summary: 'Live tenant data used by operational reports' })
-  async getReportDataset(@CurrentUser() user: AuthUser) {
-    const isBusinessOwner = user.roles?.some((role) =>
-      ['BUSINESS_OWNER', 'SUPER_ADMIN'].includes(role),
-    );
+  async getReportDataset(@CurrentUser() user: AuthUser, @Query('branchId') branchId?: string) {
     return this.reportsService.getReportDataset(
       user.businessId,
-      isBusinessOwner ? undefined : user.branchId,
+      this.resolveReportBranchId(user, branchId),
     );
   }
 
   @Get('alerts')
   @ApiOperation({ summary: 'Live operational alerts: out of stock, low stock, supplier payables, customer credit dues' })
-  async getOperationalAlerts(@CurrentUser() user: AuthUser) {
-    return this.reportsService.getOperationalAlerts(user.businessId, user.branchId);
+  async getOperationalAlerts(@CurrentUser() user: AuthUser, @Query('branchId') branchId?: string) {
+    return this.reportsService.getOperationalAlerts(
+      user.businessId,
+      this.resolveReportBranchId(user, branchId),
+    );
   }
 
   @Get('gst')
   @RequirePermissions('gst_report:view', 'gst_report:access_reports')
   @ApiOperation({ summary: 'GSTR-1 and GSTR-3B tax data breakdown' })
-  async getGstReport(@CurrentUser() user: AuthUser) {
-    return this.reportsService.getGstReport(user.businessId, user.branchId);
+  async getGstReport(@CurrentUser() user: AuthUser, @Query('branchId') branchId?: string) {
+    return this.reportsService.getGstReport(
+      user.businessId,
+      this.resolveReportBranchId(user, branchId),
+    );
   }
 
   @Get('gstr1')
@@ -75,12 +90,9 @@ export class ReportsController {
     @Query('month') month?: string,
     @Query('branchId') branchId?: string,
   ) {
-    const isBusinessOwner = user.roles?.some((role) =>
-      ['BUSINESS_OWNER', 'SUPER_ADMIN'].includes(role),
-    );
     return this.reportsService.getGstr1Data(user.businessId, {
       month,
-      branchId: isBusinessOwner ? branchId || undefined : user.branchId,
+      branchId: this.resolveReportBranchId(user, branchId),
     });
   }
 
@@ -94,12 +106,9 @@ export class ReportsController {
     @Query('month') month?: string,
     @Query('branchId') branchId?: string,
   ) {
-    const isBusinessOwner = user.roles?.some((role) =>
-      ['BUSINESS_OWNER', 'SUPER_ADMIN'].includes(role),
-    );
     return this.reportsService.getGstr3bData(user.businessId, {
       month,
-      branchId: isBusinessOwner ? branchId || undefined : user.branchId,
+      branchId: this.resolveReportBranchId(user, branchId),
     });
   }
 
@@ -142,19 +151,47 @@ export class ReportsController {
     return this.reportsService.cancelEInvoiceIrn(user.businessId, invoiceId, body?.reason);
   }
 
+  @Get('e-compliance/:invoiceId/eway-bills')
+  @RequirePermissions('gst_report:view', 'gst_report:access_reports')
+  @ApiOperation({ summary: 'List generated E-Way Bills (including Sample/Mock records) for a document' })
+  async getEWayBillsForDocument(
+    @CurrentUser() user: AuthUser,
+    @Param('invoiceId') invoiceId: string,
+  ) {
+    return this.reportsService.getEWayBillsForDocument(user.businessId, invoiceId);
+  }
+
+  @Get('e-compliance/eway-bills/:id')
+  @RequirePermissions('gst_report:view', 'gst_report:access_reports')
+  @ApiOperation({ summary: 'Get a single E-Way Bill record by ID' })
+  async getEWayBillById(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+  ) {
+    return this.reportsService.getEWayBillById(user.businessId, id);
+  }
+
   @Post('e-compliance/:invoiceId/eway-bill')
   @RequirePermissions('gst_report:view', 'gst_report:access_reports')
-  @ApiOperation({ summary: 'Generate or record E-Way Bill for a posted sales document' })
+  @ApiOperation({ summary: 'Generate Sample (Mock) or Official E-Way Bill for a posted sales document or delivery challan' })
   async generateEwayBill(
     @CurrentUser() user: AuthUser,
     @Param('invoiceId') invoiceId: string,
     @Body()
     body: {
+      supplyType?: string;
+      subSupplyType?: number;
+      fromPincode?: string;
+      toPincode?: string;
       transportMode?: string;
       distanceKm?: number;
+      vehicleType?: string;
       vehicleNumber?: string;
       transporterId?: string;
       transporterName?: string;
+      transDocNo?: string;
+      transDocDate?: string;
+      generationMode?: 'MOCK' | 'OFFICIAL';
       ewayBillNo?: string;
     },
   ) {
