@@ -354,9 +354,19 @@ export function RecentActivitySection({
 
   const unifiedRows = useMemo<UnifiedActivityRow[]>(() => {
     const byRef = new Map<string, UnifiedActivityRow>();
+    const invoicesByRef = new Map(
+      recentInvoices.map((invoice) => [
+        (invoice.invoiceNumber || invoice.id).trim().toUpperCase(),
+        invoice,
+      ]),
+    );
 
     for (const txn of recentTransactions) {
       const refKey = (txn.reference || txn.id).trim().toUpperCase();
+      const linkedInvoice =
+        classifyFilterGroup(txn.type) === 'SALES'
+          ? invoicesByRef.get(refKey)
+          : undefined;
       byRef.set(refKey, {
         id: `txn-${txn.id}`,
         reference: txn.reference,
@@ -367,7 +377,9 @@ export function RecentActivitySection({
         paymentMethod: (txn.paymentMethod || '—').replaceAll('_', ' '),
         amount: Number(txn.amount || 0),
         status: txn.status,
-        href: txn.moduleHref || '/accounting',
+        href: linkedInvoice
+          ? `/sales/${linkedInvoice.id}`
+          : txn.moduleHref || '/accounting',
       });
     }
 
@@ -531,7 +543,7 @@ export function TopSellingProductsSection({
   return (
     <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-subtle">
       <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-        <h3 className="text-sm font-semibold text-text-primary">{t('topSellingProducts')}</h3>
+        <h3 className="whitespace-nowrap text-sm font-semibold text-text-primary">{t('topSellingProducts')}</h3>
         <Link
           href="/reports/top-products"
           className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline"
@@ -587,7 +599,7 @@ export function LowStockAlertsSection({
   totalCount: number;
   t: Translator;
 }) {
-  const topFive = items.slice(0, 5);
+  const visibleItems = items.slice(0, 4);
 
   return (
     <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-subtle">
@@ -601,7 +613,7 @@ export function LowStockAlertsSection({
           )}
         </div>
         <Link
-          href="/inventory"
+          href="/reports/low-stock"
           className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline"
         >
           View All
@@ -619,10 +631,10 @@ export function LowStockAlertsSection({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {topFive.length === 0 ? (
+          {visibleItems.length === 0 ? (
             <TableEmptyState message={t('noLowStock')} />
           ) : (
-            topFive.map((item) => (
+            visibleItems.map((item) => (
               <TableRow key={item.variantId} className="hover:bg-surface-secondary/30">
                 <TableCell>
                   <p className="font-medium text-text-primary">{item.productName}</p>
