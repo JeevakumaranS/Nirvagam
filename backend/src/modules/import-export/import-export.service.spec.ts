@@ -210,16 +210,19 @@ describe('ImportExportService templates and catalog parsing', () => {
       'business-1',
       'user-1',
       expect.objectContaining({ quantity: 75.75 }),
+      expect.anything(),
     );
     expect(productsMock.stockOperation).toHaveBeenCalledWith(
       'business-1',
       'user-1',
       expect.objectContaining({ quantity: 45.5 }),
+      expect.anything(),
     );
     expect(productsMock.stockOperation).toHaveBeenCalledWith(
       'business-1',
       'user-1',
       expect.objectContaining({ quantity: 18 }),
+      expect.anything(),
     );
   });
 

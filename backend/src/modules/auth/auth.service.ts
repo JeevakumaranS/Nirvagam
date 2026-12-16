@@ -216,6 +216,10 @@ export class AuthService {
         lastName: user.lastName,
         roles,
         permissions: Array.from(permissions),
+        branchId: primaryBranch?.id,
+        isHeadOffice: (user.branchAssignments || []).some((ba) =>
+          Boolean(ba.branch?.isHeadOffice),
+        ),
         mustChangePassword: passwordState[0]?.mustChangePassword ?? false,
       },
       tenant: {
@@ -453,6 +457,7 @@ export class AuthService {
                 id: true,
                 name: true,
                 code: true,
+                isHeadOffice: true,
                 business: { select: { id: true, legalName: true, tradeName: true } },
               },
             },
@@ -478,8 +483,13 @@ export class AuthService {
       FROM users
       WHERE id = ${userId}::uuid;
     `;
+    const isHeadOffice = (user.branchAssignments || []).some((ba) =>
+      Boolean(ba.branch?.isHeadOffice),
+    );
     return {
       ...user,
+      branchId: user.branchAssignments?.[0]?.branch?.id,
+      isHeadOffice,
       permissions,
       mustChangePassword: passwordState[0]?.mustChangePassword ?? false,
       platformAdmin: false,

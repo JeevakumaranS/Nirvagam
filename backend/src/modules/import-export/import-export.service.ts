@@ -371,31 +371,74 @@ export class ImportExportService {
       if (operation === 'movements' && row.type && !['IN', 'OUT'].includes(row.type.toUpperCase())) errors.push({ row: row.__row, sheet: row.__sheet, record: recordLabel, field: 'type', message: 'Type must be IN or OUT' });
     }
     if (operation === 'catalog') {
-      const [existingProducts, existingVariants] = await Promise.all([
-        this.prisma.product.findMany({ where: { businessId: user.businessId }, select: { sku: true } }),
-        this.prisma.productVariant.findMany({ where: { product: { businessId: user.businessId } }, select: { sku: true } }),
+      const [branches, existingProducts, existingVariants] = await Promise.all([
+        this.prisma.branch.findMany({ where: { businessId: user.businessId, isActive: true }, select: { id: true, code: true } }),
+        this.prisma.product.findMany({ where: { businessId: user.businessId }, select: { sku: true, branchId: true } }),
+        this.prisma.productVariant.findMany({ where: { product: { businessId: user.businessId } }, select: { sku: true, branchId: true } }),
       ]);
-      const existingProductSkuSet = new Set(existingProducts.map((item) => item.sku.trim().toLowerCase()));
-      const existingVariantSkuSet = new Set(existingVariants.map((item) => item.sku.trim().toLowerCase()));
+      const branchByCode = new Map((branches || []).map((b) => [b.code.trim().toUpperCase(), b.id]));
+      const resolveRowBranchId = (row: Row): { branchId?: string; error?: string } => {
+        const code = String(row.openingStockBranch || '').trim().toUpperCase();
+        if (user.isHeadOffice === false) {
+          if (!user.branchId) return { error: 'No branch assigned to your account' };
+          if (code && branchByCode.size > 0 && branchByCode.get(code) !== user.branchId) {
+            return { error: `Branch "${code}" is outside your assigned branch` };
+          }
+          return { branchId: user.branchId };
+        }
+        if (code) {
+          const matched = branchByCode.get(code);
+          if (!matched && user.isHeadOffice === true && branchByCode.size > 0) {
+            return { error: `Unknown branch code "${code}"` };
+          }
+          return { branchId: matched || user.branchId || code };
+        }
+        return { branchId: user.branchId || branches?.[0]?.id };
+      };
+      const existingProductSkuSet = new Set(existingProducts.map((item) => `${item.branchId || '*'}:${item.sku.trim().toLowerCase()}`));
+      const existingVariantSkuSet = new Set(existingVariants.map((item) => `${item.branchId || '*'}:${item.sku.trim().toLowerCase()}`));
+      const hasExistingProductSku = (bId: string, sku: string) =>
+        existingProductSkuSet.has(`${bId}:${sku}`) || existingProductSkuSet.has(`*:${sku}`);
+      const hasExistingVariantSku = (bId: string, sku: string) =>
+        existingVariantSkuSet.has(`${bId}:${sku}`) || existingVariantSkuSet.has(`*:${sku}`);
       const seenParentSkus = new Set<string>();
       const seenVariantSkus = new Set<string>();
+      const seenVariantProductTemplates = new Set<string>();
       for (const row of rows) {
         const sku = String(row.sku || '').trim().toLowerCase();
         const variantSku = String(row.variantSku || '').trim().toLowerCase();
+        if (row.__kind === 'variant_product') {
+          if (sku && seenVariantProductTemplates.has(sku)) {
+            row.__skipDuplicate = true;
+            row.__skipReason = `Product SKU "${row.sku}" already exists`;
+          } else if (sku) {
+            seenVariantProductTemplates.add(sku);
+          }
+          continue;
+        }
+        const resolved = resolveRowBranchId(row);
+        if (resolved.error) {
+          errors.push({ row: row.__row, sheet: row.__sheet, record: row.variantSku || row.sku || row.name || `Row ${row.__row}`, field: 'openingStockBranch', message: resolved.error });
+          continue;
+        }
+        const bId = resolved.branchId || '';
+        row.__branchId = bId;
         if (row.__kind !== 'variant' && sku) {
-          if (existingProductSkuSet.has(sku) || existingVariantSkuSet.has(sku) || seenParentSkus.has(sku)) {
+          const scopedKey = `${bId}:${sku}`;
+          if (hasExistingProductSku(bId, sku) || hasExistingVariantSku(bId, sku) || seenParentSkus.has(scopedKey)) {
             row.__skipDuplicate = true;
             row.__skipReason = `Product SKU "${row.sku}" already exists`;
           } else {
-            seenParentSkus.add(sku);
+            seenParentSkus.add(scopedKey);
           }
         }
         if (row.__kind === 'variant') {
-          if (variantSku && (existingVariantSkuSet.has(variantSku) || existingProductSkuSet.has(variantSku) || seenVariantSkus.has(variantSku))) {
+          const scopedVarKey = `${bId}:${variantSku}`;
+          if (variantSku && (hasExistingVariantSku(bId, variantSku) || hasExistingProductSku(bId, variantSku) || seenVariantSkus.has(scopedVarKey))) {
             row.__skipDuplicate = true;
             row.__skipReason = `Variant SKU "${row.variantSku}" already exists`;
           } else if (variantSku) {
-            seenVariantSkus.add(variantSku);
+            seenVariantSkus.add(scopedVarKey);
           }
         }
       }
@@ -504,7 +547,7 @@ export class ImportExportService {
     catch { throw new BadRequestException('The workbook is malformed or unreadable'); }
     const names = workbook.SheetNames.filter((name) => {
       const lower = name.toLowerCase();
-      return !['instructions', 'reference data', 'examples'].includes(lower) && !lower.startsWith('example');
+      return !['instructions', 'reference data', 'examples', 'edge case guide', 'errors'].includes(lower) && !lower.startsWith('example');
     });
     if (!names.length) throw new BadRequestException('The workbook has no readable data worksheet');
     const rows: Row[] = [];
@@ -617,10 +660,24 @@ export class ImportExportService {
     const rows = (validation.rows || []) as Row[];
     try {
       const groups = new Map<string, Row[]>();
+      const variantProductParents = new Map<string, Row>();
+      for (const row of rows) {
+        if (row.__kind === 'variant_product' && row.sku) {
+          variantProductParents.set(String(row.sku).trim().toLowerCase(), row);
+        }
+      }
       for (const row of rows) {
         if (invalid.has(`${row.__sheet || ''}:${row.__row}`)) continue;
         if (row.__skipDuplicate) { if (row.__kind !== 'variant_product') skipped++; continue; }
-        groups.set(row.sku || row.variantSku || '', [...(groups.get(row.sku || row.variantSku || '') || []), row]);
+        if (row.__kind === 'variant_product') continue;
+        const skuKey = row.sku || row.variantSku || '';
+        const groupKey = job.operation === 'catalog' ? `${row.__branchId || user.branchId || ''}:${skuKey}` : skuKey;
+        if (!groups.has(groupKey)) {
+          const parentRow = row.__kind === 'variant' ? variantProductParents.get(String(row.sku || '').trim().toLowerCase()) : undefined;
+          groups.set(groupKey, parentRow ? [parentRow, row] : [row]);
+        } else {
+          groups.get(groupKey)!.push(row);
+        }
       }
       const postOpeningStockByBranch = async (
         valueByBranch: Map<string, number>,
@@ -679,10 +736,10 @@ export class ImportExportService {
         return this.prisma.importExportJob.update({ where: { id }, data: { status: status as any, errorMessage: status === 'FAILED' ? (errors[0]?.message || 'Import failed') : null, processedRows: rows.length, successRows: success, failedRows: failed + invalid.size, result: { errors }, completedAt: new Date() } });
       }
       const catalogOpeningByBranch = new Map<string, number>();
-      const branchScopeWhere = user.isHeadOffice || !user.branchId ? {} : { branchId: user.branchId };
       for (const group of groups.values()) {
+        const targetBranchId = group.find((r) => r.__branchId)?.__branchId || user.branchId;
         const current = await this.prisma.product.findFirst({
-          where: { businessId: user.businessId, ...branchScopeWhere, sku: group[0].sku },
+          where: { businessId: user.businessId, ...(targetBranchId ? { branchId: targetBranchId } : {}), sku: group[0].sku },
           include: { unit: true, taxRate: true, variants: { where: { isActive: true } } },
         });
         const mode = job.mode || 'CREATE_OR_UPDATE';
@@ -736,7 +793,7 @@ export class ImportExportService {
 
           let product: any;
           if (!current) {
-            product = await this.products.create(user.businessId, user.branchId, filteredDto as any, user);
+            product = await this.products.create(user.businessId, targetBranchId, { ...filteredDto, branchId: targetBranchId } as any, user);
           } else if (current.hasVariants && hasNewVariantRows) {
             const existingVariantsDto = current.variants
               .filter((v) => v.combinationKey)

@@ -53,6 +53,24 @@
     min-width: 0;
   }
 
+  .login-page {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    padding: 1.5rem;
+  }
+
+  .login-content {
+    width: 100%;
+    max-width: 28rem;
+  }
+
+  .login-card {
+    width: 100%;
+    max-width: 28rem;
+  }
+
   .dashboard-fluid-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));

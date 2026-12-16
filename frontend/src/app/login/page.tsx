@@ -65,89 +65,90 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center p-4 bg-app-frame">
-      <div className="w-full max-w-sm bg-background border border-border rounded-lg shadow-modal p-6">
-        {/* App Title Header */}
-        <div className="flex flex-col items-center text-center mb-6">
-          <div className="w-9 h-9 rounded bg-accent flex items-center justify-center text-white font-bold text-sm mb-3 shadow-subtle">
-            N
+    <div className="login-page bg-app-frame">
+      <div className="login-content">
+        <div className="login-card bg-background border border-border rounded-lg shadow-modal p-6">
+          {/* App Title Header */}
+          <div className="flex flex-col items-center text-center mb-6">
+            <div className="w-9 h-9 rounded bg-accent flex items-center justify-center text-white font-bold text-sm mb-3 shadow-subtle">
+              N
+            </div>
+            <h1 className="text-lg font-semibold text-text-primary">Sign in to Nirvagam</h1>
+            <p className="text-xs text-text-secondary mt-1">Universal Business Billing & Accounting Platform</p>
           </div>
-          <h1 className="text-lg font-semibold text-text-primary">Sign in to Nirvagam</h1>
-          <p className="text-xs text-text-secondary mt-1">Universal Business Billing & Accounting Platform</p>
-        </div>
 
-        {error && (
-          <div className="mb-4 p-2.5 rounded bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs">
-            {error}
-          </div>
-        )}
-
-        {workspaceSelectionRequired && (
-          <p className="mb-4 rounded border border-accent/20 bg-accent/5 p-2.5 text-xs text-text-secondary">
-            These credentials match more than one workspace. Select the workspace you want to open.
-          </p>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-3.5">
-          <Input
-            label="Email Address"
-            type="email"
-            value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              setError(null);
-              setWorkspaceSelectionRequired(false);
-              setWorkspaces([]);
-              setTenantSlug('');
-            }}
-            placeholder="name@company.com"
-            prefixIcon={<Mail className="w-3.5 h-3.5" />}
-            autoFocus
-          />
-
-          <PasswordInput
-            label="Password"
-            value={password}
-            onChange={(e) => {
-              setPassword(e.target.value);
-              setError(null);
-              setWorkspaceSelectionRequired(false);
-              setWorkspaces([]);
-              setTenantSlug('');
-            }}
-            placeholder="Enter your Nirvagam account password"
-            prefixIcon={<Lock className="w-3.5 h-3.5" />}
-          />
-
-          {workspaceSelectionRequired && (
-            <Select
-              label="Workspace"
-              value={tenantSlug}
-              onChange={(e) => setTenantSlug(e.target.value)}
-              required
-              options={[
-                { value: '', label: 'Choose a workspace' },
-                ...workspaces.map((workspace) => ({
-                  value: workspace.slug,
-                  label: `${workspace.displayName} (${workspace.slug})`,
-                })),
-              ]}
-            />
+          {error && (
+            <div className="mb-4 p-2.5 rounded bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs">
+              {error}
+            </div>
           )}
 
-          <Button type="submit" variant="primary" loading={loading} className="w-full mt-2">
-            {workspaceSelectionRequired ? 'Continue' : 'Sign In'} <ArrowRight className="w-3.5 h-3.5 ml-1" />
-          </Button>
-        </form>
+          {workspaceSelectionRequired && (
+            <p className="mb-4 rounded border border-accent/20 bg-accent/5 p-2.5 text-xs text-text-secondary">
+              These credentials match more than one workspace. Select the workspace you want to open.
+            </p>
+          )}
 
-        <p className="text-center text-xs text-text-tertiary mt-5">
-          New workspaces are created by a platform administrator.
-        </p>
-      </div>
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            <Input
+              label="Email Address"
+              type="email"
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setError(null);
+                setWorkspaceSelectionRequired(false);
+                setWorkspaces([]);
+                setTenantSlug('');
+              }}
+              placeholder="name@company.com"
+              prefixIcon={<Mail className="w-3.5 h-3.5" />}
+              autoFocus
+            />
 
-      <div className="flex items-center gap-2 text-[11px] text-text-tertiary mt-4">
-        <ShieldCheck className="w-3.5 h-3.5" />
-        <span>Enterprise RBAC &amp; Accounting Core</span>
+            <PasswordInput
+              label="Password"
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                setError(null);
+                setWorkspaceSelectionRequired(false);
+                setWorkspaces([]);
+                setTenantSlug('');
+              }}
+              placeholder="Enter your Nirvagam account password"
+              prefixIcon={<Lock className="w-3.5 h-3.5" />}
+            />
+
+            {workspaceSelectionRequired && (
+              <Select
+                label="Workspace"
+                value={tenantSlug}
+                onChange={(e) => setTenantSlug(e.target.value)}
+                required
+                options={[
+                  { value: '', label: 'Choose a workspace' },
+                  ...workspaces.map((workspace) => ({
+                    value: workspace.slug,
+                    label: `${workspace.displayName} (${workspace.slug})`,
+                  })),
+                ]}
+              />
+            )}
+
+            <Button type="submit" variant="primary" loading={loading} className="w-full mt-2">
+              {workspaceSelectionRequired ? 'Continue' : 'Sign In'} <ArrowRight className="w-3.5 h-3.5 ml-1" />
+            </Button>
+          </form>
+
+          <p className="text-center text-xs text-text-tertiary mt-5">
+            New workspaces are created by a platform administrator.
+          </p>
+        </div>
+        <div className="flex items-center justify-center gap-2 text-[11px] text-text-tertiary mt-4">
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span>Enterprise RBAC &amp; Accounting Core</span>
+        </div>
       </div>
     </div>
   );

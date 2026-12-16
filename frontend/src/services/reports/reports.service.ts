@@ -2061,7 +2061,11 @@ export const ReportsService = {
       name: branch.name,
       key: `location_${index}`,
     }));
-    const rows: Array<Record<string, string | number> & { total: number }> = ds.products.map((product) => {
+    const branchFilteredProducts =
+      filters?.branchId && filters.branchId !== 'ALL'
+        ? ds.products.filter((product) => isProductAssignedToBranch(product, filters))
+        : ds.products.filter((product) => product.isActive !== false);
+    const rows: Array<Record<string, string | number> & { total: number }> = branchFilteredProducts.map((product) => {
       const stockByLocation = Object.fromEntries(
         locations.map((location) => [location.key, product.branchStock[location.id] || 0]),
       );
