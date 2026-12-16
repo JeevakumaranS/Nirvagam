@@ -74,7 +74,7 @@ export class PurchaseAttachmentsService {
     return this.prisma.purchaseAttachment.findMany({
       where: {
         businessId: user.businessId,
-        ...(user.branchId ? { branchId: user.branchId } : {}),
+        ...this.core.branchFilter(user),
         documentType: documentType.toUpperCase(),
         documentId,
         isDeleted: false,
@@ -88,7 +88,7 @@ export class PurchaseAttachmentsService {
       where: {
         id,
         businessId: user.businessId,
-        ...(user.branchId ? { branchId: user.branchId } : {}),
+        ...this.core.branchFilter(user),
         isDeleted: false,
       },
     });
@@ -104,7 +104,7 @@ export class PurchaseAttachmentsService {
       where: {
         id,
         businessId: user.businessId,
-        ...(user.branchId ? { branchId: user.branchId } : {}),
+        ...this.core.branchFilter(user),
         isDeleted: false,
       },
     });

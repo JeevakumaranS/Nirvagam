@@ -5,7 +5,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthUser } from '@nirvagam/shared';
-import { resolveBranchScope } from '../../common/utils/branch-scope.util';
+import { resolveBranchScope, requireBranchScope } from '../../common/utils/branch-scope.util';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 
@@ -17,9 +17,11 @@ export class ReportsController {
   constructor(private readonly reportsService: ReportsService) {}
 
   private resolveReportBranchId(user: AuthUser, requestedBranchId?: string): string | undefined {
-    const scope = resolveBranchScope(user, requestedBranchId);
-    if (scope.hasNoBranchAccess) return '00000000-0000-0000-0000-000000000000';
-    if (scope.isHeadOffice) return requestedBranchId || undefined;
+    const scope = requireBranchScope(user, requestedBranchId);
+    if (scope.isHeadOffice) {
+      const cleanReq = requestedBranchId?.trim();
+      return cleanReq && cleanReq !== 'ALL' ? cleanReq : undefined;
+    }
     return scope.activeBranchId;
   }
 
@@ -29,6 +31,7 @@ export class ReportsController {
   @ApiQuery({ name: 'startDate', required: false })
   @ApiQuery({ name: 'endDate', required: false })
   @ApiQuery({ name: 'granularity', required: false, enum: ['daily', 'weekly', 'monthly'] })
+  @ApiQuery({ name: 'branchId', required: false, description: 'Optional branch ID filter (Head Office only)' })
   async getDashboardKpis(
     @CurrentUser() user: AuthUser,
     @Query('period') period?: string,
@@ -37,7 +40,6 @@ export class ReportsController {
     @Query('granularity') granularity?: string,
     @Query('branchId') branchId?: string,
   ) {
-    const scope = resolveBranchScope(user, branchId);
     return this.reportsService.getDashboardKpis(
       user.businessId,
       this.resolveReportBranchId(user, branchId),
@@ -47,7 +49,6 @@ export class ReportsController {
         endDate,
         granularity,
       },
-      scope.isHeadOffice ? undefined : user.id,
     );
   }
 
@@ -120,12 +121,9 @@ export class ReportsController {
     @Query('month') month?: string,
     @Query('branchId') branchId?: string,
   ) {
-    const isBusinessOwner = user.roles?.some((role) =>
-      ['BUSINESS_OWNER', 'SUPER_ADMIN'].includes(role),
-    );
     return this.reportsService.getEComplianceList(user.businessId, {
       month,
-      branchId: isBusinessOwner ? branchId || undefined : user.branchId,
+      branchId: this.resolveReportBranchId(user, branchId),
     });
   }
 
@@ -137,7 +135,7 @@ export class ReportsController {
     @Param('invoiceId') invoiceId: string,
     @Body() body: { irn?: string; ackNo?: string },
   ) {
-    return this.reportsService.generateEInvoiceIrn(user.businessId, invoiceId, body);
+    return this.reportsService.generateEInvoiceIrn(user.businessId, invoiceId, body, this.resolveReportBranchId(user));
   }
 
   @Post('e-compliance/:invoiceId/irn/cancel')
@@ -148,7 +146,7 @@ export class ReportsController {
     @Param('invoiceId') invoiceId: string,
     @Body() body: { reason?: string },
   ) {
-    return this.reportsService.cancelEInvoiceIrn(user.businessId, invoiceId, body?.reason);
+    return this.reportsService.cancelEInvoiceIrn(user.businessId, invoiceId, body?.reason, this.resolveReportBranchId(user));
   }
 
   @Get('e-compliance/:invoiceId/eway-bills')
@@ -158,7 +156,7 @@ export class ReportsController {
     @CurrentUser() user: AuthUser,
     @Param('invoiceId') invoiceId: string,
   ) {
-    return this.reportsService.getEWayBillsForDocument(user.businessId, invoiceId);
+    return this.reportsService.getEWayBillsForDocument(user.businessId, invoiceId, this.resolveReportBranchId(user));
   }
 
   @Get('e-compliance/eway-bills/:id')
@@ -168,7 +166,7 @@ export class ReportsController {
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
   ) {
-    return this.reportsService.getEWayBillById(user.businessId, id);
+    return this.reportsService.getEWayBillById(user.businessId, id, this.resolveReportBranchId(user));
   }
 
   @Post('e-compliance/:invoiceId/eway-bill')
@@ -195,7 +193,7 @@ export class ReportsController {
       ewayBillNo?: string;
     },
   ) {
-    return this.reportsService.generateEwayBill(user.businessId, invoiceId, body);
+    return this.reportsService.generateEwayBill(user.businessId, invoiceId, body, this.resolveReportBranchId(user));
   }
 
   @Post('e-compliance/:invoiceId/eway-bill/cancel')
@@ -206,6 +204,6 @@ export class ReportsController {
     @Param('invoiceId') invoiceId: string,
     @Body() body: { reason?: string },
   ) {
-    return this.reportsService.cancelEwayBill(user.businessId, invoiceId, body?.reason);
+    return this.reportsService.cancelEwayBill(user.businessId, invoiceId, body?.reason, this.resolveReportBranchId(user));
   }
 }

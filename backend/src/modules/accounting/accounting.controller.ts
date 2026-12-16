@@ -13,7 +13,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthUser, PaginationParams, UserRoleName } from '@nirvagam/shared';
-import { resolveBranchScope } from '../../common/utils/branch-scope.util';
+import { requireBranchScope, resolveWriteBranchId } from '../../common/utils/branch-scope.util';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermissions, RequireAccountingPermissions } from '../../common/decorators/permissions.decorator';
 
@@ -25,12 +25,10 @@ export class AccountingController {
   constructor(private readonly accountingService: AccountingService) {}
 
   private branchScopedQuery(user: AuthUser, query: any = {}) {
-    const scope = resolveBranchScope(user, query?.branchId);
-    if (scope.hasNoBranchAccess) {
-      return { ...query, branchId: '00000000-0000-0000-0000-000000000000' };
-    }
+    const scope = requireBranchScope(user, query?.branchId);
     if (scope.isHeadOffice) {
-      return query?.branchId ? { ...query, branchId: query.branchId } : { ...query, branchId: undefined };
+      const clean = typeof query?.branchId === 'string' ? query.branchId.trim() : undefined;
+      return { ...query, branchId: clean && clean !== 'ALL' ? clean : undefined };
     }
     return { ...query, branchId: scope.activeBranchId };
   }
@@ -109,7 +107,8 @@ export class AccountingController {
   @Get('income-invoices/:id/payments')
   @RequirePermissions('sales_invoice:view')
   async getIncomeInvoicePayments(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.accountingService.getIncomeInvoicePayments(user.businessId, id);
+    const scope = requireBranchScope(user);
+    return this.accountingService.getIncomeInvoicePayments(user.businessId, id, scope.isHeadOffice ? undefined : scope.activeBranchId);
   }
 
   @Post('chart-of-accounts')
@@ -183,13 +182,14 @@ export class AccountingController {
   @RequirePermissions('accounting:view')
   @ApiOperation({ summary: 'List posted journal entries with debits and credits' })
   async getJournals(@CurrentUser() user: AuthUser, @Query() query: PaginationParams) {
-    return this.accountingService.getJournals(user.businessId, { ...query, ...(user.branchId ? { branchId: user.branchId } : {}) });
+    return this.accountingService.getJournals(user.businessId, this.branchScopedQuery(user, query));
   }
 
   @Get('journals/:id')
   @RequirePermissions('accounting:view')
   async getJournal(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.accountingService.getJournal(user.businessId, id);
+    const scope = requireBranchScope(user);
+    return this.accountingService.getJournal(user.businessId, id, scope.isHeadOffice ? undefined : scope.activeBranchId);
   }
 
   @Get('audit-history')
@@ -201,19 +201,21 @@ export class AccountingController {
   @Patch('journals/:id')
   @RequirePermissions('accounting:edit')
   async updateDraftJournal(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: CreateJournalDto) {
+    const scope = requireBranchScope(user);
     const requestedStatus = dto.status || 'DRAFT';
     const canApprove = user.permissions.includes('accounting:entry_approve') || user.permissions.includes('accounting:approve') || user.roles.includes('SUPER_ADMIN');
     const settings = await this.accountingService.getAccountingSettings(user.businessId);
     const effectiveDto = requestedStatus === 'POSTED' && settings.approvalRequired && !canApprove
       ? { ...dto, status: 'PENDING_APPROVAL' as const }
       : dto;
-    return this.accountingService.updateDraftJournal(user.businessId, id, effectiveDto, user.id);
+    return this.accountingService.updateDraftJournal(user.businessId, id, effectiveDto, user.id, scope.isHeadOffice ? undefined : scope.activeBranchId);
   }
 
   @Delete('journals/:id')
   @RequireAccountingPermissions('entry_edit')
   async deleteDraftJournal(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.accountingService.deleteDraftJournal(user.businessId, id, user.id);
+    const scope = requireBranchScope(user);
+    return this.accountingService.deleteDraftJournal(user.businessId, id, user.id, scope.isHeadOffice ? undefined : scope.activeBranchId);
   }
 
   @Post('journals')
@@ -223,7 +225,8 @@ export class AccountingController {
     const requestedStatus = dto.status || 'POSTED';
     const canApprove = user.permissions.includes('accounting:entry_approve') || user.permissions.includes('accounting:approve') || user.roles.includes('SUPER_ADMIN');
     const settings = await this.accountingService.getAccountingSettings(user.businessId);
-    const branchScopedDto = { ...dto, branchId: user.branchId || dto.branchId };
+    const branchId = resolveWriteBranchId(user, dto.branchId);
+    const branchScopedDto = { ...dto, branchId };
     const effectiveDto = requestedStatus === 'POSTED' && settings.approvalRequired && !canApprove
       ? { ...branchScopedDto, status: 'PENDING_APPROVAL' as const }
       : branchScopedDto;
@@ -233,13 +236,15 @@ export class AccountingController {
   @Post('journals/:id/approve')
   @RequireAccountingPermissions('entry_approve')
   async approveJournal(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.accountingService.approveJournal(user.businessId, id, user.id);
+    const scope = requireBranchScope(user);
+    return this.accountingService.approveJournal(user.businessId, id, user.id, scope.isHeadOffice ? undefined : scope.activeBranchId);
   }
 
   @Post('journals/:id/reverse')
   @RequireAccountingPermissions('entry_reverse')
   async reverseJournal(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: { reason: string }) {
-    return this.accountingService.reverseJournalById(user.businessId, id, body?.reason || 'Authorized correction', user.id);
+    const scope = requireBranchScope(user);
+    return this.accountingService.reverseJournalById(user.businessId, id, body?.reason || 'Authorized correction', user.id, scope.isHeadOffice ? undefined : scope.activeBranchId);
   }
 
   @Get('trial-balance')
@@ -326,7 +331,8 @@ export class AccountingController {
   @Post('bank-statements')
   @RequirePermissions('accounting:edit')
   async importBankStatement(@CurrentUser() user: AuthUser, @Body() dto: ImportBankStatementDto) {
-    return this.accountingService.importBankStatement(user.businessId, dto, user.id);
+    const branchId = resolveWriteBranchId(user, dto.branchId);
+    return this.accountingService.importBankStatement(user.businessId, { ...dto, branchId }, user.id);
   }
 
   @Get('bank-statements/template')
@@ -343,7 +349,8 @@ export class AccountingController {
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
   async validateBankStatementFile(@CurrentUser() user: AuthUser, @UploadedFile() file: { originalname: string; size: number; buffer: Buffer }, @Body() body: { branchId: string; bankAccountId: string; openingBalance?: string; closingBalance?: string; statementStart?: string; statementEnd?: string }) {
     if (!file) throw new BadRequestException('An .xlsx bank statement file is required');
-    return this.accountingService.validateBankStatementFile(user.businessId, file, user.branchId ? { ...body, branchId: user.branchId } : body);
+    const branchId = resolveWriteBranchId(user, body?.branchId);
+    return this.accountingService.validateBankStatementFile(user.businessId, file, { ...body, branchId });
   }
 
   @Post('bank-statements/import-file')
@@ -351,7 +358,8 @@ export class AccountingController {
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
   async importBankStatementFile(@CurrentUser() user: AuthUser, @UploadedFile() file: { originalname: string; size: number; buffer: Buffer }, @Body() body: { branchId: string; bankAccountId: string; openingBalance?: string; closingBalance?: string; mapping?: string; statementStart?: string; statementEnd?: string }) {
     if (!file) throw new BadRequestException('An Excel bank statement file is required');
-    return this.accountingService.importBankStatementFile(user.businessId, file, user.branchId ? { ...body, branchId: user.branchId } : body, user.id);
+    const branchId = resolveWriteBranchId(user, body?.branchId);
+    return this.accountingService.importBankStatementFile(user.businessId, file, { ...body, branchId }, user.id);
   }
 
   @Post('bank-statement-lines/:id/match')
@@ -463,13 +471,15 @@ export class AccountingController {
     @Body() dto: CreateJournalDto,
   ) {
     this.assertCanEditManualTransactions(user);
-    return this.accountingService.updateExpenseTransaction(user.businessId, id, dto, user.id);
+    const scope = requireBranchScope(user);
+    return this.accountingService.updateExpenseTransaction(user.businessId, id, dto, user.id, scope.isHeadOffice ? undefined : scope.activeBranchId);
   }
 
   @Delete('expense-transactions/:id')
   async deleteExpenseTransaction(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     this.assertCanEditManualTransactions(user);
-    return this.accountingService.deleteExpenseTransaction(user.businessId, id, user.id);
+    const scope = requireBranchScope(user);
+    return this.accountingService.deleteExpenseTransaction(user.businessId, id, user.id, scope.isHeadOffice ? undefined : scope.activeBranchId);
   }
 
   @Patch('income-transactions/:id')
@@ -479,13 +489,15 @@ export class AccountingController {
     @Body() dto: CreateJournalDto,
   ) {
     this.assertCanEditManualTransactions(user);
-    return this.accountingService.updateIncomeTransaction(user.businessId, id, dto, user.id);
+    const scope = requireBranchScope(user);
+    return this.accountingService.updateIncomeTransaction(user.businessId, id, dto, user.id, scope.isHeadOffice ? undefined : scope.activeBranchId);
   }
 
   @Delete('income-transactions/:id')
   async deleteIncomeTransaction(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     this.assertCanEditManualTransactions(user);
-    return this.accountingService.deleteIncomeTransaction(user.businessId, id, user.id);
+    const scope = requireBranchScope(user);
+    return this.accountingService.deleteIncomeTransaction(user.businessId, id, user.id, scope.isHeadOffice ? undefined : scope.activeBranchId);
   }
 
   @Get('recurring-incomes')

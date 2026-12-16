@@ -59,10 +59,13 @@ export class BooksService {
   }
 
   private async resolveBranch(businessId: string, branchId?: string) {
+    if (!branchId) {
+      throw new BadRequestException('Active branch is required');
+    }
     const branch = await this.prisma.branch.findFirst({
       where: {
         businessId,
-        ...(branchId ? { id: branchId } : {}),
+        id: branchId,
         isActive: true,
       },
       include: { business: true },
@@ -930,10 +933,10 @@ export class BooksService {
     });
   }
 
-  async getOpenInvoices(businessId: string, customerId?: string) {
+  async getOpenInvoices(businessId: string, customerId?: string, branchId?: string) {
     return this.prisma.salesInvoice.findMany({
       where: {
-        branch: { businessId },
+        ...(branchId ? { branchId } : { branch: { businessId } }),
         ...(customerId ? { customerId } : {}),
         documentStatus: 'POSTED',
         invoiceType: {
@@ -964,10 +967,11 @@ export class BooksService {
     });
   }
 
-  async getOpenBills(businessId: string, supplierId?: string) {
+  async getOpenBills(businessId: string, supplierId?: string, branchId?: string) {
     const bills = await this.prisma.purchaseInvoice.findMany({
       where: {
         businessId,
+        ...(branchId ? { branchId } : {}),
         ...(supplierId ? { supplierId } : {}),
         isDeleted: false,
         status: { notIn: ['DRAFT', 'CANCELLED', 'PAID'] },
@@ -998,9 +1002,9 @@ export class BooksService {
       .filter((bill: any) => Number(bill.balanceAmount) > 0.005);
   }
 
-  async getVoucherById(businessId: string, id: string) {
+  async getVoucherById(businessId: string, id: string, branchId?: string) {
     const entry = await this.prisma.journalEntry.findFirst({
-      where: { id, businessId },
+      where: { id, businessId, ...(branchId ? { branchId } : {}) },
       include: {
         lines: {
           include: {

@@ -578,9 +578,13 @@ export class ImportExportService {
 
   async jobs(user: AuthUser, page: number, limit: number) {
     const take = Math.min(100, Math.max(1, limit));
+    const where: any = {
+      businessId: user.businessId,
+      ...(user.isHeadOffice ? {} : { createdById: user.id }),
+    };
     const [data, total] = await Promise.all([
-      this.prisma.importExportJob.findMany({ where: { businessId: user.businessId }, orderBy: { createdAt: 'desc' }, skip: (Math.max(1, page) - 1) * take, take }),
-      this.prisma.importExportJob.count({ where: { businessId: user.businessId } }),
+      this.prisma.importExportJob.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (Math.max(1, page) - 1) * take, take }),
+      this.prisma.importExportJob.count({ where }),
     ]);
     return { data, meta: { page, limit: take, total, totalPages: Math.ceil(total / take) } };
   }
@@ -675,9 +679,10 @@ export class ImportExportService {
         return this.prisma.importExportJob.update({ where: { id }, data: { status: status as any, errorMessage: status === 'FAILED' ? (errors[0]?.message || 'Import failed') : null, processedRows: rows.length, successRows: success, failedRows: failed + invalid.size, result: { errors }, completedAt: new Date() } });
       }
       const catalogOpeningByBranch = new Map<string, number>();
+      const branchScopeWhere = user.isHeadOffice || !user.branchId ? {} : { branchId: user.branchId };
       for (const group of groups.values()) {
         const current = await this.prisma.product.findFirst({
-          where: { businessId: user.businessId, sku: group[0].sku },
+          where: { businessId: user.businessId, ...branchScopeWhere, sku: group[0].sku },
           include: { unit: true, taxRate: true, variants: { where: { isActive: true } } },
         });
         const mode = job.mode || 'CREATE_OR_UPDATE';

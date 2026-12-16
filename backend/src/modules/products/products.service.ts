@@ -520,9 +520,22 @@ export class ProductsService {
   }
 
   async findOne(businessId: string, id: string, user?: AuthUser) {
+    const scope = user ? resolveBranchScope(user) : null;
+    const stockBalanceWhere = scope && !scope.isHeadOffice
+      ? buildBranchWhereFilter(scope)
+      : undefined;
     const product = await this.prisma.product.findFirst({
       where: { id, businessId, isActive: true },
-      include: { variants: { include: { stockBalances: true } }, unit: true, taxRate: true, category: true },
+      include: {
+        variants: {
+          include: {
+            stockBalances: stockBalanceWhere ? { where: stockBalanceWhere } : true,
+          },
+        },
+        unit: true,
+        taxRate: true,
+        category: true,
+      },
     });
     if (!product) throw new NotFoundException("Product not found");
     if (user) {
@@ -668,7 +681,7 @@ export class ProductsService {
         const product = await tx.product.create({
           data: {
             businessId,
-            ...(targetBranchId ? { branchId: targetBranchId } : {}),
+            branchId: targetBranchId!,
             unitId,
             taxRateId,
             categoryId: dto.categoryId,
@@ -702,7 +715,7 @@ export class ProductsService {
           standardVariant = await tx.productVariant.create({
             data: {
               productId: product.id,
-              ...(targetBranchId ? { branchId: targetBranchId } : {}),
+              branchId: targetBranchId!,
               name: "Standard",
               sku: dto.sku.trim(),
               barcode: dto.barcode,
@@ -1510,7 +1523,7 @@ export class ProductsService {
         : await tx.productVariant.create({
             data: {
               productId: product.id,
-              ...(product.branchId ? { branchId: product.branchId } : {}),
+              branchId: product.branchId!,
               ...data,
             },
           });
@@ -1993,7 +2006,7 @@ export class ProductsService {
       throw new BadRequestException("Unsupported stock operation");
     return this.prisma.$transaction(async (tx) => {
       if (dto.idempotencyKey) {
-        const existing = await tx.stockMovement.findUnique({ where: { idempotencyKey: dto.idempotencyKey } });
+        const existing = await tx.stockMovement.findFirst({ where: { branchId: effectiveBranchId, idempotencyKey: dto.idempotencyKey } });
         if (existing) return existing;
       }
       const branch = await tx.branch.findFirst({

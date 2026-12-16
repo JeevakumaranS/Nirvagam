@@ -33,17 +33,15 @@ export class ProductsController {
     return this.productsService.findAll(user.businessId, query, undefined, user);
   }
 
-  @Get(':id')
-  @RequireInventoryPermissions('access_inventory')
-  @ApiOperation({ summary: 'Get a single product by ID' })
-  async findOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.productsService.findOne(user.businessId, id, user);
-  }
-
   private resolveScopedBranchId(user: AuthUser, requestedBranchId?: string): string | undefined {
     const scope = resolveBranchScope(user, requestedBranchId);
-    if (scope.hasNoBranchAccess) return '00000000-0000-0000-0000-000000000000';
-    if (scope.isHeadOffice) return requestedBranchId || undefined;
+    if (scope.hasNoBranchAccess) {
+      throw new ForbiddenException('No branch is assigned to your account. Contact your administrator.');
+    }
+    if (scope.isHeadOffice) {
+      const clean = requestedBranchId?.trim();
+      return clean && clean !== 'ALL' ? clean : undefined;
+    }
     return scope.activeBranchId;
   }
 
@@ -52,6 +50,13 @@ export class ProductsController {
   async posCatalog(@CurrentUser() user: AuthUser, @Query() query: PaginationParams & { branchId?: string }) {
     const branchId = this.resolveScopedBranchId(user, query.branchId);
     return this.productsService.findAll(user.businessId, query, branchId, user);
+  }
+
+  @Get(':id')
+  @RequireInventoryPermissions('access_inventory')
+  @ApiOperation({ summary: 'Get a single product by ID' })
+  async findOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.productsService.findOne(user.businessId, id, user);
   }
 
   @Post()

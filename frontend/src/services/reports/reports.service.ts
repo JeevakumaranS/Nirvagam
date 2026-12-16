@@ -2045,9 +2045,18 @@ export const ReportsService = {
     };
   },
 
-  getLocationStock(): ReportResult {
+  getLocationStock(filters?: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
-    const locations = ds.branches.map((branch, index) => ({
+    const scopedBranches = ds.branches.filter((branch) => {
+      if (filters?.allowedBranchIds?.length && !filters.allowedBranchIds.includes(branch.id)) {
+        return false;
+      }
+      if (filters?.branchId && filters.branchId !== 'ALL' && branch.id !== filters.branchId) {
+        return false;
+      }
+      return true;
+    });
+    const locations = scopedBranches.map((branch, index) => ({
       id: branch.id,
       name: branch.name,
       key: `location_${index}`,
@@ -2478,7 +2487,7 @@ export const ReportsService = {
       case 'stock-movement': return this.getStockMovement(filters);
       case 'low-stock': return this.getLowStock(filters);
       case 'expiry-stock': return this.getExpiryStock(filters);
-      case 'location-stock': return this.getLocationStock();
+      case 'location-stock': return this.getLocationStock(filters);
       case 'dead-stock': return this.getDeadStock(filters);
       case 'tax-report': return this.getTaxReport(filters);
       case 'cashier-sales': return this.getCashierSales(filters);

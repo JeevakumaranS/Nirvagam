@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 import { resolvePresetRange } from '@/services/reports/date-utils';
 import { REPORT_REGISTRY } from '@/services/reports/report-registry';
 import { ReportsService } from '@/services/reports/reports.service';
@@ -19,6 +20,9 @@ export default function DynamicReportPage() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const { user, activeBusiness } = useAuth();
+  const isHeadOffice = Boolean(user?.isHeadOffice);
+  const lockedBranchId = !isHeadOffice ? activeBusiness?.branchId || user?.branchId || '' : undefined;
   const reportId = params?.reportId || 'sales-summary';
 
   const meta = useMemo(
@@ -54,6 +58,16 @@ export default function DynamicReportPage() {
       deadStockDays,
     };
   });
+
+  useEffect(() => {
+    if (!isHeadOffice && lockedBranchId && filters.branchId !== lockedBranchId) {
+      setFilters((current) => ({
+        ...current,
+        branchId: lockedBranchId,
+        allowedBranchIds: [lockedBranchId],
+      }));
+    }
+  }, [isHeadOffice, lockedBranchId, filters.branchId]);
 
   useEffect(() => {
     const next = new URLSearchParams();
@@ -107,7 +121,7 @@ export default function DynamicReportPage() {
           branches: branches.map((branch) => ({ ...branch, warehouseName: '' })),
         };
       }
-      setReportDataset(dataset);
+      setReportDataset(dataset, filters.branchId || 'ALL');
       const nextMeta = ReportsService.getMeta();
       setDataMeta(nextMeta);
       setFilters((current) => ({
@@ -148,13 +162,17 @@ export default function DynamicReportPage() {
     if (!meta || datasetVersion === 0) return;
     setLoading(true);
     const timer = setTimeout(() => {
-      const nextResult = ReportsService.runReport(meta.id, filters);
+      const scopedFilters: ReportFilterState =
+        !isHeadOffice && lockedBranchId
+          ? { ...filters, branchId: lockedBranchId, allowedBranchIds: [lockedBranchId] }
+          : filters;
+      const nextResult = ReportsService.runReport(meta.id, scopedFilters);
       setResult(nextResult);
       setLastGenerated(new Date().toLocaleString());
       setLoading(false);
     }, 120);
     return () => clearTimeout(timer);
-  }, [meta, filters, datasetVersion]);
+  }, [meta, filters, datasetVersion, isHeadOffice, lockedBranchId]);
 
   useEffect(() => {
     return loadReport();

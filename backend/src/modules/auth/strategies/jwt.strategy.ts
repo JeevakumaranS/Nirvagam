@@ -132,14 +132,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       (ba: any) => ba.branch?.isActive !== false,
     );
     const allowedBranchIds = activeAssignments.map((ba: any) => ba.branchId);
-    const isHeadOffice =
-      roles.some((r) => ['BUSINESS_OWNER', 'BUSINESS_ADMIN'].includes(r)) ||
-      activeAssignments.some((ba: any) => Boolean(ba.branch?.isHeadOffice));
+    const isHeadOffice = activeAssignments.some((ba: any) =>
+      Boolean(ba.branch?.isHeadOffice),
+    );
 
     const defaultAssignment = activeAssignments.find((ba: any) => ba.isDefault);
-    const defaultBranchId = isHeadOffice
-      ? defaultAssignment?.branchId || allowedBranchIds[0] || payload.branchId
-      : defaultAssignment?.branchId || allowedBranchIds[0];
+    const defaultBranchId = defaultAssignment?.branchId || allowedBranchIds[0];
 
     const passwordState = await tenantPrisma.$queryRaw<Array<{ mustChangePassword: boolean }>>`
       SELECT must_change_password AS "mustChangePassword"

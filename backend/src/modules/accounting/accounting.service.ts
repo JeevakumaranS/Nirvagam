@@ -126,7 +126,10 @@ export class AccountingService {
    * by legacy entries or another journal source.
    */
   private async nextJournalNumber(tx: any, businessId: string, branchId?: string, date = new Date(), prefix = 'JRN-MANUAL-') {
-    await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', `accounting-journal:${businessId}`);
+    if (!branchId) {
+      throw new BadRequestException('A branch is required for journal numbering');
+    }
+    await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', `accounting-journal:${businessId}:${branchId}`);
     const documentType =
       prefix === 'JRN-MANUAL-'
         ? 'JRN'
@@ -135,7 +138,7 @@ export class AccountingService {
           : 'JRN-REVERSAL';
     const currentYear = date.getUTCFullYear();
     const series = await tx.documentNumberSeries.findFirst({
-      where: { businessId, branchId: branchId || null, documentType, isActive: true },
+      where: { businessId, branchId, documentType, isActive: true },
     });
     const seriesPrefix = series?.prefix || prefix;
     const padding = series?.padding || 6;
@@ -165,7 +168,7 @@ export class AccountingService {
       const created = await tx.documentNumberSeries.create({
         data: {
           businessId,
-          branchId: branchId || null,
+          branchId,
           documentType,
           prefix,
           currentNumber: next + 1,
@@ -325,9 +328,12 @@ export class AccountingService {
         );
       }
       await this.assertAccountParent(tx, businessId, dto.parentId, dto.group);
+      const targetBranchId = (dto as any).branchId || (await tx.branch.findFirst({ where: { businessId, isActive: true }, orderBy: [{ isHeadOffice: 'desc' }, { createdAt: 'asc' }], select: { id: true } }))?.id;
+      if (!targetBranchId) throw new BadRequestException('An active branch is required');
       const account = await tx.chartOfAccount.create({
         data: {
           businessId,
+          branchId: targetBranchId,
           code,
           name: dto.name.trim(),
           group: dto.group,
@@ -405,9 +411,12 @@ export class AccountingService {
       let nextCode = largestCode + 10;
       while (usedCodes.has(String(nextCode))) nextCode += 10;
 
+      const targetBranchId = (await tx.branch.findFirst({ where: { businessId, isActive: true }, orderBy: [{ isHeadOffice: 'desc' }, { createdAt: 'asc' }], select: { id: true } }))?.id;
+      if (!targetBranchId) throw new BadRequestException('An active branch is required');
       const account = await tx.chartOfAccount.create({
         data: {
           businessId,
+          branchId: targetBranchId,
           code: String(nextCode),
           name: categoryName,
           description: categoryDescription,
@@ -484,9 +493,9 @@ export class AccountingService {
     }));
   }
 
-  async getIncomeInvoicePayments(businessId: string, invoiceId: string) {
+  async getIncomeInvoicePayments(businessId: string, invoiceId: string, branchId?: string) {
     const invoice = await this.prisma.salesInvoice.findFirst({
-      where: { id: invoiceId, branch: { businessId } },
+      where: { id: invoiceId, ...(branchId ? { branchId } : { branch: { businessId } }) },
       select: { id: true },
     });
     if (!invoice) throw new NotFoundException('Income invoice not found');
@@ -541,12 +550,15 @@ export class AccountingService {
       );
       let nextCode = 4100;
 
+      const targetBranchId = (await tx.branch.findFirst({ where: { businessId, isActive: true }, orderBy: [{ isHeadOffice: 'desc' }, { createdAt: 'asc' }], select: { id: true } }))?.id;
+      if (!targetBranchId) throw new BadRequestException('An active branch is required');
       for (const name of ['Sales Revenue', 'Service Income', 'Other Income']) {
         if (usedNames.has(name.toLowerCase())) continue;
         while (usedCodes.has(String(nextCode))) nextCode += 10;
         const account = await tx.chartOfAccount.create({
           data: {
             businessId,
+            branchId: targetBranchId,
             code: String(nextCode),
             name,
             group: 'INCOME',
@@ -599,9 +611,12 @@ export class AccountingService {
       let nextCode = 4100;
       while (usedCodes.has(String(nextCode))) nextCode += 10;
 
+      const targetBranchId = (await tx.branch.findFirst({ where: { businessId, isActive: true }, orderBy: [{ isHeadOffice: 'desc' }, { createdAt: 'asc' }], select: { id: true } }))?.id;
+      if (!targetBranchId) throw new BadRequestException('An active branch is required');
       const account = await tx.chartOfAccount.create({
         data: {
           businessId,
+          branchId: targetBranchId,
           code: String(nextCode),
           name: categoryName,
           description: categoryDescription,
@@ -1622,9 +1637,11 @@ export class AccountingService {
   async getChartOfAccounts(businessId: string, query: any = {}) {
     const to = query.to ? this.queryDate(query.to, true) : undefined;
     const from = query.from ? this.queryDate(query.from) : undefined;
+    const branchFilter = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const accounts = await this.prisma.chartOfAccount.findMany({
       where: {
         businessId,
+        ...branchFilter,
         AND: [
           { OR: [{ systemKey: null }, { systemKey: { not: 'INPUT_VAT' } }] },
           { code: { not: '1054' } },
@@ -1733,12 +1750,12 @@ export class AccountingService {
     };
   }
 
-  async getJournal(businessId: string, id: string) {
+  async getJournal(businessId: string, id: string, branchId?: string) {
     const journal = await this.prisma.journalEntry.findFirst({
-      where: { id, businessId },
+      where: { id, businessId, ...(branchId ? { branchId } : {}) },
       include: { lines: { include: { account: true } }, branch: true, reversals: true },
     });
-    if (!journal) throw new BadRequestException('Journal entry not found');
+    if (!journal) throw new NotFoundException('Journal entry not found');
     return journal;
   }
 
@@ -1764,13 +1781,13 @@ export class AccountingService {
     return { data: entries, meta: { total, page, limit, totalPages, hasNextPage: page < totalPages, hasPrevPage: page > 1 } };
   }
 
-  async reverseJournalById(businessId: string, id: string, reason: string, actorId?: string) {
+  async reverseJournalById(businessId: string, id: string, reason: string, actorId?: string, branchId?: string) {
     if (!reason?.trim()) throw new BadRequestException('A reversal reason is required');
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', `accounting-reversal:${businessId}:${id}`);
-      const original = await tx.journalEntry.findFirst({ where: { id, businessId }, select: { entryNumber: true } });
-      if (!original) throw new BadRequestException('Journal entry not found');
-      const source = await tx.journalEntry.findFirst({ where: { id, businessId }, select: { branchId: true, date: true } });
+      const original = await tx.journalEntry.findFirst({ where: { id, businessId, ...(branchId ? { branchId } : {}) }, select: { entryNumber: true } });
+      if (!original) throw new NotFoundException('Journal entry not found');
+      const source = await tx.journalEntry.findFirst({ where: { id, businessId, ...(branchId ? { branchId } : {}) }, select: { branchId: true, date: true } });
       const entryNumber = await this.nextJournalNumber(tx, businessId, source?.branchId || undefined, new Date(), 'JRN-REVERSAL-');
       return this.reverseJournal(tx, businessId, id, entryNumber, reason.trim(), source?.branchId || undefined, actorId);
     });
@@ -1787,10 +1804,12 @@ export class AccountingService {
       await this.assertManualControlParties(tx, businessId, dto.lines);
       await this.assertVoucherSemantics(tx, businessId, dto.sourceType, dto.lines);
 
-      if (dto.branchId) {
-        const branch = await tx.branch.findFirst({ where: { id: dto.branchId, businessId, isActive: true } });
-        if (!branch) throw new BadRequestException('Branch does not belong to this business');
+      if (!dto.branchId) {
+        throw new BadRequestException('A branch is required for journal entries');
       }
+      const branch = await tx.branch.findFirst({ where: { id: dto.branchId, businessId, isActive: true } });
+      if (!branch) throw new BadRequestException('Branch does not belong to this business');
+      const requiredBranchId = dto.branchId;
       if (dto.idempotencyKey) {
         const existing = await tx.journalEntry.findFirst({ where: { businessId, idempotencyKey: dto.idempotencyKey } });
         if (existing) return existing;
@@ -1808,7 +1827,7 @@ export class AccountingService {
           date,
           narration: dto.narration.trim(),
           reference: dto.reference?.trim() || null,
-          branchId: dto.branchId || null,
+          branchId: requiredBranchId,
           sourceType: dto.sourceType || 'MANUAL_JOURNAL',
           sourceId: dto.sourceId || null,
           idempotencyKey: dto.idempotencyKey || null,
@@ -1834,10 +1853,11 @@ export class AccountingService {
     });
   }
 
-  async updateDraftJournal(businessId: string, id: string, dto: CreateJournalDto, actorId?: string) {
+  async updateDraftJournal(businessId: string, id: string, dto: CreateJournalDto, actorId?: string, branchId?: string) {
     return this.prisma.$transaction(async (tx) => {
-      const existing = await tx.journalEntry.findFirst({ where: { id, businessId, status: 'DRAFT' } });
-      if (!existing) throw new BadRequestException('Only an existing draft journal can be edited');
+      const existing = await tx.journalEntry.findFirst({ where: { id, businessId, ...(branchId ? { branchId } : {}) } });
+      if (!existing) throw new NotFoundException('Journal entry not found');
+      if (existing.status !== 'DRAFT') throw new BadRequestException('Only an existing draft journal can be edited');
       this.validateLines(dto.lines);
       const date = dto.date ? new Date(dto.date) : existing.date;
       if (Number.isNaN(date.getTime())) throw new BadRequestException('A valid journal date is required');
@@ -1846,10 +1866,12 @@ export class AccountingService {
       await this.assertAccounts(tx, businessId, dto.lines);
       await this.assertManualControlParties(tx, businessId, dto.lines);
       await this.assertVoucherSemantics(tx, businessId, dto.sourceType, dto.lines);
-      if (dto.branchId) {
-        const branch = await tx.branch.findFirst({ where: { id: dto.branchId, businessId, isActive: true } });
-        if (!branch) throw new BadRequestException('Branch does not belong to this business');
+      if (!dto.branchId) {
+        throw new BadRequestException('A branch is required for journal entries');
       }
+      const branch = await tx.branch.findFirst({ where: { id: dto.branchId, businessId, isActive: true } });
+      if (!branch) throw new BadRequestException('Branch does not belong to this business');
+      const requiredBranchId = dto.branchId;
       const nextStatus = dto.status === 'POSTED' ? 'POSTED' : dto.status === 'PENDING_APPROVAL' ? 'PENDING_APPROVAL' : 'DRAFT';
       await tx.journalEntry.update({
         where: { id },
@@ -1858,7 +1880,7 @@ export class AccountingService {
           financialYearId: accountingContext.financialYear?.id || (dto as any).financialYearId || (existing as any).financialYearId || null,
           narration: dto.narration.trim(),
           reference: dto.reference?.trim() || null,
-          branchId: dto.branchId || null,
+          branchId: dto.branchId || existing.branchId,
           sourceType: dto.sourceType || 'MANUAL_JOURNAL',
           sourceId: dto.sourceId || null,
           status: nextStatus,
@@ -1874,14 +1896,15 @@ export class AccountingService {
     });
   }
 
-  async approveJournal(businessId: string, id: string, approvedById: string) {
+  async approveJournal(businessId: string, id: string, approvedById: string, branchId?: string) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', `accounting-approval:${businessId}:${id}`);
       const journal = await tx.journalEntry.findFirst({
-        where: { id, businessId, status: 'PENDING_APPROVAL' },
+        where: { id, businessId, ...(branchId ? { branchId } : {}) },
         include: { lines: true },
       });
-      if (!journal) throw new BadRequestException('Only a journal pending approval can be posted');
+      if (!journal) throw new NotFoundException('Journal entry not found');
+      if (journal.status !== 'PENDING_APPROVAL') throw new BadRequestException('Only a journal pending approval can be posted');
       await this.assertManualPostingDate(tx, businessId, journal.date);
       const accountingContext = await this.assertOpenFiscalPeriod(tx, businessId, journal.date, journal.financialYearId || undefined);
       this.validateLines(journal.lines.map((line: any) => ({ accountId: line.accountId, debit: line.debit, credit: line.credit })));
@@ -1897,10 +1920,11 @@ export class AccountingService {
     });
   }
 
-  async deleteDraftJournal(businessId: string, id: string, actorId?: string) {
+  async deleteDraftJournal(businessId: string, id: string, actorId?: string, branchId?: string) {
     return this.prisma.$transaction(async (tx) => {
-      const draft = await tx.journalEntry.findFirst({ where: { id, businessId, status: 'DRAFT' }, select: { id: true, entryNumber: true } });
-      if (!draft) throw new BadRequestException('Only draft journals can be deleted');
+      const draft = await tx.journalEntry.findFirst({ where: { id, businessId, ...(branchId ? { branchId } : {}) }, select: { id: true, entryNumber: true, status: true } });
+      if (!draft) throw new NotFoundException('Journal entry not found');
+      if (draft.status !== 'DRAFT') throw new BadRequestException('Only draft journals can be deleted');
       await tx.journalEntry.delete({ where: { id: draft.id } });
       await this.recordAudit(tx, businessId, 'DELETE_DRAFT', draft.id, actorId, { entryNumber: draft.entryNumber });
       return { deleted: true };
@@ -2473,7 +2497,7 @@ export class AccountingService {
     const { from, to: asOf } = await this.reportDates(businessId, query);
     const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const accounts = await this.prisma.chartOfAccount.findMany({
-      where: { businessId },
+      where: { businessId, ...branch },
       include: { journalLines: { where: { journalEntry: { businessId, status: 'POSTED', OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }], ...branch, date: { lte: asOf } } }, select: { debit: true, credit: true } } },
       orderBy: { code: 'asc' },
     });
@@ -2511,7 +2535,7 @@ export class AccountingService {
     const { from, to } = await this.reportDates(businessId, query);
     const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const [cashAccounts, settings] = await Promise.all([
-      this.prisma.chartOfAccount.findMany({ where: { businessId, OR: [{ isCash: true }, { isBank: true }] }, select: { id: true, group: true } }),
+      this.prisma.chartOfAccount.findMany({ where: { businessId, ...branch, OR: [{ isCash: true }, { isBank: true }] }, select: { id: true, group: true } }),
       this.prisma.accountingSettings.findUnique({ where: { businessId }, select: { cashFlowClassifications: true } }),
     ]);
     const configuredClassifications = (settings?.cashFlowClassifications || {}) as Record<string, string>;
@@ -2915,7 +2939,7 @@ export class AccountingService {
     const to = query.to as Date;
     const branch = query.branchId ? { branchId: query.branchId } : {};
     const accounts = await this.prisma.chartOfAccount.findMany({
-      where: { businessId },
+      where: { businessId, ...branch },
       include: { journalLines: { where: { journalEntry: { businessId, status: 'POSTED', ...branch, date: { lte: to } } }, select: { debit: true, credit: true } } },
     });
     const balances = accounts.map((account) => {
@@ -3006,7 +3030,7 @@ export class AccountingService {
     const { from, to } = await this.reportDates(businessId, query);
     const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const accounts = await this.prisma.chartOfAccount.findMany({
-      where: { businessId },
+      where: { businessId, ...branch },
       include: { journalLines: { where: { journalEntry: { businessId, status: 'POSTED', OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }], ...branch, date: { lte: to } }, }, select: { debit: true, credit: true, journalEntry: { select: { date: true } } } } },
       orderBy: { code: 'asc' },
     });
@@ -3144,9 +3168,10 @@ export class AccountingService {
     businessId: string,
     id: string,
     kind: 'EXPENSE' | 'INCOME',
+    branchId?: string,
   ) {
     const existing = await tx.journalEntry.findFirst({
-      where: { id, businessId },
+      where: { id, businessId, ...(branchId ? { branchId } : {}) },
       include: {
         lines: { include: { account: true } },
         salesInvoices: { select: { id: true } },
@@ -3155,7 +3180,7 @@ export class AccountingService {
         openingBalanceBatch: { select: { id: true } },
       },
     });
-    if (!existing) throw new BadRequestException('Transaction not found');
+    if (!existing) throw new NotFoundException('Transaction not found');
     if (existing.status !== 'POSTED' || existing.sourceType !== 'MANUAL_JOURNAL') {
       throw new BadRequestException('Only posted manual transactions can be changed here');
     }
@@ -3181,9 +3206,9 @@ export class AccountingService {
     return existing;
   }
 
-  async updateExpenseTransaction(businessId: string, id: string, dto: CreateJournalDto, actorId?: string) {
+  async updateExpenseTransaction(businessId: string, id: string, dto: CreateJournalDto, actorId?: string, branchId?: string) {
     return this.prisma.$transaction(async (tx) => {
-      const existing = await this.findEditableManualTransaction(tx, businessId, id, 'EXPENSE');
+      const existing = await this.findEditableManualTransaction(tx, businessId, id, 'EXPENSE', branchId);
       const date = dto.date ? new Date(dto.date) : existing.date;
       if (Number.isNaN(date.getTime())) throw new BadRequestException('A valid date is required');
       await this.assertOpenFiscalPeriod(tx, businessId, date);
@@ -3215,9 +3240,9 @@ export class AccountingService {
     });
   }
 
-  async deleteExpenseTransaction(businessId: string, id: string, actorId?: string) {
+  async deleteExpenseTransaction(businessId: string, id: string, actorId?: string, branchId?: string) {
     return this.prisma.$transaction(async (tx) => {
-      const existing = await this.findEditableManualTransaction(tx, businessId, id, 'EXPENSE');
+      const existing = await this.findEditableManualTransaction(tx, businessId, id, 'EXPENSE', branchId);
       await tx.journalLine.deleteMany({ where: { journalEntryId: id } });
       await tx.journalEntry.delete({ where: { id } });
       await this.recordAudit(tx, businessId, 'DELETE_EXPENSE', id, actorId, { entryNumber: existing.entryNumber });
@@ -3225,9 +3250,9 @@ export class AccountingService {
     });
   }
 
-  async updateIncomeTransaction(businessId: string, id: string, dto: CreateJournalDto, actorId?: string) {
+  async updateIncomeTransaction(businessId: string, id: string, dto: CreateJournalDto, actorId?: string, branchId?: string) {
     return this.prisma.$transaction(async (tx) => {
-      const existing = await this.findEditableManualTransaction(tx, businessId, id, 'INCOME');
+      const existing = await this.findEditableManualTransaction(tx, businessId, id, 'INCOME', branchId);
       const date = dto.date ? new Date(dto.date) : existing.date;
       if (Number.isNaN(date.getTime())) throw new BadRequestException('A valid date is required');
       await this.assertOpenFiscalPeriod(tx, businessId, date);
@@ -3259,9 +3284,9 @@ export class AccountingService {
     });
   }
 
-  async deleteIncomeTransaction(businessId: string, id: string, actorId?: string) {
+  async deleteIncomeTransaction(businessId: string, id: string, actorId?: string, branchId?: string) {
     return this.prisma.$transaction(async (tx) => {
-      const existing = await this.findEditableManualTransaction(tx, businessId, id, 'INCOME');
+      const existing = await this.findEditableManualTransaction(tx, businessId, id, 'INCOME', branchId);
       await tx.journalLine.deleteMany({ where: { journalEntryId: id } });
       await tx.journalEntry.delete({ where: { id } });
       await this.recordAudit(tx, businessId, 'DELETE_INCOME', id, actorId, { entryNumber: existing.entryNumber });

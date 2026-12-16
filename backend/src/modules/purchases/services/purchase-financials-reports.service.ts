@@ -1,9 +1,19 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { PurchaseCoreService } from './purchase-core.service';
+import { buildBranchWhereFilter, requireBranchScope } from '../../../common/utils/branch-scope.util';
 
 @Injectable()
 export class PurchaseFinancialsReportsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly core?: PurchaseCoreService,
+  ) {}
+
+  private branchWhere(user: any): Record<string, any> {
+    if (this.core) return this.branchWhere(user);
+    return user ? buildBranchWhereFilter(requireBranchScope(user)) : {};
+  }
 
   /* -------------------------------------------------------------------------- */
   /*                     SUPPLIER SELECTION & LAST PRICE                        */
@@ -13,6 +23,7 @@ export class PurchaseFinancialsReportsService {
     const suppliers = await this.prisma.supplier.findMany({
       where: {
         businessId: user.businessId,
+        ...this.branchWhere(user),
         isActive: true,
         ...(query.search
           ? {
@@ -86,7 +97,7 @@ export class PurchaseFinancialsReportsService {
     let doc: any = null;
     if (documentType === 'PO') {
       doc = await this.prisma.purchaseOrder.findFirst({
-        where: { id, businessId: user.businessId },
+        where: { id, businessId: user.businessId, ...this.branchWhere(user) },
         select: {
           id: true,
           chainId: true,
@@ -120,7 +131,7 @@ export class PurchaseFinancialsReportsService {
       });
     } else if (documentType === 'GRN') {
       doc = await this.prisma.grn.findFirst({
-        where: { id, businessId: user.businessId },
+        where: { id, businessId: user.businessId, ...this.branchWhere(user) },
         select: {
           id: true,
           chainId: true,
@@ -162,7 +173,7 @@ export class PurchaseFinancialsReportsService {
       });
     } else if (documentType === 'INVOICE') {
       doc = await this.prisma.purchaseInvoice.findFirst({
-        where: { id, businessId: user.businessId },
+        where: { id, businessId: user.businessId, ...this.branchWhere(user) },
         select: {
           id: true,
           chainId: true,
@@ -310,13 +321,14 @@ export class PurchaseFinancialsReportsService {
    * sharing a common chainId.
    */
   async getChain(user: any, chainId: string) {
+    const bf = this.branchWhere(user);
     const [purchaseRequest, purchaseOrders, grns, invoices] = await Promise.all([
       this.prisma.purchaseRequest.findFirst({
-        where: { chainId, businessId: user.businessId, isDeleted: false },
+        where: { chainId, businessId: user.businessId, ...bf, isDeleted: false },
         select: { id: true, chainId: true, requestNumber: true, docNo: true, requestDate: true, status: true },
       }),
       this.prisma.purchaseOrder.findMany({
-        where: { chainId, businessId: user.businessId, isDeleted: false },
+        where: { chainId, businessId: user.businessId, ...bf, isDeleted: false },
         select: {
           id: true,
           chainId: true,
@@ -330,7 +342,7 @@ export class PurchaseFinancialsReportsService {
         orderBy: { createdAt: 'asc' },
       }),
       this.prisma.grn.findMany({
-        where: { chainId, businessId: user.businessId, isDeleted: false },
+        where: { chainId, businessId: user.businessId, ...bf, isDeleted: false },
         select: {
           id: true,
           chainId: true,

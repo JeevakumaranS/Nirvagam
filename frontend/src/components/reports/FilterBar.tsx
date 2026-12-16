@@ -16,6 +16,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+import { useAuth } from '@/lib/auth-context';
 import { resolvePresetRange } from '@/services/reports/date-utils';
 import {
   AccountRecord,
@@ -241,12 +242,23 @@ export function FilterBar({
   const showValuation = reportId === 'stock-valuation';
   const showDeadStockDays = reportId === 'dead-stock';
 
+  const { user, activeBusiness } = useAuth();
+  const isHeadOffice = Boolean(user?.isHeadOffice);
+  const lockedBranchId = !isHeadOffice
+    ? activeBusiness?.branchId || user?.branchId || branches[0]?.id || ''
+    : undefined;
+  const lockedBranchName =
+    activeBusiness?.branchName ||
+    branches.find((b) => b.id === lockedBranchId)?.name ||
+    'Assigned Branch';
+
   const defaultPeriod: PeriodGranularity =
     reportId === 'purchase-summary' ? 'MONTHLY' : 'DAILY';
 
   const isModified = useMemo(() => {
     if (filters.preset !== 'THIS_FY') return true;
-    if (filters.branchId !== 'ALL') return true;
+    const defaultBranchId = isHeadOffice ? 'ALL' : lockedBranchId || 'ALL';
+    if (filters.branchId !== defaultBranchId) return true;
     if (showPeriod && (filters.period || 'DAILY') !== defaultPeriod) return true;
     if (showTopBottom && (filters.topBottom || 'ALL') !== 'ALL') return true;
     if (showAccount && (filters.accountId || 'acc-4000') !== 'acc-4000') return true;
@@ -272,7 +284,7 @@ export function FilterBar({
     onChange({
       preset: 'THIS_FY',
       ...range,
-      branchId: 'ALL',
+      branchId: !isHeadOffice && lockedBranchId ? lockedBranchId : 'ALL',
       period: defaultPeriod,
       topBottom: 'ALL',
       accountId: accounts[0]?.id || 'acc-4000',
@@ -311,16 +323,26 @@ export function FilterBar({
 
   const controls = (
     <div className="flex flex-wrap items-center gap-2">
-      <SearchableFilterSelect
-        value={filters.branchId}
-        options={branchOptions}
-        onChange={(branchId) => onChange({ ...filters, branchId })}
-        placeholder="All Branches"
-        ariaLabel="Branch filter"
-        icon={<Building2 className="h-3.5 w-3.5" />}
-        clearValue="ALL"
-        searchable={branches.length > 4}
-      />
+      {isHeadOffice ? (
+        <SearchableFilterSelect
+          value={filters.branchId}
+          options={branchOptions}
+          onChange={(branchId) => onChange({ ...filters, branchId })}
+          placeholder="All Branches"
+          ariaLabel="Branch filter"
+          icon={<Building2 className="h-3.5 w-3.5" />}
+          clearValue="ALL"
+          searchable={branches.length > 4}
+        />
+      ) : (
+        <div
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-secondary/60 px-3 text-xs font-medium text-text-primary"
+          title={`Branch: ${lockedBranchName}`}
+        >
+          <Building2 className="h-3.5 w-3.5 text-text-secondary" />
+          <span>{lockedBranchName}</span>
+        </div>
+      )}
 
       {reportId !== 'stock-summary' && (
         <DateRangePicker

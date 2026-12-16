@@ -33,14 +33,17 @@ export class BusinessesService {
       isActive: true,
       ...(user?.businessId ? { id: user.businessId } : {}),
     };
+    const isHo = user ? await this.isHeadOffice(user.businessId, user.branchId) : false;
     const businesses = await this.prisma.business.findMany({
       where: businessWhere,
       include: {
         branches: {
           where: {
             isActive: true,
-            ...(user?.branchId && !await this.isHeadOffice(user.businessId, user.branchId)
-              ? { id: user.branchId }
+            ...(user && !isHo
+              ? user.branchId
+                ? { id: user.branchId }
+                : { id: { in: [] } }
               : {}),
           },
         },
@@ -63,14 +66,17 @@ export class BusinessesService {
     businessId: string,
     user?: Pick<AuthUser, 'businessId' | 'branchId'>,
   ) {
+    const isHo = user ? await this.isHeadOffice(businessId, user.branchId) : false;
     const business = await this.prisma.business.findFirst({
       where: { id: businessId, tenantId, ...(user?.businessId ? { id: user.businessId } : {}) },
       include: {
         branches: {
           where: {
             isActive: true,
-            ...(user?.branchId && !await this.isHeadOffice(businessId, user.branchId)
-              ? { id: user.branchId }
+            ...(user && !isHo
+              ? user.branchId
+                ? { id: user.branchId }
+                : { id: { in: [] } }
               : {}),
           },
         },
@@ -345,11 +351,17 @@ export class BusinessesService {
     user?: Pick<AuthUser, 'businessId' | 'branchId'>,
   ) {
     await this.findOne(tenantId, businessId, user);
-    const visibleBranchId = user?.branchId && !(await this.isHeadOffice(businessId, user.branchId))
-      ? user.branchId
-      : undefined;
+    const isHo = user ? await this.isHeadOffice(businessId, user.branchId) : false;
     return this.prisma.branch.findMany({
-      where: { businessId, isActive: true, ...(visibleBranchId ? { id: visibleBranchId } : {}) },
+      where: {
+        businessId,
+        isActive: true,
+        ...(user && !isHo
+          ? user.branchId
+            ? { id: user.branchId }
+            : { id: { in: [] } }
+          : {}),
+      },
       include: {
         _count: {
           select: {
@@ -410,6 +422,39 @@ export class BusinessesService {
           pincode: dto.pincode,
         },
       });
+
+      // Auto-provision default Chart of Accounts for the new branch by cloning
+      // the business's Head Office (or earliest) branch system/default accounts.
+      const templateBranch = await tx.branch.findFirst({
+        where: { businessId, id: { not: branch.id }, isActive: true },
+        orderBy: [{ isHeadOffice: 'desc' }, { createdAt: 'asc' }],
+        select: { id: true },
+      });
+      if (templateBranch) {
+        const templateAccounts = await tx.chartOfAccount.findMany({
+          where: { businessId, branchId: templateBranch.id, isSystem: true, isActive: true },
+          orderBy: { code: 'asc' },
+        });
+        for (const acc of templateAccounts) {
+          await tx.chartOfAccount.create({
+            data: {
+              businessId,
+              branchId: branch.id,
+              code: acc.code,
+              name: acc.name,
+              description: acc.description,
+              group: acc.group,
+              subGroup: acc.subGroup,
+              systemKey: acc.systemKey,
+              isCash: acc.isCash,
+              isBank: acc.isBank,
+              isExpenseCategory: acc.isExpenseCategory,
+              isSystem: acc.isSystem,
+              isActive: true,
+            },
+          });
+        }
+      }
 
       return branch;
     });

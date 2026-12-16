@@ -1,4 +1,4 @@
-ALTER TABLE "branches" ADD COLUMN "pan" TEXT;
+ALTER TABLE "branches" ADD COLUMN IF NOT EXISTS "pan" TEXT;
 
 WITH primary_branches AS (
   SELECT DISTINCT ON (business_id) id, business_id

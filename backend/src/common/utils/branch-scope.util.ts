@@ -1,5 +1,7 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { AuthUser } from '@nirvagam/shared';
+
+const branchScopeLogger = new Logger('BranchScope');
 
 export interface BranchScope {
   isHeadOffice: boolean;
@@ -20,12 +22,10 @@ export function resolveBranchScope(
       hasNoBranchAccess: true,
     };
   }
-  const isHeadOffice = Boolean(
-    user.isHeadOffice ||
-      user.roles?.some((r) => ['BUSINESS_OWNER', 'BUSINESS_ADMIN'].includes(r)),
-  );
+  const isHeadOffice = Boolean(user.isHeadOffice);
   if (isHeadOffice) {
-    const cleanReq = requestedBranchId?.trim() || undefined;
+    const clean = requestedBranchId?.trim();
+    const cleanReq = clean && clean !== 'ALL' ? clean : undefined;
     return {
       isHeadOffice: true,
       allowedBranchIds: cleanReq ? [cleanReq] : [],
@@ -61,6 +61,27 @@ export function resolveBranchScope(
     activeBranchId: primary,
     hasNoBranchAccess: false,
   };
+}
+
+export function requireBranchScope(
+  user?: AuthUser | null,
+  requestedBranchId?: string,
+): BranchScope {
+  const scope = resolveBranchScope(user, requestedBranchId);
+  if (scope.hasNoBranchAccess) {
+    branchScopeLogger.warn(
+      `[BRANCH_ISOLATION_BLOCKED] No branch assigned user=${user?.id || 'anon'} requestedBranch=${requestedBranchId || 'none'}`,
+    );
+    throw new ForbiddenException(
+      'No branch is assigned to your account. Contact your administrator.',
+    );
+  }
+  if (!scope.isHeadOffice && requestedBranchId && requestedBranchId !== 'ALL' && !scope.allowedBranchIds.includes(requestedBranchId)) {
+    branchScopeLogger.warn(
+      `[BRANCH_ISOLATION_BLOCKED] Cross-branch query parameter ignored/blocked user=${user?.id} requestedBranch=${requestedBranchId} allowedBranches=${scope.allowedBranchIds.join(',')}`,
+    );
+  }
+  return scope;
 }
 
 export function buildBranchWhereFilter(
@@ -100,10 +121,16 @@ export function assertRecordBranchAccess(
 ): void {
   const scope = resolveBranchScope(user);
   if (scope.hasNoBranchAccess) {
+    branchScopeLogger.warn(
+      `[BRANCH_ISOLATION_BLOCKED] No branch access for ${resourceLabel} user=${user?.id || 'anon'} recordBranch=${recordBranchId || 'none'}`,
+    );
     throw new NotFoundException(`${resourceLabel} not found`);
   }
   if (scope.isHeadOffice) return;
   if (!recordBranchId || !scope.allowedBranchIds.includes(recordBranchId)) {
+    branchScopeLogger.warn(
+      `[BRANCH_ISOLATION_BLOCKED] Cross-branch ${resourceLabel} access blocked user=${user?.id} recordBranch=${recordBranchId || 'none'} allowedBranches=${scope.allowedBranchIds.join(',')}`,
+    );
     throw new NotFoundException(`${resourceLabel} not found`);
   }
 }
