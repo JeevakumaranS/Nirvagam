@@ -28,9 +28,7 @@ import { CalendarPicker } from "@/components/ui/calendar-picker";
 import { KpiCard } from "@/components/dashboard/kpi-card";
 import { FinancialPerformanceChart } from "@/components/dashboard/financial-performance-chart";
 import {
-  BalanceSheetSummary,
   BusinessAlertsSection,
-  FinancialPositionSection,
   GstAlertSummary,
   LowStockAlertsSection,
   RecentActivitySection,
@@ -113,9 +111,6 @@ export default function DashboardPage() {
   );
 
   const [dashboard, setDashboard] = useState<FinancialDashboardResponse | null>(
-    null,
-  );
-  const [balanceSheet, setBalanceSheet] = useState<BalanceSheetSummary | null>(
     null,
   );
   const [gstAlerts, setGstAlerts] = useState<GstAlertSummary | null>(null);
@@ -234,24 +229,16 @@ export default function DashboardPage() {
       }
 
       const monthParam = activeRange.endDate.slice(0, 7);
-      const bsParams = new URLSearchParams({
-        from: activeRange.startDate,
-        to: activeRange.endDate,
-      });
 
-      const [dashData, bsRes, gstr1Res, gstr3bRes] = await Promise.all([
+      const [dashData, gstr1Res, gstr3bRes] = await Promise.all([
         apiFetch<FinancialDashboardResponse>(
           `/reports/dashboard?${params.toString()}`,
         ),
-        apiFetch<BalanceSheetSummary>(
-          `/accounting/balance-sheet?${bsParams.toString()}`,
-        ).catch(() => null),
         apiFetch<any>(`/reports/gstr1?month=${monthParam}`).catch(() => null),
         apiFetch<any>(`/reports/gstr3b?month=${monthParam}`).catch(() => null),
       ]);
 
       setDashboard(dashData);
-      setBalanceSheet(bsRes);
 
       const gstrPayload = gstr1Res?.data || gstr1Res;
       if (gstrPayload?.summary) {
@@ -596,17 +583,6 @@ export default function DashboardPage() {
               emptyMessage={t("noChartData")}
             />
 
-            {/* Financial Position — Balance Sheet As-Of Summary */}
-            <FinancialPositionSection
-              cashBalance={dashboard.kpis.cashBalance.value}
-              bankBalance={dashboard.kpis.bankBalance.value}
-              inventoryValue={dashboard.kpis.inventoryValue.value}
-              balanceSheet={balanceSheet}
-              asOfDate={dashboard.period.endDate}
-              formatCurrency={formatCurrency}
-              formatDate={formatDate}
-            />
-
             {/* Business Alerts */}
             <BusinessAlertsSection
               lowStockCount={dashboard.lowStockAlerts.totalCount}
@@ -638,12 +614,12 @@ export default function DashboardPage() {
               />
             </div>
 
-            {/* Module 6: GST Management & E-Compliance */}
+            {/* GST Management & E-Compliance */}
             <section className="rounded-xl border border-border bg-surface p-5 shadow-subtle">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-primary">
-                    Module 6: GST Management &amp; E-Compliance
+                    GST Management &amp; E-Compliance
                   </h3>
                   <p className="mt-0.5 text-xs text-text-secondary">
                     Multi-GSTIN tax determination, versioned rules, GSTR-2B ITC reconciliation, GSTR-1/3B prep &amp; E-Invoice/E-Way Bill.
