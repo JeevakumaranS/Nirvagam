@@ -6,7 +6,70 @@ ALTER TABLE "customers" ADD COLUMN IF NOT EXISTS "branch_id" UUID;
 ALTER TABLE "suppliers" ADD COLUMN IF NOT EXISTS "branch_id" UUID;
 ALTER TABLE "chart_of_accounts" ADD COLUMN IF NOT EXISTS "branch_id" UUID;
 
--- Delete orphaned rows without branch_id in branch-scoped tables
+-- Backfill branch_id from existing branch-scoped relations or the business's head-office / earliest branch
+WITH default_branch AS (
+  SELECT DISTINCT ON (business_id) id, business_id
+  FROM "branches"
+  ORDER BY business_id, is_head_office DESC, created_at ASC, id ASC
+)
+UPDATE "products" p
+SET "branch_id" = COALESCE(
+  (SELECT sb."branch_id" FROM "stock_balances" sb JOIN "product_variants" pv ON pv."id" = sb."variant_id" WHERE pv."product_id" = p."id" LIMIT 1),
+  db.id
+)
+FROM default_branch db
+WHERE p."business_id" = db.business_id AND p."branch_id" IS NULL;
+
+WITH default_branch AS (
+  SELECT DISTINCT ON (business_id) id, business_id
+  FROM "branches"
+  ORDER BY business_id, is_head_office DESC, created_at ASC, id ASC
+)
+UPDATE "customers" c
+SET "branch_id" = COALESCE(
+  (SELECT si."branch_id" FROM "sales_invoices" si WHERE si."customer_id" = c."id" LIMIT 1),
+  db.id
+)
+FROM default_branch db
+WHERE c."business_id" = db.business_id AND c."branch_id" IS NULL;
+
+WITH default_branch AS (
+  SELECT DISTINCT ON (business_id) id, business_id
+  FROM "branches"
+  ORDER BY business_id, is_head_office DESC, created_at ASC, id ASC
+)
+UPDATE "suppliers" s
+SET "branch_id" = COALESCE(
+  (SELECT pi."branch_id" FROM "purchase_invoices" pi WHERE pi."supplier_id" = s."id" LIMIT 1),
+  db.id
+)
+FROM default_branch db
+WHERE s."business_id" = db.business_id AND s."branch_id" IS NULL;
+
+WITH default_branch AS (
+  SELECT DISTINCT ON (business_id) id, business_id
+  FROM "branches"
+  ORDER BY business_id, is_head_office DESC, created_at ASC, id ASC
+)
+UPDATE "chart_of_accounts" coa
+SET "branch_id" = COALESCE(
+  (SELECT je."branch_id" FROM "journal_lines" jl JOIN "journal_entries" je ON je."id" = jl."journal_entry_id" WHERE jl."account_id" = coa."id" AND je."branch_id" IS NOT NULL LIMIT 1),
+  db.id
+)
+FROM default_branch db
+WHERE coa."business_id" = db.business_id AND coa."branch_id" IS NULL;
+
+WITH default_branch AS (
+  SELECT DISTINCT ON (business_id) id, business_id
+  FROM "branches"
+  ORDER BY business_id, is_head_office DESC, created_at ASC, id ASC
+)
+UPDATE "journal_entries" je
+SET "branch_id" = db.id
+FROM default_branch db
+WHERE je."business_id" = db.business_id AND je."branch_id" IS NULL;
+
+-- Delete any truly orphaned rows without branch_id (no matching business branch)
 DELETE FROM "products" WHERE "branch_id" IS NULL;
 DELETE FROM "customers" WHERE "branch_id" IS NULL;
 DELETE FROM "suppliers" WHERE "branch_id" IS NULL;

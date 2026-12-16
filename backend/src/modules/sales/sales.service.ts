@@ -810,6 +810,7 @@ export class SalesService {
           id: dto.relatedInvoiceId,
           customerId: customer.id,
           invoiceType: { in: allowedRelatedTypes },
+          branchId,
           branch: { businessId },
           documentStatus: isAdjustmentDoc
             ? DocumentStatus.POSTED
@@ -2514,19 +2515,33 @@ export class SalesService {
     });
   }
 
-  async ensureWalkInCustomer(businessId: string) {
+  async ensureWalkInCustomer(businessId: string, branchId?: string) {
     const existing = await this.prisma.customer.findFirst({
       where: {
         businessId,
+        ...(branchId ? { branchId } : {}),
         name: "Walk-in Customer",
         phone: "0000000000",
         isActive: true,
       },
     });
     if (existing) return existing.id;
+    const targetBranchId =
+      branchId ||
+      (
+        await this.prisma.branch.findFirst({
+          where: { businessId, isActive: true },
+          orderBy: [{ isHeadOffice: "desc" }, { createdAt: "asc" }],
+          select: { id: true },
+        })
+      )?.id;
+    if (!targetBranchId) {
+      throw new BadRequestException("An active branch is required for walk-in customer");
+    }
     const created = await this.prisma.customer.create({
       data: {
         businessId,
+        branchId: targetBranchId,
         name: "Walk-in Customer",
         phone: "0000000000",
         billingStreet: "",

@@ -123,7 +123,7 @@ export class ReportsService {
         select: { id: true, name: true, code: true, stateCode: true },
       }),
       this.prisma.customer.findMany({
-        where: { businessId },
+        where: { businessId, ...(branchId ? { branchId } : {}) },
         select: {
           id: true,
           name: true,
@@ -134,7 +134,7 @@ export class ReportsService {
         },
       }),
       this.prisma.supplier.findMany({
-        where: { businessId },
+        where: { businessId, ...(branchId ? { branchId } : {}) },
         select: {
           id: true,
           name: true,
@@ -145,7 +145,7 @@ export class ReportsService {
         },
       }),
       this.prisma.product.findMany({
-        where: { businessId, isActive: true },
+        where: { businessId, isActive: true, ...(branchId ? { branchId } : {}) },
         include: {
           category: { select: { name: true } },
           unit: { select: { symbol: true } },
@@ -676,12 +676,21 @@ export class ReportsService {
           })
         : Promise.resolve([]),
       this.prisma.customer.aggregate({
-        where: { businessId, isActive: true, ...(userId ? { id: { in: ownedCustomerIds || [] } } : {}) },
+        where: {
+          businessId,
+          isActive: true,
+          ...(branchId ? { branchId } : {}),
+          ...(userId ? { id: { in: ownedCustomerIds || [] } } : {}),
+        },
         _sum: { openingBalance: true },
         _count: { id: true },
       }),
       this.prisma.supplier.aggregate({
-        where: { businessId, ...(userId ? { id: { in: ownedPurchaseMeta.map((row) => row.supplierId) } } : {}) },
+        where: {
+          businessId,
+          ...(branchId ? { branchId } : {}),
+          ...(userId ? { id: { in: ownedPurchaseMeta.map((row) => row.supplierId) } } : {}),
+        },
         _sum: { openingBalance: true },
         _count: { id: true },
       }),
@@ -722,7 +731,13 @@ export class ReportsService {
           group: true,
           subGroup: true,
           journalLines: {
-            where: userId ? { journalEntry: { createdById: userId } } : undefined,
+            where: {
+              journalEntry: {
+                businessId,
+                ...(branchId ? { branchId } : {}),
+                ...(userId ? { createdById: userId } : {}),
+              },
+            },
             select: {
               debit: true,
               credit: true,
@@ -920,6 +935,7 @@ export class ReportsService {
         ? this.prisma.journalEntry.findMany({
             where: {
               businessId,
+              ...(branchId ? { branchId } : {}),
               isPosted: true,
               entryNumber: { startsWith: 'JRN-MANUAL-' },
               ...(userId ? { id: { in: ownedJournalIds || [] } } : {}),
@@ -1619,7 +1635,7 @@ export class ReportsService {
         select: { id: true, legalName: true, tradeName: true, stateCode: true },
       }),
       this.prisma.branch.findMany({
-        where: { businessId, isActive: true },
+        where: { businessId, isActive: true, ...(options.branchId ? { id: options.branchId } : {}) },
         select: { id: true, name: true, code: true, gstin: true, stateCode: true },
         orderBy: { name: 'asc' },
       }),
@@ -2006,7 +2022,7 @@ export class ReportsService {
           select: { id: true, legalName: true, tradeName: true, stateCode: true },
         }),
         this.prisma.branch.findMany({
-          where: { businessId, isActive: true },
+          where: { businessId, isActive: true, ...(options.branchId ? { id: options.branchId } : {}) },
           select: { id: true, name: true, code: true, gstin: true, stateCode: true },
           orderBy: { name: 'asc' },
         }),
@@ -2367,7 +2383,7 @@ export class ReportsService {
         },
       }),
       this.prisma.branch.findMany({
-        where: { businessId, isActive: true },
+        where: { businessId, isActive: true, ...(options.branchId ? { id: options.branchId } : {}) },
         select: { id: true, name: true, code: true, gstin: true, stateCode: true, addressLine1: true, pincode: true },
         orderBy: { name: 'asc' },
       }),
@@ -2677,9 +2693,10 @@ export class ReportsService {
     businessId: string,
     invoiceId: string,
     body: { irn?: string; ackNo?: string } = {},
+    branchId?: string,
   ) {
     const inv = await this.prisma.salesInvoice.findFirst({
-      where: { id: invoiceId, branch: { businessId } },
+      where: { id: invoiceId, ...(branchId ? { branchId } : {}), branch: { businessId } },
       include: {
         customer: { select: { gstin: true, name: true } },
         branch: { select: { gstin: true } },
@@ -2786,9 +2803,9 @@ export class ReportsService {
     };
   }
 
-  async cancelEInvoiceIrn(businessId: string, invoiceId: string, reason?: string) {
+  async cancelEInvoiceIrn(businessId: string, invoiceId: string, reason?: string, branchId?: string) {
     const inv = await this.prisma.salesInvoice.findFirst({
-      where: { id: invoiceId, branch: { businessId } },
+      where: { id: invoiceId, ...(branchId ? { branchId } : {}), branch: { businessId } },
       select: { id: true, invoiceNumber: true },
     });
     if (!inv) throw new NotFoundException('Sales invoice not found');
@@ -2876,9 +2893,10 @@ export class ReportsService {
       generationMode?: EWayBillGenerationMode;
       ewayBillNo?: string;
     },
+    branchId?: string,
   ) {
     const inv = await this.prisma.salesInvoice.findFirst({
-      where: { id: invoiceId, branch: { businessId } },
+      where: { id: invoiceId, ...(branchId ? { branchId } : {}), branch: { businessId } },
       include: {
         branch: { include: { business: true } },
         customer: true,
@@ -3175,9 +3193,9 @@ export class ReportsService {
     };
   }
 
-  async getEWayBillsForDocument(businessId: string, invoiceId: string) {
+  async getEWayBillsForDocument(businessId: string, invoiceId: string, branchId?: string) {
     const inv = await this.prisma.salesInvoice.findFirst({
-      where: { id: invoiceId, branch: { businessId } },
+      where: { id: invoiceId, ...(branchId ? { branchId } : {}), branch: { businessId } },
       select: { id: true, invoiceNumber: true, invoiceType: true },
     });
     if (!inv) throw new NotFoundException('Source document not found');
@@ -3208,7 +3226,7 @@ export class ReportsService {
     };
   }
 
-  async getEWayBillById(businessId: string, ewayBillId: string) {
+  async getEWayBillById(businessId: string, ewayBillId: string, branchId?: string) {
     await this.ensureEWayBillsTable();
     const rows = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT id::text AS id,
@@ -3231,12 +3249,21 @@ export class ReportsService {
     if (!rows || rows.length === 0) {
       throw new NotFoundException('E-Way Bill record not found');
     }
+    if (branchId && rows[0].sourceDocumentId) {
+      const inv = await this.prisma.salesInvoice.findFirst({
+        where: { id: rows[0].sourceDocumentId, branchId, branch: { businessId } },
+        select: { id: true },
+      });
+      if (!inv) {
+        throw new NotFoundException('E-Way Bill record not found');
+      }
+    }
     return rows[0];
   }
 
-  async cancelEwayBill(businessId: string, invoiceId: string, reason?: string) {
+  async cancelEwayBill(businessId: string, invoiceId: string, reason?: string, branchId?: string) {
     const inv = await this.prisma.salesInvoice.findFirst({
-      where: { id: invoiceId, branch: { businessId } },
+      where: { id: invoiceId, ...(branchId ? { branchId } : {}), branch: { businessId } },
       select: { id: true },
     });
     if (!inv) throw new NotFoundException('Sales invoice not found');
@@ -3258,7 +3285,14 @@ export class ReportsService {
 
     const [stockBalances, supplierBills, customerInvoices] = await Promise.all([
       this.prisma.stockBalance.findMany({
-        where: branchWhere,
+        where: {
+          ...branchWhere,
+          variant: {
+            isActive: true,
+            ...(branchId ? { branchId } : {}),
+            product: { isActive: true },
+          },
+        },
         include: {
           branch: { select: { name: true } },
           variant: {

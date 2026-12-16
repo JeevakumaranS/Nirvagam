@@ -24,6 +24,7 @@ export interface TenantContext {
   email?: string;
   roleKeys: string[];
   branchIds: string[];
+  isHeadOffice?: boolean;
   planLimits: PlanLimits;
 }
 

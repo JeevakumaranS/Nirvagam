@@ -7,6 +7,7 @@ import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthUser, InvoiceType, PaginationParams } from '@nirvagam/shared';
 import {
+  requireBranchScope,
   resolveBranchScope,
   resolveWriteBranchId,
 } from '../../common/utils/branch-scope.util';
@@ -118,21 +119,24 @@ export class SalesController {
     @Param('id') id: string,
     @Body() dto: CreateInvoicePaymentDto
   ) {
-    return this.salesService.recordPayment(user.businessId, user.branchId, id, dto);
+    const scope = requireBranchScope(user);
+    return this.salesService.recordPayment(user.businessId, scope.isHeadOffice ? undefined : scope.activeBranchId, id, dto);
   }
 
   @Post('invoices/:id/generate')
   @RequireSalesPermissions('document_create')
   @ApiOperation({ summary: 'Generate an invoice from a recurring invoice template' })
   async generateRecurringInvoice(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.salesService.generateRecurringInvoice(user.businessId, user.branchId, id);
+    const scope = requireBranchScope(user);
+    return this.salesService.generateRecurringInvoice(user.businessId, scope.isHeadOffice ? undefined : scope.activeBranchId, id);
   }
 
   @Post('invoices/:id/issue')
   @RequireSalesPermissions('document_create')
   @ApiOperation({ summary: 'Issue a quotation, estimate, proforma, or sales order without posting accounting or stock' })
   async issueDraftDocument(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.salesService.issueDraftDocument(user.businessId, user.branchId, id, user.id);
+    const scope = requireBranchScope(user);
+    return this.salesService.issueDraftDocument(user.businessId, scope.isHeadOffice ? undefined : scope.activeBranchId, id, user.id);
   }
 
   @Post('invoices/:id/convert')
@@ -143,7 +147,8 @@ export class SalesController {
     @Param('id') id: string,
     @Body() dto: ConvertProformaDto,
   ) {
-    return this.salesService.convertProforma(user.businessId, user.branchId, id, dto, user.id);
+    const scope = requireBranchScope(user);
+    return this.salesService.convertProforma(user.businessId, scope.isHeadOffice ? undefined : scope.activeBranchId, id, dto, user.id);
   }
 
   @Post('invoices/:id/acknowledge-delivery')
@@ -154,7 +159,8 @@ export class SalesController {
     @Param('id') id: string,
     @Body() dto: AcknowledgeDeliveryDto,
   ) {
-    return this.salesService.acknowledgeDelivery(user.businessId, user.branchId, id, dto, user.id);
+    const scope = requireBranchScope(user);
+    return this.salesService.acknowledgeDelivery(user.businessId, scope.isHeadOffice ? undefined : scope.activeBranchId, id, dto, user.id);
   }
 
   @Patch('invoices/:id')
@@ -165,7 +171,8 @@ export class SalesController {
     @Param('id') id: string,
     @Body() dto: CreateInvoiceDto,
   ) {
-    return this.salesService.updateDraft(user.businessId, user.branchId, id, dto, user.id);
+    const scope = requireBranchScope(user);
+    return this.salesService.updateDraft(user.businessId, scope.isHeadOffice ? undefined : scope.activeBranchId, id, dto, user.id);
   }
 
   @Post('invoices/:id/toggle-recurring')
@@ -176,14 +183,16 @@ export class SalesController {
     @Param('id') id: string,
     @Body() dto: ToggleRecurringDto,
   ) {
-    return this.salesService.toggleRecurringActive(user.businessId, user.branchId, id, dto.active, user.id);
+    const scope = requireBranchScope(user);
+    return this.salesService.toggleRecurringActive(user.businessId, scope.isHeadOffice ? undefined : scope.activeBranchId, id, dto.active, user.id);
   }
 
   @Get('invoices/:id/adjustment-summary')
   @RequireSalesPermissions('access_sales_billing')
   @ApiOperation({ summary: 'Get original invoice adjustment summary (credited/debited quantities, amounts, and history)' })
   async getAdjustmentSummary(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.salesService.getAdjustmentSummary(id, user.businessId, user.branchId);
+    const scope = requireBranchScope(user);
+    return this.salesService.getAdjustmentSummary(id, user.businessId, scope.isHeadOffice ? undefined : scope.activeBranchId);
   }
 
   @Post('invoices/:id/settle-credit')
@@ -194,7 +203,8 @@ export class SalesController {
     @Param('id') id: string,
     @Body() dto: SettleCreditNoteDto,
   ) {
-    return this.salesService.settleCreditNote(id, user.businessId, user.branchId, dto, user.id);
+    const scope = requireBranchScope(user);
+    return this.salesService.settleCreditNote(id, user.businessId, scope.isHeadOffice ? undefined : scope.activeBranchId, dto, user.id);
   }
 
   @Post('invoices/:id/cancel')
@@ -205,6 +215,7 @@ export class SalesController {
     @Param('id') id: string,
     @Body() dto: CancelInvoiceDto,
   ) {
-    return this.salesService.cancelInvoice(id, user.businessId, user.branchId, user.id, dto.reason);
+    const scope = requireBranchScope(user);
+    return this.salesService.cancelInvoice(id, user.businessId, scope.isHeadOffice ? undefined : scope.activeBranchId, user.id, dto.reason);
   }
 }

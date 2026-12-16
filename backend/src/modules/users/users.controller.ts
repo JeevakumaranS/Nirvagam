@@ -40,7 +40,7 @@ export class UsersController {
   @ApiOperation({ summary: 'Create and onboard a new team member' })
   @ApiResponse({ status: 201, description: 'User created successfully' })
   async create(@CurrentUser() user: AuthUser, @Body() dto: CreateUserDto) {
-    return this.usersService.create(user.tenantId, user.businessId, dto);
+    return this.usersService.create(user.tenantId, user.businessId, dto, user);
   }
 
   @Get('hierarchy')
@@ -56,7 +56,7 @@ export class UsersController {
   @ApiOperation({ summary: 'Get user details by ID' })
   @ApiResponse({ status: 200, description: 'User details' })
   async findOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.usersService.findOne(user.tenantId, id);
+    return this.usersService.findOne(user.tenantId, id, user);
   }
 
   @Put(':id')
@@ -68,7 +68,7 @@ export class UsersController {
     @Param('id') id: string,
     @Body() dto: UpdateUserDto
   ) {
-    return this.usersService.update(user.tenantId, user.businessId, id, dto);
+    return this.usersService.update(user.tenantId, user.businessId, id, dto, user);
   }
 
   @Delete(':id')
@@ -76,6 +76,6 @@ export class UsersController {
   @ApiOperation({ summary: 'Deactivate user access' })
   @ApiResponse({ status: 200, description: 'User deactivated' })
   async deactivate(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.usersService.deactivate(user.tenantId, id);
+    return this.usersService.deactivate(user.tenantId, id, user);
   }
 }

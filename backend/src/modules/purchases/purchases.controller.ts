@@ -24,6 +24,7 @@ import type { Response } from "express";
 import * as fs from "fs";
 import { AuthUser, PaginationParams } from "@nirvagam/shared";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
+import { buildBranchWhereFilter, requireBranchScope } from "../../common/utils/branch-scope.util";
 import { TenantResolverGuard } from "../../tenancy/tenant-resolver.guard";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -100,10 +101,11 @@ export class PurchasesController {
   @Get("number-series")
   @RequirePermissions("purchase_settings:view")
   listNumberSeries(@CurrentUser() user: AuthUser) {
+    const scope = requireBranchScope(user);
     return this.prisma.documentNumberSeries.findMany({
       where: {
         businessId: user.businessId,
-        ...(user.branchId ? { branchId: user.branchId } : {}),
+        ...buildBranchWhereFilter(scope),
       },
       orderBy: { documentType: "asc" },
     });

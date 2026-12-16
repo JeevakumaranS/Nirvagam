@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { apiFetch } from './api';
+import { clearReportDataset } from '../services/reports/live-dataset';
 
 export interface UserSession {
   id: string;
@@ -10,6 +11,8 @@ export interface UserSession {
   lastName: string;
   roles: string[];
   permissions: string[];
+  branchId?: string;
+  isHeadOffice?: boolean;
   platformAdmin?: boolean;
   mustChangePassword?: boolean;
 }
@@ -103,6 +106,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       accessSignatureRef.current = nextAccessSignature;
+      const assignments = Array.isArray(profile.branchAssignments) ? profile.branchAssignments : [];
+      const isHeadOffice = Boolean(
+        profile.isHeadOffice ??
+          assignments.some((ba: any) => Boolean(ba?.branch?.isHeadOffice)),
+      );
       setUser({
         id: profile.id,
         email: profile.email,
@@ -110,6 +118,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         lastName: profile.lastName,
         roles: profile.userRoles?.map((ur: any) => ur.role?.name || ur.role || ur) || [],
         permissions: profile.permissions || [],
+        branchId: profile.branchId ?? assignments[0]?.branch?.id,
+        isHeadOffice,
         platformAdmin: Boolean(profile.platformAdmin),
         mustChangePassword: Boolean(profile.mustChangePassword),
       });
@@ -215,6 +225,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     localStorage.setItem('nirvagam_access_token', data.accessToken);
     localStorage.setItem('nirvagam_refresh_token', data.refreshToken);
+    clearReportDataset();
     setToken(data.accessToken);
     setUser(data.user);
     accessSignatureRef.current = accessSignature(data.user);
@@ -227,6 +238,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = () => {
     localStorage.removeItem('nirvagam_access_token');
     localStorage.removeItem('nirvagam_refresh_token');
+    clearReportDataset();
     setToken(null);
     setUser(null);
     setTenant(null);

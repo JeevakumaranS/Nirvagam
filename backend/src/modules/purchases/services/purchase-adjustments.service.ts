@@ -29,6 +29,7 @@ export class PurchaseAdjustmentsService {
       where: {
         id: invoiceId,
         businessId: user.businessId,
+        ...this.core.branchFilter(user),
         isDeleted: false,
       },
       include: {
@@ -198,6 +199,7 @@ export class PurchaseAdjustmentsService {
     return this.prisma.purchaseReturn.findMany({
       where: {
         businessId: user.businessId,
+        ...this.core.branchFilter(user),
         isDeleted: false,
         ...(query.noteType ? { noteType: query.noteType } : {}),
         ...(query.purchaseInvoiceId ? { purchaseInvoiceId: query.purchaseInvoiceId } : {}),
@@ -213,7 +215,7 @@ export class PurchaseAdjustmentsService {
 
   async getAdjustment(user: any, id: string) {
     const doc = await this.prisma.purchaseReturn.findFirst({
-      where: { id, businessId: user.businessId, isDeleted: false },
+      where: { id, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false },
       include: {
         supplier: true,
         branch: true,
@@ -231,6 +233,7 @@ export class PurchaseAdjustmentsService {
         where: {
           id: dto.purchaseInvoiceId,
           businessId: user.businessId,
+          ...this.core.branchFilter(user),
           isDeleted: false,
           status: { in: ['APPROVED', 'PARTIALLY_PAID', 'PAID'] },
         },
@@ -395,6 +398,7 @@ export class PurchaseAdjustmentsService {
         where: {
           id: dto.purchaseInvoiceId,
           businessId: user.businessId,
+          ...this.core.branchFilter(user),
           isDeleted: false,
           status: { in: ['APPROVED', 'PARTIALLY_PAID', 'PAID'] },
         },
@@ -461,7 +465,7 @@ export class PurchaseAdjustmentsService {
   async postAdjustment(user: any, id: string) {
     return this.prisma.$transaction(async (tx) => {
       const doc = await tx.purchaseReturn.findFirst({
-        where: { id, businessId: user.businessId, isDeleted: false },
+        where: { id, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false },
         include: { items: true, supplier: true, purchaseInvoice: true },
       });
       if (!doc) throw new NotFoundException('Purchase adjustment not found');
@@ -625,7 +629,7 @@ export class PurchaseAdjustmentsService {
   async settleAdjustment(user: any, id: string, dto: SettlePurchaseAdjustmentDto) {
     return this.prisma.$transaction(async (tx) => {
       const doc = await tx.purchaseReturn.findFirst({
-        where: { id, businessId: user.businessId, isDeleted: false },
+        where: { id, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false },
         include: { supplier: true },
       });
       if (!doc) throw new NotFoundException('Purchase adjustment not found');
@@ -754,7 +758,7 @@ export class PurchaseAdjustmentsService {
   async cancelAdjustment(user: any, id: string, reason: string) {
     return this.prisma.$transaction(async (tx) => {
       const doc = await tx.purchaseReturn.findFirst({
-        where: { id, businessId: user.businessId, isDeleted: false },
+        where: { id, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false },
         include: { items: true },
       });
       if (!doc) throw new NotFoundException('Purchase adjustment not found');
@@ -822,7 +826,7 @@ export class PurchaseAdjustmentsService {
   async reversePostedInvoice(user: any, invoiceId: string, reason: string) {
     return this.prisma.$transaction(async (tx) => {
       const invoice = await tx.purchaseInvoice.findFirst({
-        where: { id: invoiceId, businessId: user.businessId, isDeleted: false },
+        where: { id: invoiceId, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false },
         include: { items: true, paymentAllocations: true },
       });
       if (!invoice) throw new NotFoundException('Purchase invoice not found');

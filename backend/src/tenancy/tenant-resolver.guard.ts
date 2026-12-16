@@ -240,7 +240,13 @@ export class TenantResolverGuard implements CanActivate {
       userId: user.id,
       email: user?.email,
       roleKeys: user.roles || [],
-      branchIds: [],
+      branchIds:
+        Array.isArray(user.allowedBranchIds) && user.allowedBranchIds.length > 0
+          ? user.allowedBranchIds
+          : user.branchId
+            ? [user.branchId]
+            : [],
+      isHeadOffice: Boolean(user.isHeadOffice),
       planLimits: tenant.planLimits || {
         maxBranches: 1,
         maxUsers: 5,

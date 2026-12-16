@@ -52,12 +52,20 @@ const EMPTY_DATASET: ReportDataset = {
   shifts: [],
 };
 
-let reportDataset = EMPTY_DATASET;
+const datasetByBranch = new Map<string, ReportDataset>();
+let activeScopeKey = 'ALL';
 
-export function setReportDataset(dataset: ReportDataset): void {
-  reportDataset = dataset;
+export function setReportDataset(dataset: ReportDataset, branchScopeKey = 'ALL'): void {
+  activeScopeKey = branchScopeKey || 'ALL';
+  datasetByBranch.set(activeScopeKey, dataset);
 }
 
-export function getSharedDataset(): ReportDataset {
-  return reportDataset;
+export function getSharedDataset(branchScopeKey?: string): ReportDataset {
+  const key = branchScopeKey || activeScopeKey;
+  return datasetByBranch.get(key) ?? EMPTY_DATASET;
+}
+
+export function clearReportDataset(): void {
+  datasetByBranch.clear();
+  activeScopeKey = 'ALL';
 }

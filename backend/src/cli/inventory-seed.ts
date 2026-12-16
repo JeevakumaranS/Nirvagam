@@ -46,6 +46,7 @@ async function main() {
       const product = await prisma.product.create({
         data: {
           businessId,
+          branchId: branch.id,
           unitId: unit.id,
           taxRateId: taxRate.id,
           name: item.name,
@@ -60,6 +61,7 @@ async function main() {
       const variant = await prisma.productVariant.create({
         data: {
           productId: product.id,
+          branchId: branch.id,
           taxRateId: taxRate.id,
           name: "Standard",
           sku: item.sku,

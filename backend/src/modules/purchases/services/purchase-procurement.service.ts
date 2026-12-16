@@ -97,7 +97,7 @@ export class PurchaseProcurementService {
     const where: any = {
       businessId: user.businessId,
       isDeleted: false,
-      ...(user.branchId ? { branchId: user.branchId } : {}),
+      ...this.core.branchFilter(user),
       ...(params.status ? { status: params.status } : {}),
       ...(params.supplierId ? { supplierId: params.supplierId } : {}),
       ...(params.search
@@ -138,7 +138,7 @@ export class PurchaseProcurementService {
 
   async getRequest(user: any, id: string) {
     const row = await this.prisma.purchaseRequest.findFirst({
-      where: { id, businessId: user.businessId, isDeleted: false, ...(user.branchId ? { branchId: user.branchId } : {}) },
+      where: { id, businessId: user.businessId, isDeleted: false, ...this.core.branchFilter(user) },
       include: { supplier: true, branch: true, items: { include: { variant: { include: { product: true } } } } },
     });
     if (!row) throw new NotFoundException('Purchase request not found');
@@ -189,7 +189,7 @@ export class PurchaseProcurementService {
 
   async updateRequest(user: any, id: string, dto: UpdatePurchaseRequestDto) {
     return this.prisma.$transaction(async (tx) => {
-      const existing = await tx.purchaseRequest.findFirst({ where: { id, businessId: user.businessId, isDeleted: false } });
+      const existing = await tx.purchaseRequest.findFirst({ where: { id, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false } });
       if (!existing) throw new NotFoundException('Purchase request not found');
       if (existing.status !== 'DRAFT') throw new BadRequestException('Only DRAFT purchase requests can be edited');
       this.core.assertVersion(dto.version, existing.version, 'Purchase request');
@@ -224,7 +224,7 @@ export class PurchaseProcurementService {
   async submitRequest(user: any, id: string) {
     return this.prisma.$transaction(async (tx) => {
       const pr = await tx.purchaseRequest.findFirst({
-        where: { id, businessId: user.businessId, isDeleted: false },
+        where: { id, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false },
         include: { items: true },
       });
       if (!pr) throw new NotFoundException('Purchase request not found');
@@ -240,7 +240,7 @@ export class PurchaseProcurementService {
 
   async cancelRequest(user: any, id: string, reason: string) {
     return this.prisma.$transaction(async (tx) => {
-      const pr = await tx.purchaseRequest.findFirst({ where: { id, businessId: user.businessId, isDeleted: false } });
+      const pr = await tx.purchaseRequest.findFirst({ where: { id, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false } });
       if (!pr) throw new NotFoundException('Purchase request not found');
       if (!['DRAFT', 'PENDING_APPROVAL'].includes(pr.status)) {
         throw new BadRequestException('Cancel is only allowed while in DRAFT or PENDING_APPROVAL');
@@ -257,7 +257,7 @@ export class PurchaseProcurementService {
     const branchId = this.core.requireBranch(user);
     return this.prisma.$transaction(async (tx) => {
       const pr = await tx.purchaseRequest.findFirst({
-        where: { id: prId, businessId: user.businessId, isDeleted: false },
+        where: { id: prId, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false },
         include: { items: { include: { variant: { include: { taxRate: true } } } } },
       });
       if (!pr) throw new NotFoundException('Purchase request not found');
@@ -305,7 +305,7 @@ export class PurchaseProcurementService {
     const where: any = {
       businessId: user.businessId,
       isDeleted: false,
-      ...(user.branchId ? { branchId: user.branchId } : {}),
+      ...this.core.branchFilter(user),
       ...(params.status ? { status: params.status } : {}),
       ...(params.supplierId ? { supplierId: params.supplierId } : {}),
       ...(params.search ? { orderNumber: { contains: params.search, mode: 'insensitive' } } : {}),
@@ -350,7 +350,7 @@ export class PurchaseProcurementService {
 
   async getOrder(user: any, id: string) {
     const row = await this.prisma.purchaseOrder.findFirst({
-      where: { id, businessId: user.businessId, isDeleted: false, ...(user.branchId ? { branchId: user.branchId } : {}) },
+      where: { id, businessId: user.businessId, isDeleted: false, ...this.core.branchFilter(user) },
       select: {
         ...purchaseOrderScalars,
         supplier: true,
@@ -531,7 +531,7 @@ export class PurchaseProcurementService {
   async updateOrder(user: any, id: string, dto: UpdatePurchaseOrderDto) {
     return this.prisma.$transaction(async (tx) => {
       const existing = await tx.purchaseOrder.findFirst({
-        where: { id, businessId: user.businessId, isDeleted: false },
+        where: { id, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false },
         select: purchaseOrderScalars,
       });
       if (!existing) throw new NotFoundException('Purchase order not found');
@@ -649,7 +649,7 @@ export class PurchaseProcurementService {
   async submitOrder(user: any, id: string) {
     return this.prisma.$transaction(async (tx) => {
       const po = await tx.purchaseOrder.findFirst({
-        where: { id, businessId: user.businessId, isDeleted: false },
+        where: { id, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false },
         select: purchaseOrderScalars,
       });
       if (!po) throw new NotFoundException('Purchase order not found');
@@ -666,7 +666,7 @@ export class PurchaseProcurementService {
   async closeOrder(user: any, id: string) {
     return this.prisma.$transaction(async (tx) => {
       const po = await tx.purchaseOrder.findFirst({
-        where: { id, businessId: user.businessId, isDeleted: false },
+        where: { id, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false },
         select: purchaseOrderScalars,
       });
       if (!po) throw new NotFoundException('Purchase order not found');
@@ -682,7 +682,7 @@ export class PurchaseProcurementService {
   async cancelOrder(user: any, id: string, reason: string) {
     return this.prisma.$transaction(async (tx) => {
       const po = await tx.purchaseOrder.findFirst({
-        where: { id, businessId: user.businessId, isDeleted: false },
+        where: { id, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false },
         select: purchaseOrderScalars,
       });
       if (!po) throw new NotFoundException('Purchase order not found');
@@ -710,7 +710,7 @@ export class PurchaseProcurementService {
     const where: any = {
       businessId: user.businessId,
       isDeleted: false,
-      ...(user.branchId ? { branchId: user.branchId } : {}),
+      ...this.core.branchFilter(user),
       ...(params.status ? { status: params.status } : {}),
       ...(params.supplierId ? { supplierId: params.supplierId } : {}),
       ...(params.search ? { grnNumber: { contains: params.search, mode: 'insensitive' } } : {}),
@@ -781,7 +781,7 @@ export class PurchaseProcurementService {
 
   async getGrn(user: any, id: string) {
     const row = await this.prisma.grn.findFirst({
-      where: { id, businessId: user.businessId, isDeleted: false, ...(user.branchId ? { branchId: user.branchId } : {}) },
+      where: { id, businessId: user.businessId, isDeleted: false, ...this.core.branchFilter(user) },
       select: {
         ...grnScalars,
         supplier: true,
@@ -947,7 +947,7 @@ export class PurchaseProcurementService {
   async updateGrn(user: any, id: string, dto: UpdateGrnDto) {
     return this.prisma.$transaction(async (tx) => {
       const existing = await tx.grn.findFirst({
-        where: { id, businessId: user.businessId, isDeleted: false },
+        where: { id, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false },
         select: grnScalars,
       });
       if (!existing) throw new NotFoundException('GRN not found');
@@ -1037,7 +1037,7 @@ export class PurchaseProcurementService {
 
   private async postGrnInTx(tx: any, user: any, id: string) {
     const grn = await tx.grn.findFirst({
-      where: { id, businessId: user.businessId, isDeleted: false },
+      where: { id, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false },
       select: {
         ...grnScalars,
         items: { include: { variant: true } },
@@ -1171,7 +1171,7 @@ export class PurchaseProcurementService {
   async cancelGrn(user: any, id: string, reason: string) {
     return this.prisma.$transaction(async (tx) => {
       const grn = await tx.grn.findFirst({
-        where: { id, businessId: user.businessId, isDeleted: false },
+        where: { id, businessId: user.businessId, ...this.core.branchFilter(user), isDeleted: false },
         select: {
           ...grnScalars,
           items: true,

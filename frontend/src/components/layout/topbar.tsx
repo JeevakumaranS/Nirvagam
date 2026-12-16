@@ -143,7 +143,7 @@ export function Topbar({
   onToggleSidebar?: () => void;
 }) {
   const router = useRouter();
-  const { user, theme, toggleTheme, textSize, setTextSize, logout } = useAuth();
+  const { user, activeBusiness, theme, toggleTheme, textSize, setTextSize, logout } = useAuth();
   const { locale, setLocale, t } = useI18n();
 
   const [notifOpen, setNotifOpen] = useState(false);
@@ -194,10 +194,18 @@ export function Topbar({
   }, []);
 
   const loadAlerts = useCallback(async () => {
-    if (!user) return;
+    if (!user) {
+      setAlerts([]);
+      setAlertCounts({ total: 0, outOfStock: 0, lowStock: 0, supplierPayables: 0, customerDues: 0 });
+      return;
+    }
     setNotifLoading(true);
     try {
-      const res = await apiFetch('/reports/alerts');
+      const branchQuery =
+        user.isHeadOffice && activeBusiness?.branchId
+          ? `?branchId=${encodeURIComponent(activeBusiness.branchId)}`
+          : '';
+      const res = await apiFetch(`/reports/alerts${branchQuery}`);
       const data = res?.data || res;
       if (data && Array.isArray(data.alerts)) {
         setAlerts(data.alerts);
@@ -216,7 +224,7 @@ export function Topbar({
     } finally {
       setNotifLoading(false);
     }
-  }, [user]);
+  }, [user, activeBusiness?.branchId]);
 
   useEffect(() => {
     void loadAlerts();

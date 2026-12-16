@@ -1,7 +1,13 @@
 import { BadRequestException, ConflictException, Injectable, Optional } from '@nestjs/common';
+import { AuthUser } from '@nirvagam/shared';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { AccountingService } from '../../accounting/accounting.service';
 import { generateUuidV7, getIndianFinancialYear } from '../../../common/uuidv7';
+import {
+  buildBranchWhereFilter,
+  requireBranchScope,
+  resolveWriteBranchId,
+} from '../../../common/utils/branch-scope.util';
 
 export interface JournalLineInput {
   accountId: string;
@@ -22,10 +28,13 @@ export class PurchaseCoreService {
   ) {}
 
   requireBranch(user: any): string {
-    if (!user?.branchId) {
-      throw new BadRequestException('A branch context is required for purchase transactions');
-    }
-    return user.branchId;
+    return resolveWriteBranchId(user);
+  }
+
+  branchFilter(user?: AuthUser | null): Record<string, any> {
+    if (!user) return {};
+    const scope = requireBranchScope(user);
+    return buildBranchWhereFilter(scope);
   }
 
   async getAdditionalCharges(businessId: string, activeOnly = false) {

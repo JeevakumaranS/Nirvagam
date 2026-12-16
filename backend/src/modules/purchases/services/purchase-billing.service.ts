@@ -103,7 +103,7 @@ export class PurchaseBillingService {
     const where: any = {
       businessId: user.businessId,
       isDeleted: false,
-      ...(user.branchId ? { branchId: user.branchId } : {}),
+      ...this.core.branchFilter(user),
       ...(params.status ? { status: params.status } : {}),
       ...(params.supplierId ? { supplierId: params.supplierId } : {}),
       ...(params.mode ? { mode: params.mode } : {}),
@@ -156,7 +156,7 @@ export class PurchaseBillingService {
 
   async getInvoice(user: any, id: string) {
     const row = await this.prisma.purchaseInvoice.findFirst({
-      where: { id, businessId: user.businessId, isDeleted: false, ...(user.branchId ? { branchId: user.branchId } : {}) },
+      where: { id, businessId: user.businessId, isDeleted: false, ...this.core.branchFilter(user) },
       select: {
         ...purchaseInvoiceScalars,
         supplier: true,
@@ -188,8 +188,8 @@ export class PurchaseBillingService {
   async createInvoice(user: any, dto: CreatePurchaseInvoiceDto) {
     const branchId = this.core.requireBranch(user);
     if (dto.idempotencyKey) {
-      const existing = await this.prisma.purchaseInvoice.findUnique({
-        where: { idempotencyKey: dto.idempotencyKey },
+      const existing = await this.prisma.purchaseInvoice.findFirst({
+        where: { branchId, idempotencyKey: dto.idempotencyKey },
         include: { items: true, charges: true, grnLinks: true, supplier: true },
       });
       if (existing) return existing;
@@ -411,7 +411,7 @@ export class PurchaseBillingService {
 
   async updateInvoice(user: any, id: string, dto: UpdatePurchaseInvoiceDto) {
     return this.prisma.$transaction(async (tx) => {
-      const existing = await tx.purchaseInvoice.findFirst({ where: { id, businessId: user.businessId, isDeleted: false } });
+      const existing = await tx.purchaseInvoice.findFirst({ where: { id, businessId: user.businessId, isDeleted: false, ...this.core.branchFilter(user) } });
       if (!existing) throw new NotFoundException('Purchase invoice not found');
       if (existing.status !== 'DRAFT') throw new BadRequestException('Only DRAFT purchase invoices can be edited');
       this.core.assertVersion(dto.version, existing.version, 'Purchase invoice');
@@ -537,8 +537,8 @@ export class PurchaseBillingService {
 
     return this.prisma.$transaction(async (tx) => {
       if (dto.idempotencyKey) {
-        const existing = await tx.purchasePayment.findUnique({
-          where: { idempotencyKey: dto.idempotencyKey },
+        const existing = await tx.purchasePayment.findFirst({
+          where: { businessId: user.businessId, ...this.core.branchFilter(user), idempotencyKey: dto.idempotencyKey },
           include: { allocations: true },
         });
         if (existing) return existing;
@@ -661,7 +661,7 @@ export class PurchaseBillingService {
 
   private async postInvoiceInTx(tx: any, user: any, id: string) {
     const invoice = await tx.purchaseInvoice.findFirst({
-      where: { id, businessId: user.businessId, isDeleted: false },
+      where: { id, businessId: user.businessId, isDeleted: false, ...this.core.branchFilter(user) },
       include: { items: true, charges: true, grnLinks: { include: { grn: true } }, supplier: true },
     });
     if (!invoice) throw new NotFoundException('Purchase invoice not found');
@@ -841,7 +841,7 @@ export class PurchaseBillingService {
     if (!reason?.trim()) throw new BadRequestException('Cancellation reason is mandatory');
     return this.prisma.$transaction(async (tx) => {
       const invoice = await tx.purchaseInvoice.findFirst({
-        where: { id, businessId: user.businessId, isDeleted: false },
+        where: { id, businessId: user.businessId, isDeleted: false, ...this.core.branchFilter(user) },
         include: { items: true, paymentAllocations: true },
       });
       if (!invoice) throw new NotFoundException('Purchase invoice not found');

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException, ConflictException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, ConflictException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -86,7 +86,21 @@ export class UsersService {
     };
   }
 
-  async findOne(tenantId: string, userId: string) {
+  private getActorAllowedBranchIds(actor?: AuthUser): string[] | null {
+    if (!actor || actor.isHeadOffice) return null;
+    return Array.from(
+      new Set(
+        (actor.allowedBranchIds && actor.allowedBranchIds.length > 0
+          ? actor.allowedBranchIds
+          : actor.branchId
+            ? [actor.branchId]
+            : []
+        ).filter(Boolean),
+      ),
+    );
+  }
+
+  async findOne(tenantId: string, userId: string, actor?: AuthUser) {
     const user = await this.prisma.user.findFirst({
       where: { id: userId, tenantId },
       include: {
@@ -99,11 +113,20 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
+    const allowed = this.getActorAllowedBranchIds(actor);
+    if (allowed !== null) {
+      const targetBranches = (user.branchAssignments || []).map((ba) => ba.branchId);
+      const hasSharedBranch = targetBranches.some((bId) => allowed.includes(bId));
+      if (!hasSharedBranch) {
+        throw new NotFoundException('User not found');
+      }
+    }
+
     const { passwordHash, ...cleanUser } = user;
     return cleanUser;
   }
 
-  async create(tenantId: string, businessId: string, dto: CreateUserDto) {
+  async create(tenantId: string, businessId: string, dto: CreateUserDto, actor?: AuthUser) {
     const existing = await this.prisma.user.findUnique({
       where: { email: dto.email.toLowerCase().trim() },
     });
@@ -115,7 +138,20 @@ export class UsersService {
 
     return this.prisma.$transaction(async (tx) => {
       const memberType = dto.memberType || 'EMPLOYEE';
-      const branchIds = dto.branchIds || [];
+      const allowed = this.getActorAllowedBranchIds(actor);
+      const branchIds = dto.branchIds && dto.branchIds.length > 0
+        ? dto.branchIds
+        : allowed && allowed.length > 0
+          ? [allowed[0]]
+          : [];
+      if (allowed !== null) {
+        if (allowed.length === 0) {
+          throw new ForbiddenException('No branch is assigned to your account.');
+        }
+        if (branchIds.some((bId) => !allowed.includes(bId))) {
+          throw new ForbiddenException('You can only assign users to your own branch');
+        }
+      }
       if (!['OWNER', 'MANAGER', 'EMPLOYEE'].includes(memberType)) {
         throw new BadRequestException('Invalid team member position type');
       }
@@ -235,8 +271,14 @@ export class UsersService {
     });
   }
 
-  async update(tenantId: string, businessId: string, userId: string, dto: UpdateUserDto) {
-    await this.findOne(tenantId, userId);
+  async update(tenantId: string, businessId: string, userId: string, dto: UpdateUserDto, actor?: AuthUser) {
+    await this.findOne(tenantId, userId, actor);
+    const allowed = this.getActorAllowedBranchIds(actor);
+    if (allowed !== null && dto.branchIds) {
+      if (allowed.length === 0 || dto.branchIds.some((bId) => !allowed.includes(bId))) {
+        throw new ForbiddenException('You can only assign users to your own branch');
+      }
+    }
 
     const result = await this.prisma.$transaction(async (tx) => {
       if (dto.roleIds) {
@@ -285,8 +327,8 @@ export class UsersService {
     return result;
   }
 
-  async deactivate(tenantId: string, userId: string) {
-    await this.findOne(tenantId, userId);
+  async deactivate(tenantId: string, userId: string, actor?: AuthUser) {
+    await this.findOne(tenantId, userId, actor);
     return this.prisma.$transaction(async (tx) => {
       await tx.branch.updateMany({
         where: { ownerId: userId },
@@ -782,7 +824,7 @@ export class UsersService {
     // branch owner/manager, constrain both the hierarchy and flat user list to
     // the branch currently assigned to them.
     if (!currentBranch) {
-      return null;
+      return [];
     }
 
     if (
