@@ -689,7 +689,10 @@ export class SalesService {
       new Set(dto.items.map((item) => item.variantId)),
     );
     const validVariants = await this.prisma.productVariant.findMany({
-      where: { id: { in: variantIds }, product: { businessId } },
+      where: {
+        id: { in: variantIds },
+        product: { businessId, branchId: resolvedBranchId } as any,
+      },
       select: {
         id: true,
         isTaxInclusive: true,
@@ -2921,7 +2924,10 @@ export class SalesService {
       new Set(dto.items.map((item) => item.variantId)),
     );
     const validVariants = await this.prisma.productVariant.findMany({
-      where: { id: { in: variantIds }, product: { businessId } },
+      where: {
+        id: { in: variantIds },
+        product: { businessId, branchId: existing.branchId } as any,
+      },
       select: {
         id: true,
         isTaxInclusive: true,

@@ -1646,6 +1646,7 @@ function ProductModal({
   editing,
   triggerRef,
 }: any) {
+  const { user } = useAuth();
   const selectedFormUnit = units.find((u: any) => u.id === form.unitId);
   const formUnitStep = isUnitDecimalAllowed(selectedFormUnit) ? "0.001" : "1";
   const [gstRules, setGstRules] = useState<any[]>([]);
@@ -1688,6 +1689,12 @@ function ProductModal({
     return tax ? { tax, rule } : null;
   }, [form.hsnCode, gstRules, taxes]);
 
+  const isHeadOfficeUser = Boolean(
+    (user as any)?.isHeadOffice ||
+      user?.roles?.some((r: string) =>
+        ["BUSINESS_OWNER", "BUSINESS_ADMIN"].includes(r),
+      ),
+  );
   return (
     <ProductFormDialog
       open={open}
@@ -1697,6 +1704,8 @@ function ProductModal({
       setForm={setForm}
       units={units}
       categories={categories}
+      branches={branches}
+      isHeadOffice={isHeadOfficeUser}
       taxes={taxes}
       gstRules={gstRules}
       formUnitStep={formUnitStep}

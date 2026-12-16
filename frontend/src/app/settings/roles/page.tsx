@@ -27,6 +27,7 @@ const ACCOUNTING_PERMISSION_LABELS: Record<string, string> = {
   export_print: 'Export & Print',
   account_create: 'Create Accounts',
   financial_year_create: 'Create Financial Year',
+  opening_balance_manage: 'Opening Balances',
   entry_create: 'Create Entries',
   payables_pay: 'Pay Payables',
   entry_edit: 'Edit Entries',
@@ -34,7 +35,7 @@ const ACCOUNTING_PERMISSION_LABELS: Record<string, string> = {
   entry_reverse: 'Reverse Entries',
 };
 const ACCOUNTING_PERMISSION_ACTIONS = [
-  'export_print', 'account_create', 'financial_year_create', 'entry_create',
+  'export_print', 'account_create', 'financial_year_create', 'opening_balance_manage', 'entry_create',
   'payables_pay', 'entry_edit', 'entry_delete', 'entry_reverse',
 ];
 const INVENTORY_PERMISSION_LABELS: Record<string, string> = {
@@ -660,16 +661,13 @@ export default function RolesSettingsPage() {
 
   return (
     <>
-    <div className="h-full min-h-0 flex flex-col space-y-6">
+    <div className="flex flex-col space-y-4 sm:space-y-6">
       {/* Page Title */}
       <div className="shrink-0 flex items-start justify-between gap-4">
         <div>
           <h2 className="text-[17px] font-semibold text-text-primary tracking-[-0.01em]">
             {t('page_rolesTitle')}
           </h2>
-          <p className="text-[12px] text-text-secondary mt-0.5">
-            {t('page_rolesSub')}
-          </p>
         </div>
         {canManageRoles && (
           <Button
@@ -684,13 +682,13 @@ export default function RolesSettingsPage() {
         )}
       </div>
 
-      <div className="flex-1 min-h-0 grid grid-cols-1 grid-rows-2 lg:grid-cols-4 lg:grid-rows-1 gap-6 items-stretch overflow-hidden">
-        {/* Left Column: Clean Role List Rows */}
-        <div className="lg:col-span-1 min-h-0 flex flex-col gap-2">
+      <div className="grid grid-cols-1 gap-3 lg:h-[calc(100dvh-var(--header-h)-8rem)] lg:min-h-[420px] lg:grid-cols-4 lg:gap-6 lg:overflow-hidden">
+        {/* Left Column: Independent Scrollable Role List */}
+        <div className="flex min-h-0 flex-col gap-2 lg:col-span-1">
           <div className="shrink-0 px-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.04em] text-text-secondary">
             Roles ({roles.length})
           </div>
-          <div className="flex-1 min-h-0 space-y-1 overflow-y-auto overscroll-contain pr-1">
+          <div className="max-h-40 min-h-0 space-y-1 overflow-y-auto pr-1 lg:max-h-none lg:flex-1">
             {roles.length === 0 ? (
               <div className="p-3 text-xs text-text-secondary">No roles are available.</div>
             ) : roles.map((r) => {
@@ -722,8 +720,8 @@ export default function RolesSettingsPage() {
           </div>
         </div>
 
-        {/* Right Column: Permission Matrix with Staggered Entry on Role Change */}
-        <div key={selectedRole?.id} className="lg:col-span-3 min-h-0 flex flex-col gap-4 animate-matrix-in">
+        {/* Right Column: Permission Matrix with Independent Scroll */}
+        <div key={selectedRole?.id} className="flex min-h-0 flex-col gap-3 animate-matrix-in lg:col-span-3 lg:gap-4">
           {/* Sticky Blurred Role Header */}
           <div className="shrink-0 macos-vibrancy p-4 rounded-xl border border-border/80 shadow-card flex items-center justify-between gap-4">
             <div className="min-w-0">
@@ -763,8 +761,8 @@ export default function RolesSettingsPage() {
             </div>
           </div>
 
-          {/* Collapsible Permission Category Cards */}
-          <div className="flex-1 min-h-0 space-y-3 overflow-y-auto overscroll-contain pr-1">
+          {/* Collapsible Permission Category Cards (Independent Scroll) */}
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
             {Object.entries(permissions).filter(() => false).map(([resource, actions], catIdx) => {
               const isExpanded = expandedCategories[resource] ?? false;
               const grantedCount = actions.filter(
@@ -1040,7 +1038,6 @@ export default function RolesSettingsPage() {
         isOpen={roleManagerOpen}
         onClose={() => setRoleManagerOpen(false)}
         title="Custom Roles"
-        description="Manage predefined and business-specific roles."
         maxWidth="2xl"
       >
         <div className="space-y-4">

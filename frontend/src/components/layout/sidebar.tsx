@@ -93,12 +93,6 @@ export function Sidebar({
         { label: t("nav_users"), href: "/team/users", icon: Users2, permission: "team:access_team_members" },
         { label: t("nav_roles"), href: "/settings/roles", icon: ShieldCheck, permission: "roles_access:access_roles" },
         {
-          label: "Accounting Setup",
-          href: "/settings/accounting-setup",
-          icon: BookOpen,
-          permission: "accounting:access_accounting",
-        },
-        {
           label: t("nav_settings"),
           href: "/settings/customization",
           icon: SlidersHorizontal,
@@ -209,16 +203,20 @@ export function Sidebar({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
-        {navGroups.map((group) => (
-          <div key={group.title}>
-            <div className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-text-secondary">
-              {group.title}
-            </div>
-            <div className="space-y-0.5">
-              {group.items
-                .filter((item: any) => !item.permission || can(item.permission))
-                .map((item) => {
+      <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-3 space-y-4">
+        {navGroups.map((group) => {
+          const visibleItems = group.items.filter(
+            (item: any) => !item.permission || can(item.permission),
+          );
+          if (visibleItems.length === 0) return null;
+
+          return (
+            <div key={group.title}>
+              <div className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-text-secondary">
+                {group.title}
+              </div>
+              <div className="space-y-0.5">
+                {visibleItems.map((item) => {
                   const Icon = item.icon;
                   const isActive =
                     pathname === item.href ||
@@ -251,17 +249,18 @@ export function Sidebar({
                     </Link>
                   );
                 })}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className={clsx("p-3 border-t border-border/70 bg-surface-secondary/30 shrink-0", collapsed && "hidden")}>
-        <div className="flex items-center justify-between text-[11px] text-text-secondary">
+        <div className="flex items-center justify-between text-[0.6875rem] text-text-secondary">
           <span className="font-mono tracking-tight">v1.0.0-PROD</span>
           <span className="flex items-center gap-1.5 text-text-primary font-medium">
             <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
-            <span className="text-[11px] text-text-secondary">Online</span>
+            <span className="text-[0.6875rem] text-text-secondary">Online</span>
           </span>
         </div>
       </div>
@@ -271,10 +270,10 @@ export function Sidebar({
   return (
     <>
       <aside
-        style={{ width: collapsed ? 0 : width }}
+        style={{ width: collapsed ? 0 : 'var(--sidebar-w, 16rem)' }}
         aria-hidden={collapsed}
         className={clsx(
-          "hidden lg:flex sticky top-0 h-dvh flex-col macos-vibrancy shrink-0 select-none overflow-hidden",
+          "hidden lg:flex sticky top-0 h-dvh min-h-0 flex-col macos-vibrancy shrink-0 select-none overflow-hidden",
           collapsed
             ? "border-r-0 pointer-events-none"
             : "border-r border-border/80",
@@ -283,7 +282,7 @@ export function Sidebar({
             : "transition-[width] duration-200 ease-out",
         )}
       >
-        <div style={{ width }} className="flex h-full flex-col min-w-0">
+        <div style={{ width: 'var(--sidebar-w, 16rem)' }} className="flex h-full flex-col min-w-0">
           {content}
         </div>
       </aside>

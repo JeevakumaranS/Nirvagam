@@ -30,7 +30,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
             id={selectId}
             ref={ref}
             className={clsx(
-              'w-full h-8 pl-2.5 pr-8 text-xs bg-surface text-text-primary rounded-sm border border-border appearance-none cursor-pointer',
+              'w-full h-8 pl-2.5 pr-8 text-xs bg-surface text-text-primary rounded-sm border border-border appearance-none [-webkit-appearance:none] cursor-pointer',
               'transition-all duration-fast ease-standard',
               'focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/35',
               'disabled:opacity-50 disabled:bg-surface-secondary',

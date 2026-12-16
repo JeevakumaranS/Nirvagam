@@ -4,6 +4,7 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  ForbiddenException,
   Optional,
 } from "@nestjs/common";
 import { Prisma, StockMovementType } from "@prisma/client";
@@ -12,10 +13,17 @@ import { AccountingService } from "../accounting/accounting.service";
 import { CreateProductDto } from "./dto/create-product.dto";
 import { CreateUnitDto, UpdateUnitDto } from "./dto/create-unit.dto";
 import {
+  AuthUser,
   PaginationParams,
   roundQuantity,
   validateUnitQuantity,
 } from "@nirvagam/shared";
+import {
+  assertRecordBranchAccess,
+  buildBranchWhereFilter,
+  resolveBranchScope,
+  resolveWriteBranchId,
+} from "../../common/utils/branch-scope.util";
 
 const productListInclude = {
   unit: true,
@@ -303,12 +311,19 @@ export class ProductsService {
 
   async findAll(
     businessId: string,
-    params: PaginationParams & { sortBy?: string; sortOrder?: "asc" | "desc" },
+    params: PaginationParams & { sortBy?: string; sortOrder?: "asc" | "desc"; branchId?: string },
     branchId?: string,
+    user?: AuthUser,
   ) {
     const queryStartMs = Date.now();
     const { page, limit, skip } = this.getPagination(params);
     const searchTerm = params.search?.trim();
+    const scope = user ? resolveBranchScope(user, params.branchId || branchId) : null;
+    const branchWhere = scope
+      ? buildBranchWhereFilter(scope)
+      : branchId
+        ? { branchId }
+        : {};
     const sortBy =
       params.sortBy === "name" ||
       params.sortBy === "createdAt" ||
@@ -323,10 +338,8 @@ export class ProductsService {
 
     const where: any = {
       businessId,
+      ...branchWhere,
       isActive: true,
-      ...(branchId
-        ? { variants: { some: { stockBalances: { some: { branchId } } } } }
-        : {}),
       ...(searchTerm && {
         OR: [
           { name: { contains: searchTerm, mode: "insensitive" } },
@@ -506,17 +519,72 @@ export class ProductsService {
     };
   }
 
+  async findOne(businessId: string, id: string, user?: AuthUser) {
+    const product = await this.prisma.product.findFirst({
+      where: { id, businessId, isActive: true },
+      include: { variants: { include: { stockBalances: true } }, unit: true, taxRate: true, category: true },
+    });
+    if (!product) throw new NotFoundException("Product not found");
+    if (user) {
+      assertRecordBranchAccess(user, (product as any).branchId, "Product");
+    }
+    return product;
+  }
+
   async create(
     businessId: string,
     branchId: string | undefined,
     dto: CreateProductDto,
+    user?: AuthUser,
   ) {
+    const scope = user ? resolveBranchScope(user) : null;
+    const rawBranchIds =
+      scope && !scope.isHeadOffice
+        ? [resolveWriteBranchId(user)]
+        : Array.isArray(dto.branchIds) && dto.branchIds.length > 0
+          ? Array.from(new Set(dto.branchIds.filter(Boolean)))
+          : dto.branchId
+            ? [String(dto.branchId)]
+            : !scope && branchId
+              ? [String(branchId)]
+              : [];
+
+    if (user && rawBranchIds.length === 0) {
+      throw new BadRequestException(
+        scope?.isHeadOffice
+          ? "Select at least one branch for this product"
+          : "No branch is assigned to your account",
+      );
+    }
+
+    const targetBranchIds: Array<string | undefined> =
+      rawBranchIds.length > 0 ? rawBranchIds : [undefined];
+
     await this.ensureInventoryMetadata(businessId);
-    const existing = await this.prisma.product.findFirst({
-      where: { businessId, sku: dto.sku.trim() },
-    });
-    if (existing) {
-      throw new ConflictException(`SKU "${dto.sku}" already exists`);
+    for (const targetBranchId of targetBranchIds) {
+      const existing = await this.prisma.product.findFirst({
+        where: {
+          businessId,
+          ...(targetBranchId ? { branchId: targetBranchId } : {}),
+          sku: dto.sku.trim(),
+        },
+      });
+      if (existing) {
+        throw new ConflictException(`SKU "${dto.sku}" already exists`);
+      }
+      if (!dto.hasVariants && dto.barcode?.trim()) {
+        const existingBarcode = await this.prisma.productVariant.findFirst({
+          where: {
+            ...(targetBranchId ? { branchId: targetBranchId } : {}),
+            barcode: dto.barcode.trim(),
+          },
+        });
+        if (existingBarcode) {
+          throw new ConflictException(
+            `Barcode "${dto.barcode.trim()}" already exists`,
+          );
+        }
+      }
     }
 
     // Resolve default unit and tax rate if not passed
@@ -595,107 +663,138 @@ export class ProductsService {
     const retailPrice = Number(dto.retailPrice ?? dto.salesPrice ?? 0);
 
     return this.prisma.$transaction(async (tx) => {
-      const product = await tx.product.create({
-        data: {
-          businessId,
-          unitId,
-          taxRateId,
-          categoryId: dto.categoryId,
-          brandId: dto.brandId,
-          name: dto.name,
-          sku: dto.sku.trim(),
-          barcode: dto.hasVariants ? null : dto.barcode,
-          hsnCode: dto.hsnCode,
-          batchNumber: dto.batchNumber?.trim() || null,
-          serialNumber: dto.serialNumber?.trim() || null,
-          manufacturingDate: this.parseOptionalDate(dto.manufacturingDate),
-          expiryDate: this.parseOptionalDate(dto.expiryDate),
-          purchasePrice,
-          mrp,
-          wholesalePrice: Number(dto.wholesalePrice || salesPrice),
-          retailPrice: Number(dto.retailPrice || salesPrice),
-          minStockLevel: dto.minStockLevel || 0,
-          description: dto.description,
-          imageUrl: dto.imageUrl,
-          isActive: dto.isActive ?? true,
-          isTaxInclusive: dto.isTaxInclusive || false,
-          hasVariants: dto.hasVariants ?? false,
-        },
-      });
-
-      let standardVariant: { id: string } | null = null;
-      if (product.hasVariants) {
-        await this.saveVariants(tx, businessId, product, dto.variants || []);
-      } else {
-        const standard = dto.variants?.[0];
-        standardVariant = await tx.productVariant.create({
+      const createdProducts: any[] = [];
+      for (const targetBranchId of targetBranchIds) {
+        const product = await tx.product.create({
           data: {
-            productId: product.id,
-            name: "Standard",
-            sku: dto.sku.trim(),
-            barcode: dto.barcode,
-            purchasePrice: standard?.purchasePrice ?? purchasePrice,
-            mrp: standard?.mrp ?? mrp,
-            retailPrice: standard?.retailPrice ?? retailPrice,
-            minStockLevel: dto.minStockLevel ?? standard?.minStockLevel ?? 0,
-            taxRateId: await this.resolveVariantTaxRate(
-              tx,
-              businessId,
-              standard?.taxRateId,
-              taxRateId,
-            ),
-            isTaxInclusive:
-              standard?.isTaxInclusive ?? dto.isTaxInclusive ?? false,
-            batchNumber: standard?.batchNumber?.trim() || dto.batchNumber?.trim() || null,
-            serialNumber: standard?.serialNumber?.trim() || dto.serialNumber?.trim() || null,
-            manufacturingDate: this.parseOptionalDate(standard?.manufacturingDate ?? dto.manufacturingDate),
-            expiryDate: this.parseOptionalDate(standard?.expiryDate ?? dto.expiryDate),
-          },
-        });
-      }
-
-      // If opening stock is provided, allocate it to the current branch.
-      if (dto.openingStock && dto.openingStock > 0 && branchId) {
-        if (!standardVariant) {
-          throw new BadRequestException(
-            "Opening stock requires a standard product variant",
-          );
-        }
-        await tx.stockBalance.create({
-          data: {
-            branchId,
-            variantId: standardVariant.id,
-            quantity: dto.openingStock,
-            averageCost: purchasePrice,
-          },
-        });
-
-        await tx.stockMovement.create({
-          data: {
-            branchId,
-            variantId: standardVariant.id,
-            type: StockMovementType.ADJUSTMENT_ADD,
-            quantity: dto.openingStock,
-            unitCost: purchasePrice,
-            totalCost: dto.openingStock * purchasePrice,
-            notes: "Opening Stock Balance",
-          },
-        });
-
-        const openingValue = Number((dto.openingStock * purchasePrice).toFixed(2));
-        if (openingValue > 0 && this.accounting) {
-          await this.accounting.postOpeningStockJournal(tx, {
             businessId,
-            branchId,
-            amount: openingValue,
-            reference: product.sku,
-            narration: `Opening stock for ${product.name} (${product.sku})`,
-            idempotencyKey: `opening-stock:product:${product.id}:${branchId}`,
+            ...(targetBranchId ? { branchId: targetBranchId } : {}),
+            unitId,
+            taxRateId,
+            categoryId: dto.categoryId,
+            brandId: dto.brandId,
+            name: dto.name,
+            sku: dto.sku.trim(),
+            barcode: dto.hasVariants ? null : dto.barcode,
+            hsnCode: dto.hsnCode,
+            batchNumber: dto.batchNumber?.trim() || null,
+            serialNumber: dto.serialNumber?.trim() || null,
+            manufacturingDate: this.parseOptionalDate(dto.manufacturingDate),
+            expiryDate: this.parseOptionalDate(dto.expiryDate),
+            purchasePrice,
+            mrp,
+            wholesalePrice: Number(dto.wholesalePrice || salesPrice),
+            retailPrice: Number(dto.retailPrice || salesPrice),
+            minStockLevel: dto.minStockLevel || 0,
+            description: dto.description,
+            imageUrl: dto.imageUrl,
+            isActive: dto.isActive ?? true,
+            isTaxInclusive: dto.isTaxInclusive || false,
+            hasVariants: dto.hasVariants ?? false,
+          },
+        });
+
+        let standardVariant: { id: string } | null = null;
+        if (product.hasVariants) {
+          await this.saveVariants(tx, businessId, product, dto.variants || []);
+        } else {
+          const standard = dto.variants?.[0];
+          standardVariant = await tx.productVariant.create({
+            data: {
+              productId: product.id,
+              ...(targetBranchId ? { branchId: targetBranchId } : {}),
+              name: "Standard",
+              sku: dto.sku.trim(),
+              barcode: dto.barcode,
+              purchasePrice: standard?.purchasePrice ?? purchasePrice,
+              mrp: standard?.mrp ?? mrp,
+              retailPrice: standard?.retailPrice ?? retailPrice,
+              minStockLevel: dto.minStockLevel ?? standard?.minStockLevel ?? 0,
+              taxRateId: await this.resolveVariantTaxRate(
+                tx,
+                businessId,
+                standard?.taxRateId,
+                taxRateId,
+              ),
+              isTaxInclusive:
+                standard?.isTaxInclusive ?? dto.isTaxInclusive ?? false,
+              batchNumber:
+                standard?.batchNumber?.trim() || dto.batchNumber?.trim() || null,
+              serialNumber:
+                standard?.serialNumber?.trim() ||
+                dto.serialNumber?.trim() ||
+                null,
+              manufacturingDate: this.parseOptionalDate(
+                standard?.manufacturingDate ?? dto.manufacturingDate,
+              ),
+              expiryDate: this.parseOptionalDate(
+                standard?.expiryDate ?? dto.expiryDate,
+              ),
+            },
           });
         }
+
+        // Allocate opening stock strictly to targetBranchId
+        const matchingAllocation = (dto.stockAllocations || []).find(
+          (a) => a.branchId === targetBranchId && Number(a.quantity) > 0,
+        );
+        const openingQty =
+          dto.openingStock && dto.openingStock > 0
+            ? Number(dto.openingStock)
+            : matchingAllocation
+              ? Number(matchingAllocation.quantity)
+              : 0;
+
+        if (openingQty > 0 && targetBranchId) {
+          if (!standardVariant) {
+            throw new BadRequestException(
+              "Opening stock requires a standard product variant",
+            );
+          }
+          await tx.stockBalance.create({
+            data: {
+              branchId: targetBranchId,
+              variantId: standardVariant.id,
+              quantity: openingQty,
+              averageCost: purchasePrice,
+            },
+          });
+
+          await tx.stockMovement.create({
+            data: {
+              branchId: targetBranchId,
+              variantId: standardVariant.id,
+              type: StockMovementType.ADJUSTMENT_ADD,
+              quantity: openingQty,
+              unitCost: purchasePrice,
+              totalCost: openingQty * purchasePrice,
+              notes: "Opening Stock Balance",
+            },
+          });
+
+          const openingValue = Number((openingQty * purchasePrice).toFixed(2));
+          if (openingValue > 0 && this.accounting) {
+            await this.accounting.postOpeningStockJournal(tx, {
+              businessId,
+              branchId: targetBranchId,
+              amount: openingValue,
+              reference: product.sku,
+              narration: `Opening stock for ${product.name} (${product.sku})`,
+              idempotencyKey: `opening-stock:product:${product.id}:${targetBranchId}`,
+            });
+          }
+        }
+        createdProducts.push(product);
       }
 
-      return product;
+      if (createdProducts.length === 1) {
+        return createdProducts[0];
+      }
+      return {
+        ...createdProducts[0],
+        createdCount: createdProducts.length,
+        products: createdProducts,
+      };
     });
   }
 
@@ -840,9 +939,9 @@ export class ProductsService {
     const variants = await this.prisma.productVariant.findMany({
       where: {
         isActive: true,
-        ...(branchId ? { stockBalances: { some: { branchId } } } : {}),
         product: {
           businessId,
+          ...(branchId ? { branchId } : {}),
           isActive: true,
         },
       },
@@ -1030,18 +1129,27 @@ export class ProductsService {
     businessId: string,
     id: string,
     dto: Partial<CreateProductDto>,
+    user?: AuthUser,
   ) {
     const product = await this.prisma.product.findFirst({
       where: { id, businessId },
       include: { variants: { include: { stockBalances: true } } },
     });
     if (!product) throw new NotFoundException("Product not found");
+    if (user) {
+      assertRecordBranchAccess(user, (product as any).branchId, "Product");
+    }
     const sku = dto.sku?.trim();
     if (dto.sku !== undefined && !sku)
       throw new BadRequestException("SKU is required");
     if (sku && sku !== product.sku) {
       const duplicate = await this.prisma.product.findFirst({
-        where: { businessId, sku, NOT: { id } },
+        where: {
+          businessId,
+          ...((product as any).branchId ? { branchId: (product as any).branchId } : {}),
+          sku,
+          NOT: { id },
+        },
       });
       if (duplicate) throw new ConflictException(`SKU "${sku}" already exists`);
     }
@@ -1282,6 +1390,7 @@ export class ProductsService {
     businessId: string,
     product: {
       id: string;
+      branchId?: string;
       sku: string;
       taxRateId: string;
       isTaxInclusive: boolean;
@@ -1328,6 +1437,7 @@ export class ProductsService {
       const sameProductSku = await tx.product.findFirst({
         where: {
           businessId,
+          ...(product.branchId ? { branchId: product.branchId } : {}),
           sku: { equals: sku, mode: "insensitive" },
           NOT: { id: product.id },
         },
@@ -1338,6 +1448,7 @@ export class ProductsService {
         );
       const sameSku = await tx.productVariant.findFirst({
         where: {
+          ...(product.branchId ? { branchId: product.branchId } : {}),
           sku: { equals: sku, mode: "insensitive" },
           ...(input.id ? { NOT: { id: input.id } } : {}),
         },
@@ -1346,6 +1457,7 @@ export class ProductsService {
       if (input.barcode?.trim()) {
         const sameBarcode = await tx.productVariant.findFirst({
           where: {
+            ...(product.branchId ? { branchId: product.branchId } : {}),
             barcode: input.barcode.trim(),
             ...(input.id ? { NOT: { id: input.id } } : {}),
           },
@@ -1396,7 +1508,11 @@ export class ProductsService {
       const variant = existing
         ? await tx.productVariant.update({ where: { id: existing.id }, data })
         : await tx.productVariant.create({
-            data: { productId: product.id, ...data },
+            data: {
+              productId: product.id,
+              ...(product.branchId ? { branchId: product.branchId } : {}),
+              ...data,
+            },
           });
       saved.push({ id: variant.id, sku: variant.sku });
     }
@@ -1551,11 +1667,14 @@ export class ProductsService {
     }
   }
 
-  async removeProduct(businessId: string, id: string) {
+  async removeProduct(businessId: string, id: string, user?: AuthUser) {
     const product = await this.prisma.product.findFirst({
       where: { id, businessId },
     });
     if (!product) throw new NotFoundException("Product not found");
+    if (user) {
+      assertRecordBranchAccess(user, (product as any).branchId, "Product");
+    }
     return this.prisma.product.update({
       where: { id },
       data: { isActive: false },
@@ -1567,9 +1686,7 @@ export class ProductsService {
       where: {
         businessId,
         isActive: true,
-        ...(branchId
-          ? { variants: { some: { stockBalances: { some: { branchId } } } } }
-          : {}),
+        ...(branchId ? { branchId } : {}),
       },
       include: {
         unit: true,
@@ -1858,11 +1975,14 @@ export class ProductsService {
     });
   }
 
-  async stockOperation(businessId: string, userId: string, dto: any) {
+  async stockOperation(businessId: string, userId: string, dto: any, user?: AuthUser) {
+    const effectiveBranchId = user
+      ? resolveWriteBranchId(user, dto.branchId)
+      : dto.branchId;
     const quantity = Number(dto.quantity);
     if (
       !dto.variantId ||
-      !dto.branchId ||
+      !effectiveBranchId ||
       !Number.isFinite(quantity) ||
       quantity <= 0
     )
@@ -1877,7 +1997,7 @@ export class ProductsService {
         if (existing) return existing;
       }
       const branch = await tx.branch.findFirst({
-        where: { id: dto.branchId, businessId, isActive: true },
+        where: { id: effectiveBranchId, businessId, isActive: true },
       });
       if (!branch)
         throw new NotFoundException("Branch not found for this business");
@@ -1978,7 +2098,10 @@ export class ProductsService {
     });
   }
 
-  async transfer(businessId: string, userId: string, dto: any) {
+  async transfer(businessId: string, userId: string, dto: any, user?: AuthUser) {
+    if (user && !resolveBranchScope(user).isHeadOffice) {
+      throw new ForbiddenException("Only Head Office users can initiate inter-branch stock transfers");
+    }
     if (dto.fromBranchId === dto.toBranchId)
       throw new BadRequestException(
         "Source and destination branches must differ",

@@ -658,13 +658,13 @@ export class ImportExportService {
               const direction = row.type.toUpperCase();
               const qty = Number(row.quantity);
               const unitCost = Number(row.unitCost || 0);
-              await this.products.stockOperation(user.businessId, user.id, { variantId: variant.id, branchId: target.id, type: direction, quantity: qty, unitCost, reason: row.reason || 'Bulk stock import', reference: row.reference, idempotencyKey: key });
+              await this.products.stockOperation(user.businessId, user.id, { variantId: variant.id, branchId: target.id, type: direction, quantity: qty, unitCost, reason: row.reason || 'Bulk stock import', reference: row.reference, idempotencyKey: key }, user);
               if (direction === 'IN' && unitCost > 0 && String(row.reason || '').toLowerCase().includes('opening')) {
                 movementOpeningByBranch.set(target.id, (movementOpeningByBranch.get(target.id) || 0) + qty * unitCost);
               }
             } else {
               const from = await branch(row.fromBranchCode), to = await branch(row.toBranchCode);
-              await this.products.transfer(user.businessId, user.id, { variantId: variant.id, fromBranchId: from.id, toBranchId: to.id, quantity: Number(row.quantity), reason: row.reference || 'Bulk branch transfer', idempotencyKey: key });
+              await this.products.transfer(user.businessId, user.id, { variantId: variant.id, fromBranchId: from.id, toBranchId: to.id, quantity: Number(row.quantity), reason: row.reference || 'Bulk branch transfer', idempotencyKey: key }, user);
             }
             success++;
           } catch (error: any) { errors.push({ row: row.__row, sheet: row.__sheet, record: row.variantSku || `Row ${row.__row}`, field: 'record', message: error.message, status: 'failed' }); failed++; }
@@ -731,7 +731,7 @@ export class ImportExportService {
 
           let product: any;
           if (!current) {
-            product = await this.products.create(user.businessId, user.branchId, filteredDto as any);
+            product = await this.products.create(user.businessId, user.branchId, filteredDto as any, user);
           } else if (current.hasVariants && hasNewVariantRows) {
             const existingVariantsDto = current.variants
               .filter((v) => v.combinationKey)
@@ -754,9 +754,9 @@ export class ImportExportService {
             product = await this.products.updateProduct(user.businessId, current.id, {
               hasVariants: true,
               variants: [...existingVariantsDto, ...(filteredDto.variants || [])],
-            } as any);
+            } as any, user);
           } else {
-            product = await this.products.updateProduct(user.businessId, current.id, filteredDto as any);
+            product = await this.products.updateProduct(user.businessId, current.id, filteredDto as any, user);
           }
 
           for (const row of validCountableRows) {
@@ -768,7 +768,7 @@ export class ImportExportService {
                 if (!variant || !branch) throw new BadRequestException('Opening stock variant or branch was not found');
                 const openingQty = roundQuantity(Number(row.openingStock));
                 const unitCost = Number(row.purchasePrice || 0);
-                await this.products.stockOperation(user.businessId, user.id, { variantId: variant.id, branchId: branch.id, type: 'IN', quantity: openingQty, unitCost, reason: 'Opening stock import', reference: `import:${id}:${row.__row}` });
+                await this.products.stockOperation(user.businessId, user.id, { variantId: variant.id, branchId: branch.id, type: 'IN', quantity: openingQty, unitCost, reason: 'Opening stock import', reference: `import:${id}:${row.__row}` }, user);
                 if (unitCost > 0) {
                   catalogOpeningByBranch.set(branch.id, (catalogOpeningByBranch.get(branch.id) || 0) + openingQty * unitCost);
                 }

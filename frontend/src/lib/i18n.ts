@@ -196,7 +196,6 @@ const en = {
   page_usersTitle: 'Team Members',
   page_usersSub: 'Invite staff, assign roles, and manage branch access.',
   page_rolesTitle: 'Roles & Permissions',
-  page_rolesSub: 'Manage predefined and business-specific roles.',
   page_customizationTitle: 'Customization & Settings',
   page_customizationSub: 'Configure workspace preferences, themes, and module behavior.',
 
@@ -387,7 +386,6 @@ const ta: Record<TranslationKey, string> = {
   page_usersTitle: 'குழு உறுப்பினர்கள்',
   page_usersSub: 'ஊழியர்களை அழைக்கவும், பதவிகள் மற்றும் கிளை அணுகலை வழங்கவும்.',
   page_rolesTitle: 'பதவிகள் & அனுமதிகள்',
-  page_rolesSub: 'முன்வரையறுக்கப்பட்ட மற்றும் தனிப்பயன் பதவிகளை நிர்வகிக்கவும்.',
   page_customizationTitle: 'தனிப்பயனாக்கம் & அமைப்புகள்',
   page_customizationSub: 'பணியிட விருப்பங்கள், தீம் மற்றும் தொகுதி செயல்பாடுகளை அமைக்கவும்.',
 

@@ -167,6 +167,7 @@ model Business {
   accountingSettings        AccountingSettings?
   auditLogs                 AuditLog[]
   importExportJobs          ImportExportJob[]
+  eWayBills                 EWayBill[]
 
   @@map("businesses")
 }
@@ -227,6 +228,11 @@ model Branch {
   openingBalanceBatches OpeningBalanceBatch[]
   stockBalances         StockBalance[]
   stockMovements        StockMovement[]
+  products              Product[]
+  productVariants       ProductVariant[]
+  customers             Customer[]
+  suppliers             Supplier[]
+  chartOfAccounts       ChartOfAccount[]
 
   @@unique([businessId, code])
   @@map("branches")
@@ -527,6 +533,7 @@ model PurchaseAdditionalCharge {
 model Product {
   id                String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
   businessId        String    @map("business_id") @db.Uuid
+  branchId          String    @map("branch_id") @db.Uuid
   categoryId        String?   @map("category_id") @db.Uuid
   brandId           String?   @map("brand_id") @db.Uuid
   unitId            String    @map("unit_id") @db.Uuid
@@ -553,26 +560,28 @@ model Product {
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
   business Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch   Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
   category Category?        @relation(fields: [categoryId], references: [id])
   brand    Brand?           @relation(fields: [brandId], references: [id])
   unit     Unit             @relation(fields: [unitId], references: [id])
   taxRate  TaxRate          @relation(fields: [taxRateId], references: [id])
   variants ProductVariant[]
 
-  @@unique([businessId, sku])
-  @@index([businessId, isActive, sku])
-  @@index([businessId, isActive, name])
-  @@index([businessId, barcode])
+  @@unique([branchId, sku])
+  @@index([businessId, branchId, isActive, sku])
+  @@index([businessId, branchId, isActive, name])
+  @@index([businessId, branchId, barcode])
   @@map("products")
 }
 
 model ProductVariant {
   id                String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
   productId         String    @map("product_id") @db.Uuid
+  branchId          String    @map("branch_id") @db.Uuid
   taxRateId         String    @map("tax_rate_id") @db.Uuid
   name              String // e.g. "Standard", "Red - XL"
-  sku               String    @unique
-  barcode           String?   @unique
+  sku               String
+  barcode           String?
   attributes        Json?     @db.JsonB
   attributeSearch   String?   @map("attribute_search")
   combinationKey    String?   @map("combination_key")
@@ -591,6 +600,7 @@ model ProductVariant {
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
   product              Product               @relation(fields: [productId], references: [id], onDelete: Cascade)
+  branch               Branch                @relation(fields: [branchId], references: [id], onDelete: Cascade)
   taxRate              TaxRate               @relation(fields: [taxRateId], references: [id])
   stockBalances        StockBalance[]
   stockMovements       StockMovement[]
@@ -602,13 +612,17 @@ model ProductVariant {
   purchaseReturnItems  PurchaseReturnItem[]
 
   @@unique([productId, combinationKey])
+  @@unique([branchId, sku])
+  @@unique([branchId, barcode])
   @@index([productId, isActive])
+  @@index([branchId, isActive])
   @@map("product_variants")
 }
 
 model Customer {
   id                String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   businessId        String   @map("business_id") @db.Uuid
+  branchId          String   @map("branch_id") @db.Uuid
   name              String
   companyName       String?  @map("company_name")
   email             String?
@@ -634,15 +648,18 @@ model Customer {
   updatedAt         DateTime @updatedAt @map("updated_at")
 
   business      Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch        Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
   salesInvoices SalesInvoice[]
   payments      Payment[]
 
+  @@index([businessId, branchId])
   @@map("customers")
 }
 
 model Supplier {
   id               String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   businessId       String   @map("business_id") @db.Uuid
+  branchId         String   @map("branch_id") @db.Uuid
   name             String
   companyName      String?  @map("company_name")
   email            String?
@@ -663,6 +680,7 @@ model Supplier {
   updatedAt        DateTime @updatedAt @map("updated_at")
 
   business         Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch           Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
   purchaseInvoices PurchaseInvoice[]
   purchaseRequests PurchaseRequest[]
   purchaseOrders   PurchaseOrder[]
@@ -671,6 +689,7 @@ model Supplier {
   purchasePayments PurchasePayment[]
   payments         Payment[]
 
+  @@index([businessId, branchId])
   @@map("suppliers")
 }
 
@@ -745,6 +764,7 @@ enum AccountGroup {
 model ChartOfAccount {
   id                String       @id @default(dbgenerated("uuidv7()")) @db.Uuid
   businessId        String       @map("business_id") @db.Uuid
+  branchId          String       @map("branch_id") @db.Uuid
   code              String // e.g. "1000", "2000"
   name              String
   group             AccountGroup
@@ -761,6 +781,7 @@ model ChartOfAccount {
   updatedAt         DateTime     @updatedAt @map("updated_at")
 
   business                 Business             @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch                   Branch               @relation(fields: [branchId], references: [id], onDelete: Cascade)
   journalLines             JournalLine[]
   bankStatements           BankStatement[]
   openingBalanceLines      OpeningBalanceLine[]
@@ -770,9 +791,9 @@ model ChartOfAccount {
   recurringCategoryIncomes RecurringIncome[]    @relation("RecurringIncomeCategory")
   recurringPaymentIncomes  RecurringIncome[]    @relation("RecurringIncomePaymentAccount")
 
-  @@unique([businessId, code])
-  @@unique([businessId, systemKey])
-  @@index([businessId, parentId])
+  @@unique([branchId, code])
+  @@unique([branchId, systemKey])
+  @@index([businessId, branchId, parentId])
   @@map("chart_of_accounts")
 }
 
@@ -1061,12 +1082,36 @@ model SalesInvoice {
   adjustments    SalesInvoice[]      @relation("SalesInvoiceAdjustments")
   items          SalesInvoiceItem[]
   allocations    PaymentAllocation[]
+  eWayBills      EWayBill[]
 
   @@unique([branchId, invoiceNumber])
   @@index([relatedInvoiceId])
   @@index([branchId, documentStatus, invoiceDate])
   @@index([incomeAccountId])
   @@map("sales_invoices")
+}
+
+model EWayBill {
+  id                    String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId        String   @map("organization_id") @db.Uuid
+  sourceDocumentType    String   @map("source_document_type")
+  sourceDocumentId      String   @map("source_document_id") @db.Uuid
+  sampleReferenceNumber String   @map("sample_reference_number")
+  generationMode        String   @default("MOCK") @map("generation_mode")
+  status                String   @default("SAMPLE_GENERATED")
+  documentSnapshot      Json     @map("document_snapshot")
+  transportDetails      Json     @map("transport_details")
+  generatedAt           DateTime @default(now()) @map("generated_at")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  organization  Business     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sourceInvoice SalesInvoice @relation(fields: [sourceDocumentId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, sampleReferenceNumber])
+  @@index([organizationId, sourceDocumentId, generatedAt])
+  @@index([organizationId, status])
+  @@map("eway_bills")
 }
 
 model SalesInvoiceItem {

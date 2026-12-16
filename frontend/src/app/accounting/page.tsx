@@ -287,9 +287,9 @@ export default function AccountingPage() {
           </div>
         </header>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row lg:items-start">
-          <aside className="w-full shrink-0 lg:sticky lg:top-0 lg:w-64">
-            <nav className="accounting-navigation grid grid-cols-1 gap-4 overflow-visible rounded-xl border border-border bg-surface p-3 shadow-subtle sm:grid-cols-2 lg:max-h-[calc(100dvh-9rem)] lg:grid-cols-1 lg:overflow-y-auto lg:overscroll-contain">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 lg:h-[calc(100dvh-var(--header-h)-10rem)] lg:min-h-[480px] lg:flex-row lg:overflow-hidden">
+          <aside className="flex w-full shrink-0 flex-col lg:h-full lg:min-h-0 lg:w-64">
+            <nav className="accounting-navigation grid grid-cols-1 gap-4 overflow-visible rounded-xl border border-border bg-surface p-3 shadow-subtle sm:grid-cols-2 lg:min-h-0 lg:flex-1 lg:grid-cols-1 lg:overflow-y-auto">
               {MENU_GROUPS.map((grp) => (
                 <div key={grp.label}>
                   <div className="mb-1.5 px-2 text-[11px] font-bold uppercase tracking-wider text-text-tertiary">
@@ -321,7 +321,7 @@ export default function AccountingPage() {
             </nav>
           </aside>
 
-          <main className="accounting-content min-w-0 flex-1 rounded-xl border border-border bg-surface p-4 shadow-subtle sm:p-5">
+          <main className="accounting-content min-w-0 flex-1 rounded-xl border border-border bg-surface p-4 shadow-subtle sm:p-5 lg:h-full lg:min-h-0 lg:overflow-y-auto">
             {activeMenu === "coa" && (
               <CoaView
                 state={state}
