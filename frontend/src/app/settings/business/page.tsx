@@ -489,7 +489,7 @@ export default function BusinessSettingsPage() {
   };
 
   const handleSaveProfile = async () => {
-    if (!business?.id) return;
+    if (!business?.id || !canEditLegalEntity) return;
     setSaveAttempted(true);
 
     const firstInvalidKey = [
@@ -572,7 +572,7 @@ export default function BusinessSettingsPage() {
   };
 
   const handleImageUpload = (field: 'logoUrl' | 'signatureUrl', file?: File) => {
-    if (!file) return;
+    if (!file || !canEditLegalEntity) return;
     const allowedTypes = ['image/png', 'image/jpeg', 'image/webp'];
     if (!allowedTypes.includes(file.type)) {
       setUploadErrors((prev) => ({
@@ -611,6 +611,7 @@ export default function BusinessSettingsPage() {
   };
 
   const updateTaxSetting = (key: keyof TaxSettings, value: boolean) => {
+    if (!canEditLegalEntity) return;
     setBusiness((current: any) => {
       const next = { ...normalizeTaxSettings(current?.taxSettings), [key]: value };
       return {
@@ -752,9 +753,8 @@ export default function BusinessSettingsPage() {
         </section>
       )}
 
-      {/* Company details are managed by the head office and opened on demand. */}
-      {canManageBusinessProfile && (
-        <>
+      {/* Company details are visible to every branch but editable only by the head office. */}
+      <>
           <section
             aria-labelledby="company-details-heading"
             className="overflow-hidden rounded-xl border border-border bg-surface shadow-subtle"
@@ -788,11 +788,20 @@ export default function BusinessSettingsPage() {
             isOpen={isCompanyDetailsOpen}
             onClose={() => setIsCompanyDetailsOpen(false)}
             title="Company details"
-            description="Legal, statutory and tax information"
+            description={
+              canEditLegalEntity
+                ? 'Legal, statutory and tax information'
+                : 'Read-only company information. Only the head office can edit these details.'
+            }
             maxWidth="5xl"
             panelClassName="max-h-[calc(100dvh-1.5rem)]"
             bodyClassName="p-3 sm:p-5"
           >
+      {!canEditLegalEntity && (
+        <div className="mb-4 rounded-lg border border-accent/20 bg-accent-subtle/40 px-3 py-2.5 text-[13px] text-text-secondary">
+          You are viewing company details for your business. Editing is restricted to the current head office branch.
+        </div>
+      )}
       {/* Legal Entity Information */}
       <section
         aria-labelledby="legal-entity-heading"
@@ -1347,6 +1356,7 @@ export default function BusinessSettingsPage() {
         </div>
         </fieldset>
       </section>
+            {canEditLegalEntity && (
             <div className="mt-4 flex flex-col-reverse justify-end gap-2 border-t border-border pt-4 sm:flex-row">
               <button
                 type="button"
@@ -1367,9 +1377,9 @@ export default function BusinessSettingsPage() {
                 {saving ? 'Saving...' : 'Save changes'}
               </button>
             </div>
+            )}
           </Modal>
-        </>
-      )}
+      </>
 
       {!canManageBusinessProfile && branches[0] && (
         <section
