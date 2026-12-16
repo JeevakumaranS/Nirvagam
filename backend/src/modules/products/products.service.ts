@@ -270,6 +270,19 @@ export class ProductsService {
     @Optional() private accounting?: AccountingService,
   ) {}
 
+  async getBranchScope(
+    businessId: string,
+    branchId?: string,
+  ): Promise<string | undefined> {
+    if (!branchId) return undefined;
+
+    const branch = await this.prisma.branch.findFirst({
+      where: { id: branchId, businessId, isActive: true },
+      select: { isHeadOffice: true },
+    });
+    return branch?.isHeadOffice ? undefined : branchId;
+  }
+
   private getPagination(params: PaginationParams = {}) {
     const page = Math.max(1, Number(params.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(params.limit) || 50));
@@ -291,6 +304,7 @@ export class ProductsService {
   async findAll(
     businessId: string,
     params: PaginationParams & { sortBy?: string; sortOrder?: "asc" | "desc" },
+    branchId?: string,
   ) {
     const queryStartMs = Date.now();
     const { page, limit, skip } = this.getPagination(params);

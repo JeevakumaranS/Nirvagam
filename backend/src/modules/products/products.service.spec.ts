@@ -2,6 +2,36 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { ProductsService } from './products.service';
 
 describe('ProductsService branch inventory', () => {
+  it('scopes non-head-office users to their active branch', async () => {
+    const prisma = {
+      branch: {
+        findFirst: jest.fn().mockResolvedValue({ isHeadOffice: false }),
+      },
+    };
+    const service = new ProductsService(prisma as unknown as PrismaService);
+
+    await expect(service.getBranchScope('business-id', 'branch-id')).resolves.toBe(
+      'branch-id',
+    );
+    expect(prisma.branch.findFirst).toHaveBeenCalledWith({
+      where: { id: 'branch-id', businessId: 'business-id', isActive: true },
+      select: { isHeadOffice: true },
+    });
+  });
+
+  it('leaves head-office users unscoped', async () => {
+    const prisma = {
+      branch: {
+        findFirst: jest.fn().mockResolvedValue({ isHeadOffice: true }),
+      },
+    };
+    const service = new ProductsService(prisma as unknown as PrismaService);
+
+    await expect(
+      service.getBranchScope('business-id', 'head-office-id'),
+    ).resolves.toBeUndefined();
+  });
+
   it('counts low and out-of-stock inventory by active SKU', async () => {
     const products = [
       {
@@ -72,6 +102,28 @@ describe('ProductsService branch inventory', () => {
         },
       }),
     }));
+  });
+
+  it('filters listed products by the resolved branch scope', async () => {
+    const prisma = {
+      product: {
+        count: jest.fn().mockResolvedValue(0),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+    };
+    const service = new ProductsService(prisma as unknown as PrismaService);
+
+    await service.findAll('business-id', {}, 'branch-id');
+
+    expect(prisma.product.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          variants: {
+            some: { stockBalances: { some: { branchId: 'branch-id' } } },
+          },
+        }),
+      }),
+    );
   });
 
   it('limits computed-sort product queries to the requested page', async () => {
