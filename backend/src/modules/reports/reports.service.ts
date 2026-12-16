@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ProductsService } from '../products/products.service';
 import { DocumentStatus, PaymentStatus, InvoiceType } from '@nirvagam/shared';
 import {
   EWayBillGenerationMode,
@@ -96,9 +97,15 @@ function mapDatedItemsToBuckets(
 
 @Injectable()
 export class ReportsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private productsService?: ProductsService,
+  ) {}
 
   async getReportDataset(businessId: string, branchId?: string) {
+    const inventorySnapshot = this.productsService
+      ? await this.productsService.inventorySnapshot(businessId, branchId)
+      : null;
     const branchWhere = branchId ? { branchId } : { branch: { businessId } };
     const branchScope = branchId
       ? { id: branchId, businessId }
@@ -279,29 +286,13 @@ export class ReportsService {
       }),
     ]);
 
-    const productRows = products.flatMap((product) => {
-      const variants = product.hasVariants
-        ? (() => {
-            const combo = product.variants.filter((v) => Boolean(v.combinationKey));
-            return combo.length > 0 ? combo : product.variants;
-          })()
-        : (() => {
-            const std = product.variants.find((v) => v.name === 'Standard');
-            return std ? [std] : product.variants.slice(0, 1);
-          })();
-      return variants.map((variant) => {
-        const branchStock: Record<string, number> = {};
-        let weightedCost = 0;
-        let totalStock = 0;
-        for (const balance of variant.stockBalances) {
-          const quantity = Number(balance.quantity || 0);
-          const averageCost = Number(balance.averageCost || 0);
-          branchStock[balance.branchId] = quantity;
-          weightedCost += quantity * averageCost;
-          totalStock += quantity;
-        }
-
-        return {
+    const productRows = inventorySnapshot
+      ? inventorySnapshot.skuRows.map((product) => ({
+          ...product,
+          trackExpiry: false,
+          batches: [],
+        }))
+      : products.flatMap((product) => product.variants.map((variant) => ({
           id: variant.id,
           name: product.hasVariants ? `${product.name} - ${variant.name}` : product.name,
           sku: variant.sku || product.sku,
@@ -309,16 +300,17 @@ export class ReportsService {
           category: product.category?.name || '',
           unit: product.unit.symbol,
           salePrice: Number(variant.retailPrice ?? product.retailPrice ?? variant.mrp),
-          avgCost: totalStock ? weightedCost / totalStock : Number(variant.purchasePrice || 0),
+          avgCost: Number(variant.purchasePrice || 0),
           latestCost: Number(variant.purchasePrice || 0),
           taxRate: Number(variant.taxRate.rate || 0),
           reorderLevel: Number(variant.minStockLevel ?? product.minStockLevel ?? 0),
           trackExpiry: false,
-          branchStock,
+          branchStock: Object.fromEntries(variant.stockBalances.map((balance) => [
+            balance.branchId,
+            Number(balance.quantity || 0),
+          ])),
           batches: [],
-        };
-      });
-    });
+        })));
 
     const salesRows = salesInvoices.map((invoice) => ({
       id: invoice.id,

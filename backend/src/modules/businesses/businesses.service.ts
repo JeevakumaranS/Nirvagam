@@ -423,39 +423,6 @@ export class BusinessesService {
         },
       });
 
-      // Auto-provision default Chart of Accounts for the new branch by cloning
-      // the business's Head Office (or earliest) branch system/default accounts.
-      const templateBranch = await tx.branch.findFirst({
-        where: { businessId, id: { not: branch.id }, isActive: true },
-        orderBy: [{ isHeadOffice: 'desc' }, { createdAt: 'asc' }],
-        select: { id: true },
-      });
-      if (templateBranch) {
-        const templateAccounts = await tx.chartOfAccount.findMany({
-          where: { businessId, branchId: templateBranch.id, isSystem: true, isActive: true },
-          orderBy: { code: 'asc' },
-        });
-        for (const acc of templateAccounts) {
-          await tx.chartOfAccount.create({
-            data: {
-              businessId,
-              branchId: branch.id,
-              code: acc.code,
-              name: acc.name,
-              description: acc.description,
-              group: acc.group,
-              subGroup: acc.subGroup,
-              systemKey: acc.systemKey,
-              isCash: acc.isCash,
-              isBank: acc.isBank,
-              isExpenseCategory: acc.isExpenseCategory,
-              isSystem: acc.isSystem,
-              isActive: true,
-            },
-          });
-        }
-      }
-
       return branch;
     });
   }

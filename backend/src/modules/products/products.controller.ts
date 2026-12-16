@@ -156,7 +156,7 @@ export class ProductsController {
   @Get('inventory/branches')
   @RequireInventoryPermissions('access_inventory')
   async inventoryBranches(@CurrentUser() user: AuthUser) {
-    return this.productsService.branches(user.businessId);
+    return this.productsService.branches(user.businessId, user);
   }
 
   @Get('inventory/variants')

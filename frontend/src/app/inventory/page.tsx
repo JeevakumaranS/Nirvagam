@@ -1690,10 +1690,7 @@ function ProductModal({
   }, [form.hsnCode, gstRules, taxes]);
 
   const isHeadOfficeUser = Boolean(
-    (user as any)?.isHeadOffice ||
-      user?.roles?.some((r: string) =>
-        ["BUSINESS_OWNER", "BUSINESS_ADMIN"].includes(r),
-      ),
+    (user as any)?.isHeadOffice,
   );
   return (
     <ProductFormDialog
