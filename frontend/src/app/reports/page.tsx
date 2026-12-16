@@ -43,7 +43,6 @@ import { Badge } from '@/components/ui/badge';
 import { Modal } from '@/components/ui/modal';
 import { Skeleton } from '@/components/ui/skeleton';
 import { REPORT_GROUPS, REPORT_REGISTRY } from '@/services/reports/report-registry';
-import { getPosSkuStockCounts, getPosStockProducts } from '@/services/reports/pos-stock-data';
 import { ReportDefinition } from '@/services/reports/types';
 
 const RECENT_STORAGE_KEY = 'nirvagam_recent_reports_v1';
@@ -145,23 +144,25 @@ function ReportsHomeContent() {
 
     Promise.all([
       apiFetch<{
+        totalVariants: number;
         totalStockQuantity: number;
         inventoryValuation: number;
+        inStockSkus: number;
+        lowStockSkus: number;
+        outOfStockSkus: number;
       }>('/products/inventory/overview'),
       apiFetch<Array<{ id: string }>>('/products/inventory/branches'),
-      getPosStockProducts(),
     ])
-      .then(([overview, branches, posProducts]) => {
+      .then(([overview, branches]) => {
         if (!mounted) return;
-        const skuStockCounts = getPosSkuStockCounts(posProducts);
 
         setInventorySummary({
-          totalSkus: skuStockCounts.totalSkus,
+          totalSkus: Number(overview.totalVariants || 0),
           totalUnits: Number(overview.totalStockQuantity || 0),
           totalValue: Number(overview.inventoryValuation || 0),
-          inStock: skuStockCounts.inStock,
-          lowStock: skuStockCounts.lowStock,
-          outOfStock: skuStockCounts.outOfStock,
+          inStock: Number(overview.inStockSkus || 0),
+          lowStock: Number(overview.lowStockSkus || 0),
+          outOfStock: Number(overview.outOfStockSkus || 0),
           branchCount: branches.length,
         });
       })

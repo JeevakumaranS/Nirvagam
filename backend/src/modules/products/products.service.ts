@@ -319,11 +319,13 @@ export class ProductsService {
     const { page, limit, skip } = this.getPagination(params);
     const searchTerm = params.search?.trim();
     const scope = user ? resolveBranchScope(user, params.branchId || branchId) : null;
-    const branchWhere = scope
-      ? buildBranchWhereFilter(scope)
-      : branchId
-        ? { branchId }
-        : {};
+    const branchWhere = scope && !scope.isHeadOffice
+      ? { variants: { some: { stockBalances: { some: buildBranchWhereFilter(scope) } } } }
+      : scope
+        ? {}
+        : branchId
+          ? { variants: { some: { stockBalances: { some: { branchId } } } } }
+          : {};
     const sortBy =
       params.sortBy === "name" ||
       params.sortBy === "createdAt" ||
@@ -940,9 +942,18 @@ export class ProductsService {
     return this.prisma.unit.delete({ where: { id } });
   }
 
-  async branches(businessId: string) {
+  async branches(businessId: string, user?: AuthUser) {
+    const scope = user ? resolveBranchScope(user) : null;
     return this.prisma.branch.findMany({
-      where: { businessId, isActive: true },
+      where: {
+        businessId,
+        isActive: true,
+        ...(!scope || scope.isHeadOffice
+          ? {}
+          : scope.activeBranchId
+            ? { id: scope.activeBranchId }
+            : { id: { in: [] } }),
+      },
       select: { id: true, name: true, code: true, stateCode: true },
       orderBy: { name: "asc" },
     });
@@ -1694,21 +1705,27 @@ export class ProductsService {
     });
   }
 
-  async overview(businessId: string, branchId?: string) {
+  async inventorySnapshot(businessId: string, branchId?: string) {
     const products = await this.prisma.product.findMany({
       where: {
         businessId,
         isActive: true,
-        ...(branchId ? { branchId } : {}),
       },
       include: {
         unit: true,
+        category: true,
         variants: branchId
           ? {
-              where: { stockBalances: { some: { branchId } } },
-              include: { stockBalances: { where: { branchId } } },
+              where: {
+                isActive: true,
+                OR: [
+                  { branchId },
+                  { stockBalances: { some: { branchId } } },
+                ],
+              },
+              include: { taxRate: true, stockBalances: { where: { branchId } } },
             }
-          : { include: { stockBalances: true } },
+          : { where: { isActive: true }, include: { taxRate: true, stockBalances: true } },
       },
     });
     const unitTotals = new Map<
@@ -1799,12 +1816,6 @@ export class ProductsService {
         isOutOfStock,
       };
     });
-    const recentMovements = await this.prisma.stockMovement.findMany({
-      where: { branch: { businessId, ...(branchId ? { id: branchId } : {}) } },
-      include: { variant: { include: { product: true } }, branch: true },
-      orderBy: { createdAt: "desc" },
-      take: 8,
-    });
     const totalStockQuantity = roundQuantity(
       rows.reduce((n, p) => n + p.totalStock, 0),
     );
@@ -1821,6 +1832,49 @@ export class ProductsService {
     const stockUnitBreakdown = Array.from(unitTotals.values())
       .filter((u) => u.quantity > 0)
       .sort((a, b) => b.quantity - a.quantity);
+    const skuRows = products.flatMap((p) => {
+      const rawActive = p.variants.filter((v) => v.isActive !== false);
+      const activeVariants = p.hasVariants
+        ? (() => {
+            const combo = rawActive.filter((v) => Boolean(v.combinationKey));
+            return combo.length > 0 ? combo : rawActive;
+          })()
+        : (() => {
+            const standard = rawActive.find((v) => v.name === "Standard");
+            return standard ? [standard] : rawActive.slice(0, 1);
+          })();
+      return activeVariants.map((variant) => {
+        const branchStock: Record<string, number> = {};
+        // Branch assignment is part of the SKU scope even when no balance row
+        // exists yet. This keeps zero-stock SKUs visible in reports.
+        branchStock[variant.branchId] = 0;
+        let weightedCost = 0;
+        let totalStock = 0;
+        for (const balance of variant.stockBalances) {
+          const quantity = Number(balance.quantity || 0);
+          const averageCost = Number(balance.averageCost || 0);
+          branchStock[balance.branchId] = quantity;
+          totalStock += quantity;
+          weightedCost += quantity * averageCost;
+        }
+        return {
+          id: variant.id,
+          productId: p.id,
+          name: p.hasVariants ? `${p.name} - ${variant.name}` : p.name,
+          sku: variant.sku || p.sku,
+          isActive: p.isActive && variant.isActive,
+          category: (p as any).category?.name || "",
+          unit: p.unit?.symbol || "PCS",
+          salePrice: Number(variant.retailPrice ?? p.retailPrice ?? variant.mrp),
+          taxRate: Number(variant.taxRate?.rate || 0),
+          avgCost: totalStock ? weightedCost / totalStock : Number(variant.purchasePrice || 0),
+          latestCost: Number(variant.purchasePrice || 0),
+          reorderLevel: Number(variant.minStockLevel ?? p.minStockLevel ?? 0),
+          branchStock,
+          totalStock: roundQuantity(totalStock),
+        };
+      });
+    });
     return {
       totalProducts: products.length,
       totalVariants,
@@ -1834,8 +1888,21 @@ export class ProductsService {
       inStockSkus,
       lowStockSkus,
       outOfStockSkus,
-      recentMovements,
+      rows,
+      skuRows,
     };
+  }
+
+  async overview(businessId: string, branchId?: string) {
+    const snapshot = await this.inventorySnapshot(businessId, branchId);
+    const recentMovements = await this.prisma.stockMovement.findMany({
+      where: { branch: { businessId, ...(branchId ? { id: branchId } : {}) } },
+      include: { variant: { include: { product: true } }, branch: true },
+      orderBy: { createdAt: "desc" },
+      take: 8,
+    });
+    const { rows, ...summary } = snapshot;
+    return { ...summary, recentMovements };
   }
 
   private buildVariantSearchFilter(

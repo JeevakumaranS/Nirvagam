@@ -140,6 +140,17 @@ export function ProductFormDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing, product?.id]);
 
+  useEffect(() => {
+    if (!open || editing || branches.length !== 1) return;
+    const onlyBranchId = branches[0]?.id;
+    const currentBranchIds = Array.isArray(form.branchIds) ? form.branchIds : [];
+    if (!onlyBranchId || currentBranchIds.includes(onlyBranchId)) return;
+    setForm((current: any) => ({
+      ...current,
+      branchIds: [onlyBranchId],
+    }));
+  }, [open, editing, branches, form.branchIds]);
+
   const isDirty = useMemo(() => {
     if (!open || !initialSnapshotRef.current) return false;
     return buildSnapshot(form) !== initialSnapshotRef.current;
@@ -455,8 +466,9 @@ export function ProductFormDialog({
   const selectedBranchIds: string[] = Array.isArray(form.branchIds)
     ? form.branchIds
     : [];
+  const canSelectBranches = isHeadOffice || branches.length > 1;
   const branchSelectionError =
-    !editing && isHeadOffice && branches.length > 0 && (submitted || touched.branchIds) && selectedBranchIds.length === 0
+    !editing && canSelectBranches && branches.length > 0 && (submitted || touched.branchIds) && selectedBranchIds.length === 0
       ? "Select at least one branch"
       : undefined;
 
@@ -465,7 +477,7 @@ export function ProductFormDialog({
     const errors = validateProductForm(form, duplicateWarnings);
     if (
       !editing &&
-      isHeadOffice &&
+      canSelectBranches &&
       branches.length > 0 &&
       selectedBranchIds.length === 0
     ) {
@@ -575,7 +587,7 @@ export function ProductFormDialog({
                   )}
                 </Field>
 
-                {!editing && isHeadOffice && branches.length > 0 && (
+                {!editing && branches.length > 0 && (
                   <Field
                     id="product-branches"
                     label="Branches"
@@ -591,7 +603,9 @@ export function ProductFormDialog({
                             key={branch.id}
                             type="button"
                             aria-pressed={checked}
+                            disabled={!canSelectBranches || branches.length === 1}
                             onClick={() => {
+                              if (!canSelectBranches || branches.length === 1) return;
                               setTouched((t) => ({ ...t, branchIds: true }));
                               setForm((c: any) => {
                                 const current: string[] = Array.isArray(c.branchIds)
@@ -603,7 +617,7 @@ export function ProductFormDialog({
                                 return { ...c, branchIds: next };
                               });
                             }}
-                            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+                            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
                               checked
                                 ? "border-accent bg-accent/10 text-accent"
                                 : "border-border bg-surface text-text-secondary hover:text-text-primary"

@@ -9,7 +9,6 @@ import { resolvePresetRange } from '@/services/reports/date-utils';
 import { REPORT_REGISTRY } from '@/services/reports/report-registry';
 import { ReportsService } from '@/services/reports/reports.service';
 import { ReportDataset, setReportDataset } from '@/services/reports/live-dataset';
-import { getPosStockProducts } from '@/services/reports/pos-stock-data';
 import { ReportFilterState, ReportResult } from '@/services/reports/types';
 import { ReportLayout } from '@/components/reports/ReportLayout';
 
@@ -107,20 +106,7 @@ export default function DynamicReportPage() {
     setDatasetLoading(true);
     setDatasetError('');
     try {
-      let dataset = await apiFetch<ReportDataset>('/reports/dataset');
-      if (reportId === 'stock-summary') {
-        const [products, branches] = await Promise.all([
-          getPosStockProducts(),
-          apiFetch<Array<{ id: string; name: string; code: string }>>(
-            '/products/inventory/branches',
-          ),
-        ]);
-        dataset = {
-          ...dataset,
-          products,
-          branches: branches.map((branch) => ({ ...branch, warehouseName: '' })),
-        };
-      }
+      const dataset = await apiFetch<ReportDataset>('/reports/dataset');
       setReportDataset(dataset, filters.branchId || 'ALL');
       const nextMeta = ReportsService.getMeta();
       setDataMeta(nextMeta);

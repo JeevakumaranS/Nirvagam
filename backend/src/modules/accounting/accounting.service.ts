@@ -1637,11 +1637,12 @@ export class AccountingService {
   async getChartOfAccounts(businessId: string, query: any = {}) {
     const to = query.to ? this.queryDate(query.to, true) : undefined;
     const from = query.from ? this.queryDate(query.from) : undefined;
-    const branchFilter = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const accounts = await this.prisma.chartOfAccount.findMany({
       where: {
         businessId,
-        ...branchFilter,
+        // COA definitions are shared by the business. Older data may still
+        // contain one cloned system account per branch, so do not filter the
+        // definitions by branch here. Journal lines are filtered below.
         AND: [
           { OR: [{ systemKey: null }, { systemKey: { not: 'INPUT_VAT' } }] },
           { code: { not: '1054' } },
@@ -1649,6 +1650,7 @@ export class AccountingService {
         ...(query.includeInactive ? {} : { isActive: true }),
       },
       include: {
+        branch: { select: { id: true, isHeadOffice: true, createdAt: true } },
         journalLines: {
           where: {
             journalEntry: {
@@ -1665,7 +1667,21 @@ export class AccountingService {
       orderBy: { code: 'asc' },
     });
 
-    return accounts.map((acc) => {
+    const logicalAccounts = new Map<string, typeof accounts[number]>();
+    for (const account of accounts) {
+      const key = account.systemKey || account.code;
+      const existing = logicalAccounts.get(key);
+      if (!existing) {
+        logicalAccounts.set(key, account);
+        continue;
+      }
+      const existingIsPreferred = existing.branch.isHeadOffice || existing.branch.createdAt <= account.branch.createdAt;
+      const preferred = existingIsPreferred ? existing : account;
+      const journalLines = [...existing.journalLines, ...account.journalLines];
+      logicalAccounts.set(key, { ...preferred, journalLines } as typeof accounts[number]);
+    }
+
+    return Array.from(logicalAccounts.values()).map((acc) => {
       const totalDebit = acc.journalLines.reduce((sum, jl) => sum.add(this.decimal(jl.debit)), this.decimal(0));
       const totalCredit = acc.journalLines.reduce((sum, jl) => sum.add(this.decimal(jl.credit)), this.decimal(0));
 
