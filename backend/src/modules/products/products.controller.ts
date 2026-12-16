@@ -7,6 +7,10 @@ import { CreateTaxRateDto, UpdateTaxRateDto } from './dto/tax-rate.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import {
+  assertRecordBranchAccess,
+  resolveBranchScope,
+} from '../../common/utils/branch-scope.util';
 import { AuthUser, PaginationParams, UserRoleName } from '@nirvagam/shared';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequireAnyPermissions, RequirePermissions, RequirePosPermissions, RequireInventoryPermissions } from '../../common/decorators/permissions.decorator';
@@ -24,9 +28,16 @@ export class ProductsController {
   @ApiResponse({ status: 200, description: 'Paginated product list' })
   async findAll(
     @CurrentUser() user: AuthUser,
-    @Query() query: PaginationParams & { sortBy?: string; sortOrder?: 'asc' | 'desc' },
+    @Query() query: PaginationParams & { sortBy?: string; sortOrder?: 'asc' | 'desc'; branchId?: string },
   ) {
-    return this.productsService.findAll(user.businessId, query);
+    return this.productsService.findAll(user.businessId, query, undefined, user);
+  }
+
+  @Get(':id')
+  @RequireInventoryPermissions('access_inventory')
+  @ApiOperation({ summary: 'Get a single product by ID' })
+  async findOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.productsService.findOne(user.businessId, id, user);
   }
 
   @Get('pos-catalog')
@@ -58,19 +69,19 @@ export class ProductsController {
       }
     }
 
-    return this.productsService.create(user.businessId, user.branchId, dto);
+    return this.productsService.create(user.businessId, user.branchId, dto, user);
   }
 
   @Patch(':id')
   @RequireInventoryPermissions('product_edit')
   async update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: Partial<CreateProductDto>) {
-    return this.productsService.updateProduct(user.businessId, id, dto);
+    return this.productsService.updateProduct(user.businessId, id, dto, user);
   }
 
   @Delete(':id')
   @RequireInventoryPermissions('product_delete')
   async remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.productsService.removeProduct(user.businessId, id);
+    return this.productsService.removeProduct(user.businessId, id, user);
   }
 
   @Get('meta/units')
@@ -163,9 +174,15 @@ export class ProductsController {
 
   @Post('inventory/operations')
   @RequireInventoryPermissions('stock_adjust')
-  async operation(@CurrentUser() user: AuthUser, @Body() dto: any) { return this.productsService.stockOperation(user.businessId, user.id, dto); }
+  async operation(@CurrentUser() user: AuthUser, @Body() dto: any) { return this.productsService.stockOperation(user.businessId, user.id, dto, user); }
 
   @Post('inventory/transfers')
   @RequireInventoryPermissions('stock_transfer')
-  async transfer(@CurrentUser() user: AuthUser, @Body() dto: any) { return this.productsService.transfer(user.businessId, user.id, dto); }
+  async transfer(@CurrentUser() user: AuthUser, @Body() dto: any) {
+    const scope = resolveBranchScope(user);
+    if (!scope.isHeadOffice) {
+      throw new ForbiddenException('Only Head Office users can initiate inter-branch stock transfers');
+    }
+    return this.productsService.transfer(user.businessId, user.id, dto, user);
+  }
 }

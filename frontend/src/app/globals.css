@@ -5,9 +5,24 @@
 @tailwind utilities;
 
 @layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
   html {
     font-family: var(--font-sans);
     font-size: var(--text-size-root, 16px);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(0, 0, 0, 0.22) transparent;
+  }
+
+  [data-theme="dark"] {
+    scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
   }
 
   body {
@@ -19,6 +34,37 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     user-select: none; /* macOS desktop feel for shell chrome */
+  }
+
+  /* Cross-browser / Safari WebKit native input normalization */
+  input[type='date'],
+  input[type='number'],
+  input[type='search'],
+  select {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  /* Centered desktop container & fluid grids */
+  .app-content-container {
+    width: 100%;
+    max-width: var(--content-max-w, 100rem);
+    margin-inline: auto;
+    min-width: 0;
+  }
+
+  .dashboard-fluid-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    gap: 1rem;
+  }
+
+  /* Safari-safe sticky table headers */
+  thead.sticky,
+  thead.sticky th {
+    position: -webkit-sticky;
+    position: sticky;
+    z-index: 10;
   }
 
   h1,
@@ -613,6 +659,7 @@
       top: 0 !important;
       width: 100% !important;
       min-height: 100vh !important;
+      min-height: 100dvh !important;
       max-width: none !important;
       min-width: 0 !important;
       margin: 0 !important;

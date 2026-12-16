@@ -6,6 +6,10 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthUser, InvoiceType, PaginationParams } from '@nirvagam/shared';
+import {
+  resolveBranchScope,
+  resolveWriteBranchId,
+} from '../../common/utils/branch-scope.util';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermissions, RequirePosPermissions, RequireSalesPermissions } from '../../common/decorators/permissions.decorator';
 
@@ -34,15 +38,27 @@ export class SalesController {
   @ApiOperation({ summary: 'List sales invoices' })
   async findAll(
     @CurrentUser() user: AuthUser,
-    @Query() query: PaginationParams & { shiftId?: string },
+    @Query() query: PaginationParams & { shiftId?: string; branchId?: string },
   ) {
-    return this.salesService.findAll(user.businessId, user.branchId, query);
+    const scope = resolveBranchScope(user, query.branchId);
+    const branchId = scope.hasNoBranchAccess
+      ? '00000000-0000-0000-0000-000000000000'
+      : scope.isHeadOffice
+        ? query.branchId || undefined
+        : scope.activeBranchId;
+    return this.salesService.findAll(user.businessId, branchId, query);
   }
 
   @Get('pos-invoices')
   @RequirePosPermissions('sales_history')
-  async findPosInvoices(@CurrentUser() user: AuthUser, @Query() query: PaginationParams & { shiftId?: string }) {
-    return this.salesService.findAll(user.businessId, user.branchId, {
+  async findPosInvoices(@CurrentUser() user: AuthUser, @Query() query: PaginationParams & { shiftId?: string; branchId?: string }) {
+    const scope = resolveBranchScope(user, query.branchId);
+    const branchId = scope.hasNoBranchAccess
+      ? '00000000-0000-0000-0000-000000000000'
+      : scope.isHeadOffice
+        ? query.branchId || undefined
+        : scope.activeBranchId;
+    return this.salesService.findAll(user.businessId, branchId, {
       ...query,
       invoiceTypes: ['POS_RECEIPT', 'SALES_RETURN'],
     });
@@ -52,16 +68,23 @@ export class SalesController {
   @RequireSalesPermissions('access_sales_billing')
   @ApiOperation({ summary: 'Get invoice details with items and journal lines' })
   async findOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.salesService.findOne(id, user.businessId, user.branchId);
+    const scope = resolveBranchScope(user);
+    const branchId = scope.hasNoBranchAccess
+      ? '00000000-0000-0000-0000-000000000000'
+      : scope.isHeadOffice
+        ? undefined
+        : scope.activeBranchId;
+    return this.salesService.findOne(id, user.businessId, branchId);
   }
 
   @Post('invoices')
   @RequireSalesPermissions('document_create')
   @ApiOperation({ summary: 'Generate tax invoice with automated double-entry posting and stock update' })
   async create(@CurrentUser() user: AuthUser, @Body() dto: CreateInvoiceDto) {
+    const branchId = resolveWriteBranchId(user, (dto as any)?.branchId);
     return this.salesService.create(
       user.businessId,
-      user.branchId || '',
+      branchId,
       dto
     );
   }
@@ -70,9 +93,10 @@ export class SalesController {
   @RequirePosPermissions('checkout')
   @ApiOperation({ summary: 'Persist POS checkout through Sales, Inventory and Accounting transaction' })
   async posCheckout(@CurrentUser() user: AuthUser, @Body() dto: CreateInvoiceDto) {
+    const branchId = resolveWriteBranchId(user, (dto as any)?.branchId);
     return this.salesService.createPosCheckout(
       user.businessId,
-      user.branchId || '',
+      branchId,
       dto,
       user.permissions.includes('sales_invoice:manual_number') ||
         user.roles.some((role) => ['BUSINESS_OWNER', 'BUSINESS_ADMIN'].includes(role)),
@@ -82,7 +106,8 @@ export class SalesController {
   @Post('pos-return')
   @RequirePosPermissions('process_return')
   async posReturn(@CurrentUser() user: AuthUser, @Body() dto: CreateInvoiceDto) {
-    return this.salesService.create(user.businessId, user.branchId || '', { ...dto, invoiceType: InvoiceType.SALES_RETURN });
+    const branchId = resolveWriteBranchId(user, (dto as any)?.branchId);
+    return this.salesService.create(user.businessId, branchId, { ...dto, invoiceType: InvoiceType.SALES_RETURN });
   }
 
   @Post('invoices/:id/payments')

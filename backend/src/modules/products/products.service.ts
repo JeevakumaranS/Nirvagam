@@ -4,6 +4,7 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  ForbiddenException,
   Optional,
 } from "@nestjs/common";
 import { Prisma, StockMovementType } from "@prisma/client";
@@ -12,10 +13,17 @@ import { AccountingService } from "../accounting/accounting.service";
 import { CreateProductDto } from "./dto/create-product.dto";
 import { CreateUnitDto, UpdateUnitDto } from "./dto/create-unit.dto";
 import {
+  AuthUser,
   PaginationParams,
   roundQuantity,
   validateUnitQuantity,
 } from "@nirvagam/shared";
+import {
+  assertRecordBranchAccess,
+  buildBranchWhereFilter,
+  resolveBranchScope,
+  resolveWriteBranchId,
+} from "../../common/utils/branch-scope.util";
 
 const productListInclude = {
   unit: true,
@@ -303,12 +311,19 @@ export class ProductsService {
 
   async findAll(
     businessId: string,
-    params: PaginationParams & { sortBy?: string; sortOrder?: "asc" | "desc" },
+    params: PaginationParams & { sortBy?: string; sortOrder?: "asc" | "desc"; branchId?: string },
     branchId?: string,
+    user?: AuthUser,
   ) {
     const queryStartMs = Date.now();
     const { page, limit, skip } = this.getPagination(params);
     const searchTerm = params.search?.trim();
+    const scope = user ? resolveBranchScope(user, params.branchId || branchId) : null;
+    const branchWhere = scope
+      ? buildBranchWhereFilter(scope)
+      : branchId
+        ? { branchId }
+        : {};
     const sortBy =
       params.sortBy === "name" ||
       params.sortBy === "createdAt" ||
@@ -323,10 +338,8 @@ export class ProductsService {
 
     const where: any = {
       businessId,
+      ...branchWhere,
       isActive: true,
-      ...(branchId
-        ? { variants: { some: { stockBalances: { some: { branchId } } } } }
-        : {}),
       ...(searchTerm && {
         OR: [
           { name: { contains: searchTerm, mode: "insensitive" } },
@@ -506,14 +519,34 @@ export class ProductsService {
     };
   }
 
+  async findOne(businessId: string, id: string, user?: AuthUser) {
+    const product = await this.prisma.product.findFirst({
+      where: { id, businessId, isActive: true },
+      include: { variants: { include: { stockBalances: true } }, unit: true, taxRate: true, category: true },
+    });
+    if (!product) throw new NotFoundException("Product not found");
+    if (user) {
+      assertRecordBranchAccess(user, (product as any).branchId, "Product");
+    }
+    return product;
+  }
+
   async create(
     businessId: string,
     branchId: string | undefined,
     dto: CreateProductDto,
+    user?: AuthUser,
   ) {
+    const resolvedBranchId = user
+      ? resolveWriteBranchId(user, (dto as any).branchId || branchId)
+      : branchId;
     await this.ensureInventoryMetadata(businessId);
     const existing = await this.prisma.product.findFirst({
-      where: { businessId, sku: dto.sku.trim() },
+      where: {
+        businessId,
+        ...(resolvedBranchId ? { branchId: resolvedBranchId } : {}),
+        sku: dto.sku.trim(),
+      },
     });
     if (existing) {
       throw new ConflictException(`SKU "${dto.sku}" already exists`);
@@ -598,6 +631,7 @@ export class ProductsService {
       const product = await tx.product.create({
         data: {
           businessId,
+          ...(resolvedBranchId ? { branchId: resolvedBranchId } : {}),
           unitId,
           taxRateId,
           categoryId: dto.categoryId,
@@ -1030,18 +1064,27 @@ export class ProductsService {
     businessId: string,
     id: string,
     dto: Partial<CreateProductDto>,
+    user?: AuthUser,
   ) {
     const product = await this.prisma.product.findFirst({
       where: { id, businessId },
       include: { variants: { include: { stockBalances: true } } },
     });
     if (!product) throw new NotFoundException("Product not found");
+    if (user) {
+      assertRecordBranchAccess(user, (product as any).branchId, "Product");
+    }
     const sku = dto.sku?.trim();
     if (dto.sku !== undefined && !sku)
       throw new BadRequestException("SKU is required");
     if (sku && sku !== product.sku) {
       const duplicate = await this.prisma.product.findFirst({
-        where: { businessId, sku, NOT: { id } },
+        where: {
+          businessId,
+          ...((product as any).branchId ? { branchId: (product as any).branchId } : {}),
+          sku,
+          NOT: { id },
+        },
       });
       if (duplicate) throw new ConflictException(`SKU "${sku}" already exists`);
     }
@@ -1551,11 +1594,14 @@ export class ProductsService {
     }
   }
 
-  async removeProduct(businessId: string, id: string) {
+  async removeProduct(businessId: string, id: string, user?: AuthUser) {
     const product = await this.prisma.product.findFirst({
       where: { id, businessId },
     });
     if (!product) throw new NotFoundException("Product not found");
+    if (user) {
+      assertRecordBranchAccess(user, (product as any).branchId, "Product");
+    }
     return this.prisma.product.update({
       where: { id },
       data: { isActive: false },
@@ -1858,11 +1904,14 @@ export class ProductsService {
     });
   }
 
-  async stockOperation(businessId: string, userId: string, dto: any) {
+  async stockOperation(businessId: string, userId: string, dto: any, user?: AuthUser) {
+    const effectiveBranchId = user
+      ? resolveWriteBranchId(user, dto.branchId)
+      : dto.branchId;
     const quantity = Number(dto.quantity);
     if (
       !dto.variantId ||
-      !dto.branchId ||
+      !effectiveBranchId ||
       !Number.isFinite(quantity) ||
       quantity <= 0
     )
@@ -1877,7 +1926,7 @@ export class ProductsService {
         if (existing) return existing;
       }
       const branch = await tx.branch.findFirst({
-        where: { id: dto.branchId, businessId, isActive: true },
+        where: { id: effectiveBranchId, businessId, isActive: true },
       });
       if (!branch)
         throw new NotFoundException("Branch not found for this business");
@@ -1978,7 +2027,10 @@ export class ProductsService {
     });
   }
 
-  async transfer(businessId: string, userId: string, dto: any) {
+  async transfer(businessId: string, userId: string, dto: any, user?: AuthUser) {
+    if (user && !resolveBranchScope(user).isHeadOffice) {
+      throw new ForbiddenException("Only Head Office users can initiate inter-branch stock transfers");
+    }
     if (dto.fromBranchId === dto.toBranchId)
       throw new BadRequestException(
         "Source and destination branches must differ",

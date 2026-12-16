@@ -93,6 +93,8 @@ export interface JwtPayload {
   tenantId: string;
   businessId: string;
   branchId?: string;
+  allowedBranchIds?: string[];
+  isHeadOffice?: boolean;
   roles: string[];
   permissions: string[];
   platformAdmin?: boolean;
@@ -107,6 +109,8 @@ export interface AuthUser {
   tenantId: string;
   businessId: string;
   branchId?: string;
+  allowedBranchIds?: string[];
+  isHeadOffice?: boolean;
   roles: string[];
   permissions: string[];
   platformAdmin?: boolean;

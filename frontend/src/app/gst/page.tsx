@@ -10,6 +10,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { GenerateEwayBillModal } from "@/components/gst/GenerateEwayBillModal";
+import {
+  SampleEwayBillModal,
+  SampleEwayBillRecord,
+} from "@/components/gst/SampleEwayBillModal";
 import { useToast } from "@/components/ui/toast";
 import {
   AlertTriangle,
@@ -116,10 +120,15 @@ interface EComplianceInvoice {
   ackNo: string | null;
   ackDate: string | null;
   irnStatus: string;
+  ewayBillId?: string | null;
   ewayBillNo: string | null;
+  sampleReferenceNumber?: string | null;
+  ewayBillGenerationMode?: "MOCK" | "OFFICIAL" | null;
   ewayBillDate: string | null;
   ewayBillValidUpto: string | null;
   ewayBillStatus: string;
+  ewayBillSnapshot?: SampleEwayBillRecord["documentSnapshot"] | null;
+  ewayBillTransport?: SampleEwayBillRecord["transportDetails"] | null;
   nicPayload: any;
 }
 
@@ -237,6 +246,8 @@ export default function GstManagementPage() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [ewbTarget, setEwbTarget] = useState<EComplianceInvoice | null>(null);
+  const [sampleViewTarget, setSampleViewTarget] = useState<SampleEwayBillRecord | null>(null);
+  const [sampleSourceInv, setSampleSourceInv] = useState<EComplianceInvoice | null>(null);
 
   const loadReturnData = useCallback(async () => {
     setLoading(true);
@@ -868,7 +879,10 @@ export default function GstManagementPage() {
         </div>
       ) : returnMode === "ECOMPLIANCE" && eCompliance ? (() => {
         const ewbInvoices = eCompliance.invoices.filter(
-          (i) => i.ewayBillEligible || i.ewayBillStatus === "GENERATED",
+          (i) =>
+            i.ewayBillEligible ||
+            i.ewayBillStatus === "GENERATED" ||
+            i.ewayBillStatus === "SAMPLE_GENERATED",
         );
         return (
         <div className="space-y-6">
@@ -936,15 +950,24 @@ export default function GstManagementPage() {
                             variant={
                               inv.ewayBillStatus === "GENERATED"
                                 ? "success"
-                                : inv.ewayBillStatus === "CANCELLED"
-                                  ? "danger"
-                                  : inv.ewayBillStatus === "PENDING"
-                                    ? "warning"
+                                : inv.ewayBillStatus === "SAMPLE_GENERATED"
+                                  ? "warning"
+                                  : inv.ewayBillStatus === "CANCELLED"
+                                    ? "danger"
                                     : "neutral"
                             }
                           >
-                            {inv.ewayBillStatus}
+                            {inv.ewayBillStatus === "SAMPLE_GENERATED"
+                              ? "SAMPLE GENERATED (MOCK)"
+                              : inv.ewayBillStatus === "NOT_GENERATED"
+                                ? "NOT GENERATED"
+                                : inv.ewayBillStatus}
                           </Badge>
+                          {inv.sampleReferenceNumber && (
+                            <div className="mt-1 font-mono text-xs text-amber-700 dark:text-amber-300">
+                              Ref: {inv.sampleReferenceNumber}
+                            </div>
+                          )}
                           {inv.ewayBillNo && (
                             <div className="mt-1 text-xs tabular-nums text-text-secondary">
                               EWB #{inv.ewayBillNo}
@@ -953,18 +976,53 @@ export default function GstManagementPage() {
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="flex flex-wrap justify-end gap-1.5">
-                            {inv.ewayBillEligible && inv.ewayBillStatus !== "GENERATED" && (
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                disabled={busyId === inv.id}
-                                onClick={() => openEwbModal(inv)}
-                                icon={<Truck className="h-3.5 w-3.5" />}
-                              >
-                                Generate EWB
-                              </Button>
-                            )}
-                            {inv.ewayBillStatus === "GENERATED" && (
+                            {inv.ewayBillStatus === "SAMPLE_GENERATED" &&
+                              inv.ewayBillId &&
+                              inv.ewayBillSnapshot &&
+                              inv.ewayBillTransport && (
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  onClick={() => {
+                                    setSampleSourceInv(inv);
+                                    setSampleViewTarget({
+                                      id: inv.ewayBillId!,
+                                      sourceDocumentId: inv.id,
+                                      sourceDocumentType: inv.invoiceType,
+                                      sampleReferenceNumber:
+                                        inv.sampleReferenceNumber || "",
+                                      generationMode: "MOCK",
+                                      status: inv.ewayBillStatus,
+                                      generatedAt:
+                                        inv.ewayBillDate || new Date().toISOString(),
+                                      documentSnapshot: inv.ewayBillSnapshot!,
+                                      transportDetails: inv.ewayBillTransport!,
+                                    });
+                                  }}
+                                >
+                                  View Sample EWB
+                                </Button>
+                              )}
+                            {inv.ewayBillEligible &&
+                              inv.ewayBillStatus !== "GENERATED" && (
+                                <Button
+                                  size="sm"
+                                  variant={
+                                    inv.ewayBillStatus === "SAMPLE_GENERATED"
+                                      ? "secondary"
+                                      : "primary"
+                                  }
+                                  disabled={busyId === inv.id}
+                                  onClick={() => openEwbModal(inv)}
+                                  icon={<Truck className="h-3.5 w-3.5" />}
+                                >
+                                  {inv.ewayBillStatus === "SAMPLE_GENERATED"
+                                    ? "Regenerate Sample"
+                                    : "Generate E-Way Bill"}
+                                </Button>
+                              )}
+                            {(inv.ewayBillStatus === "GENERATED" ||
+                              inv.ewayBillStatus === "SAMPLE_GENERATED") && (
                               <Button
                                 size="sm"
                                 variant="secondary"
@@ -1003,13 +1061,35 @@ export default function GstManagementPage() {
             invoice={ewbTarget}
             onClose={() => setEwbTarget(null)}
             formatCurrency={fmtINR}
-            onGenerated={async (invoiceNumber) => {
+            onGenerated={async (invoiceNumber, createdRecord) => {
               toast({
                 type: "success",
-                title: "E-Way Bill Generated",
-                message: `E-Way Bill saved for ${invoiceNumber}.`,
+                title: "Sample E-Way Bill Generated (Mock)",
+                message: createdRecord?.sampleReferenceNumber
+                  ? `${createdRecord.sampleReferenceNumber} generated for ${invoiceNumber}.`
+                  : `Sample E-Way Bill saved for ${invoiceNumber}.`,
               });
+              if (createdRecord && createdRecord.documentSnapshot) {
+                setSampleSourceInv(ewbTarget);
+                setSampleViewTarget(createdRecord);
+              }
               await loadReturnData();
+            }}
+          />
+
+          <SampleEwayBillModal
+            record={sampleViewTarget}
+            onClose={() => setSampleViewTarget(null)}
+            formatCurrency={fmtINR}
+            onRegenerate={() => {
+              const target =
+                sampleSourceInv ||
+                eCompliance?.invoices.find(
+                  (i) => i.id === sampleViewTarget?.sourceDocumentId,
+                ) ||
+                null;
+              setSampleViewTarget(null);
+              if (target) openEwbModal(target);
             }}
           />
         </div>

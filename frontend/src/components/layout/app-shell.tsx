@@ -217,7 +217,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="w-full min-h-dvh flex items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-3">
           <div className="w-7 h-7 rounded-lg bg-accent animate-pulse" />
-          <p className="text-[12px] text-text-tertiary font-mono tracking-tight">Initializing Nirvagam workspace...</p>
+          <p className="text-xs text-text-tertiary font-mono tracking-tight">Initializing Nirvagam workspace...</p>
         </div>
       </div>
     );
@@ -232,7 +232,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="h-dvh flex bg-background overflow-x-clip">
+    <div
+      style={
+        {
+          '--sidebar-w': `${sidebarCollapsed ? 0 : sidebarWidth}px`,
+        } as React.CSSProperties
+      }
+      className="min-h-dvh min-w-[1280px] flex bg-background"
+    >
       <Sidebar
         mobileOpen={mobileNavOpen}
         onMobileClose={() => setMobileNavOpen(false)}
@@ -260,8 +267,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={toggleSidebar}
         />
-        <main className={`min-h-0 flex-1 p-3 sm:p-5 lg:p-6 page-transition ${pathname === '/books' ? 'lg:overflow-hidden' : ''}`}>
-          {children}
+        <main className="flex-1 min-w-0 px-[clamp(1rem,1.5vw,1.5rem)] py-[clamp(1rem,1.4vw,1.5rem)] page-transition">
+          <div className="app-content-container">{children}</div>
         </main>
       </div>
       <CommandPalette />

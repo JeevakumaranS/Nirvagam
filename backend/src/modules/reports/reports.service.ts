@@ -1,7 +1,14 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DocumentStatus, PaymentStatus, InvoiceType } from '@nirvagam/shared';
+import {
+  EWayBillGenerationMode,
+  EWayBillProvider,
+  EWayBillTransportDetails,
+  MockEWayBillProvider,
+  OfficialEWayBillProvider,
+} from './eway-bill.provider';
 import {
   buildChartBuckets,
   ChartBucket,
@@ -2421,6 +2428,7 @@ export class ReportsService {
 
     const invoiceIds = invoices.map((i) => i.id);
     const complianceMap = new Map<string, any>();
+    const ewayBillMap = new Map<string, any>();
     if (invoiceIds.length > 0) {
       const rows = await this.prisma.$queryRawUnsafe<any[]>(
         `SELECT id::text AS id, irn, ack_no AS "ackNo", ack_date AS "ackDate", signed_qr_code AS "signedQrCode", irn_status AS "irnStatus", eway_bill_no AS "ewayBillNo", eway_bill_date AS "ewayBillDate", eway_bill_valid_upto AS "ewayBillValidUpto", eway_bill_status AS "ewayBillStatus"
@@ -2429,6 +2437,32 @@ export class ReportsService {
         invoiceIds,
       );
       for (const r of rows) complianceMap.set(r.id, r);
+
+      await this.ensureEWayBillsTable();
+      try {
+        const ewbRows = await this.prisma.$queryRawUnsafe<any[]>(
+          `SELECT DISTINCT ON (source_document_id)
+             id::text AS id,
+             source_document_id::text AS "sourceDocumentId",
+             source_document_type AS "sourceDocumentType",
+             sample_reference_number AS "sampleReferenceNumber",
+             generation_mode AS "generationMode",
+             status,
+             document_snapshot AS "documentSnapshot",
+             transport_details AS "transportDetails",
+             generated_at AS "generatedAt"
+           FROM eway_bills
+           WHERE organization_id = $1::uuid AND source_document_id = ANY($2::uuid[])
+           ORDER BY source_document_id, generated_at DESC`,
+          businessId,
+          invoiceIds,
+        );
+        for (const r of ewbRows || []) {
+          ewayBillMap.set(r.sourceDocumentId, r);
+        }
+      } catch {
+        // Ignore if table not available in unit test mock
+      }
     }
 
     const selectedBranch = options.branchId
@@ -2477,10 +2511,14 @@ export class ReportsService {
                   : null;
       const isGoodsMovementDoc =
         inv.invoiceType === InvoiceType.TAX_INVOICE ||
+        inv.invoiceType === InvoiceType.DELIVERY_CHALLAN ||
         inv.invoiceType === InvoiceType.POS_RECEIPT ||
         inv.invoiceType === InvoiceType.BILL_OF_SUPPLY ||
         inv.invoiceType === InvoiceType.SALES_RETURN;
-      const ewayBillEligible = isGoodsMovementDoc && absTotal > 50000;
+      const ewayBillEligible =
+        (inv.invoiceType === InvoiceType.DELIVERY_CHALLAN && absTotal > 0) ||
+        (isGoodsMovementDoc && absTotal > 50000);
+      const latestEwb = ewayBillMap.get(inv.id) || null;
       const posCode =
         (hasValidBuyerGstin ? customerGstin.slice(0, 2) : null) ||
         inv.customer?.shippingStateCode ||
@@ -2585,10 +2623,21 @@ export class ReportsService {
         ackDate: comp.ackDate || null,
         signedQrCode: comp.signedQrCode || null,
         irnStatus: comp.irnStatus || (eInvoiceEligible ? 'PENDING' : 'NOT_APPLICABLE'),
-        ewayBillNo: comp.ewayBillNo || null,
-        ewayBillDate: comp.ewayBillDate || null,
-        ewayBillValidUpto: comp.ewayBillValidUpto || null,
-        ewayBillStatus: comp.ewayBillStatus || (ewayBillEligible ? 'PENDING' : 'NOT_REQUIRED'),
+        ewayBillId: latestEwb?.id || null,
+        ewayBillNo: latestEwb ? null : (comp.ewayBillNo || null),
+        sampleReferenceNumber: latestEwb?.sampleReferenceNumber || null,
+        ewayBillGenerationMode: latestEwb?.generationMode || (comp.ewayBillStatus === 'GENERATED' ? 'OFFICIAL' : null),
+        ewayBillDate: latestEwb?.generatedAt || comp.ewayBillDate || null,
+        ewayBillValidUpto:
+          latestEwb?.documentSnapshot?.illustrativeValidUpto ||
+          comp.ewayBillValidUpto ||
+          null,
+        ewayBillStatus:
+          latestEwb?.status ||
+          comp.ewayBillStatus ||
+          'NOT_GENERATED',
+        ewayBillSnapshot: latestEwb?.documentSnapshot || null,
+        ewayBillTransport: latestEwb?.transportDetails || null,
         nicPayload,
       };
     });
@@ -2598,7 +2647,8 @@ export class ReportsService {
         i.eInvoiceEligible ||
         i.ewayBillEligible ||
         i.irnStatus === 'GENERATED' ||
-        i.ewayBillStatus === 'GENERATED',
+        i.ewayBillStatus === 'GENERATED' ||
+        i.ewayBillStatus === 'SAMPLE_GENERATED',
     );
 
     return {
@@ -2612,8 +2662,12 @@ export class ReportsService {
         irnGenerated: applicableInvoices.filter((i) => i.irnStatus === 'GENERATED').length,
         irnPending: applicableInvoices.filter((i) => i.eInvoiceEligible && i.irnStatus === 'PENDING').length,
         ewbEligible: applicableInvoices.filter((i) => i.ewayBillEligible).length,
-        ewbGenerated: applicableInvoices.filter((i) => i.ewayBillStatus === 'GENERATED').length,
-        ewbPending: applicableInvoices.filter((i) => i.ewayBillEligible && i.ewayBillStatus === 'PENDING').length,
+        ewbGenerated: applicableInvoices.filter(
+          (i) => i.ewayBillStatus === 'GENERATED' || i.ewayBillStatus === 'SAMPLE_GENERATED',
+        ).length,
+        ewbPending: applicableInvoices.filter(
+          (i) => i.ewayBillEligible && i.ewayBillStatus === 'NOT_GENERATED',
+        ).length,
       },
       invoices: applicableInvoices,
     };
@@ -2761,10 +2815,53 @@ export class ReportsService {
     return { id: inv.id, irnStatus: 'CANCELLED', reason: reason || 'Cancelled by user' };
   }
 
+  private readonly mockEwbProvider = new MockEWayBillProvider();
+  private readonly officialEwbProvider = new OfficialEWayBillProvider();
+  private ewbTableEnsured = false;
+
+  private getEWayBillProvider(mode: EWayBillGenerationMode = 'MOCK'): EWayBillProvider {
+    return mode === 'OFFICIAL' ? this.officialEwbProvider : this.mockEwbProvider;
+  }
+
+  private async ensureEWayBillsTable(): Promise<void> {
+    if (this.ewbTableEnsured) return;
+    try {
+      await this.prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "eway_bills" (
+          "id" UUID NOT NULL DEFAULT uuidv7(),
+          "organization_id" UUID NOT NULL,
+          "source_document_type" TEXT NOT NULL,
+          "source_document_id" UUID NOT NULL,
+          "sample_reference_number" TEXT NOT NULL,
+          "generation_mode" TEXT NOT NULL DEFAULT 'MOCK',
+          "status" TEXT NOT NULL DEFAULT 'SAMPLE_GENERATED',
+          "document_snapshot" JSONB NOT NULL,
+          "transport_details" JSONB NOT NULL,
+          "generated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          CONSTRAINT "eway_bills_pkey" PRIMARY KEY ("id")
+        )
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        CREATE UNIQUE INDEX IF NOT EXISTS "eway_bills_organization_id_sample_reference_number_key"
+        ON "eway_bills"("organization_id", "sample_reference_number")
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS "eway_bills_organization_id_source_document_id_generated_at_idx"
+        ON "eway_bills"("organization_id", "source_document_id", "generated_at")
+      `);
+      this.ewbTableEnsured = true;
+    } catch {
+      // Ignore in mocked unit-test contexts where raw DDL is a no-op
+    }
+  }
+
   async generateEwayBill(
     businessId: string,
     invoiceId: string,
     body: {
+      supplyType?: string;
       subSupplyType?: number;
       fromPincode?: string;
       toPincode?: string;
@@ -2776,33 +2873,41 @@ export class ReportsService {
       transporterName?: string;
       transDocNo?: string;
       transDocDate?: string;
+      generationMode?: EWayBillGenerationMode;
       ewayBillNo?: string;
     },
   ) {
     const inv = await this.prisma.salesInvoice.findFirst({
       where: { id: invoiceId, branch: { businessId } },
-      select: {
-        id: true,
-        invoiceNumber: true,
-        invoiceType: true,
-        grandTotal: true,
-        documentStatus: true,
-        deliveryMetadata: true,
+      include: {
+        branch: { include: { business: true } },
+        customer: true,
+        items: {
+          include: {
+            variant: {
+              include: {
+                product: {
+                  include: { unit: { select: { symbol: true, uqcCode: true } } },
+                },
+              },
+            },
+          },
+        },
       },
     });
-    if (!inv) throw new NotFoundException('Sales invoice not found');
+    if (!inv) throw new NotFoundException('Sales invoice or delivery challan not found');
     if (inv.documentStatus !== DocumentStatus.POSTED) {
       throw new BadRequestException('Only posted documents can generate an E-Way Bill');
     }
     const absTotal = Math.abs(Number(inv.grandTotal || 0));
-    if (absTotal <= 50000) {
+    if (inv.invoiceType !== InvoiceType.DELIVERY_CHALLAN && absTotal <= 50000) {
       throw new BadRequestException(
         'E-Way Bill is required only when consignment value exceeds ₹50,000',
       );
     }
 
-    const fromPincode = (body.fromPincode || '').trim();
-    const toPincode = (body.toPincode || '').trim();
+    const fromPincode = (body.fromPincode || inv.branch?.pincode || '').trim();
+    const toPincode = (body.toPincode || inv.customer?.shippingPincode || inv.customer?.billingPincode || '').trim();
     if (!/^[1-8]\d{5}$/.test(fromPincode)) {
       throw new BadRequestException('From Pincode must be 6 digits starting with 1-8');
     }
@@ -2810,7 +2915,7 @@ export class ReportsService {
       throw new BadRequestException('To Pincode must be 6 digits starting with 1-8');
     }
 
-    const mode = (body.transportMode || 'ROAD').toUpperCase();
+    const mode = (body.transportMode || 'ROAD').toUpperCase() as 'ROAD' | 'RAIL' | 'AIR' | 'SHIP';
     if (!['ROAD', 'RAIL', 'AIR', 'SHIP'].includes(mode)) {
       throw new BadRequestException('Transport mode must be ROAD, RAIL, AIR, or SHIP');
     }
@@ -2818,7 +2923,7 @@ export class ReportsService {
     if (!Number.isFinite(distanceKm) || distanceKm < 1 || distanceKm > 4000) {
       throw new BadRequestException('Approximate distance must be between 1 and 4000 km');
     }
-    const vehicleType = (body.vehicleType || 'R').toUpperCase() === 'O' ? 'O' : 'R';
+    const vehicleType: 'R' | 'O' = (body.vehicleType || 'R').toUpperCase() === 'O' ? 'O' : 'R';
     const vehicleNumber = (body.vehicleNumber || '').trim().toUpperCase();
     const transporterId = (body.transporterId || '').trim().toUpperCase();
     const transDocNo = (body.transDocNo || '').trim();
@@ -2868,52 +2973,265 @@ export class ReportsService {
       }
     }
 
-    const subSupplyType = Number(body.subSupplyType || (inv.invoiceType === InvoiceType.SALES_RETURN ? 9 : 1));
-    const ewayBillNo =
-      body.ewayBillNo?.trim() || `3${String(Date.now()).slice(-11)}`;
-    const now = new Date();
-    // Rule 138(10) CGST Rules: 1 day per 200 km (Regular) or 20 km (Over Dimensional Cargo)
-    const kmPerDay = vehicleType === 'O' ? 20 : 200;
-    const validityDays = Math.max(1, Math.ceil(distanceKm / kmPerDay));
-    const validUpto = new Date(now.getTime() + validityDays * 86400000);
-    const mergedMeta = {
-      ...((inv.deliveryMetadata as Record<string, any>) || {}),
+    const SUB_SUPPLY_LABELS: Record<number, string> = {
+      1: 'Supply',
+      2: 'Import',
+      3: 'Export',
+      4: 'Job Work',
+      5: 'For Own Use',
+      6: 'Job Work Returns',
+      7: 'Sales Return',
+      8: 'Others',
+      9: 'SKD / CKD / Lots',
+      10: 'Line Sales',
+      11: 'Recipient Not Known',
+      12: 'Exhibition or Fairs',
+    };
+    const subSupplyType = Number(
+      body.subSupplyType || (inv.invoiceType === InvoiceType.SALES_RETURN ? 7 : 1),
+    );
+    const supplyType =
+      (body.supplyType || 'OUTWARD').toUpperCase() === 'INWARD' ? 'INWARD' : 'OUTWARD';
+
+    const transportDetails: EWayBillTransportDetails = {
+      supplyType,
       subSupplyType,
+      subSupplyTypeLabel: SUB_SUPPLY_LABELS[subSupplyType] || 'Supply',
       fromPincode,
       toPincode,
-      transportMode: mode,
       distanceKm,
+      transportMode: mode,
       vehicleType,
       vehicleNumber: vehicleNumber || undefined,
       transporterId: transporterId || undefined,
       transporterName: body.transporterName?.trim() || undefined,
       transDocNo: transDocNo || undefined,
       transDocDate: transDocDate || undefined,
-      ewayBillNumber: ewayBillNo,
     };
 
-    await this.prisma.salesInvoice.update({
-      where: { id: inv.id },
-      data: { deliveryMetadata: mergedMeta },
+    const biz = inv.branch?.business;
+    const consignorAddressParts = [
+      inv.branch?.addressLine1 || biz?.addressLine1,
+      inv.branch?.addressLine2 || biz?.addressLine2,
+      inv.branch?.city || biz?.city,
+      inv.branch?.state || biz?.state,
+      fromPincode,
+    ].filter(Boolean);
+    const consigneeAddressParts = [
+      inv.customer?.billingStreet || inv.billingAddress,
+      inv.customer?.billingCity,
+      inv.customer?.billingState,
+      inv.customer?.billingPincode,
+    ].filter(Boolean);
+    const shipToAddressParts = [
+      inv.customer?.shippingStreet,
+      inv.customer?.shippingCity,
+      inv.customer?.shippingState,
+      inv.customer?.shippingPincode,
+    ].filter(Boolean);
+
+    const docTypeLabel =
+      inv.invoiceType === InvoiceType.DELIVERY_CHALLAN
+        ? 'Delivery Challan'
+        : inv.invoiceType === InvoiceType.SALES_RETURN
+          ? 'Sales Return / Credit Note'
+          : inv.invoiceType === InvoiceType.BILL_OF_SUPPLY
+            ? 'Bill of Supply'
+            : 'Tax Invoice';
+
+    const consignor = {
+      name: biz?.legalName || biz?.tradeName || inv.branch?.name || 'Supplier',
+      gstin: inv.branch?.gstin || null,
+      address: consignorAddressParts.join(', ') || 'Registered Business Address',
+      city: inv.branch?.city || biz?.city || null,
+      state: inv.branch?.state || biz?.state || '',
+      stateCode: inv.branch?.stateCode || biz?.stateCode || '33',
+      pincode: fromPincode,
+    };
+    const consignee = {
+      name: inv.customer?.companyName || inv.customer?.name || 'Recipient',
+      gstin: inv.customer?.gstin || null,
+      address: consigneeAddressParts.join(', ') || 'Customer Address',
+      city: inv.customer?.billingCity || null,
+      state: inv.customer?.billingState || '',
+      stateCode:
+        (inv.customer?.gstin && /^[0-9]{2}/.test(inv.customer.gstin)
+          ? inv.customer.gstin.slice(0, 2)
+          : inv.customer?.billingStateCode) ||
+        consignor.stateCode,
+      pincode: inv.customer?.billingPincode || toPincode,
+    };
+    const shipTo =
+      shipToAddressParts.length > 0 &&
+      shipToAddressParts.join(', ') !== consignee.address
+        ? {
+            name: inv.customer?.companyName || inv.customer?.name || 'Recipient',
+            gstin: inv.customer?.gstin || null,
+            address: shipToAddressParts.join(', '),
+            city: inv.customer?.shippingCity || null,
+            state: inv.customer?.shippingState || consignee.state,
+            stateCode: inv.customer?.shippingStateCode || consignee.stateCode,
+            pincode: toPincode,
+          }
+        : null;
+
+    const items = (inv.items || []).map((it: any, idx: number) => ({
+      slNo: idx + 1,
+      productName: it.variant?.product?.name || it.description || 'Item',
+      description: it.description || it.variant?.product?.name || null,
+      hsnCode: it.variant?.product?.hsnCode || '-',
+      quantity: Math.abs(Number(it.quantity || 0)),
+      unit:
+        it.variant?.product?.unit?.uqcCode ||
+        it.variant?.product?.unit?.symbol ||
+        it.unitName ||
+        'NOS',
+      taxableValue: roundMoney(Math.abs(Number(it.taxableValue || 0))),
+      gstRate: Number(it.gstRate || 0),
+      cgstAmount: roundMoney(Math.abs(Number(it.cgstAmount || 0))),
+      sgstAmount: roundMoney(Math.abs(Number(it.sgstAmount || 0))),
+      igstAmount: roundMoney(Math.abs(Number(it.igstAmount || 0))),
+      totalAmount: roundMoney(Math.abs(Number(it.totalAmount || 0))),
+    }));
+
+    await this.ensureEWayBillsTable();
+    let existingCount = 0;
+    try {
+      const countRows = await this.prisma.$queryRawUnsafe<Array<{ cnt: string | number }>>(
+        `SELECT COUNT(*)::int AS cnt FROM eway_bills WHERE organization_id = $1::uuid`,
+        businessId,
+      );
+      existingCount = Number(countRows?.[0]?.cnt || 0);
+    } catch {
+      existingCount = 0;
+    }
+
+    const provider = this.getEWayBillProvider(body.generationMode || 'MOCK');
+    const result = await provider.generate({
+      organizationId: businessId,
+      sourceDocumentType: inv.invoiceType,
+      sourceDocumentId: inv.id,
+      snapshotBase: {
+        documentType: docTypeLabel,
+        sourceDocumentType: inv.invoiceType,
+        documentNumber: inv.invoiceNumber,
+        documentDate: new Date(inv.invoiceDate || Date.now()).toISOString(),
+        consignor,
+        consignee,
+        dispatchFrom: null,
+        shipTo,
+        items,
+        totals: {
+          totalTaxableValue: roundMoney(Math.abs(Number(inv.taxableAmount || 0))),
+          cgstAmount: roundMoney(Math.abs(Number(inv.cgstAmount || 0))),
+          sgstAmount: roundMoney(Math.abs(Number(inv.sgstAmount || 0))),
+          igstAmount: roundMoney(Math.abs(Number(inv.igstAmount || 0))),
+          totalTax: roundMoney(Math.abs(Number(inv.totalTax || 0))),
+          roundOff: roundMoney(Number(inv.roundOff || 0)),
+          additionalCharges: roundMoney(Number(inv.additionalCharges || 0)),
+          totalInvoiceValue: roundMoney(absTotal),
+        },
+      },
+      transportDetails,
+      sequenceNumber: existingCount + 1,
     });
+
+    const ewayBillId = randomUUID();
     await this.prisma.$executeRawUnsafe(
-      `UPDATE sales_invoices
-       SET eway_bill_no = $1, eway_bill_date = $2, eway_bill_valid_upto = $3, eway_bill_status = 'GENERATED'
-       WHERE id = $4::uuid`,
-      ewayBillNo,
-      now,
-      validUpto,
+      `INSERT INTO eway_bills (
+         id, organization_id, source_document_type, source_document_id,
+         sample_reference_number, generation_mode, status,
+         document_snapshot, transport_details, generated_at, created_at, updated_at
+       ) VALUES (
+         $1::uuid, $2::uuid, $3, $4::uuid,
+         $5, $6, $7,
+         $8::jsonb, $9::jsonb, $10, $10, $10
+       )`,
+      ewayBillId,
+      businessId,
+      inv.invoiceType,
       inv.id,
+      result.sampleReferenceNumber,
+      result.generationMode,
+      result.status,
+      JSON.stringify(result.documentSnapshot),
+      JSON.stringify(transportDetails),
+      result.generatedAt,
     );
 
     return {
-      id: inv.id,
+      id: ewayBillId,
+      sourceDocumentId: inv.id,
+      sourceDocumentType: inv.invoiceType,
       invoiceNumber: inv.invoiceNumber,
-      ewayBillNo,
-      ewayBillDate: now,
-      ewayBillValidUpto: validUpto,
-      ewayBillStatus: 'GENERATED',
+      sampleReferenceNumber: result.sampleReferenceNumber,
+      generationMode: result.generationMode,
+      status: result.status,
+      ewayBillStatus: result.status,
+      ewayBillDate: result.generatedAt,
+      ewayBillValidUpto: new Date(result.documentSnapshot.illustrativeValidUpto),
+      documentSnapshot: result.documentSnapshot,
+      transportDetails,
     };
+  }
+
+  async getEWayBillsForDocument(businessId: string, invoiceId: string) {
+    const inv = await this.prisma.salesInvoice.findFirst({
+      where: { id: invoiceId, branch: { businessId } },
+      select: { id: true, invoiceNumber: true, invoiceType: true },
+    });
+    if (!inv) throw new NotFoundException('Source document not found');
+    await this.ensureEWayBillsTable();
+    const records = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT id::text AS id,
+              organization_id::text AS "organizationId",
+              source_document_type AS "sourceDocumentType",
+              source_document_id::text AS "sourceDocumentId",
+              sample_reference_number AS "sampleReferenceNumber",
+              generation_mode AS "generationMode",
+              status,
+              document_snapshot AS "documentSnapshot",
+              transport_details AS "transportDetails",
+              generated_at AS "generatedAt",
+              created_at AS "createdAt"
+       FROM eway_bills
+       WHERE organization_id = $1::uuid AND source_document_id = $2::uuid
+       ORDER BY generated_at DESC`,
+      businessId,
+      inv.id,
+    );
+    return {
+      sourceDocumentId: inv.id,
+      invoiceNumber: inv.invoiceNumber,
+      sourceDocumentType: inv.invoiceType,
+      records: records || [],
+    };
+  }
+
+  async getEWayBillById(businessId: string, ewayBillId: string) {
+    await this.ensureEWayBillsTable();
+    const rows = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT id::text AS id,
+              organization_id::text AS "organizationId",
+              source_document_type AS "sourceDocumentType",
+              source_document_id::text AS "sourceDocumentId",
+              sample_reference_number AS "sampleReferenceNumber",
+              generation_mode AS "generationMode",
+              status,
+              document_snapshot AS "documentSnapshot",
+              transport_details AS "transportDetails",
+              generated_at AS "generatedAt",
+              created_at AS "createdAt"
+       FROM eway_bills
+       WHERE id = $1::uuid AND organization_id = $2::uuid
+       LIMIT 1`,
+      ewayBillId,
+      businessId,
+    );
+    if (!rows || rows.length === 0) {
+      throw new NotFoundException('E-Way Bill record not found');
+    }
+    return rows[0];
   }
 
   async cancelEwayBill(businessId: string, invoiceId: string, reason?: string) {
@@ -2922,8 +3240,11 @@ export class ReportsService {
       select: { id: true },
     });
     if (!inv) throw new NotFoundException('Sales invoice not found');
+    await this.ensureEWayBillsTable();
     await this.prisma.$executeRawUnsafe(
-      `UPDATE sales_invoices SET eway_bill_status = 'CANCELLED' WHERE id = $1::uuid`,
+      `UPDATE eway_bills SET status = 'CANCELLED', updated_at = NOW()
+       WHERE organization_id = $1::uuid AND source_document_id = $2::uuid AND status = 'SAMPLE_GENERATED'`,
+      businessId,
       inv.id,
     );
     return { id: inv.id, ewayBillStatus: 'CANCELLED', reason: reason || 'Cancelled by user' };
