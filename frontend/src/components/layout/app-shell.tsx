@@ -232,7 +232,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="min-h-dvh flex bg-background overflow-x-clip">
+    <div className="h-dvh flex bg-background overflow-x-clip">
       <Sidebar
         mobileOpen={mobileNavOpen}
         onMobileClose={() => setMobileNavOpen(false)}
@@ -260,7 +260,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={toggleSidebar}
         />
-        <main className="flex-1 p-3 sm:p-5 lg:p-6 page-transition">
+        <main className={`min-h-0 flex-1 p-3 sm:p-5 lg:p-6 page-transition ${pathname === '/books' ? 'lg:overflow-hidden' : ''}`}>
           {children}
         </main>
       </div>

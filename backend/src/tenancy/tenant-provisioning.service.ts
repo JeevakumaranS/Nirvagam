@@ -23,6 +23,7 @@ const POS_FEATURE_PERMISSIONS = [
 ];
 const ACCOUNTING_FEATURE_PERMISSIONS = [
   'access_accounting', 'export_print', 'account_create', 'financial_year_create',
+  'opening_balance_manage',
   'entry_create', 'payables_pay', 'entry_edit', 'entry_delete', 'entry_reverse',
   'entry_approve',
 ];

@@ -10,6 +10,7 @@ import {
   GeneralLedgerScreen,
 } from "@/components/books/AccountsScreens";
 import { FinancialYearScreen } from "@/components/books/FinancialYearScreen";
+import AccountingSetupPage from "@/app/settings/accounting-setup/page";
 import {
   JournalEntriesScreen,
   PaymentsScreen,
@@ -33,7 +34,8 @@ type ScreenId =
   | "bank_reconciliation"
   | "receivables"
   | "payables"
-  | "financial_periods";
+  | "financial_periods"
+  | "opening_balances";
 
 interface NavItem {
   id: ScreenId;
@@ -84,7 +86,10 @@ const SECTIONS: NavSection[] = [
   {
     id: "setup",
     label: "Accounting Setup",
-    items: [{ id: "financial_periods", label: "FY & Period Locking" }],
+    items: [
+      { id: "financial_periods", label: "FY & Period Locking" },
+      { id: "opening_balances", label: "Opening Balances" },
+    ],
   },
 ];
 
@@ -226,17 +231,8 @@ export default function AccountingWorkspacePage() {
                   <div className="space-y-0.5 pl-4">
                     {section.items.map((item) => {
                       const isActive = activeScreenId === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => selectScreen(section.id, item.id)}
-                          className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs transition-colors ${
-                            isActive
-                              ? "bg-[#2B7FFF] font-medium text-white shadow-sm"
-                              : "text-text-secondary hover:bg-slate-100 hover:text-text-primary dark:hover:bg-surface-secondary/50"
-                          }`}
-                        >
+                      const itemContent = (
+                        <>
                           <span className="truncate">{item.label}</span>
                           {item.tag && (
                             <span
@@ -249,6 +245,17 @@ export default function AccountingWorkspacePage() {
                               {item.tag}
                             </span>
                           )}
+                        </>
+                      );
+                      const className = `flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs transition-colors ${
+                        isActive
+                          ? "bg-[#2B7FFF] font-medium text-white shadow-sm"
+                          : "text-text-secondary hover:bg-slate-100 hover:text-text-primary dark:hover:bg-surface-secondary/50"
+                      }`;
+
+                      return (
+                        <button key={item.id} type="button" onClick={() => selectScreen(section.id, item.id)} className={className}>
+                          {itemContent}
                         </button>
                       );
                     })}
@@ -306,6 +313,7 @@ export default function AccountingWorkspacePage() {
           />
         )}
         {activeScreenId === "financial_periods" && <FinancialYearScreen canCreate={canFinancialYearCreate} canEdit={canEntryEdit} canDelete={canEntryDelete} />}
+        {activeScreenId === "opening_balances" && <AccountingSetupPage embedded />}
       </div>
     </AccountingWorkspaceLayout>
   );

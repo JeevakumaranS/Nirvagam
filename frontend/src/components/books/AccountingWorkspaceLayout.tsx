@@ -10,13 +10,13 @@ interface AccountingWorkspaceLayoutProps {
 /** Shared two-pane shell for Accounting workspace screens. */
 export function AccountingWorkspaceLayout({ navigation, children }: AccountingWorkspaceLayoutProps) {
   return (
-    <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border/80 bg-white shadow-sm dark:bg-surface lg:flex-row">
-      <aside className="min-h-0 w-full shrink-0 border-b border-border/80 bg-[#FAFAFC] dark:bg-surface-secondary/20 lg:w-60 lg:border-b-0 lg:border-r">
-        <div className="flex min-h-0 flex-col">
+    <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border/80 bg-white shadow-sm dark:bg-surface lg:h-full lg:min-h-0 lg:flex-1 lg:flex-row">
+      <aside className="min-h-0 w-full shrink-0 border-b border-border/80 bg-[#FAFAFC] dark:bg-surface-secondary/20 lg:flex lg:w-60 lg:flex-col lg:overflow-y-auto lg:border-b-0 lg:border-r">
+        <div className="flex min-h-0 flex-col lg:flex-1">
           {navigation}
         </div>
       </aside>
-      <main className="min-h-0 min-w-0 flex-1 overflow-x-auto bg-white dark:bg-surface">
+      <main className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-white dark:bg-surface">
         {children}
       </main>
     </div>

@@ -431,19 +431,19 @@ export class AccountingController {
   }
 
   @Get('opening-balances')
-  @RequirePermissions('accounting:view')
+  @RequireAccountingPermissions('opening_balance_manage')
   async getOpeningBalances(@CurrentUser() user: AuthUser) {
     return this.accountingService.getOpeningBalanceBatches(user.businessId);
   }
 
   @Post('opening-balances')
-  @RequirePermissions('accounting:edit')
+  @RequireAccountingPermissions('opening_balance_manage')
   async createOpeningBalance(@CurrentUser() user: AuthUser, @Body() dto: CreateOpeningBalanceDto) {
     return this.accountingService.createOpeningBalance(user.businessId, dto, user.id);
   }
 
   @Post('opening-balances/:id/finalize')
-  @RequirePermissions('accounting:approve')
+  @RequireAccountingPermissions('opening_balance_manage')
   async finalizeOpeningBalance(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.accountingService.finalizeOpeningBalance(user.businessId, id, user.id);
   }
