@@ -109,6 +109,7 @@ export class RolesService {
                ('accounting', 'export_print', 'Accounting: export and print'),
                ('accounting', 'account_create', 'Accounting: create accounts'),
                ('accounting', 'financial_year_create', 'Accounting: create financial years'),
+               ('accounting', 'opening_balance_manage', 'Accounting: manage opening balances'),
                ('accounting', 'entry_create', 'Accounting: create entries'),
                ('accounting', 'payables_pay', 'Accounting: pay supplier payables'),
                ('accounting', 'entry_edit', 'Accounting: edit entries'),

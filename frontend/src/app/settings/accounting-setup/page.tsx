@@ -12,7 +12,7 @@ import { useToast } from "@/components/ui/toast";
 import { formatINR } from "@/components/accounting/format";
 import { CheckCircle2, Lock } from "lucide-react";
 
-export default function AccountingSetupPage() {
+export default function AccountingSetupPage({ embedded = false }: { embedded?: boolean }) {
   const { user } = useAuth();
   const { toast } = useToast();
   const [accounts, setAccounts] = useState<any[]>([]);
@@ -27,7 +27,7 @@ export default function AccountingSetupPage() {
   const canEdit = Boolean(
     user?.roles?.some((r) =>
       ["SUPER_ADMIN", "BUSINESS_OWNER", "BUSINESS_ADMIN", "ACCOUNTANT"].includes(r),
-    ) || user?.permissions?.includes("accounting:edit"),
+    ) || user?.permissions?.includes("accounting:opening_balance_manage"),
   );
 
   const loadData = async () => {
@@ -140,11 +140,11 @@ export default function AccountingSetupPage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className={`w-full space-y-5 ${embedded ? "max-w-none" : ""}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-base font-semibold text-text-primary">
-            Settings &gt; Accounting Setup · Opening Balances
+            {embedded ? "Opening Balances" : "Settings > Accounting Setup · Opening Balances"}
           </h1>
         </div>
         {isLocked ? (
