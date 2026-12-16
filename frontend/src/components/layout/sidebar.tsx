@@ -273,7 +273,7 @@ export function Sidebar({
         style={{ width: collapsed ? 0 : 'var(--sidebar-w, 16rem)' }}
         aria-hidden={collapsed}
         className={clsx(
-          "hidden lg:flex h-full min-h-0 flex-col macos-vibrancy shrink-0 select-none overflow-hidden",
+          "hidden lg:flex sticky top-0 h-dvh min-h-0 flex-col macos-vibrancy shrink-0 select-none overflow-hidden",
           collapsed
             ? "border-r-0 pointer-events-none"
             : "border-r border-border/80",
