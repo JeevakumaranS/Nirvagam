@@ -289,7 +289,7 @@ export default function AccountingPage() {
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row lg:items-start">
           <aside className="w-full shrink-0 lg:sticky lg:top-0 lg:w-64">
-            <nav className="accounting-navigation grid grid-cols-1 gap-4 overflow-visible rounded-xl border border-border bg-surface p-3 shadow-subtle sm:grid-cols-2 lg:max-h-[calc(100dvh-9rem)] lg:grid-cols-1 lg:overflow-y-auto lg:overscroll-contain">
+            <nav className="accounting-navigation grid grid-cols-1 gap-4 overflow-visible rounded-xl border border-border bg-surface p-3 shadow-subtle sm:grid-cols-2 lg:max-h-[calc(100dvh-9rem)] lg:grid-cols-1 lg:overflow-y-auto">
               {MENU_GROUPS.map((grp) => (
                 <div key={grp.label}>
                   <div className="mb-1.5 px-2 text-[11px] font-bold uppercase tracking-wider text-text-tertiary">

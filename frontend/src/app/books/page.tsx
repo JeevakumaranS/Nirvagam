@@ -204,7 +204,7 @@ export default function AccountingWorkspacePage() {
         <div className="px-2.5 pb-2 pt-1 text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
           Accounting
         </div>
-        <nav className="min-h-0 space-y-1 overflow-visible p-2.5 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain" aria-label="Accounting sections">
+        <nav className="min-h-0 space-y-1 p-2.5" aria-label="Accounting sections">
           {SECTIONS.map((section) => {
             const isExpanded = expandedSections.includes(section.id);
             const isSectionActive = activeSectionId === section.id;

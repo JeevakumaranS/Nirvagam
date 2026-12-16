@@ -203,7 +203,7 @@ export function Sidebar({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
+      <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-3 space-y-4">
         {navGroups.map((group) => {
           const visibleItems = group.items.filter(
             (item: any) => !item.permission || can(item.permission),
@@ -273,7 +273,7 @@ export function Sidebar({
         style={{ width: collapsed ? 0 : 'var(--sidebar-w, 16rem)' }}
         aria-hidden={collapsed}
         className={clsx(
-          "hidden lg:flex sticky top-0 h-dvh flex-col macos-vibrancy shrink-0 select-none overflow-hidden",
+          "hidden lg:flex h-full min-h-0 flex-col macos-vibrancy shrink-0 select-none overflow-hidden",
           collapsed
             ? "border-r-0 pointer-events-none"
             : "border-r border-border/80",

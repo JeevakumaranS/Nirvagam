@@ -238,7 +238,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           '--sidebar-w': `${sidebarCollapsed ? 0 : sidebarWidth}px`,
         } as React.CSSProperties
       }
-      className="min-h-dvh min-w-[1280px] flex bg-background"
+      className="[height:100vh] [height:100dvh] min-w-[1280px] flex overflow-hidden bg-background"
     >
       <Sidebar
         mobileOpen={mobileNavOpen}
@@ -256,18 +256,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             e.preventDefault();
             setIsResizing(true);
           }}
-          className={`hidden lg:block sticky top-0 h-dvh w-1 shrink-0 cursor-col-resize transition-colors hover:bg-accent/50 ${
+          className={`hidden lg:block h-full w-1 shrink-0 cursor-col-resize transition-colors hover:bg-accent/50 ${
             isResizing ? 'bg-accent' : 'bg-transparent'
           }`}
         />
       )}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
         <Topbar
           onOpenMobileNav={() => setMobileNavOpen(true)}
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={toggleSidebar}
         />
-        <main className="flex-1 min-w-0 px-[clamp(1rem,1.5vw,1.5rem)] py-[clamp(1rem,1.4vw,1.5rem)] page-transition">
+        <main
+          data-app-scroller="true"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-auto [scrollbar-gutter:stable] px-[clamp(1rem,1.5vw,1.5rem)] py-[clamp(1rem,1.4vw,1.5rem)] page-transition"
+        >
           <div className="app-content-container">{children}</div>
         </main>
       </div>

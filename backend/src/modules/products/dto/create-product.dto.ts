@@ -119,6 +119,14 @@ export class CreateProductDto {
   @IsOptional()
   imageUrl?: string;
 
+  @IsString()
+  @IsOptional()
+  branchId?: string;
+
+  @IsArray()
+  @IsOptional()
+  branchIds?: string[];
+
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;

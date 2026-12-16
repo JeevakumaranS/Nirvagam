@@ -661,7 +661,7 @@ export default function RolesSettingsPage() {
 
   return (
     <>
-    <div className="flex min-h-full flex-col space-y-4 sm:h-full sm:min-h-0 sm:space-y-6">
+    <div className="flex flex-col space-y-4 sm:space-y-6">
       {/* Page Title */}
       <div className="shrink-0 flex items-start justify-between gap-4">
         <div>
@@ -682,13 +682,13 @@ export default function RolesSettingsPage() {
         )}
       </div>
 
-      <div className="grid flex-1 grid-cols-1 gap-3 lg:min-h-0 lg:grid-cols-4 lg:gap-6 lg:overflow-hidden">
-        {/* Left Column: Clean Role List Rows */}
+      <div className="grid grid-cols-1 gap-3 lg:h-[calc(100dvh-var(--header-h)-8rem)] lg:min-h-[420px] lg:grid-cols-4 lg:gap-6 lg:overflow-hidden">
+        {/* Left Column: Independent Scrollable Role List */}
         <div className="flex min-h-0 flex-col gap-2 lg:col-span-1">
           <div className="shrink-0 px-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.04em] text-text-secondary">
             Roles ({roles.length})
           </div>
-          <div className="max-h-40 space-y-1 overflow-y-auto overscroll-contain pr-1 lg:max-h-none lg:flex-1">
+          <div className="max-h-40 min-h-0 space-y-1 overflow-y-auto pr-1 lg:max-h-none lg:flex-1">
             {roles.length === 0 ? (
               <div className="p-3 text-xs text-text-secondary">No roles are available.</div>
             ) : roles.map((r) => {
@@ -720,7 +720,7 @@ export default function RolesSettingsPage() {
           </div>
         </div>
 
-        {/* Right Column: Permission Matrix with Staggered Entry on Role Change */}
+        {/* Right Column: Permission Matrix with Independent Scroll */}
         <div key={selectedRole?.id} className="flex min-h-0 flex-col gap-3 animate-matrix-in lg:col-span-3 lg:gap-4">
           {/* Sticky Blurred Role Header */}
           <div className="shrink-0 macos-vibrancy p-4 rounded-xl border border-border/80 shadow-card flex items-center justify-between gap-4">
@@ -761,8 +761,8 @@ export default function RolesSettingsPage() {
             </div>
           </div>
 
-          {/* Collapsible Permission Category Cards */}
-          <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain pr-1 lg:flex-1">
+          {/* Collapsible Permission Category Cards (Independent Scroll) */}
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
             {Object.entries(permissions).filter(() => false).map(([resource, actions], catIdx) => {
               const isExpanded = expandedCategories[resource] ?? false;
               const grantedCount = actions.filter(

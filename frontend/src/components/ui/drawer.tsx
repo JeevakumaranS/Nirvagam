@@ -56,8 +56,8 @@ export function Drawer({
       className={clsx(
         'fixed inset-0 z-50 flex justify-end transition-all duration-[200ms]',
         isOpen
-          ? 'bg-black/35 opacity-100 pointer-events-auto'
-          : 'bg-black/0 opacity-0 pointer-events-none'
+          ? 'bg-black/35 opacity-100 pointer-events-auto visible'
+          : 'bg-black/0 opacity-0 pointer-events-none invisible'
       )}
       onClick={onClose}
     >

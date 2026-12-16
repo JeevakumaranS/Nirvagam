@@ -43,6 +43,8 @@ export interface ProductFormDialogProps {
   setForm: React.Dispatch<React.SetStateAction<any>>;
   units: any[];
   categories?: any[];
+  branches?: any[];
+  isHeadOffice?: boolean;
   taxes: any[];
   gstRules: any[];
   formUnitStep?: string;
@@ -62,6 +64,8 @@ export function ProductFormDialog({
   setForm,
   units,
   categories = [],
+  branches = [],
+  isHeadOffice = false,
   taxes,
   gstRules,
   formUnitStep = "1",
@@ -448,9 +452,25 @@ export function ProductFormDialog({
     }
   };
 
+  const selectedBranchIds: string[] = Array.isArray(form.branchIds)
+    ? form.branchIds
+    : [];
+  const branchSelectionError =
+    !editing && isHeadOffice && branches.length > 0 && (submitted || touched.branchIds) && selectedBranchIds.length === 0
+      ? "Select at least one branch"
+      : undefined;
+
   const submitWithMode = async (addAnother: boolean) => {
     setSubmitted(true);
     const errors = validateProductForm(form, duplicateWarnings);
+    if (
+      !editing &&
+      isHeadOffice &&
+      branches.length > 0 &&
+      selectedBranchIds.length === 0
+    ) {
+      return;
+    }
     if (Object.keys(errors).length > 0) {
       focusFirstInvalidField(errors);
       return;
@@ -554,6 +574,53 @@ export function ProductFormDialog({
                     />
                   )}
                 </Field>
+
+                {!editing && isHeadOffice && branches.length > 0 && (
+                  <Field
+                    id="product-branches"
+                    label="Branches"
+                    required
+                    error={branchSelectionError}
+                    className="sm:col-span-2"
+                  >
+                    <div className="flex flex-wrap gap-2">
+                      {branches.map((branch: any) => {
+                        const checked = selectedBranchIds.includes(branch.id);
+                        return (
+                          <button
+                            key={branch.id}
+                            type="button"
+                            aria-pressed={checked}
+                            onClick={() => {
+                              setTouched((t) => ({ ...t, branchIds: true }));
+                              setForm((c: any) => {
+                                const current: string[] = Array.isArray(c.branchIds)
+                                  ? c.branchIds
+                                  : [];
+                                const next = current.includes(branch.id)
+                                  ? current.filter((id) => id !== branch.id)
+                                  : [...current, branch.id];
+                                return { ...c, branchIds: next };
+                              });
+                            }}
+                            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+                              checked
+                                ? "border-accent bg-accent/10 text-accent"
+                                : "border-border bg-surface text-text-secondary hover:text-text-primary"
+                            }`}
+                          >
+                            <span>{branch.name}</span>
+                            {branch.code ? (
+                              <span className="font-mono text-[11px] opacity-75">
+                                ({branch.code})
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </Field>
+                )}
 
                 <Field
                   id="product-category"

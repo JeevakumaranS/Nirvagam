@@ -40,11 +40,18 @@ export class ProductsController {
     return this.productsService.findOne(user.businessId, id, user);
   }
 
+  private resolveScopedBranchId(user: AuthUser, requestedBranchId?: string): string | undefined {
+    const scope = resolveBranchScope(user, requestedBranchId);
+    if (scope.hasNoBranchAccess) return '00000000-0000-0000-0000-000000000000';
+    if (scope.isHeadOffice) return requestedBranchId || undefined;
+    return scope.activeBranchId;
+  }
+
   @Get('pos-catalog')
   @RequirePosPermissions('access_terminal')
-  async posCatalog(@CurrentUser() user: AuthUser, @Query() query: PaginationParams) {
-    const branchId = await this.productsService.getBranchScope(user.businessId, user.branchId);
-    return this.productsService.findAll(user.businessId, query, branchId);
+  async posCatalog(@CurrentUser() user: AuthUser, @Query() query: PaginationParams & { branchId?: string }) {
+    const branchId = this.resolveScopedBranchId(user, query.branchId);
+    return this.productsService.findAll(user.businessId, query, branchId, user);
   }
 
   @Post()
@@ -136,8 +143,8 @@ export class ProductsController {
 
   @Get('inventory/overview')
   @RequireInventoryPermissions('access_inventory')
-  async overview(@CurrentUser() user: AuthUser) {
-    const branchId = await this.productsService.getBranchScope(user.businessId, user.branchId);
+  async overview(@CurrentUser() user: AuthUser, @Query('branchId') requestedBranchId?: string) {
+    const branchId = this.resolveScopedBranchId(user, requestedBranchId);
     return this.productsService.overview(user.businessId, branchId);
   }
 
@@ -149,15 +156,15 @@ export class ProductsController {
 
   @Get('inventory/variants')
   @RequireInventoryPermissions('access_inventory')
-  async inventoryVariants(@CurrentUser() user: AuthUser) {
-    const branchId = await this.productsService.getBranchScope(user.businessId, user.branchId);
+  async inventoryVariants(@CurrentUser() user: AuthUser, @Query('branchId') requestedBranchId?: string) {
+    const branchId = this.resolveScopedBranchId(user, requestedBranchId);
     return this.productsService.inventoryVariants(user.businessId, branchId);
   }
 
   @Get('inventory/balances')
   @RequireInventoryPermissions('access_inventory')
-  async balances(@CurrentUser() user: AuthUser, @Query() query: PaginationParams) {
-    const branchId = await this.productsService.getBranchScope(user.businessId, user.branchId);
+  async balances(@CurrentUser() user: AuthUser, @Query() query: PaginationParams & { branchId?: string }) {
+    const branchId = this.resolveScopedBranchId(user, query.branchId);
     return this.productsService.balancesPage(user.businessId, query, branchId);
   }
 
@@ -165,10 +172,10 @@ export class ProductsController {
   @RequireInventoryPermissions('access_inventory')
   async movements(
     @CurrentUser() user: AuthUser,
-    @Query() query: PaginationParams,
+    @Query() query: PaginationParams & { branchId?: string },
     @Query('transfersOnly') transfersOnly?: string,
   ) {
-    const branchId = await this.productsService.getBranchScope(user.businessId, user.branchId);
+    const branchId = this.resolveScopedBranchId(user, query.branchId);
     return this.productsService.movementsPage(user.businessId, query, transfersOnly === 'true', branchId);
   }
 
