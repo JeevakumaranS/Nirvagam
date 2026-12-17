@@ -114,8 +114,30 @@ describe('Branch-Scoped Product & Stock Isolation (Cases 1 - 13)', () => {
         const b = branches.find((br) => br.id === row.branchId);
         if (!b || !matchesFilter(b, where.branch)) return false;
       }
+      if (where.variants?.some) {
+        const productVariants = variants.filter((v) => v.productId === row.id);
+        const anyVariantMatch = productVariants.some((v) => {
+          if (!matchesFilter(v, where.variants.some)) return false;
+          if (where.variants.some.stockBalances?.some) {
+            const vBalances = stockBalances.filter((sb) => sb.variantId === v.id);
+            return vBalances.some((sb) => matchesFilter(sb, where.variants.some.stockBalances.some));
+          }
+          return true;
+        });
+        if (!anyVariantMatch) return false;
+      }
       if (where.OR && Array.isArray(where.OR)) {
         const anyMatch = where.OR.some((clause: any) => {
+          if (clause.branchId !== undefined) {
+            return matchesFilter(row, { branchId: clause.branchId });
+          }
+          if (clause.variants?.some) {
+            return matchesFilter(row, { variants: clause.variants });
+          }
+          if (clause.stockBalances?.some) {
+            const vBalances = stockBalances.filter((sb) => sb.variantId === row.id);
+            return vBalances.some((sb) => matchesFilter(sb, clause.stockBalances.some));
+          }
           if (clause.name?.contains) {
             return String(row.name || '').toLowerCase().includes(clause.name.contains.toLowerCase());
           }

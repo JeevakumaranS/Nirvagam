@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { apiFetch } from './api';
+import { apiFetch, getApiBaseUrl } from './api';
 import { clearReportDataset } from '../services/reports/live-dataset';
 
 export interface UserSession {
@@ -149,7 +149,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const refreshProfile = () => apiFetch('/auth/me').then(applyProfile);
       const handleFocus = () => { void refreshProfile().catch(() => {}); };
       const eventController = new AbortController();
-      const accessEventsUrl = `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1'}/auth/access-events`;
+      const accessEventsUrl = `${getApiBaseUrl()}/auth/access-events`;
       void fetch(accessEventsUrl, {
         headers: {
           Authorization: `Bearer ${storedToken}`,

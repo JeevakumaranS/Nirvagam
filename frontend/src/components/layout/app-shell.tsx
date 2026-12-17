@@ -6,6 +6,7 @@ import { Sidebar } from './sidebar';
 import { Topbar } from './topbar';
 import { CommandPalette } from '../ui/command-palette';
 import { useAuth } from '@/lib/auth-context';
+import { useBranchScope } from '@/lib/branch-context';
 
 const SIDEBAR_WIDTH_KEY = 'nirvagam_sidebar_width';
 const SIDEBAR_COLLAPSED_KEY = 'nirvagam_sidebar_collapsed';
@@ -39,6 +40,7 @@ function getSelectableBox(
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, tenant, loading } = useAuth();
+  const { isHeadOffice, selectedBranchId } = useBranchScope();
   const router = useRouter();
   const pathname = usePathname();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -268,7 +270,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           onToggleSidebar={toggleSidebar}
         />
         <main className="flex-1 min-w-0 px-[clamp(1rem,1.5vw,1.5rem)] py-[clamp(1rem,1.4vw,1.5rem)] page-transition">
-          <div className="app-content-container">{children}</div>
+          <div
+            key={isHeadOffice ? selectedBranchId : 'branch-locked'}
+            className="app-content-container"
+          >
+            {children}
+          </div>
         </main>
       </div>
       <CommandPalette />

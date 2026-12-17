@@ -39,8 +39,7 @@ export class ProductsController {
       throw new ForbiddenException('No branch is assigned to your account. Contact your administrator.');
     }
     if (scope.isHeadOffice) {
-      const clean = requestedBranchId?.trim();
-      return clean && clean !== 'ALL' ? clean : undefined;
+      return scope.allowedBranchIds.length === 1 ? scope.allowedBranchIds[0] : undefined;
     }
     return scope.activeBranchId;
   }
@@ -50,6 +49,17 @@ export class ProductsController {
   async posCatalog(@CurrentUser() user: AuthUser, @Query() query: PaginationParams & { branchId?: string }) {
     const branchId = this.resolveScopedBranchId(user, query.branchId);
     return this.productsService.findAll(user.businessId, query, branchId, user);
+  }
+
+  @Get(':id/last-purchase')
+  @RequireAnyPermissions('inventory:access_inventory', 'purchases:access_purchases', 'purchases:invoice_create')
+  @ApiOperation({ summary: 'Get last purchase rate, date, supplier, qty, unit and GST % for a product or variant' })
+  async getLastPurchase(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Query('supplierId') supplierId?: string,
+  ) {
+    return this.productsService.getLastPurchase(user.businessId, id, supplierId, user);
   }
 
   @Get(':id')

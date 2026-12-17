@@ -1,6 +1,14 @@
 import { emitDataMutation } from '../hooks/useAutoRefresh';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
+export function getApiBaseUrl(): string {
+  if (process.env.NEXT_PUBLIC_API_URL) {
+    return process.env.NEXT_PUBLIC_API_URL;
+  }
+  if (typeof window !== 'undefined' && window.location.hostname) {
+    return `${window.location.protocol}//${window.location.hostname}:4000/api/v1`;
+  }
+  return 'http://localhost:4000/api/v1';
+}
 
 export interface RequestOptions extends RequestInit {
   params?: Record<string, any>;
@@ -25,10 +33,14 @@ export class ApiError extends Error {
   }
 }
 
+export const BRANCH_CHANGED_EVENT = 'nirvagam:branch-changed';
+
 let refreshPromise: Promise<string | null> | null = null;
+let activeBranchScope: string | null = null;
 
 // In-flight GET deduplication & short-lived response cache to prevent burst 429s
 const inFlightGets = new Map<string, Promise<any>>();
+const inFlightControllers = new Set<AbortController>();
 const getResponseCache = new Map<string, { expiresAt: number; data: any }>();
 const GET_CACHE_TTL_MS = 1500;
 const MAX_CACHE_ENTRIES = 100;
@@ -40,8 +52,33 @@ export function clearApiCache() {
   rateLimitedUntil = 0;
 }
 
+export function setApiBranchScope(branchId: string | null) {
+  const normalized = branchId && branchId !== 'ALL' ? branchId : 'ALL';
+  if (activeBranchScope === normalized) return;
+  activeBranchScope = normalized;
+  for (const ctrl of inFlightControllers) {
+    try {
+      ctrl.abort();
+    } catch {
+      // ignore
+    }
+  }
+  inFlightControllers.clear();
+  clearApiCache();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(BRANCH_CHANGED_EVENT, { detail: { branchId: normalized } }),
+    );
+    emitDataMutation('/branch-scope', 'SET');
+  }
+}
+
+export function getApiBranchScope(): string {
+  return activeBranchScope || 'ALL';
+}
+
 function makeUrl(endpoint: string, params?: Record<string, any>) {
-  let url = `${API_BASE}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+  let url = `${getApiBaseUrl()}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
   if (params) {
     const query = new URLSearchParams();
     Object.entries(params).forEach(([key, value]) => {
@@ -76,7 +113,7 @@ async function refreshAccessToken(): Promise<string | null> {
   if (refreshPromise) return refreshPromise;
   const refreshToken = localStorage.getItem('nirvagam_refresh_token');
   if (!refreshToken) return null;
-  refreshPromise = fetch(`${API_BASE}/auth/refresh`, {
+  refreshPromise = fetch(`${getApiBaseUrl()}/auth/refresh`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ refreshToken }),
@@ -111,6 +148,9 @@ function headersFor(options: RequestOptions, token: string | null) {
     headers.set('Content-Type', 'application/json');
   }
   if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (activeBranchScope && activeBranchScope !== 'ALL' && !headers.has('X-Branch-ID')) {
+    headers.set('X-Branch-ID', activeBranchScope);
+  }
   return headers;
 }
 
@@ -158,7 +198,7 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestOption
   const isGet = method === 'GET';
   const url = makeUrl(endpoint, options.params);
   const token = accessToken();
-  const cacheKey = `${url}|${token || ''}`;
+  const cacheKey = `${url}|${activeBranchScope || 'ALL'}|${token || ''}`;
 
   if (isGet && !options.skipCache && options.cache !== 'reload') {
     const cached = getResponseCache.get(cacheKey);
@@ -176,9 +216,17 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestOption
     getResponseCache.clear();
   }
 
+  const internalController = isGet && !options.signal ? new AbortController() : null;
+  if (internalController) {
+    inFlightControllers.add(internalController);
+  }
+  const requestOptions: RequestOptions = internalController
+    ? { ...options, signal: internalController.signal }
+    : options;
+
   const exec = (async (): Promise<T> => {
     try {
-      const response = await request(endpoint, options);
+      const response = await request(endpoint, requestOptions);
       if (!response.ok) {
         const retryAfter =
           response.status === 429
@@ -204,6 +252,10 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestOption
       if (error?.name === 'AbortError') throw error;
       if (error instanceof ApiError) throw error;
       throw new ApiError(error?.message || 'Network error occurred');
+    } finally {
+      if (internalController) {
+        inFlightControllers.delete(internalController);
+      }
     }
   })();
 

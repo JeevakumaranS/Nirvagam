@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 
 export const DATA_MUTATED_EVENT = 'nirvagam:data-mutated';
+export const BRANCH_CHANGED_EVENT = 'nirvagam:branch-changed';
 
 export function emitDataMutation(endpoint: string, method: string) {
   if (typeof window === 'undefined') return;
@@ -83,7 +84,14 @@ export function useAutoRefresh(
       if (document.visibilityState === 'visible') trigger(true);
     };
 
+    const handleBranchChanged = () => {
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+      lastRunRef.current = Date.now();
+      void refreshRef.current();
+    };
+
     window.addEventListener(DATA_MUTATED_EVENT, handleMutated);
+    window.addEventListener(BRANCH_CHANGED_EVENT, handleBranchChanged);
     if (refreshOnFocus) {
       window.addEventListener('focus', handleFocus);
       document.addEventListener('visibilitychange', handleVisibility);
@@ -91,6 +99,7 @@ export function useAutoRefresh(
 
     return () => {
       window.removeEventListener(DATA_MUTATED_EVENT, handleMutated);
+      window.removeEventListener(BRANCH_CHANGED_EVENT, handleBranchChanged);
       if (refreshOnFocus) {
         window.removeEventListener('focus', handleFocus);
         document.removeEventListener('visibilitychange', handleVisibility);

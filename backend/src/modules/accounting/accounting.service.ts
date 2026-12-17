@@ -1276,8 +1276,14 @@ export class AccountingService {
         reversalOfId: params.reversalOfId || null,
       },
     });
+    const resolvedLines = await this.normalizeBranchAccountLines(
+      tx,
+      params.businessId,
+      params.branchId || undefined,
+      params.lines,
+    );
     await tx.journalLine.createMany({
-      data: params.lines.map((line) => ({
+      data: resolvedLines.map((line) => ({
         journalEntryId: entry.id,
         accountId: line.accountId,
         debit: this.money(this.decimal(line.debit)),
@@ -1321,9 +1327,9 @@ export class AccountingService {
     }
 
     const [inventoryAcc, ownerCapitalAcc, retainedEarningsAcc] = await Promise.all([
-      this.findSystemAccount(tx, params.businessId, 'INVENTORY', '1020'),
-      this.findSystemAccount(tx, params.businessId, 'OWNER_CAPITAL', '3010'),
-      this.findSystemAccount(tx, params.businessId, 'RETAINED_EARNINGS', '3020'),
+      this.findSystemAccount(tx, params.businessId, 'INVENTORY', '1020', params.branchId || undefined),
+      this.findSystemAccount(tx, params.businessId, 'OWNER_CAPITAL', '3010', params.branchId || undefined),
+      this.findSystemAccount(tx, params.businessId, 'RETAINED_EARNINGS', '3020', params.branchId || undefined),
     ]);
     const equityAcc = ownerCapitalAcc || retainedEarningsAcc;
     if (!inventoryAcc || !equityAcc) return null;
@@ -1365,7 +1371,7 @@ export class AccountingService {
     });
   }
 
-  async resolveSystemAccount(tx: any, businessId: string, systemKey: string, fallbackCode?: string) {
+  async resolveSystemAccount(tx: any, businessId: string, systemKey: string, fallbackCode?: string, branchId?: string) {
     const configured = tx.accountingSettings?.findUnique
       ? await tx.accountingSettings.findUnique({ where: { businessId }, select: { accountMappings: true } })
       : null;
@@ -1374,11 +1380,26 @@ export class AccountingService {
       const mapped = await tx.chartOfAccount.findFirst({ where: { businessId, id: mappedId, isActive: true } });
       if (!mapped) throw new BadRequestException(`Configured accounting account mapping ${systemKey} is invalid or inactive`);
       this.validateSystemAccountMapping(systemKey, mapped);
+      if (branchId && mapped.branchId && mapped.branchId !== branchId) {
+        const branchSibling = await tx.chartOfAccount.findFirst({
+          where: {
+            businessId,
+            branchId,
+            isActive: true,
+            OR: [
+              ...(mapped.systemKey ? [{ systemKey: mapped.systemKey }] : []),
+              { code: mapped.code },
+            ],
+          },
+        });
+        if (branchSibling) return branchSibling;
+      }
       return mapped;
     }
     const account = await tx.chartOfAccount.findFirst({
       where: {
         businessId,
+        ...(branchId ? { branchId } : {}),
         isActive: true,
         OR: [{ systemKey }, ...(fallbackCode ? [{ code: fallbackCode }] : [])],
       },
@@ -1386,9 +1407,17 @@ export class AccountingService {
     if (!account) {
       const def = ESSENTIAL_SYSTEM_ACCOUNTS.find((d) => d.key === systemKey);
       if (def && tx.chartOfAccount?.create) {
+        const resolvedBranchId =
+          branchId ||
+          (await tx.branch?.findFirst?.({
+            where: { businessId, isActive: true },
+            orderBy: [{ isHeadOffice: 'desc' }, { createdAt: 'asc' }],
+            select: { id: true },
+          }))?.id;
         return tx.chartOfAccount.create({
           data: {
             businessId,
+            ...(resolvedBranchId ? { branchId: resolvedBranchId } : {}),
             code: def.code,
             name: def.name,
             group: def.group,
@@ -1402,6 +1431,178 @@ export class AccountingService {
       throw new BadRequestException(`Accounting account mapping ${systemKey} is not configured`);
     }
     return account;
+  }
+
+  /**
+   * Create, update, or clear the balanced double-entry journal for a Partner's
+   * opening outstanding balance (balance-sheet only: AR/AP vs Opening Balance Equity).
+   */
+  async syncPartnerOpeningBalanceJournal(
+    tx: any,
+    params: {
+      businessId: string;
+      branchId?: string | null;
+      partyType: 'CUSTOMER' | 'SUPPLIER';
+      partyId: string;
+      partyName: string;
+      signedAmount: number;
+      asOfDate: Date;
+      actorId?: string;
+    },
+  ) {
+    const signed = Number(Number(params.signedAmount || 0).toFixed(2));
+    const existingJournal = await tx.journalEntry.findFirst({
+      where: {
+        businessId: params.businessId,
+        sourceType: { in: ['opening_balance', 'OPENING_BALANCE'] },
+        sourceId: params.partyId,
+        status: 'POSTED',
+        lines: { some: { partyType: params.partyType, partyId: params.partyId } },
+      },
+      include: { lines: true },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const previousLine = existingJournal?.lines?.find(
+      (l: any) => l.partyType === params.partyType && l.partyId === params.partyId,
+    );
+    const previousSigned = previousLine
+      ? params.partyType === 'CUSTOMER'
+        ? Number(previousLine.debit || 0) - Number(previousLine.credit || 0)
+        : Number(previousLine.credit || 0) - Number(previousLine.debit || 0)
+      : 0;
+
+    if (Math.abs(signed) < 0.01) {
+      if (existingJournal) {
+        await tx.journalLine.deleteMany({ where: { journalEntryId: existingJournal.id } });
+        await tx.journalEntry.delete({ where: { id: existingJournal.id } });
+        await this.recordAudit(tx, params.businessId, 'OPENING_BALANCE_CLEARED', existingJournal.id, params.actorId, {
+          partyType: params.partyType,
+          partyId: params.partyId,
+          previousAmount: previousSigned,
+          newAmount: 0,
+        });
+      }
+      return null;
+    }
+
+    const branchId =
+      params.branchId ||
+      existingJournal?.branchId ||
+      (await tx.branch?.findFirst?.({
+        where: { businessId: params.businessId, isActive: true },
+        orderBy: [{ isHeadOffice: 'desc' }, { createdAt: 'asc' }],
+        select: { id: true },
+      }))?.id;
+    if (!branchId) {
+      throw new BadRequestException('A valid branch is required to post partner opening balance');
+    }
+
+    const [controlAccount, equityAccount] = await Promise.all([
+      params.partyType === 'CUSTOMER'
+        ? this.resolveSystemAccount(tx, params.businessId, 'AR_CONTROL', '1030', branchId)
+        : this.resolveSystemAccount(tx, params.businessId, 'AP_CONTROL', '2010', branchId),
+      this.resolveSystemAccount(tx, params.businessId, 'OWNER_CAPITAL', '3010', branchId),
+    ]);
+
+    const absAmount = this.money(this.decimal(Math.abs(signed)));
+    const isDue = signed > 0;
+    const partyIsDebit = params.partyType === 'CUSTOMER' ? isDue : !isDue;
+
+    const lines = partyIsDebit
+      ? [
+          {
+            accountId: controlAccount.id,
+            debit: absAmount,
+            credit: '0.00',
+            partyType: params.partyType,
+            partyId: params.partyId,
+            notes: `Opening Balance (${params.partyName})`,
+          },
+          {
+            accountId: equityAccount.id,
+            debit: '0.00',
+            credit: absAmount,
+            notes: `Opening Balance Equity (${params.partyName})`,
+          },
+        ]
+      : [
+          {
+            accountId: equityAccount.id,
+            debit: absAmount,
+            credit: '0.00',
+            notes: `Opening Balance Equity (${params.partyName})`,
+          },
+          {
+            accountId: controlAccount.id,
+            debit: '0.00',
+            credit: absAmount,
+            partyType: params.partyType,
+            partyId: params.partyId,
+            notes: `Opening Balance (${params.partyName})`,
+          },
+        ];
+
+    const accountingContext = await this.resolveAccountingContext(tx, params.businessId, params.asOfDate);
+
+    if (existingJournal) {
+      await tx.journalLine.deleteMany({ where: { journalEntryId: existingJournal.id } });
+      const updated = await tx.journalEntry.update({
+        where: { id: existingJournal.id },
+        data: {
+          date: params.asOfDate,
+          branchId,
+          financialYearId: accountingContext.financialYear?.id || existingJournal.financialYearId,
+          narration: 'Opening Balance',
+          reference: `${params.partyType}:${params.partyId}`,
+          sourceType: 'opening_balance',
+          sourceId: params.partyId,
+          lines: {
+            create: lines.map((line) => ({
+              accountId: line.accountId,
+              debit: this.money(this.decimal(line.debit)),
+              credit: this.money(this.decimal(line.credit)),
+              notes: line.notes,
+              partyType: line.partyType || null,
+              partyId: line.partyId || null,
+            })),
+          },
+        },
+        include: { lines: true },
+      });
+      await this.recordAudit(tx, params.businessId, 'OPENING_BALANCE_UPDATED', updated.id, params.actorId, {
+        partyType: params.partyType,
+        partyId: params.partyId,
+        previousAmount: previousSigned,
+        newAmount: signed,
+        asOfDate: params.asOfDate.toISOString(),
+      });
+      return updated;
+    }
+
+    const entryNumber = await this.nextJournalNumber(tx, params.businessId, branchId, params.asOfDate, 'JRN-OB-');
+    const created = await this.createBalancedJournal(tx, {
+      businessId: params.businessId,
+      entryNumber,
+      date: params.asOfDate,
+      financialYearId: accountingContext.financialYear?.id,
+      branchId,
+      skipBackdatedCheck: true,
+      narration: 'Opening Balance',
+      reference: `${params.partyType}:${params.partyId}`,
+      sourceType: 'opening_balance',
+      sourceId: params.partyId,
+      createdById: params.actorId,
+      lines,
+    });
+    await this.recordAudit(tx, params.businessId, 'OPENING_BALANCE_CREATED', created.id, params.actorId, {
+      partyType: params.partyType,
+      partyId: params.partyId,
+      previousAmount: 0,
+      newAmount: signed,
+      asOfDate: params.asOfDate.toISOString(),
+    });
+    return created;
   }
 
   /** Resolve the actual cash/bank ledger selected in Accounting Setup. */
@@ -1426,7 +1627,7 @@ export class AccountingService {
     return account;
   }
 
-  async findSystemAccount(tx: any, businessId: string, systemKey: string, fallbackCode?: string) {
+  async findSystemAccount(tx: any, businessId: string, systemKey: string, fallbackCode?: string, branchId?: string) {
     const configured = tx.accountingSettings?.findUnique
       ? await tx.accountingSettings.findUnique({ where: { businessId }, select: { accountMappings: true, defaultCashAccountId: true, defaultBankAccountId: true } })
       : null;
@@ -1439,6 +1640,17 @@ export class AccountingService {
       const selected = await tx.chartOfAccount.findFirst({ where: { businessId, id: selectedId, isActive: true } });
       if (!selected) throw new BadRequestException(`Selected ${systemKey === 'CASH_DEFAULT' ? 'cash' : 'bank'} account is invalid or inactive`);
       this.validateSystemAccountMapping(systemKey, selected);
+      if (branchId && selected.branchId && selected.branchId !== branchId) {
+        const sibling = await tx.chartOfAccount.findFirst({
+          where: {
+            businessId,
+            branchId,
+            isActive: true,
+            OR: [...(selected.systemKey ? [{ systemKey: selected.systemKey }] : []), { code: selected.code }],
+          },
+        });
+        if (sibling) return sibling;
+      }
       return selected;
     }
     const mappedId = (configured?.accountMappings as Record<string, unknown> | null)?.[systemKey];
@@ -1446,6 +1658,17 @@ export class AccountingService {
       const mapped = await tx.chartOfAccount.findFirst({ where: { businessId, id: mappedId, isActive: true } });
       if (mapped) {
         this.validateSystemAccountMapping(systemKey, mapped);
+        if (branchId && mapped.branchId && mapped.branchId !== branchId) {
+          const sibling = await tx.chartOfAccount.findFirst({
+            where: {
+              businessId,
+              branchId,
+              isActive: true,
+              OR: [...(mapped.systemKey ? [{ systemKey: mapped.systemKey }] : []), { code: mapped.code }],
+            },
+          });
+          if (sibling) return sibling;
+        }
         return mapped;
       }
     }
@@ -1490,7 +1713,12 @@ export class AccountingService {
     }
 
     return tx.chartOfAccount.findFirst({
-      where: { businessId, isActive: true, OR: [{ systemKey }, ...(fallbackCode ? [{ code: fallbackCode }] : [])] },
+      where: {
+        businessId,
+        ...(branchId ? { branchId } : {}),
+        isActive: true,
+        OR: [{ systemKey }, ...(fallbackCode ? [{ code: fallbackCode }] : [])],
+      },
     });
   }
 
@@ -1634,15 +1862,186 @@ export class AccountingService {
     return reversal;
   }
 
+  /**
+   * Ensure journal lines posted for a specific branch point to that branch's
+   * ChartOfAccount row (matching systemKey or code) when branch-scoped COA rows exist.
+   */
+  async normalizeBranchAccountLines<T extends { accountId: string }>(
+    tx: any,
+    businessId: string,
+    branchId: string | undefined,
+    lines: T[],
+  ): Promise<T[]> {
+    if (!branchId || typeof tx.chartOfAccount?.findMany !== 'function') return lines;
+    const accountIds = [...new Set(lines.map((l) => l.accountId))];
+    if (!accountIds.length) return lines;
+    const sourceAccounts = await tx.chartOfAccount.findMany({
+      where: { businessId, id: { in: accountIds } },
+      select: { id: true, branchId: true, systemKey: true, code: true },
+    });
+    const mismatched = sourceAccounts.filter((a: any) => a.branchId && a.branchId !== branchId);
+    if (!mismatched.length) return lines;
+
+    const branchAccounts = await tx.chartOfAccount.findMany({
+      where: { businessId, branchId, isActive: true },
+      select: { id: true, systemKey: true, code: true },
+    });
+    const bySystemKey = new Map<string, string>();
+    const byCode = new Map<string, string>();
+    for (const ba of branchAccounts) {
+      if (ba.systemKey) bySystemKey.set(ba.systemKey, ba.id);
+      if (ba.code) byCode.set(ba.code, ba.id);
+    }
+
+    const remap = new Map<string, string>();
+    for (const src of mismatched) {
+      const targetId =
+        (src.systemKey && bySystemKey.get(src.systemKey)) ||
+        (src.code && byCode.get(src.code));
+      if (targetId && targetId !== src.id) {
+        remap.set(src.id, targetId);
+      }
+    }
+    if (!remap.size) return lines;
+    return lines.map((line) => ({
+      ...line,
+      accountId: remap.get(line.accountId) || line.accountId,
+    }));
+  }
+
+  /**
+   * Canonical filter for posted journal entries used across COA, GL, Trial Balance,
+   * Balance Sheet, P&L, Cash/Bank Books, and Health Check.
+   */
+  private getPostedJournalEntryWhere(
+    businessId: string,
+    opts: {
+      branchId?: string;
+      from?: Date;
+      to?: Date;
+      before?: Date;
+      includeYearEndClose?: boolean;
+      includeDraft?: boolean;
+    } = {},
+  ): Prisma.JournalEntryWhereInput {
+    const dateFilter: Prisma.DateTimeFilter = {};
+    if (opts.before) {
+      dateFilter.lt = opts.before;
+    } else {
+      if (opts.from) dateFilter.gte = opts.from;
+      if (opts.to) dateFilter.lte = opts.to;
+    }
+    const excludedSourceTypes = opts.includeYearEndClose
+      ? ['REVERSAL']
+      : ['REVERSAL', 'YEAR_END_CLOSE'];
+
+    return {
+      businessId,
+      ...(opts.includeDraft ? {} : { status: 'POSTED' as const }),
+      OR: [
+        { sourceType: null },
+        { sourceType: { notIn: excludedSourceTypes } },
+      ],
+      ...(Object.keys(dateFilter).length ? { date: dateFilter } : {}),
+      ...(opts.branchId && opts.branchId !== 'ALL' ? { branchId: opts.branchId } : {}),
+    };
+  }
+
+  /**
+   * Resolve all ChartOfAccount IDs belonging to the same logical account
+   * (shared systemKey or code across branch COA rows).
+   */
+  private async resolveLogicalAccountIds(businessId: string, accountId: string) {
+    const account = await this.prisma.chartOfAccount.findFirst({
+      where: { id: accountId, businessId },
+      include: { branch: { select: { id: true, isHeadOffice: true, createdAt: true } } },
+    });
+    if (!account) throw new BadRequestException('Account not found');
+
+    const siblings = await this.prisma.chartOfAccount.findMany({
+      where: {
+        businessId,
+        ...(account.systemKey
+          ? { OR: [{ systemKey: account.systemKey }, { code: account.code }] }
+          : { code: account.code }),
+      },
+      select: { id: true },
+    });
+    const siblingIds = siblings.length ? siblings.map((s) => s.id) : [account.id];
+    return { account, siblingIds };
+  }
+
+  /**
+   * Merge per-branch ChartOfAccount rows into one logical account per systemKey/code,
+   * combining their journalLines and preferring the Head Office / earliest branch row.
+   */
+  private mergeLogicalAccounts<
+    T extends {
+      id: string;
+      code: string;
+      systemKey: string | null;
+      branch?: { isHeadOffice?: boolean | null; createdAt?: Date | null } | null;
+      journalLines?: Array<any>;
+    },
+  >(accounts: T[]): T[] {
+    const logicalAccounts = new Map<string, T>();
+    for (const account of accounts) {
+      const key = account.systemKey || account.code;
+      const existing = logicalAccounts.get(key);
+      if (!existing) {
+        logicalAccounts.set(key, account);
+        continue;
+      }
+      const existingCreated = existing.branch?.createdAt ? new Date(existing.branch.createdAt).getTime() : 0;
+      const nextCreated = account.branch?.createdAt ? new Date(account.branch.createdAt).getTime() : 0;
+      const existingIsPreferred = Boolean(existing.branch?.isHeadOffice) || existingCreated <= nextCreated;
+      const preferred = existingIsPreferred ? existing : account;
+      const journalLines = [...(existing.journalLines || []), ...(account.journalLines || [])];
+      logicalAccounts.set(key, { ...preferred, journalLines });
+    }
+    return Array.from(logicalAccounts.values());
+  }
+
+  /**
+   * Single source of truth for any account's balance across COA, GL, reports, and health checks.
+   */
+  async getAccountBalance(
+    businessId: string,
+    accountId: string,
+    opts: {
+      from?: Date;
+      to?: Date;
+      branchId?: string;
+      includeDraft?: boolean;
+      includeYearEndClose?: boolean;
+    } = {},
+  ) {
+    const { account, siblingIds } = await this.resolveLogicalAccountIds(businessId, accountId);
+    const lines = await this.prisma.journalLine.findMany({
+      where: {
+        accountId: { in: siblingIds },
+        journalEntry: this.getPostedJournalEntryWhere(businessId, opts),
+      },
+      select: { debit: true, credit: true },
+    });
+    const totalDebit = lines.reduce((sum, l) => sum.add(this.decimal(l.debit)), this.decimal(0));
+    const totalCredit = lines.reduce((sum, l) => sum.add(this.decimal(l.credit)), this.decimal(0));
+    const netBalance = this.normalBalance(account.group, totalDebit, totalCredit);
+    return {
+      account,
+      siblingIds,
+      totalDebit: this.money(totalDebit),
+      totalCredit: this.money(totalCredit),
+      netBalance: this.money(netBalance),
+    };
+  }
+
   async getChartOfAccounts(businessId: string, query: any = {}) {
     const to = query.to ? this.queryDate(query.to, true) : undefined;
     const from = query.from ? this.queryDate(query.from) : undefined;
     const accounts = await this.prisma.chartOfAccount.findMany({
       where: {
         businessId,
-        // COA definitions are shared by the business. Older data may still
-        // contain one cloned system account per branch, so do not filter the
-        // definitions by branch here. Journal lines are filtered below.
         AND: [
           { OR: [{ systemKey: null }, { systemKey: { not: 'INPUT_VAT' } }] },
           { code: { not: '1054' } },
@@ -1653,13 +2052,11 @@ export class AccountingService {
         branch: { select: { id: true, isHeadOffice: true, createdAt: true } },
         journalLines: {
           where: {
-            journalEntry: {
-              businessId,
-              status: 'POSTED',
-              OR: [{ sourceType: null }, { sourceType: { notIn: ['REVERSAL', 'YEAR_END_CLOSE'] } }],
-              ...(to || from ? { date: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
-              ...(query.branchId ? { branchId: query.branchId } : {}),
-            },
+            journalEntry: this.getPostedJournalEntryWhere(businessId, {
+              branchId: query.branchId,
+              from,
+              to,
+            }),
           },
           select: { debit: true, credit: true },
         },
@@ -1667,32 +2064,10 @@ export class AccountingService {
       orderBy: { code: 'asc' },
     });
 
-    const logicalAccounts = new Map<string, typeof accounts[number]>();
-    for (const account of accounts) {
-      const key = account.systemKey || account.code;
-      const existing = logicalAccounts.get(key);
-      if (!existing) {
-        logicalAccounts.set(key, account);
-        continue;
-      }
-      const existingIsPreferred = existing.branch.isHeadOffice || existing.branch.createdAt <= account.branch.createdAt;
-      const preferred = existingIsPreferred ? existing : account;
-      const journalLines = [...existing.journalLines, ...account.journalLines];
-      logicalAccounts.set(key, { ...preferred, journalLines } as typeof accounts[number]);
-    }
-
-    return Array.from(logicalAccounts.values()).map((acc) => {
+    return this.mergeLogicalAccounts(accounts).map((acc) => {
       const totalDebit = acc.journalLines.reduce((sum, jl) => sum.add(this.decimal(jl.debit)), this.decimal(0));
       const totalCredit = acc.journalLines.reduce((sum, jl) => sum.add(this.decimal(jl.credit)), this.decimal(0));
-
-      // Asset & Expense normal balance = Debit - Credit
-      // Liability, Equity & Income normal balance = Credit - Debit
-      let netBalance = this.decimal(0);
-      if (acc.group === 'ASSET' || acc.group === 'EXPENSE') {
-        netBalance = totalDebit.sub(totalCredit);
-      } else {
-        netBalance = totalCredit.sub(totalDebit);
-      }
+      const netBalance = this.normalBalance(acc.group, totalDebit, totalCredit);
 
       return {
         id: acc.id,
@@ -1951,18 +2326,32 @@ export class AccountingService {
     const accountId = query.accountId as string | undefined;
     if (!accountId) throw new BadRequestException('accountId is required');
     const { from, to } = await this.reportDates(businessId, query);
-    const account = await this.prisma.chartOfAccount.findFirst({ where: { id: accountId, businessId } });
-    if (!account) throw new BadRequestException('Account not found');
-    const where: any = {
-      accountId,
-      journalEntry: { businessId, status: 'POSTED', OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }], date: { lte: to }, ...(query.branchId ? { branchId: query.branchId } : {}) },
-    };
+    const { account, siblingIds } = await this.resolveLogicalAccountIds(businessId, accountId);
+    const baseEntryWhere = this.getPostedJournalEntryWhere(businessId, {
+      branchId: query.branchId,
+      includeYearEndClose: false,
+    });
     const [before, rows] = await Promise.all([
-      this.prisma.journalLine.findMany({ where: { ...where, journalEntry: { ...where.journalEntry, date: { lt: from } } }, include: { journalEntry: true }, orderBy: { journalEntry: { date: 'asc' } } }),
-      this.prisma.journalLine.findMany({ where: { ...where, journalEntry: { ...where.journalEntry, date: { gte: from, lte: to } } }, include: { journalEntry: true }, orderBy: [{ journalEntry: { date: 'asc' } }, { journalEntry: { createdAt: 'asc' } }, { id: 'asc' }] }),
+      this.prisma.journalLine.findMany({
+        where: {
+          accountId: { in: siblingIds },
+          journalEntry: { ...baseEntryWhere, date: { lt: from } },
+        },
+        include: { journalEntry: true },
+        orderBy: { journalEntry: { date: 'asc' } },
+      }),
+      this.prisma.journalLine.findMany({
+        where: {
+          accountId: { in: siblingIds },
+          journalEntry: { ...baseEntryWhere, date: { gte: from, lte: to } },
+        },
+        include: { journalEntry: true },
+        orderBy: [{ journalEntry: { date: 'asc' } }, { journalEntry: { createdAt: 'asc' } }, { id: 'asc' }],
+      }),
     ]);
-    const openingRaw = before.reduce((sum, line) => sum.add(this.decimal(line.debit).sub(this.decimal(line.credit))), this.decimal(0));
-    const opening = this.normalBalance(account.group, openingRaw, this.decimal(0));
+    const openingDebit = before.reduce((sum, line) => sum.add(this.decimal(line.debit)), this.decimal(0));
+    const openingCredit = before.reduce((sum, line) => sum.add(this.decimal(line.credit)), this.decimal(0));
+    const opening = this.normalBalance(account.group, openingDebit, openingCredit);
     let running = opening;
     const entries = rows.map((line) => {
       const debit = this.decimal(line.debit);
@@ -2001,11 +2390,42 @@ export class AccountingService {
       orderBy: [{ invoiceDate: 'desc' }, { dueDate: 'desc' }, { invoiceNumber: 'desc' }],
     });
 
+    const openingCustomers = this.prisma.customer?.findMany
+      ? await this.prisma.customer.findMany({
+          where: {
+            businessId,
+            ...branchFilter,
+            isActive: true,
+            openingBalance: { not: 0 },
+          },
+          select: { id: true, name: true, phone: true, gstin: true, branchId: true, openingBalance: true, createdAt: true },
+        })
+      : [];
+    const openingJournals = openingCustomers.length && this.prisma.journalEntry?.findMany
+      ? await this.prisma.journalEntry.findMany({
+          where: {
+            businessId,
+            sourceType: { in: ['opening_balance', 'OPENING_BALANCE'] },
+            sourceId: { in: openingCustomers.map((c) => c.id) },
+            status: 'POSTED',
+          },
+          select: { sourceId: true, date: true },
+        })
+      : [];
+    const openingDateByCustomer = new Map<string, Date>(
+      openingJournals.filter((j) => j.sourceId).map((j) => [j.sourceId as string, j.date]),
+    );
+
     // The customer statement also includes customer receipts posted as
     // advances/unapplied payments. Fetch those receipts here as well so the
     // customer-level receivables table does not overstate the balance when a
     // receipt has not been allocated directly to a sales invoice.
-    const customerIds = [...new Set(invoices.map((invoice) => invoice.customerId))];
+    const customerIds = [
+      ...new Set([
+        ...invoices.map((invoice) => invoice.customerId),
+        ...openingCustomers.map((c) => c.id),
+      ]),
+    ];
     const receivableInvoiceIds = new Set(invoices.map((invoice) => invoice.id));
     const customerPayments = customerIds.length
       ? await this.prisma.payment.findMany({
@@ -2081,6 +2501,28 @@ export class AccountingService {
       const total = this.decimal(invoice.grandTotal);
       return { invoice, total, paid, balance: total.sub(paid) };
     });
+
+    for (const cust of openingCustomers) {
+      const obDate = openingDateByCustomer.get(cust.id) || cust.createdAt;
+      if (obDate > asOf) continue;
+      const obAmount = this.decimal(cust.openingBalance || 0);
+      if (obAmount.abs().lte(0.005)) continue;
+      invoiceRows.push({
+        invoice: {
+          id: `opening-balance:${cust.id}`,
+          invoiceNumber: 'OPENING-BAL',
+          invoiceDate: obDate,
+          dueDate: obDate,
+          customerId: cust.id,
+          customer: { id: cust.id, name: cust.name, phone: cust.phone, gstin: cust.gstin },
+          branchId: cust.branchId || '',
+        } as any,
+        total: obAmount,
+        paid: this.decimal(0),
+        balance: obAmount,
+      });
+    }
+
     const unappliedRemaining = new Map(unappliedByCustomer);
     for (const row of [...invoiceRows].sort((a, b) => {
       const dateDifference = a.invoice.invoiceDate.getTime() - b.invoice.invoiceDate.getTime();
@@ -2138,10 +2580,41 @@ export class AccountingService {
       orderBy: [{ invoiceDate: 'desc' }, { dueDate: 'desc' }, { invoiceNumber: 'desc' }],
     });
 
+    const openingSuppliers = this.prisma.supplier?.findMany
+      ? await this.prisma.supplier.findMany({
+          where: {
+            businessId,
+            ...branchFilter,
+            isActive: true,
+            openingBalance: { not: 0 },
+          },
+          select: { id: true, name: true, phone: true, gstin: true, branchId: true, openingBalance: true, createdAt: true },
+        })
+      : [];
+    const openingSupplierJournals = openingSuppliers.length && this.prisma.journalEntry?.findMany
+      ? await this.prisma.journalEntry.findMany({
+          where: {
+            businessId,
+            sourceType: { in: ['opening_balance', 'OPENING_BALANCE'] },
+            sourceId: { in: openingSuppliers.map((s) => s.id) },
+            status: 'POSTED',
+          },
+          select: { sourceId: true, date: true },
+        })
+      : [];
+    const openingDateBySupplier = new Map<string, Date>(
+      openingSupplierJournals.filter((j) => j.sourceId).map((j) => [j.sourceId as string, j.date]),
+    );
+
     // Include advances created by older versions of supplier payments. Those
     // payments had no bill allocation, so apply their credit FIFO for display
     // and reconciliation until they are explicitly allocated.
-    const supplierIds = [...new Set(invoices.map((invoice) => invoice.supplierId))];
+    const supplierIds = [
+      ...new Set([
+        ...invoices.map((invoice) => invoice.supplierId),
+        ...openingSuppliers.map((s) => s.id),
+      ]),
+    ];
     const legacyPayments = supplierIds.length
       ? await this.prisma.purchasePayment.findMany({
           where: {
@@ -2199,6 +2672,43 @@ export class AccountingService {
         legacyCredit.set(line.partyId, (legacyCredit.get(line.partyId) || 0) + Number(line.debit || 0));
       }
     }
+    const openingSupplierRows = openingSuppliers
+      .map((sup) => {
+        const obDate = openingDateBySupplier.get(sup.id) || sup.createdAt;
+        if (obDate > asOf) return null;
+        const obAmount = Number(sup.openingBalance || 0);
+        if (Math.abs(obAmount) <= 0.005) return null;
+        let paidOnOb = 0;
+        if (obAmount > 0) {
+          const avail = legacyCredit.get(sup.id) || 0;
+          if (avail > 0.005) {
+            paidOnOb = Math.min(avail, obAmount);
+            legacyCredit.set(sup.id, Number((avail - paidOnOb).toFixed(2)));
+          }
+        }
+        const totalDec = this.decimal(obAmount);
+        const paidDec = this.decimal(paidOnOb);
+        const balanceDec = totalDec.sub(paidDec);
+        return {
+          id: `opening-balance:${sup.id}`,
+          billNumber: 'Opening Balance',
+          invoiceNumber: 'OPENING-BAL',
+          docNo: 'OPENING-BAL',
+          date: obDate,
+          dueDate: obDate,
+          partyId: sup.id,
+          partyType: 'SUPPLIER',
+          party: { id: sup.id, name: sup.name, phone: sup.phone, gstin: sup.gstin },
+          branchId: sup.branchId || '',
+          total: this.money(totalDec),
+          paid: this.money(paidDec),
+          balance: this.money(balanceDec),
+          overdueDays: Math.max(0, Math.floor((asOf.getTime() - obDate.getTime()) / 86400000)),
+          status: balanceDec.lt(0) ? 'SUPPLIER_ADVANCE' : balanceDec.lte(0) ? 'PAID' : paidDec.gt(0) ? 'PARTIALLY_PAID' : 'UNPAID',
+        };
+      })
+      .filter(Boolean) as any[];
+
     const legacyApplied = new Map<string, number>();
     for (const invoice of [...invoices].sort((a, b) => a.invoiceDate.getTime() - b.invoiceDate.getTime())) {
       const available = legacyCredit.get(invoice.supplierId) || 0;
@@ -2214,37 +2724,40 @@ export class AccountingService {
       }
     }
 
-    return invoices.map((invoice) => {
-      const paid = invoice.paymentAllocations
-        .filter(
-          (allocation) =>
-            !allocation.purchasePayment?.isDeleted &&
-            allocation.purchasePayment?.status === 'POSTED' &&
-            allocation.purchasePayment.paymentDate <= asOf,
-        )
-        .reduce((sum, allocation) => sum.add(this.decimal(allocation.amount)), this.decimal(0));
-      const legacyPaid = this.decimal(legacyApplied.get(invoice.id) || 0);
-      const total = this.decimal(invoice.grandTotal);
-      const balance = total.sub(paid).sub(legacyPaid);
-      const paidTotal = paid.add(legacyPaid);
-      return {
-        id: invoice.id,
-        billNumber: invoice.docNo || invoice.invoiceNumber,
-        invoiceNumber: invoice.invoiceNumber,
-        docNo: invoice.docNo,
-        date: invoice.invoiceDate,
-        dueDate: invoice.dueDate,
-        partyId: invoice.supplierId,
-        partyType: 'SUPPLIER',
-        party: invoice.supplier,
-        branchId: invoice.branchId,
-        total: this.money(total),
-        paid: this.money(paidTotal),
-        balance: this.money(balance),
-        overdueDays: Math.max(0, Math.floor((asOf.getTime() - invoice.dueDate.getTime()) / 86400000)),
-        status: balance.lte(0) ? 'PAID' : paidTotal.gt(0) ? 'PARTIALLY_PAID' : 'UNPAID',
-      };
-    }).filter((invoice) => includeSettled || this.decimal(invoice.balance).gt(0.005));
+    return [
+      ...openingSupplierRows,
+      ...invoices.map((invoice) => {
+        const paid = invoice.paymentAllocations
+          .filter(
+            (allocation) =>
+              !allocation.purchasePayment?.isDeleted &&
+              allocation.purchasePayment?.status === 'POSTED' &&
+              allocation.purchasePayment.paymentDate <= asOf,
+          )
+          .reduce((sum, allocation) => sum.add(this.decimal(allocation.amount)), this.decimal(0));
+        const legacyPaid = this.decimal(legacyApplied.get(invoice.id) || 0);
+        const total = this.decimal(invoice.grandTotal);
+        const balance = total.sub(paid).sub(legacyPaid);
+        const paidTotal = paid.add(legacyPaid);
+        return {
+          id: invoice.id,
+          billNumber: invoice.docNo || invoice.invoiceNumber,
+          invoiceNumber: invoice.invoiceNumber,
+          docNo: invoice.docNo,
+          date: invoice.invoiceDate,
+          dueDate: invoice.dueDate,
+          partyId: invoice.supplierId,
+          partyType: 'SUPPLIER',
+          party: invoice.supplier,
+          branchId: invoice.branchId,
+          total: this.money(total),
+          paid: this.money(paidTotal),
+          balance: this.money(balance),
+          overdueDays: Math.max(0, Math.floor((asOf.getTime() - invoice.dueDate.getTime()) / 86400000)),
+          status: balance.lte(0) ? 'PAID' : paidTotal.gt(0) ? 'PARTIALLY_PAID' : 'UNPAID',
+        };
+      }),
+    ].filter((invoice) => includeSettled || this.decimal(invoice.balance).abs().gt(0.005));
   }
 
   /**
@@ -2503,23 +3016,48 @@ export class AccountingService {
   }
 
   private async getBookByAccountFlag(businessId: string, query: any, flag: 'isCash' | 'isBank') {
-    const accounts = await this.prisma.chartOfAccount.findMany({ where: { businessId, isActive: true, [flag]: true }, select: { id: true } } as any);
+    const accounts = await this.prisma.chartOfAccount.findMany({
+      where: { businessId, isActive: true, [flag]: true },
+      select: {
+        id: true,
+        code: true,
+        systemKey: true,
+        branch: { select: { isHeadOffice: true, createdAt: true } },
+      },
+      orderBy: { code: 'asc' },
+    } as any);
+    const logical = this.mergeLogicalAccounts(
+      accounts.map((a: any) => ({ ...a, journalLines: [] })),
+    );
     const rows = [];
-    for (const account of accounts) rows.push(await this.getGeneralLedger(businessId, { ...query, accountId: account.id }));
+    for (const account of logical) {
+      rows.push(await this.getGeneralLedger(businessId, { ...query, accountId: account.id }));
+    }
     return { accounts: rows };
   }
 
   async getBalanceSheet(businessId: string, query: any) {
     const { from, to: asOf } = await this.reportDates(businessId, query);
-    const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const accounts = await this.prisma.chartOfAccount.findMany({
-      where: { businessId, ...branch },
-      include: { journalLines: { where: { journalEntry: { businessId, status: 'POSTED', OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }], ...branch, date: { lte: asOf } } }, select: { debit: true, credit: true } } },
+      where: { businessId },
+      include: {
+        branch: { select: { id: true, isHeadOffice: true, createdAt: true } },
+        journalLines: {
+          where: {
+            journalEntry: this.getPostedJournalEntryWhere(businessId, {
+              branchId: query.branchId,
+              to: asOf,
+            }),
+          },
+          select: { debit: true, credit: true },
+        },
+      },
       orderBy: { code: 'asc' },
     });
-    const rows = accounts.map((account) => {
-      const balance = account.journalLines.reduce((sum, line) => sum.add(this.decimal(line.debit).sub(this.decimal(line.credit))), this.decimal(0));
-      const normal = account.group === 'ASSET' || account.group === 'EXPENSE' ? balance : balance.neg();
+    const rows = this.mergeLogicalAccounts(accounts).map((account) => {
+      const totalDebit = account.journalLines.reduce((sum, line) => sum.add(this.decimal(line.debit)), this.decimal(0));
+      const totalCredit = account.journalLines.reduce((sum, line) => sum.add(this.decimal(line.credit)), this.decimal(0));
+      const normal = this.normalBalance(account.group, totalDebit, totalCredit);
       return { id: account.id, code: account.code, name: account.name, group: account.group, balance: this.money(normal) };
     });
     const statementRows = rows.filter((row) => ['ASSET', 'LIABILITY', 'EQUITY'].includes(row.group));
@@ -2549,16 +3087,15 @@ export class AccountingService {
 
   async getCashFlow(businessId: string, query: any = {}) {
     const { from, to } = await this.reportDates(businessId, query);
-    const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const [cashAccounts, settings] = await Promise.all([
-      this.prisma.chartOfAccount.findMany({ where: { businessId, ...branch, OR: [{ isCash: true }, { isBank: true }] }, select: { id: true, group: true } }),
+      this.prisma.chartOfAccount.findMany({ where: { businessId, OR: [{ isCash: true }, { isBank: true }] }, select: { id: true, group: true } }),
       this.prisma.accountingSettings.findUnique({ where: { businessId }, select: { cashFlowClassifications: true } }),
     ]);
     const configuredClassifications = (settings?.cashFlowClassifications || {}) as Record<string, string>;
     const cashIds = new Set(cashAccounts.map((account) => account.id));
     const [openingRows, rows] = await Promise.all([
-      this.prisma.journalEntry.findMany({ where: { businessId, status: 'POSTED', OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }], ...branch, date: { lt: from } }, include: { lines: { select: { accountId: true, debit: true, credit: true } } } }),
-      this.prisma.journalEntry.findMany({ where: { businessId, status: 'POSTED', OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }], ...branch, date: { gte: from, lte: to } }, include: { lines: { include: { account: { select: { id: true, group: true } } } } }, orderBy: [{ date: 'asc' }, { entryNumber: 'asc' }] }),
+      this.prisma.journalEntry.findMany({ where: this.getPostedJournalEntryWhere(businessId, { branchId: query.branchId, before: from }), include: { lines: { select: { accountId: true, debit: true, credit: true } } } }),
+      this.prisma.journalEntry.findMany({ where: this.getPostedJournalEntryWhere(businessId, { branchId: query.branchId, from, to }), include: { lines: { include: { account: { select: { id: true, group: true } } } } }, orderBy: [{ date: 'asc' }, { entryNumber: 'asc' }] }),
     ]);
     const openingCash = openingRows.reduce((total, journal) => total.add(journal.lines.filter((line) => cashIds.has(line.accountId)).reduce((sum, line) => sum.add(this.decimal(line.debit).sub(this.decimal(line.credit))), this.decimal(0))), this.decimal(0));
     let operatingInflow = this.decimal(0);
@@ -2953,14 +3490,25 @@ export class AccountingService {
 
   private async getReconciliationBalanceSheet(businessId: string, query: any) {
     const to = query.to as Date;
-    const branch = query.branchId ? { branchId: query.branchId } : {};
     const accounts = await this.prisma.chartOfAccount.findMany({
-      where: { businessId, ...branch },
-      include: { journalLines: { where: { journalEntry: { businessId, status: 'POSTED', ...branch, date: { lte: to } } }, select: { debit: true, credit: true } } },
+      where: { businessId },
+      include: {
+        branch: { select: { id: true, isHeadOffice: true, createdAt: true } },
+        journalLines: {
+          where: {
+            journalEntry: this.getPostedJournalEntryWhere(businessId, {
+              branchId: query.branchId,
+              to,
+            }),
+          },
+          select: { debit: true, credit: true },
+        },
+      },
     });
-    const balances = accounts.map((account) => {
-      const raw = account.journalLines.reduce((sum, line) => sum.add(this.decimal(line.debit).sub(this.decimal(line.credit))), this.decimal(0));
-      return { group: account.group, balance: account.group === 'ASSET' || account.group === 'EXPENSE' ? raw : raw.neg() };
+    const balances = this.mergeLogicalAccounts(accounts).map((account) => {
+      const totalDebit = account.journalLines.reduce((sum, line) => sum.add(this.decimal(line.debit)), this.decimal(0));
+      const totalCredit = account.journalLines.reduce((sum, line) => sum.add(this.decimal(line.credit)), this.decimal(0));
+      return { group: account.group, balance: this.normalBalance(account.group, totalDebit, totalCredit) };
     });
     const assets = balances.filter((row) => row.group === 'ASSET').reduce((sum, row) => sum.add(row.balance), this.decimal(0));
     const liabilities = balances.filter((row) => row.group === 'LIABILITY').reduce((sum, row) => sum.add(row.balance), this.decimal(0));
@@ -3042,25 +3590,199 @@ export class AccountingService {
     ];
   }
 
+  /**
+   * Comprehensive Accounting Health Check (Step 3):
+   * Verifies Trial Balance, COA vs GL parity for every account, AR/AP subledgers,
+   * Inventory valuation, unbalanced journals, cross-branch account lines, and duplicate postings.
+   */
+  async getAccountingHealthCheck(businessId: string, query: any = {}) {
+    const requestedTo = query.to ? new Date(query.to) : new Date();
+    const to = Number.isNaN(requestedTo.getTime()) ? new Date() : requestedTo;
+    const branchId = query.branchId && query.branchId !== 'ALL' ? query.branchId : undefined;
+    const scopedQuery = { ...query, to, ...(branchId ? { branchId } : { branchId: undefined }) };
+
+    const [
+      trialBalance,
+      balanceSheet,
+      coaList,
+      receivables,
+      payables,
+      inventoryBalances,
+      postedEntries,
+    ] = await Promise.all([
+      this.getTrialBalance(businessId, scopedQuery),
+      this.getReconciliationBalanceSheet(businessId, scopedQuery),
+      this.getChartOfAccounts(businessId, { ...scopedQuery, includeInactive: true }),
+      this.getReceivables(businessId, { ...scopedQuery, asOf: to }),
+      this.getPayables(businessId, { ...scopedQuery, asOf: to }),
+      this.prisma.stockBalance.findMany({
+        where: { branch: { businessId }, ...(branchId ? { branchId } : {}) },
+        select: { quantity: true, averageCost: true },
+      }),
+      this.prisma.journalEntry.findMany({
+        where: { businessId, status: 'POSTED', date: { lte: to }, ...(branchId ? { branchId } : {}) },
+        select: {
+          id: true,
+          entryNumber: true,
+          branchId: true,
+          sourceType: true,
+          sourceId: true,
+          lines: {
+            select: {
+              debit: true,
+              credit: true,
+              accountId: true,
+              account: { select: { branchId: true } },
+            },
+          },
+        },
+      }),
+    ]);
+
+    const tolerance = this.decimal('0.005');
+    const accountMismatches: Array<{
+      code: string;
+      name: string;
+      coaBalance: string;
+      glBalance: string;
+      tbBalance: string;
+      difference: string;
+    }> = [];
+
+    const tbById = new Map((trialBalance.accounts || []).map((a: any) => [a.id, a]));
+    for (const coa of coaList) {
+      const gl = await this.getGeneralLedger(businessId, { accountId: coa.id, to, branchId });
+      const tbRow: any = tbById.get(coa.id);
+      const tbRaw = tbRow
+        ? this.decimal(tbRow.closingDebit).sub(this.decimal(tbRow.closingCredit))
+        : this.decimal(0);
+      const tbNormal = coa.group === 'ASSET' || coa.group === 'EXPENSE' ? tbRaw : tbRaw.neg();
+      const coaDec = this.decimal(coa.netBalance);
+      const glDec = this.decimal(gl.closingBalance);
+      const diff = coaDec.sub(glDec).abs().gt(coaDec.sub(tbNormal).abs())
+        ? coaDec.sub(glDec).abs()
+        : coaDec.sub(tbNormal).abs();
+      if (diff.gt(tolerance)) {
+        accountMismatches.push({
+          code: coa.code,
+          name: coa.name,
+          coaBalance: coa.netBalance,
+          glBalance: gl.closingBalance,
+          tbBalance: this.money(tbNormal),
+          difference: this.money(diff),
+        });
+      }
+    }
+
+    const ar = await this.findSystemAccount(this.prisma, businessId, 'AR_CONTROL', '1030');
+    const ap = await this.findSystemAccount(this.prisma, businessId, 'AP_CONTROL', '2010');
+    const inv = await this.findSystemAccount(this.prisma, businessId, 'INVENTORY', '1020');
+    const [arGl, apGl, invGl] = await Promise.all([
+      ar ? this.getGeneralLedger(businessId, { accountId: ar.id, to, branchId }) : null,
+      ap ? this.getGeneralLedger(this.prisma ? businessId : businessId, { accountId: ap.id, to, branchId }) : null,
+      inv ? this.getGeneralLedger(businessId, { accountId: inv.id, to, branchId }) : null,
+    ]);
+
+    const arSubledger = receivables.reduce((s, r) => s.add(this.decimal(r.balance)), this.decimal(0));
+    const apSubledger = payables.reduce((s, r) => s.add(this.decimal(r.balance)), this.decimal(0));
+    const invSubledger = inventoryBalances.reduce(
+      (s, b) => s.add(this.decimal(b.quantity).mul(this.decimal(b.averageCost))),
+      this.decimal(0),
+    );
+
+    const unbalancedJournals: string[] = [];
+    const crossBranchLines: Array<{ entryNumber: string; accountId: string }> = [];
+    const sourceGroups = new Map<string, number>();
+
+    for (const je of postedEntries) {
+      const dr = je.lines.reduce((s, l) => s.add(this.decimal(l.debit)), this.decimal(0));
+      const cr = je.lines.reduce((s, l) => s.add(this.decimal(l.credit)), this.decimal(0));
+      if (dr.sub(cr).abs().gt(tolerance)) unbalancedJournals.push(je.entryNumber);
+      for (const l of je.lines) {
+        if (je.branchId && l.account?.branchId && je.branchId !== l.account.branchId) {
+          crossBranchLines.push({ entryNumber: je.entryNumber, accountId: l.accountId });
+        }
+      }
+      if (je.sourceId && je.sourceType && je.sourceType !== 'REVERSAL') {
+        const key = `${je.sourceType}:${je.sourceId}`;
+        sourceGroups.set(key, (sourceGroups.get(key) || 0) + 1);
+      }
+    }
+    const duplicateSourceCount = [...sourceGroups.values()].filter((c) => c > 1).length;
+
+    return {
+      asOf: to.toISOString(),
+      branchId: branchId || 'ALL',
+      trialBalance: {
+        totalDebit: trialBalance.totalDebit,
+        totalCredit: trialBalance.totalCredit,
+        isBalanced: trialBalance.isBalanced,
+      },
+      balanceSheet: {
+        assets: this.money(balanceSheet.assets),
+        liabilitiesAndEquity: this.money(balanceSheet.liabilitiesAndEquity),
+        isBalanced: balanceSheet.isBalanced,
+      },
+      coaGlTbParity: {
+        totalAccountsChecked: coaList.length,
+        mismatchCount: accountMismatches.length,
+        mismatches: accountMismatches,
+      },
+      controlAccounts: {
+        ar: {
+          glBalance: arGl?.closingBalance ?? null,
+          subledgerBalance: this.money(arSubledger),
+          matched: arGl ? this.decimal(arGl.closingBalance).sub(arSubledger).abs().lte(tolerance) : false,
+        },
+        ap: {
+          glBalance: apGl?.closingBalance ?? null,
+          subledgerBalance: this.money(apSubledger),
+          matched: apGl ? this.decimal(apGl.closingBalance).sub(apSubledger).abs().lte(tolerance) : false,
+        },
+        inventory: {
+          glBalance: invGl?.closingBalance ?? null,
+          stockValuation: this.money(invSubledger),
+          matched: invGl ? this.decimal(invGl.closingBalance).sub(invSubledger).abs().lte(tolerance) : false,
+        },
+      },
+      integrity: {
+        unbalancedJournalCount: unbalancedJournals.length,
+        unbalancedJournals,
+        crossBranchLineCount: crossBranchLines.length,
+        crossBranchLines,
+        duplicateSourceCount,
+      },
+    };
+  }
+
   async getTrialBalance(businessId: string, query: any = {}) {
     const { from, to } = await this.reportDates(businessId, query);
-    const branch = query.branchId && query.branchId !== 'ALL' ? { branchId: query.branchId } : {};
     const accounts = await this.prisma.chartOfAccount.findMany({
-      where: { businessId, ...branch },
-      include: { journalLines: { where: { journalEntry: { businessId, status: 'POSTED', OR: [{ sourceType: null }, { sourceType: { not: 'REVERSAL' } }], ...branch, date: { lte: to } }, }, select: { debit: true, credit: true, journalEntry: { select: { date: true } } } } },
+      where: { businessId },
+      include: {
+        branch: { select: { id: true, isHeadOffice: true, createdAt: true } },
+        journalLines: {
+          where: {
+            journalEntry: this.getPostedJournalEntryWhere(businessId, {
+              branchId: query.branchId,
+              to,
+            }),
+          },
+          select: { debit: true, credit: true, journalEntry: { select: { date: true } } },
+        },
+      },
       orderBy: { code: 'asc' },
     });
     let totalDebit = this.decimal(0);
     let totalCredit = this.decimal(0);
-    const rows = accounts.map((account) => {
+    const rows = this.mergeLogicalAccounts(accounts).map((account) => {
       const openingNet = account.journalLines.filter((line) => line.journalEntry.date < from).reduce((sum, line) => sum.add(this.decimal(line.debit).sub(this.decimal(line.credit))), this.decimal(0));
       const periodNet = account.journalLines.filter((line) => line.journalEntry.date >= from).reduce((sum, line) => sum.add(this.decimal(line.debit).sub(this.decimal(line.credit))), this.decimal(0));
       const closingNet = openingNet.add(periodNet);
-      const toDrCr = (net: Prisma.Decimal) => {
-        const debitNormal = account.group === 'ASSET' || account.group === 'EXPENSE';
-        const debit = debitNormal ? net : net.neg();
-        return { debit: debit.gt(0) ? debit : this.decimal(0), credit: debit.lt(0) ? debit.abs() : this.decimal(0) };
-      };
+      const toDrCr = (net: Prisma.Decimal) => ({
+        debit: net.gt(0) ? net : this.decimal(0),
+        credit: net.lt(0) ? net.abs() : this.decimal(0),
+      });
       const opening = toDrCr(openingNet);
       const period = toDrCr(periodNet);
       const closing = toDrCr(closingNet);

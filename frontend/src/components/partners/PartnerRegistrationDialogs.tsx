@@ -13,6 +13,7 @@ import {
   FORM_CONTROL_CLASS,
   Field,
   FormGrid,
+  IndianPhoneInput,
 } from "@/components/ui/form-primitives";
 
 export { Field, FormGrid };
@@ -166,6 +167,8 @@ export interface CustomerPartnerFormData {
   gstin: string;
   creditLimit: string;
   openingBalance: string;
+  openingBalanceType: "DUE" | "ADVANCE";
+  openingBalanceDate: string;
   billingAddresses: BillingAddressForm[];
 }
 
@@ -179,6 +182,16 @@ export interface SupplierPartnerFormData {
   state: string;
   stateCode: string;
   openingBalance: string;
+  openingBalanceType: "DUE" | "ADVANCE";
+  openingBalanceDate: string;
+}
+
+function todayIsoDate() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 type FieldErrors = Record<string, string>;
@@ -223,12 +236,17 @@ function customerInitialValues(customer?: any) {
         },
       ];
 
+  const rawOpening = Number(customer?.openingBalance ?? 0);
   return {
     name: customer?.name || "",
     phone: String(customer?.phone || "").replace(/\D/g, "").slice(-10),
     gstin: customer?.gstin || "",
     creditLimit: String(customer?.creditLimit ?? 0),
-    openingBalance: String(customer?.openingBalance ?? 0),
+    openingBalance: String(Math.abs(rawOpening)),
+    openingBalanceType: rawOpening < 0 ? ("ADVANCE" as const) : ("DUE" as const),
+    openingBalanceDate: customer?.openingBalanceDate
+      ? String(customer.openingBalanceDate).slice(0, 10)
+      : todayIsoDate(),
     billingAddresses,
   };
 }
@@ -239,10 +257,19 @@ function validateCustomer(
   const errors: FieldErrors = {};
   if (!form.name.trim()) errors["customer-name"] = "Customer name is required.";
   if (!/^\d{10}$/.test(form.phone)) {
-    errors["customer-phone"] = "Enter a 10-digit phone number.";
+    errors["customer-phone"] = "Enter a valid 10-digit number";
   }
   if (form.gstin && !isValidGstin(form.gstin)) {
     errors["customer-gstin"] = "Enter a valid 15-character GSTIN.";
+  }
+  const obNum = Number(form.openingBalance || 0);
+  if (
+    form.openingBalance !== "" &&
+    (!Number.isFinite(obNum) || obNum < 0 || Math.abs(Math.round(obNum * 100) - obNum * 100) > 1e-6)
+  ) {
+    errors["customer-opening-balance"] = "Enter a valid non-negative amount (max 2 decimals).";
+  } else if (obNum > 0 && !form.openingBalanceDate) {
+    errors["customer-opening-balance-date"] = "As-of date is required.";
   }
   for (const address of form.billingAddresses) {
     if (!address.address.trim()) {
@@ -381,6 +408,7 @@ export function CustomerRegistrationDialog({
           id="customer-name"
           label="Customer name"
           required
+          reserveErrorSpace
           error={errors["customer-name"]}
         >
           {({ id, describedBy, invalid }) => (
@@ -406,29 +434,21 @@ export function CustomerRegistrationDialog({
           id="customer-phone"
           label="Phone"
           required
+          reserveErrorSpace
           error={errors["customer-phone"]}
         >
           {({ id, describedBy, invalid }) => (
-            <Input
+            <IndianPhoneInput
               id={id}
               required
-              type="tel"
-              inputMode="tel"
-              maxLength={10}
               value={form.phone}
-              onChange={(event) => {
-                setForm((current) => ({
-                  ...current,
-                  phone: event.target.value.replace(/\D/g, "").slice(0, 10),
-                }));
+              onChange={(phone) => {
+                setForm((current) => ({ ...current, phone }));
                 clearError(id);
               }}
               onBlur={() => setFieldErrorFromBlur(id)}
-              placeholder="e.g. 98765 43210"
-              prefixIcon={<span className="text-sm text-text-secondary">+91</span>}
-              className={CONTROL_CLASS}
-              aria-invalid={invalid}
-              aria-describedby={describedBy}
+              invalid={invalid}
+              describedBy={describedBy}
             />
           )}
         </Field>
@@ -669,22 +689,75 @@ export function CustomerRegistrationDialog({
           id="customer-opening-balance"
           label="Opening balance (₹)"
           optional
+          error={errors["customer-opening-balance"]}
         >
-          {({ id, describedBy }) => (
+          {({ id, describedBy, invalid }) => (
             <Input
               id={id}
               type="number"
               inputMode="decimal"
+              min="0"
               step="0.01"
               prefixIcon={<span className="text-sm text-text-secondary">₹</span>}
               value={form.openingBalance}
-              onChange={(event) =>
+              onChange={(event) => {
                 setForm((current) => ({
                   ...current,
                   openingBalance: event.target.value,
+                }));
+                clearError(id);
+              }}
+              onBlur={() => setFieldErrorFromBlur(id)}
+              className={CONTROL_CLASS}
+              aria-invalid={invalid}
+              aria-describedby={describedBy}
+            />
+          )}
+        </Field>
+        <Field
+          id="customer-opening-balance-type"
+          label="Balance type"
+          optional
+        >
+          {({ id, describedBy }) => (
+            <select
+              id={id}
+              value={form.openingBalanceType}
+              onChange={(event) =>
+                setForm((current) => ({
+                  ...current,
+                  openingBalanceType: event.target.value as "DUE" | "ADVANCE",
                 }))
               }
+              aria-describedby={describedBy}
+              className={`w-full rounded-lg border border-border bg-surface px-3 ${CONTROL_CLASS}`}
+            >
+              <option value="DUE">Receivable (Dr) — Customer owes us</option>
+              <option value="ADVANCE">Advance (Cr) — Customer paid extra</option>
+            </select>
+          )}
+        </Field>
+        <Field
+          id="customer-opening-balance-date"
+          label="Opening balance as-of date"
+          optional
+          error={errors["customer-opening-balance-date"]}
+        >
+          {({ id, describedBy, invalid }) => (
+            <Input
+              id={id}
+              type="date"
+              value={form.openingBalanceDate}
+              onChange={(event) => {
+                setForm((current) => ({
+                  ...current,
+                  openingBalanceDate: event.target.value,
+                }));
+                clearError(id);
+              }}
+              onBlur={() => setFieldErrorFromBlur(id)}
               className={CONTROL_CLASS}
+              aria-invalid={invalid}
               aria-describedby={describedBy}
             />
           )}
@@ -699,6 +772,7 @@ function supplierInitialValues(supplier?: any): SupplierPartnerFormData {
   const gstinState = isValidGstin(gstin) ? stateForCode(gstin.slice(0, 2)) : undefined;
   const stateCode = supplier?.stateCode || gstinState?.code || "";
   const state = supplier?.state || stateForCode(stateCode)?.name || "";
+  const rawOpening = Number(supplier?.openingBalance ?? 0);
   return {
     name: supplier?.name || "",
     companyName: supplier?.companyName || "",
@@ -708,7 +782,11 @@ function supplierInitialValues(supplier?: any): SupplierPartnerFormData {
     city: supplier?.city || "",
     state,
     stateCode,
-    openingBalance: String(supplier?.openingBalance ?? 0),
+    openingBalance: String(Math.abs(rawOpening)),
+    openingBalanceType: rawOpening < 0 ? ("ADVANCE" as const) : ("DUE" as const),
+    openingBalanceDate: supplier?.openingBalanceDate
+      ? String(supplier.openingBalanceDate).slice(0, 10)
+      : todayIsoDate(),
   };
 }
 
@@ -719,7 +797,7 @@ function validateSupplier(form: SupplierPartnerFormData): FieldErrors {
     errors["supplier-company"] = "Company name is required.";
   }
   if (!/^\d{10}$/.test(form.phone)) {
-    errors["supplier-phone"] = "Enter a 10-digit phone number.";
+    errors["supplier-phone"] = "Enter a valid 10-digit number";
   }
   if (form.gstin && !isValidGstin(form.gstin)) {
     errors["supplier-gstin"] = "Enter a valid 15-character GSTIN.";
@@ -728,6 +806,15 @@ function validateSupplier(form: SupplierPartnerFormData): FieldErrors {
     errors["supplier-state"] = "Select a state.";
   } else if (form.gstin && isValidGstin(form.gstin) && form.gstin.slice(0, 2) !== form.stateCode) {
     errors["supplier-state"] = "State must match the GSTIN state code.";
+  }
+  const obNum = Number(form.openingBalance || 0);
+  if (
+    form.openingBalance !== "" &&
+    (!Number.isFinite(obNum) || obNum < 0 || Math.abs(Math.round(obNum * 100) - obNum * 100) > 1e-6)
+  ) {
+    errors["supplier-opening-balance"] = "Enter a valid non-negative amount (max 2 decimals).";
+  } else if (obNum > 0 && !form.openingBalanceDate) {
+    errors["supplier-opening-balance-date"] = "As-of date is required.";
   }
   return errors;
 }
@@ -876,29 +963,21 @@ export function SupplierRegistrationDialog({
           id="supplier-phone"
           label="Phone"
           required
+          reserveErrorSpace
           error={errors["supplier-phone"]}
         >
           {({ id, describedBy, invalid }) => (
-            <Input
+            <IndianPhoneInput
               id={id}
               required
-              type="tel"
-              inputMode="tel"
-              maxLength={10}
               value={form.phone}
-              onChange={(event) => {
-                setForm((current) => ({
-                  ...current,
-                  phone: event.target.value.replace(/\D/g, "").slice(0, 10),
-                }));
+              onChange={(phone) => {
+                setForm((current) => ({ ...current, phone }));
                 clearError(id);
               }}
               onBlur={() => setFieldErrorFromBlur(id)}
-              placeholder="e.g. 98765 43210"
-              prefixIcon={<span className="text-sm text-text-secondary">+91</span>}
-              className={CONTROL_CLASS}
-              aria-invalid={invalid}
-              aria-describedby={describedBy}
+              invalid={invalid}
+              describedBy={describedBy}
             />
           )}
         </Field>
@@ -1005,23 +1084,75 @@ export function SupplierRegistrationDialog({
           id="supplier-opening-balance"
           label="Opening balance (₹)"
           optional
-          className="sm:col-span-2"
+          error={errors["supplier-opening-balance"]}
         >
-          {({ id, describedBy }) => (
+          {({ id, describedBy, invalid }) => (
             <Input
               id={id}
               type="number"
               inputMode="decimal"
+              min="0"
               step="0.01"
               prefixIcon={<span className="text-sm text-text-secondary">₹</span>}
               value={form.openingBalance}
-              onChange={(event) =>
+              onChange={(event) => {
                 setForm((current) => ({
                   ...current,
                   openingBalance: event.target.value,
+                }));
+                clearError(id);
+              }}
+              onBlur={() => setFieldErrorFromBlur(id)}
+              className={CONTROL_CLASS}
+              aria-invalid={invalid}
+              aria-describedby={describedBy}
+            />
+          )}
+        </Field>
+        <Field
+          id="supplier-opening-balance-type"
+          label="Balance type"
+          optional
+        >
+          {({ id, describedBy }) => (
+            <select
+              id={id}
+              value={form.openingBalanceType}
+              onChange={(event) =>
+                setForm((current) => ({
+                  ...current,
+                  openingBalanceType: event.target.value as "DUE" | "ADVANCE",
                 }))
               }
+              aria-describedby={describedBy}
+              className={`w-full rounded-lg border border-border bg-surface px-3 ${CONTROL_CLASS}`}
+            >
+              <option value="DUE">Payable (Cr) — We owe supplier</option>
+              <option value="ADVANCE">Advance (Dr) — We paid extra</option>
+            </select>
+          )}
+        </Field>
+        <Field
+          id="supplier-opening-balance-date"
+          label="Opening balance as-of date"
+          optional
+          error={errors["supplier-opening-balance-date"]}
+        >
+          {({ id, describedBy, invalid }) => (
+            <Input
+              id={id}
+              type="date"
+              value={form.openingBalanceDate}
+              onChange={(event) => {
+                setForm((current) => ({
+                  ...current,
+                  openingBalanceDate: event.target.value,
+                }));
+                clearError(id);
+              }}
+              onBlur={() => setFieldErrorFromBlur(id)}
               className={CONTROL_CLASS}
+              aria-invalid={invalid}
               aria-describedby={describedBy}
             />
           )}

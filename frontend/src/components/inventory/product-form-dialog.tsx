@@ -552,6 +552,7 @@ export function ProductFormDialog({
         headerClassName="!px-6 !py-4"
       >
         <form
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
             void submitWithMode(false);

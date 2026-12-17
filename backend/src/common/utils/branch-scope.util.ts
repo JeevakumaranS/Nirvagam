@@ -23,8 +23,9 @@ export function resolveBranchScope(
     };
   }
   const isHeadOffice = Boolean(user.isHeadOffice);
+  const effectiveRequested = requestedBranchId ?? (user as any).requestedBranchId;
   if (isHeadOffice) {
-    const clean = requestedBranchId?.trim();
+    const clean = effectiveRequested?.trim();
     const cleanReq = clean && clean !== 'ALL' ? clean : undefined;
     return {
       isHeadOffice: true,

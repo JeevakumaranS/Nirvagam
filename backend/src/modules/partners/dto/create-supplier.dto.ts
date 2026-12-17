@@ -68,4 +68,14 @@ export class CreateSupplierDto {
   @IsNumber()
   @IsOptional()
   openingBalance?: number;
+
+  @ApiProperty({ example: 'DUE', required: false, enum: ['DUE', 'ADVANCE', 'DR', 'CR'] })
+  @IsString()
+  @IsOptional()
+  openingBalanceType?: 'DUE' | 'ADVANCE' | 'DR' | 'CR';
+
+  @ApiProperty({ example: '2026-04-01', required: false })
+  @IsString()
+  @IsOptional()
+  openingBalanceDate?: string;
 }

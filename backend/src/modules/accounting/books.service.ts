@@ -659,19 +659,68 @@ export class BooksService {
           throw new BadRequestException('Accounts Payable account is not configured');
         }
 
-        const allocations = (dto.allocations || []).filter((a) => Number(a.amount) > 0);
+        const rawAllocations = (dto.allocations || []).filter((a) => Number(a.amount) > 0);
+        const openingAllocations = rawAllocations.filter((a) =>
+          String(a.billId || '').startsWith('opening-balance:'),
+        );
+        const allocations = rawAllocations.filter(
+          (a) => !String(a.billId || '').startsWith('opening-balance:'),
+        );
         if (new Set(allocations.map((allocation) => allocation.billId)).size !== allocations.length) {
           throw new BadRequestException('Each open bill can be selected only once');
         }
-        const totalAllocated = Number(
+        const totalBillAllocated = Number(
           allocations.reduce((s, a) => s + Number(a.amount), 0).toFixed(2),
         );
-        if (allocations.length === 0) {
-          throw new BadRequestException('Select at least one open bill and allocate the payment amount before saving');
-        }
-        if (Math.abs(totalAllocated - amount) > 0.01) {
+        const totalAllocated = totalBillAllocated;
+        const explicitOpeningAllocated = Number(
+          openingAllocations.reduce((s, a) => s + Number(a.amount), 0).toFixed(2),
+        );
+        const openingSettledSoFar = tx.purchasePayment?.findMany
+          ? await tx.purchasePayment
+              .findMany({
+                where: {
+                  businessId,
+                  supplierId: supplier.id,
+                  status: 'POSTED',
+                  isDeleted: false,
+                },
+                select: { amount: true, allocations: { select: { amount: true } } },
+              })
+              .then((rows: any[]) =>
+                rows.reduce((sum, p) => {
+                  const alloc = (p.allocations || []).reduce(
+                    (s: number, a: any) => s + Number(a.amount || 0),
+                    0,
+                  );
+                  return sum + Math.max(0, Number(p.amount || 0) - alloc);
+                }, 0),
+              )
+          : 0;
+        const remainingOpeningBalance = Math.max(
+          0,
+          Number(supplier.openingBalance || 0) - openingSettledSoFar,
+        );
+        const unallocatedAmount = Number((amount - totalBillAllocated).toFixed(2));
+
+        if (unallocatedAmount < -0.01) {
           throw new BadRequestException(
-            `Allocate the full payment amount across open bills (${amount.toFixed(2)} required, ${totalAllocated.toFixed(2)} selected)`,
+            `Allocated bill amounts (${totalBillAllocated.toFixed(2)}) exceed payment amount (${amount.toFixed(2)})`,
+          );
+        }
+        if (explicitOpeningAllocated > remainingOpeningBalance + 0.01) {
+          throw new BadRequestException(
+            `Opening balance allocation exceeds remaining opening due (${remainingOpeningBalance.toFixed(2)})`,
+          );
+        }
+        if (unallocatedAmount > 0.005 && unallocatedAmount > remainingOpeningBalance + 0.01) {
+          if (allocations.length === 0) {
+            throw new BadRequestException(
+              'Select at least one open bill and allocate the payment amount before saving',
+            );
+          }
+          throw new BadRequestException(
+            `Allocate the full payment amount across open bills (${amount.toFixed(2)} required, ${totalBillAllocated.toFixed(2)} selected)`,
           );
         }
 
@@ -727,7 +776,16 @@ export class BooksService {
           });
         }
 
-        const unallocatedAmount = 0;
+        if (unallocatedAmount > 0.005) {
+          apLines.push({
+            accountId: apAccount.id,
+            debit: unallocatedAmount,
+            credit: 0,
+            partyType: 'SUPPLIER',
+            partyId: supplier.id,
+            notes: `Opening Balance payment to ${supplier.name}`,
+          });
+        }
 
         const primaryInvoiceId =
           validatedBills.length === 1 ? validatedBills[0].bill.id : undefined;

@@ -17,7 +17,8 @@ import {
   PurchaseCalculationCharge,
   PurchaseCalculationLine,
 } from '@nirvagam/shared';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, getApiBaseUrl } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 import { generateUuidV7 } from '@/lib/uuidv7';
 import { formatSupplierDisplayName } from '@/lib/formatters';
 import { Button } from '@/components/ui/button';
@@ -27,14 +28,16 @@ import { Switch } from '@/components/ui/switch';
 import { Modal } from '@/components/ui/modal';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useToast } from '@/components/ui/toast';
+import { InventoryProductCreateModal } from '@/components/inventory/InventoryProductCreateModal';
 import {
   BillChargeRow,
   DiscountChargesCard,
 } from '@/components/shared/DiscountChargesCard';
 import { SupplierSelect } from './SupplierSelect';
 import {
-  INVOICE_ITEMS_GRID,
+  INVOICE_ITEM_GRID_STYLE,
   InvoiceLineItem,
+  LastPurchaseInfo,
   LineItemRow,
   VariantOption,
 } from './LineItemRow';
@@ -152,15 +155,19 @@ export function PurchaseInvoiceForm({
     lineErrors: Record<number, string>;
   }>({ lineErrors: {} });
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
-  const [addItemModalRowIdx, setAddItemModalRowIdx] = useState<number | null>(null);
-  const [creatingItem, setCreatingItem] = useState(false);
-  const [newItemForm, setNewItemForm] = useState({
-    name: '',
-    sku: '',
-    unitId: '',
-    taxRateId: '',
-    purchasePrice: '',
-  });
+  const { user } = useAuth();
+  const canCreateProduct = Boolean(
+    user?.roles?.some((r) => ['SUPER_ADMIN', 'BUSINESS_OWNER', 'BUSINESS_ADMIN'].includes(r)) ||
+      user?.permissions?.includes('*:*') ||
+      user?.permissions?.includes('inventory:product_create'),
+  );
+  const [addItemContext, setAddItemContext] = useState<{
+    rowIdx: number;
+    searchText: string;
+  } | null>(null);
+  const [lastPurchaseCache, setLastPurchaseCache] = useState<
+    Record<string, LastPurchaseInfo>
+  >({});
 
   const supplierSectionRef = useRef<HTMLDivElement>(null);
   const billNumberInputRef = useRef<HTMLInputElement>(null);
@@ -182,13 +189,23 @@ export function PurchaseInvoiceForm({
         const displayName = v.name && v.name !== 'Standard' ? `${p.name} — ${v.name}` : p.name;
         const unitSym = p.unit?.symbol || '';
         const price = Number(v.purchasePrice || 0);
+        const stockQty = Array.isArray(v.stockBalances)
+          ? v.stockBalances.reduce((s: number, b: any) => s + Number(b.quantity || 0), 0)
+          : Number(v.totalStock ?? p.totalStock ?? 0);
         list.push({
           id: v.id,
           name: displayName,
-          sublabel: [v.sku, unitSym, price > 0 ? `Last: ₹${price.toLocaleString('en-IN')}` : '']
+          sublabel: [
+            v.sku,
+            unitSym,
+            `Stock: ${stockQty} ${unitSym}`.trim(),
+          ]
             .filter(Boolean)
             .join(' · '),
           label: `${p.name} — ${v.name} (${v.sku})`,
+          sku: v.sku,
+          barcode: v.barcode || p.barcode || '',
+          stockQty,
           purchasePrice: price,
           taxRate: Number(v.taxRate?.rate ?? 18),
           isTaxInclusive: Boolean(v.isTaxInclusive ?? p.isTaxInclusive),
@@ -198,6 +215,56 @@ export function PurchaseInvoiceForm({
     }
     return list;
   }, [productsList]);
+
+  useEffect(() => {
+    const uniqueVariantIds = Array.from(
+      new Set(lines.map((l) => l.variantId).filter(Boolean) as string[]),
+    );
+    uniqueVariantIds.forEach((variantId) => {
+      const cacheKey = `${variantId}:${supplierId || 'ANY'}`;
+      if (lastPurchaseCache[cacheKey]) return;
+
+      setLastPurchaseCache((prev) => ({
+        ...prev,
+        [cacheKey]: { status: 'loading' },
+      }));
+
+      apiFetch<any>(`/products/${variantId}/last-purchase`, {
+        params: supplierId ? { supplierId } : undefined,
+      })
+        .then((res) => {
+          const info: LastPurchaseInfo = {
+            status: 'loaded',
+            found: Boolean(res?.found),
+            fromSelectedSupplier: Boolean(res?.fromSelectedSupplier),
+            rate: res?.rate !== undefined ? Number(res.rate) : undefined,
+            date: res?.date,
+            supplierName: res?.supplierName,
+            quantity: res?.quantity !== undefined ? Number(res.quantity) : undefined,
+            unit: res?.unit,
+            gstRate: res?.gstRate !== undefined ? Number(res.gstRate) : undefined,
+            billNumber: res?.billNumber,
+          };
+          setLastPurchaseCache((prev) => ({ ...prev, [cacheKey]: info }));
+
+          if (info.found && info.rate && info.rate > 0) {
+            setLines((prevLines) =>
+              prevLines.map((row) =>
+                row.variantId === variantId && !row.unitRate
+                  ? { ...row, unitRate: String(info.rate) }
+                  : row,
+              ),
+            );
+          }
+        })
+        .catch(() => {
+          setLastPurchaseCache((prev) => ({
+            ...prev,
+            [cacheKey]: { status: 'error' },
+          }));
+        });
+    });
+  }, [lines, supplierId, lastPurchaseCache]);
 
   const mergedSuppliers = useMemo(() => {
     const map = new Map<string, any>();
@@ -379,73 +446,52 @@ export function PurchaseInvoiceForm({
     setFieldErrors((prev) => ({ ...prev, billNumber: undefined }));
   };
 
-  const openAddItemModal = (rowIdx: number) => {
-    const defUnit = activeUnitsList[0];
-    const defTax = taxRates.find((r) => r.isDefault) || taxRates[0];
-    setNewItemForm({
-      name: '',
-      sku: '',
-      unitId: defUnit?.id || '',
-      taxRateId: defTax?.id || '',
-      purchasePrice: '',
-    });
-    setAddItemModalRowIdx(rowIdx);
+  const openAddItemModal = (rowIdx: number, searchText = '') => {
+    setAddItemContext({ rowIdx, searchText });
   };
 
-  const handleCreateQuickItem = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newItemForm.name.trim()) return;
-    setCreatingItem(true);
-    try {
-      const price = Number(newItemForm.purchasePrice || 0);
-      const created = await apiFetch('/products', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: newItemForm.name.trim(),
-          sku: newItemForm.sku.trim() || undefined,
-          unitId: newItemForm.unitId || undefined,
-          taxRateId: newItemForm.taxRateId || undefined,
-          purchasePrice: price,
-          retailPrice: price,
-          mrp: price,
-          isTaxInclusive: false,
-        }),
+  const handleProductCreated = (created: any) => {
+    if (!created) return;
+    setProductsList((prev) => [created, ...prev]);
+    const createdVariant = created?.variants?.[0];
+    const targetIdx = addItemContext?.rowIdx ?? null;
+    if (targetIdx !== null && createdVariant) {
+      const unitSym = created.unit?.symbol || '';
+      const taxRateVal = String(createdVariant.taxRate?.rate ?? defaultTaxRate);
+      const price = Number(createdVariant.purchasePrice || 0);
+      setLines((prev) => {
+        const copy = [...prev];
+        if (copy[targetIdx]) {
+          copy[targetIdx] = {
+            ...copy[targetIdx],
+            variantId: createdVariant.id,
+            itemName: `${created.name} — ${createdVariant.name} (${createdVariant.sku})`,
+            unit: unitSym || copy[targetIdx].unit,
+            unitRate: price > 0 ? String(price) : copy[targetIdx].unitRate,
+            taxRate: taxRateVal,
+            isTaxInclusive: Boolean(createdVariant.isTaxInclusive),
+          };
+        }
+        return copy;
       });
-      setProductsList((prev) => [created, ...prev]);
-      const createdVariant = created?.variants?.[0];
-      if (addItemModalRowIdx !== null && createdVariant) {
-        const unitSym = created.unit?.symbol || '';
-        const taxRateVal = String(createdVariant.taxRate?.rate ?? defaultTaxRate);
-        setLines((prev) => {
-          const copy = [...prev];
-          if (copy[addItemModalRowIdx]) {
-            copy[addItemModalRowIdx] = {
-              ...copy[addItemModalRowIdx],
-              variantId: createdVariant.id,
-              itemName: `${created.name} — ${createdVariant.name} (${createdVariant.sku})`,
-              unit: unitSym || copy[addItemModalRowIdx].unit,
-              unitRate: price > 0 ? String(price) : copy[addItemModalRowIdx].unitRate,
-              taxRate: taxRateVal,
-              isTaxInclusive: false,
-            };
-          }
-          return copy;
-        });
-      }
-      toast({ type: 'success', title: 'Item created', message: `${created.name} added to catalog.` });
-      setAddItemModalRowIdx(null);
-    } catch (err: any) {
-      toast({ type: 'error', title: 'Could not create item', message: err.message });
-    } finally {
-      setCreatingItem(false);
+      window.setTimeout(() => {
+        document.getElementById(`purchase-item-qty-${targetIdx}`)?.focus();
+      }, 60);
     }
+    setAddItemContext(null);
   };
 
   const addEmptyRow = () => {
-    setLines((prev) => [
-      ...prev,
-      { itemName: '', unit: '', quantity: '', unitRate: '', taxRate: defaultTaxRate },
-    ]);
+    setLines((prev) => {
+      const nextIndex = prev.length;
+      window.setTimeout(() => {
+        document.getElementById(`purchase-item-select-${nextIndex}`)?.focus();
+      }, 30);
+      return [
+        ...prev,
+        { itemName: '', unit: '', quantity: '', unitRate: '', taxRate: defaultTaxRate },
+      ];
+    });
   };
 
   const validateAndSubmit = async (shouldPost: boolean) => {
@@ -546,7 +592,7 @@ export function PurchaseInvoiceForm({
         const form = new FormData();
         form.append('file', pendingInvoiceFile);
         const token = localStorage.getItem('nirvagam_access_token');
-        const base = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
+        const base = getApiBaseUrl();
         const uploadRes = await fetch(`${base}/purchases/attachments/INVOICE/${saved.id}`, {
           method: 'POST',
           headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -685,7 +731,7 @@ export function PurchaseInvoiceForm({
                   {att.fileName}
                 </span>
                 <a
-                  href={`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1'}/purchases/attachments/file/${att.id}`}
+                  href={`${getApiBaseUrl()}/purchases/attachments/file/${att.id}`}
                   target="_blank"
                   rel="noreferrer"
                   className="text-xs font-medium text-accent hover:underline inline-flex items-center gap-1"
@@ -728,44 +774,6 @@ export function PurchaseInvoiceForm({
             </p>
           </div>
         </div>
-
-        {!isLinkedInvoice && (
-          <div
-            role="radiogroup"
-            aria-label="Purchase mode"
-            className="inline-flex rounded-xl border border-border bg-surface-secondary/60 p-1"
-          >
-            {[
-              {
-                id: 'DIRECT' as const,
-                title: 'Direct Purchase',
-                desc: 'Bill received directly without a PO',
-              },
-              {
-                id: 'AGAINST_PO_GRN' as const,
-                title: 'Against Purchase Order',
-                desc: 'Match against an existing order or GRN',
-              },
-            ].map((opt) => {
-              const active = mode === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setMode(opt.id)}
-                  className={`min-h-[40px] rounded-lg px-3.5 py-2 text-left transition-all ${
-                    active
-                      ? 'bg-surface shadow-sm text-text-primary'
-                      : 'text-text-secondary hover:text-text-primary'
-                  }`}
-                >
-                  <div className="text-xs font-semibold">{opt.title}</div>
-                  <div className="text-[11px] text-text-tertiary hidden sm:block">{opt.desc}</div>
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
 
       {isLinkedInvoice && (
@@ -926,7 +934,7 @@ export function PurchaseInvoiceForm({
                     }));
                   }}
                   placeholder="Select bill date"
-                  className="w-full"
+                  className="!h-10 w-full text-sm"
                 />
                 {fieldErrors.billDate && (
                   <p className="mt-1 text-xs text-danger font-medium">{fieldErrors.billDate}</p>
@@ -950,7 +958,7 @@ export function PurchaseInvoiceForm({
                     setFieldErrors((prev) => ({ ...prev, dueDate: undefined }));
                   }}
                   placeholder="Select due date"
-                  className="w-full"
+                  className="!h-10 w-full text-sm"
                 />
                 {dueDateError ? (
                   <p className="mt-1 text-xs text-danger font-medium">{dueDateError}</p>
@@ -963,8 +971,8 @@ export function PurchaseInvoiceForm({
             </div>
 
             {!isLinkedInvoice && (
-              <div className="rounded-lg border border-border/80 bg-surface-secondary/40 px-4 py-3">
-                <div className="flex items-start gap-3">
+              <div className="rounded-lg border border-border/80 bg-surface-secondary/40 p-4">
+                <div className="flex items-center gap-3">
                   <Switch
                     checked={postImmediately}
                     onChange={setPostImmediately}
@@ -986,7 +994,7 @@ export function PurchaseInvoiceForm({
           {/* Card 2: Items Purchased */}
           <section
             ref={itemsSectionRef}
-            className="rounded-xl border border-border bg-surface p-6 shadow-sm space-y-4"
+            className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface p-6 shadow-sm space-y-4"
           >
             <div className="flex items-center justify-between border-b border-border pb-3">
               <div className="flex items-center gap-2.5">
@@ -1010,15 +1018,16 @@ export function PurchaseInvoiceForm({
               <div className="space-y-1">
                 {/* Desktop Fixed Header */}
                 <div
-                  className={`hidden ${INVOICE_ITEMS_GRID} px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-text-secondary bg-surface-secondary/40 rounded-t-lg border-b border-border`}
+                  style={INVOICE_ITEM_GRID_STYLE}
+                  className="hidden xl:grid xl:items-center xl:gap-3 px-3 py-2.5 text-xs font-semibold uppercase tracking-wide text-text-secondary bg-surface-secondary/40 rounded-t-lg border-b border-border"
                 >
-                  <div>Item</div>
-                  <div className="text-center">Qty</div>
-                  <div>Unit</div>
-                  <div className="text-right">Rate (₹)</div>
-                  <div>GST %</div>
-                  <div className="text-right">Amount (₹)</div>
-                  <div />
+                  <div className="min-w-0">Item</div>
+                  <div className="min-w-0 text-right">Qty</div>
+                  <div className="min-w-0">Unit</div>
+                  <div className="min-w-0 text-right">Rate (₹)</div>
+                  <div className="min-w-0">GST %</div>
+                  <div className="min-w-0 text-right whitespace-nowrap">Amount (₹)</div>
+                  <div className="min-w-0" />
                 </div>
 
                 <div className="divide-y divide-border/70">
@@ -1031,6 +1040,12 @@ export function PurchaseInvoiceForm({
                       units={activeUnitsList}
                       taxRates={taxRates}
                       defaultTaxRate={defaultTaxRate}
+                      lastPurchase={
+                        line.variantId
+                          ? lastPurchaseCache[`${line.variantId}:${supplierId || 'ANY'}`]
+                          : undefined
+                      }
+                      canCreateProduct={canCreateProduct}
                       readOnly={isLinkedInvoice}
                       canDelete={!isLinkedInvoice && lines.length > 1}
                       isLastRow={idx === lines.length - 1}
@@ -1052,7 +1067,7 @@ export function PurchaseInvoiceForm({
                         setLines(lines.filter((_, i) => i !== idx));
                       }}
                       onAddNextRow={addEmptyRow}
-                      onAddNewItem={() => openAddItemModal(idx)}
+                      onAddNewItem={(searchText) => openAddItemModal(idx, searchText)}
                     />
                   ))}
                 </div>
@@ -1260,74 +1275,22 @@ export function PurchaseInvoiceForm({
         </div>
       </Modal>
 
-      {/* Quick-Add Item Modal */}
-      <Modal
-        isOpen={addItemModalRowIdx !== null}
-        onClose={() => setAddItemModalRowIdx(null)}
-        title="Add New Item"
-        maxWidth="md"
-      >
-        <form onSubmit={handleCreateQuickItem} className="space-y-4">
-          <Input
-            label="Item Name"
-            required
-            placeholder="e.g. Basmati Rice 25kg"
-            value={newItemForm.name}
-            onChange={(e) => setNewItemForm((f) => ({ ...f, name: e.target.value }))}
-          />
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Input
-              label="SKU (Optional)"
-              placeholder="Auto-generated if blank"
-              value={newItemForm.sku}
-              onChange={(e) => setNewItemForm((f) => ({ ...f, sku: e.target.value }))}
-            />
-            <Input
-              label="Purchase Price (₹)"
-              type="text"
-              inputMode="decimal"
-              placeholder="0"
-              value={newItemForm.purchasePrice}
-              onChange={(e) =>
-                setNewItemForm((f) => ({
-                  ...f,
-                  purchasePrice: e.target.value.replace(/[^0-9.]/g, ''),
-                }))
-              }
-            />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <SearchableSelect
-              label="Unit"
-              value={newItemForm.unitId}
-              onChange={(unitId) => setNewItemForm((f) => ({ ...f, unitId }))}
-              options={activeUnitsList
-                .filter((u) => u.id)
-                .map((u) => ({ value: u.id, label: u.symbol, sublabel: u.name }))}
-              placeholder="Select unit"
-            />
-            <SearchableSelect
-              label="GST Rate"
-              value={newItemForm.taxRateId}
-              onChange={(taxRateId) => setNewItemForm((f) => ({ ...f, taxRateId }))}
-              options={taxRates.map((r) => ({
-                value: r.id,
-                label: `${Number(r.rate)}%`,
-                sublabel: r.name,
-              }))}
-              placeholder="Select GST %"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="secondary" onClick={() => setAddItemModalRowIdx(null)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" loading={creatingItem}>
-              Save Item
-            </Button>
-          </div>
-        </form>
-      </Modal>
+      {/* Full Inventory Add Product Modal */}
+      <InventoryProductCreateModal
+        open={addItemContext !== null}
+        initialName={addItemContext?.searchText || ''}
+        initialUnitSymbol={
+          addItemContext ? lines[addItemContext.rowIdx]?.unit || '' : ''
+        }
+        initialTaxRate={
+          addItemContext ? lines[addItemContext.rowIdx]?.taxRate || '' : ''
+        }
+        initialPurchasePrice={
+          addItemContext ? lines[addItemContext.rowIdx]?.unitRate || '' : ''
+        }
+        onClose={() => setAddItemContext(null)}
+        onCreated={handleProductCreated}
+      />
     </div>
   );
 }

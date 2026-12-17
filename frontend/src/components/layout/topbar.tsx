@@ -25,6 +25,8 @@ import {
 import { apiFetch } from '@/lib/api';
 import { useAutoRefresh } from '@/hooks/useAutoRefresh';
 import { useAuth } from '@/lib/auth-context';
+import { useBranchScope } from '@/lib/branch-context';
+import { BranchScopeSelector } from './branch-scope-selector';
 import { SUPPORTED_LOCALES, SupportedLocale, useI18n } from '@/lib/i18n';
 import { REPORT_GROUPS, REPORT_REGISTRY } from '@/services/reports/report-registry';
 
@@ -143,7 +145,11 @@ export function Topbar({
   onToggleSidebar?: () => void;
 }) {
   const router = useRouter();
-  const { user, activeBusiness, theme, toggleTheme, textSize, setTextSize, logout } = useAuth();
+  const { user, theme, toggleTheme, textSize, setTextSize, logout } = useAuth();
+  const {
+    isHeadOffice,
+    selectedBranchId,
+  } = useBranchScope();
   const { locale, setLocale, t } = useI18n();
 
   const [notifOpen, setNotifOpen] = useState(false);
@@ -202,8 +208,8 @@ export function Topbar({
     setNotifLoading(true);
     try {
       const branchQuery =
-        user.isHeadOffice && activeBusiness?.branchId
-          ? `?branchId=${encodeURIComponent(activeBusiness.branchId)}`
+        isHeadOffice && selectedBranchId && selectedBranchId !== 'ALL'
+          ? `?branchId=${encodeURIComponent(selectedBranchId)}`
           : '';
       const res = await apiFetch(`/reports/alerts${branchQuery}`);
       const data = res?.data || res;
@@ -224,7 +230,7 @@ export function Topbar({
     } finally {
       setNotifLoading(false);
     }
-  }, [user, activeBusiness?.branchId]);
+  }, [user, isHeadOffice, selectedBranchId]);
 
   useEffect(() => {
     void loadAlerts();
@@ -326,6 +332,7 @@ export function Topbar({
       <TopbarBreadcrumbContent />
 
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
+        <BranchScopeSelector />
         <button
           onClick={() => {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }));

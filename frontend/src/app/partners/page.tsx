@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -60,7 +61,11 @@ export default function PartnersPage() {
   const canAccessVendors = isPartnersAdmin || Boolean(user?.permissions?.includes("partners:vendors"));
   const canEditPartners = isPartnersAdmin || Boolean(user?.permissions?.includes("partners:edit"));
   const canDeletePartners = isPartnersAdmin || Boolean(user?.permissions?.includes("partners:delete"));
-  const [activeTab, setActiveTab] = useState("customers");
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const urlTabParam = searchParams.get("tab") === "suppliers" ? "suppliers" : "customers";
+  const [activeTab, setActiveTab] = useState<string>(urlTabParam);
   const [customers, setCustomers] = useState<any[]>([]);
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -70,7 +75,9 @@ export default function PartnersPage() {
   const [pageSize, setPageSize] = useState(10);
   const [customerMeta, setCustomerMeta] = useState({ total: 0, totalPages: 1 });
   const [supplierMeta, setSupplierMeta] = useState({ total: 0, totalPages: 1 });
+  const [tabCounts, setTabCounts] = useState<{ customers?: number; suppliers?: number }>({});
   const abortRef = useRef<AbortController | null>(null);
+  const countsAbortRef = useRef<AbortController | null>(null);
 
   // Modals
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
@@ -128,7 +135,64 @@ export default function PartnersPage() {
     return () => abortRef.current?.abort();
   }, [loadData]);
 
-  useAutoRefresh(loadData);
+  useEffect(() => {
+    setActiveTab((prev) => (prev === urlTabParam ? prev : urlTabParam));
+  }, [urlTabParam]);
+
+  const hasUser = Boolean(user);
+  const loadCounts = useCallback(async () => {
+    if (!hasUser) return;
+    countsAbortRef.current?.abort();
+    const controller = new AbortController();
+    countsAbortRef.current = controller;
+
+    const [custCount, suppCount] = await Promise.all([
+      canAccessCustomers
+        ? apiFetch("/customers", {
+            params: { page: 1, limit: 1 },
+            signal: controller.signal,
+          })
+            .then((res) =>
+              typeof res?.meta?.total === "number" ? res.meta.total : undefined,
+            )
+            .catch((err) => {
+              if (err?.name === "AbortError") throw err;
+              return undefined;
+            })
+        : Promise.resolve(undefined),
+      canAccessVendors
+        ? apiFetch("/suppliers", {
+            params: { page: 1, limit: 1 },
+            signal: controller.signal,
+          })
+            .then((res) =>
+              typeof res?.meta?.total === "number" ? res.meta.total : undefined,
+            )
+            .catch((err) => {
+              if (err?.name === "AbortError") throw err;
+              return undefined;
+            })
+        : Promise.resolve(undefined),
+    ]).catch((err) => {
+      if (err?.name === "AbortError") return [undefined, undefined] as const;
+      return [undefined, undefined] as const;
+    });
+
+    if (controller.signal.aborted) return;
+    setTabCounts({ customers: custCount, suppliers: suppCount });
+  }, [hasUser, canAccessCustomers, canAccessVendors]);
+
+  useEffect(() => {
+    void loadCounts();
+    return () => countsAbortRef.current?.abort();
+  }, [loadCounts]);
+
+  const refreshAll = useCallback(() => {
+    void loadData();
+    void loadCounts();
+  }, [loadData, loadCounts]);
+
+  useAutoRefresh(refreshAll);
 
   const openNewCustomerForm = () => {
     setEditingCustomerId(null);
@@ -181,6 +245,8 @@ export default function PartnersPage() {
             phone: form.phone,
             creditLimit: Number(form.creditLimit || 0),
             openingBalance: Number(form.openingBalance || 0),
+            openingBalanceType: form.openingBalanceType,
+            openingBalanceDate: form.openingBalanceDate,
           }),
         },
       );
@@ -194,7 +260,7 @@ export default function PartnersPage() {
       setCustomerModalOpen(false);
       setEditingCustomerId(null);
       setSelectedCustomer(null);
-      loadData();
+      refreshAll();
     } catch (err: any) {
       toast({
         type: "error",
@@ -219,6 +285,8 @@ export default function PartnersPage() {
             ...form,
             gstin: form.gstin || (editingSupplierId ? null : undefined),
             openingBalance: Number(form.openingBalance || 0),
+            openingBalanceType: form.openingBalanceType,
+            openingBalanceDate: form.openingBalanceDate,
           }),
         },
       );
@@ -232,7 +300,7 @@ export default function PartnersPage() {
       setSupplierModalOpen(false);
       setEditingSupplierId(null);
       setSelectedSupplier(null);
-      loadData();
+      refreshAll();
     } catch (err: any) {
       toast({
         type: "error",
@@ -262,7 +330,7 @@ export default function PartnersPage() {
         title: "Customer Deleted",
         message: `${customer.name} was removed.`,
       });
-      loadData();
+      refreshAll();
     } catch (err: any) {
       toast({
         type: "error",
@@ -288,7 +356,7 @@ export default function PartnersPage() {
         title: "Supplier Deleted",
         message: `${supplier.name} was removed.`,
       });
-      loadData();
+      refreshAll();
     } catch (err: any) {
       toast({
         type: "error",
@@ -310,7 +378,7 @@ export default function PartnersPage() {
           <Button
             size="sm"
             variant="secondary"
-            onClick={loadData}
+            onClick={refreshAll}
             icon={<RefreshCw className="w-3.5 h-3.5" />}
           >
             Refresh
@@ -343,18 +411,21 @@ export default function PartnersPage() {
             {
               id: "customers",
               label: "Customers (Debtors)",
-              count: customerMeta.total || customers.length,
+              count: tabCounts.customers,
             },
             {
               id: "suppliers",
               label: "Suppliers (Creditors)",
-              count: supplierMeta.total || suppliers.length,
+              count: tabCounts.suppliers,
             },
           ]}
           activeTab={activeTab}
           onChange={(nextTab) => {
             setPage(1);
             setActiveTab(nextTab);
+            const next = new URLSearchParams(searchParams.toString());
+            next.set("tab", nextTab);
+            router.replace(`${pathname}?${next.toString()}`, { scroll: false });
           }}
         />
 

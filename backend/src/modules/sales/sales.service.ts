@@ -3983,6 +3983,7 @@ export class SalesService {
         businessId,
         "AR_CONTROL",
         "1030",
+        branchId,
       ),
       incomeAccountId
         ? tx.chartOfAccount.findFirst({
@@ -3994,12 +3995,14 @@ export class SalesService {
               businessId,
               "SALES_RETURN",
               "4015",
+              branchId,
             )
           : this.accounting.resolveSystemAccount(
               tx,
               businessId,
               "SALES_REVENUE",
               "4010",
+              branchId,
             ),
       chargeBreakdown.freightChargeBase > 0
         ? this.accounting.resolveSystemAccount(
@@ -4007,6 +4010,7 @@ export class SalesService {
             businessId,
             "FREIGHT_CHARGES",
             "4030",
+            branchId,
           )
         : Promise.resolve(null),
       invoiceType === InvoiceType.DEBIT_NOTE &&
@@ -4016,6 +4020,7 @@ export class SalesService {
             businessId,
             "SERVICE_INCOME",
             "4020",
+            branchId,
           )
         : Promise.resolve(null),
       invoiceType === InvoiceType.DEBIT_NOTE &&
@@ -4025,24 +4030,26 @@ export class SalesService {
             businessId,
             "OTHER_INCOME",
             "4040",
+            branchId,
           )
         : Promise.resolve(null),
-      this.accounting.findSystemAccount(tx, businessId, "OUTPUT_CGST", "2021"),
-      this.accounting.findSystemAccount(tx, businessId, "OUTPUT_SGST", "2022"),
-      this.accounting.findSystemAccount(tx, businessId, "OUTPUT_IGST", "2023"),
+      this.accounting.findSystemAccount(tx, businessId, "OUTPUT_CGST", "2021", branchId),
+      this.accounting.findSystemAccount(tx, businessId, "OUTPUT_SGST", "2022", branchId),
+      this.accounting.findSystemAccount(tx, businessId, "OUTPUT_IGST", "2023", branchId),
       roundOffAmount !== 0
         ? this.accounting.resolveSystemAccount(
             tx,
             businessId,
             "ROUNDING",
             "5090",
+            branchId,
           )
-        : this.accounting.findSystemAccount(tx, businessId, "ROUNDING", "5090"),
+        : this.accounting.findSystemAccount(tx, businessId, "ROUNDING", "5090", branchId),
       shouldPostPerpetualCogs || shouldPostWriteOffCogs
-        ? this.accounting.resolveSystemAccount(tx, businessId, "COGS", "5010")
+        ? this.accounting.resolveSystemAccount(tx, businessId, "COGS", "5010", branchId)
         : Promise.resolve(null),
       shouldPostPerpetualCogs
-        ? this.accounting.resolveSystemAccount(tx, businessId, "INVENTORY", "1020")
+        ? this.accounting.resolveSystemAccount(tx, businessId, "INVENTORY", "1020", branchId)
         : Promise.resolve(null),
       shouldPostWriteOffCogs
         ? this.accounting.resolveSystemAccount(
@@ -4050,6 +4057,7 @@ export class SalesService {
             businessId,
             "INVENTORY_WRITE_OFF",
             "5060",
+            branchId,
           )
         : Promise.resolve(null),
     ]);
@@ -4062,12 +4070,13 @@ export class SalesService {
     let targetSalesAccountId = salesAcc.id;
     if (invoiceType === InvoiceType.BILL_OF_SUPPLY && !incomeAccountId) {
       let exemptSalesAcc = await tx.chartOfAccount.findFirst({
-        where: { businessId, code: "4020" },
+        where: { businessId, branchId, code: "4020" },
       });
       if (!exemptSalesAcc) {
         exemptSalesAcc = await tx.chartOfAccount.create({
           data: {
             businessId,
+            branchId,
             code: "4020",
             name: "Sales - Exempted Sales",
             group: salesAcc.group,
@@ -4323,7 +4332,15 @@ export class SalesService {
     }
 
     if (lines.length > 0) {
-      await tx.journalLine.createMany({ data: lines });
+      const resolvedLines = this.accounting.normalizeBranchAccountLines
+        ? await this.accounting.normalizeBranchAccountLines(
+            tx,
+            businessId,
+            branchId,
+            lines,
+          )
+        : lines;
+      await tx.journalLine.createMany({ data: resolvedLines });
     }
 
     if (typeof tx.journalEntry.update === "function") {
