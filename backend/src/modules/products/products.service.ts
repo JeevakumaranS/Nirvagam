@@ -319,13 +319,20 @@ export class ProductsService {
     const { page, limit, skip } = this.getPagination(params);
     const searchTerm = params.search?.trim();
     const scope = user ? resolveBranchScope(user, params.branchId || branchId) : null;
-    const branchWhere = scope && !scope.isHeadOffice
-      ? { variants: { some: { stockBalances: { some: buildBranchWhereFilter(scope) } } } }
-      : scope
-        ? {}
-        : branchId
-          ? { variants: { some: { stockBalances: { some: { branchId } } } } }
-          : {};
+    const branchFilter = scope
+      ? buildBranchWhereFilter(scope)
+      : branchId
+        ? { branchId }
+        : {};
+    const branchWhere =
+      Object.keys(branchFilter).length > 0
+        ? {
+            OR: [
+              branchFilter,
+              { variants: { some: { stockBalances: { some: branchFilter } } } },
+            ],
+          }
+        : {};
     const sortBy =
       params.sortBy === "name" ||
       params.sortBy === "createdAt" ||
@@ -546,6 +553,96 @@ export class ProductsService {
     return product;
   }
 
+  async getLastPurchase(
+    businessId: string,
+    id: string,
+    supplierId?: string,
+    user?: AuthUser,
+  ) {
+    const scope = user ? resolveBranchScope(user) : null;
+    const branchWhere = scope ? buildBranchWhereFilter(scope) : {};
+
+    let variantIds: string[] = [];
+    const directVariant = await this.prisma.productVariant.findFirst({
+      where: { id, product: { businessId } },
+      select: { id: true },
+    });
+    if (directVariant) {
+      variantIds = [directVariant.id];
+    } else {
+      const productVariants = await this.prisma.productVariant.findMany({
+        where: { productId: id, product: { businessId } },
+        select: { id: true },
+      });
+      variantIds = productVariants.map((v) => v.id);
+    }
+
+    if (variantIds.length === 0) {
+      return { found: false };
+    }
+
+    const baseInvoiceWhere: any = {
+      businessId,
+      isDeleted: false,
+      status: { notIn: ['DRAFT', 'CANCELLED'] },
+      ...branchWhere,
+    };
+
+    const queryLast = (extraInvoiceWhere?: Record<string, any>) =>
+      this.prisma.purchaseInvoiceItem.findFirst({
+        where: {
+          variantId: { in: variantIds },
+          purchaseInvoice: {
+            ...baseInvoiceWhere,
+            ...(extraInvoiceWhere || {}),
+          },
+        },
+        include: {
+          purchaseInvoice: {
+            select: {
+              id: true,
+              invoiceDate: true,
+              invoiceNumber: true,
+              docNo: true,
+              supplierId: true,
+              supplier: { select: { name: true } },
+            },
+          },
+        },
+        orderBy: [
+          { purchaseInvoice: { invoiceDate: 'desc' } },
+          { purchaseInvoice: { createdAt: 'desc' } },
+        ],
+      });
+
+    let fromSelectedSupplier = false;
+    let item = null;
+    if (supplierId?.trim()) {
+      item = await queryLast({ supplierId: supplierId.trim() });
+      if (item) fromSelectedSupplier = true;
+    }
+    if (!item) {
+      item = await queryLast();
+    }
+
+    if (!item) {
+      return { found: false };
+    }
+
+    return {
+      found: true,
+      fromSelectedSupplier,
+      rate: Number(item.unitRate || 0),
+      date: item.purchaseInvoice.invoiceDate.toISOString(),
+      supplierId: item.purchaseInvoice.supplierId,
+      supplierName: item.purchaseInvoice.supplier?.name || 'Supplier',
+      quantity: Number(item.quantity || 0),
+      unit: item.unit || 'PCS',
+      gstRate: Number(item.taxRate || 0),
+      billNumber: item.purchaseInvoice.docNo || item.purchaseInvoice.invoiceNumber,
+    };
+  }
+
   async create(
     businessId: string,
     branchId: string | undefined,
@@ -686,8 +783,8 @@ export class ProductsService {
             branchId: targetBranchId!,
             unitId,
             taxRateId,
-            categoryId: dto.categoryId,
-            brandId: dto.brandId,
+            categoryId: dto.categoryId?.trim() || null,
+            brandId: dto.brandId?.trim() || null,
             name: dto.name,
             sku: dto.sku.trim(),
             barcode: dto.hasVariants ? null : dto.barcode,
@@ -799,7 +896,21 @@ export class ProductsService {
             });
           }
         }
-        createdProducts.push(product);
+        const fullProduct = await tx.product.findUnique({
+          where: { id: product.id },
+          include: {
+            unit: true,
+            category: true,
+            taxRate: true,
+            variants: {
+              include: {
+                taxRate: true,
+                stockBalances: true,
+              },
+            },
+          },
+        });
+        createdProducts.push(fullProduct ?? product);
       }
 
       if (createdProducts.length === 1) {
@@ -954,7 +1065,7 @@ export class ProductsService {
             ? { id: scope.activeBranchId }
             : { id: { in: [] } }),
       },
-      select: { id: true, name: true, code: true, stateCode: true },
+      select: { id: true, name: true, code: true, stateCode: true, isHeadOffice: true },
       orderBy: { name: "asc" },
     });
   }
@@ -974,8 +1085,13 @@ export class ProductsService {
           select: {
             name: true,
             hasVariants: true,
+            branchId: true,
             unit: { select: { symbol: true, quantityType: true } },
           },
+        },
+        stockBalances: {
+          where: branchId ? { branchId } : undefined,
+          select: { branchId: true, quantity: true },
         },
       },
       orderBy: [{ product: { name: "asc" } }, { sku: "asc" }],
@@ -1710,6 +1826,24 @@ export class ProductsService {
       where: {
         businessId,
         isActive: true,
+        ...(branchId
+          ? {
+              OR: [
+                { branchId },
+                {
+                  variants: {
+                    some: {
+                      isActive: true,
+                      OR: [
+                        { branchId },
+                        { stockBalances: { some: { branchId } } },
+                      ],
+                    },
+                  },
+                },
+              ],
+            }
+          : {}),
       },
       include: {
         unit: true,
@@ -2186,9 +2320,40 @@ export class ProductsService {
       throw new BadRequestException(
         "Source and destination branches must differ",
       );
+    const rawItems: Array<{ variantId: string; quantity: number }> =
+      Array.isArray(dto.items) && dto.items.length > 0
+        ? dto.items
+        : dto.variantId
+          ? [{ variantId: dto.variantId, quantity: dto.quantity }]
+          : [];
+    if (rawItems.length === 0) {
+      throw new BadRequestException("Select at least one product to transfer");
+    }
+    const seenVariantIds = new Set<string>();
+    for (const item of rawItems) {
+      if (!item.variantId) {
+        throw new BadRequestException("Each transfer row must select a product");
+      }
+      if (seenVariantIds.has(item.variantId)) {
+        throw new BadRequestException("Duplicate product selected in transfer list");
+      }
+      seenVariantIds.add(item.variantId);
+    }
+
     return this.prisma.$transaction(async (tx) => {
       if (dto.idempotencyKey) {
-        const existing = await tx.stockMovement.findFirst({ where: { idempotencyKey: { in: [`${dto.idempotencyKey}:out`, `${dto.idempotencyKey}:in`] } } });
+        const existing = await tx.stockMovement.findFirst({
+          where: {
+            idempotencyKey: {
+              in: [
+                `${dto.idempotencyKey}:out`,
+                `${dto.idempotencyKey}:in`,
+                `${dto.idempotencyKey}:0:out`,
+                `${dto.idempotencyKey}:0:in`,
+              ],
+            },
+          },
+        });
         if (existing) return existing;
       }
       const from = await tx.branch.findFirst({
@@ -2201,80 +2366,110 @@ export class ProductsService {
         throw new NotFoundException(
           "Transfer branch not found for this business",
         );
-      const variant = await tx.productVariant.findFirst({
-        where: { id: dto.variantId, isActive: true, product: { businessId } },
-        include: {
-          product: {
-            select: {
-              hasVariants: true,
-              unit: { select: { decimalPlaces: true, quantityType: true } },
+
+      const createdMovements: any[] = [];
+      for (let idx = 0; idx < rawItems.length; idx += 1) {
+        const item = rawItems[idx];
+        const variant = await tx.productVariant.findFirst({
+          where: { id: item.variantId, isActive: true, product: { businessId } },
+          include: {
+            product: {
+              select: {
+                name: true,
+                hasVariants: true,
+                unit: { select: { decimalPlaces: true, quantityType: true } },
+              },
             },
           },
-        },
-      });
-      if (!variant)
-        throw new NotFoundException(
-          "Product variant not found for this business",
+        });
+        if (!variant)
+          throw new NotFoundException(
+            "Product variant not found for this business",
+          );
+        if (variant.product.hasVariants && !variant.combinationKey) {
+          throw new BadRequestException(
+            `Select a product variant for ${variant.product.name} before transferring stock`,
+          );
+        }
+        const qty = Number(item.quantity);
+        if (!Number.isFinite(qty) || qty <= 0)
+          throw new BadRequestException("Transfer quantity must be positive");
+        const transferValidationError = validateUnitQuantity(
+          qty,
+          variant.product.unit,
         );
-      if (variant.product.hasVariants && !variant.combinationKey) {
-        throw new BadRequestException(
-          "Select a product variant before transferring stock",
-        );
-      }
-      const qty = Number(dto.quantity);
-      if (!Number.isFinite(qty) || qty <= 0)
-        throw new BadRequestException("Transfer quantity must be positive");
-      const transferValidationError = validateUnitQuantity(
-        qty,
-        variant.product.unit,
-      );
-      if (transferValidationError) {
-        throw new BadRequestException(transferValidationError);
-      }
-      const normalizedQty = roundQuantity(qty);
-      const balance = await tx.stockBalance.findUnique({
-        where: {
-          branchId_variantId: { branchId: from.id, variantId: dto.variantId },
-        },
-      });
-      if (!balance || roundQuantity(Number(balance.quantity)) < normalizedQty)
-        throw new BadRequestException("Insufficient stock for transfer");
-      const balanceUpdated = await tx.stockBalance.updateMany({
-        where: { id: balance.id, quantity: { gte: normalizedQty } },
-        data: { quantity: { decrement: normalizedQty } },
-      });
-      if (!balanceUpdated.count)
-        throw new BadRequestException("Insufficient stock for transfer");
-      await tx.stockBalance.upsert({
-        where: {
-          branchId_variantId: { branchId: to.id, variantId: dto.variantId },
-        },
-        create: {
-          branchId: to.id,
-          variantId: dto.variantId,
+        if (transferValidationError) {
+          throw new BadRequestException(transferValidationError);
+        }
+        const normalizedQty = roundQuantity(qty);
+        const balance = await tx.stockBalance.findUnique({
+          where: {
+            branchId_variantId: { branchId: from.id, variantId: item.variantId },
+          },
+        });
+        if (!balance || roundQuantity(Number(balance.quantity)) < normalizedQty)
+          throw new BadRequestException(
+            `Insufficient stock for ${variant.product.name} (${variant.sku})`,
+          );
+        const balanceUpdated = await tx.stockBalance.updateMany({
+          where: { id: balance.id, quantity: { gte: normalizedQty } },
+          data: { quantity: { decrement: normalizedQty } },
+        });
+        if (!balanceUpdated.count)
+          throw new BadRequestException(
+            `Insufficient stock for ${variant.product.name} (${variant.sku})`,
+          );
+        await tx.stockBalance.upsert({
+          where: {
+            branchId_variantId: { branchId: to.id, variantId: item.variantId },
+          },
+          create: {
+            branchId: to.id,
+            variantId: item.variantId,
+            quantity: normalizedQty,
+            averageCost: balance.averageCost,
+          },
+          update: {
+            quantity: { increment: normalizedQty },
+            averageCost: balance.averageCost,
+          },
+        });
+        const common = {
+          variantId: item.variantId,
           quantity: normalizedQty,
-          averageCost: balance.averageCost,
-        },
-        update: {
-          quantity: { increment: normalizedQty },
-          averageCost: balance.averageCost,
-        },
-      });
-      const common = {
-        variantId: dto.variantId,
-        quantity: normalizedQty,
-        unitCost: balance.averageCost,
-        totalCost: normalizedQty * Number(balance.averageCost),
-        notes: dto.reason || "Branch stock transfer",
-        referenceId: undefined,
-        performedById: userId,
-      };
-      await tx.stockMovement.create({
-        data: { branchId: from.id, type: "OUT_TRANSFER", ...common, idempotencyKey: dto.idempotencyKey ? `${dto.idempotencyKey}:out` : undefined },
-      });
-      return tx.stockMovement.create({
-        data: { branchId: to.id, type: "IN_TRANSFER", ...common, idempotencyKey: dto.idempotencyKey ? `${dto.idempotencyKey}:in` : undefined },
-      });
+          unitCost: balance.averageCost,
+          totalCost: normalizedQty * Number(balance.averageCost),
+          notes: dto.reason || "Branch stock transfer",
+          referenceId: undefined,
+          performedById: userId,
+        };
+        const keySuffix = rawItems.length === 1 ? "" : `:${idx}`;
+        await tx.stockMovement.create({
+          data: {
+            branchId: from.id,
+            type: "OUT_TRANSFER",
+            ...common,
+            idempotencyKey: dto.idempotencyKey
+              ? `${dto.idempotencyKey}${keySuffix}:out`
+              : undefined,
+          },
+        });
+        const inMovement = await tx.stockMovement.create({
+          data: {
+            branchId: to.id,
+            type: "IN_TRANSFER",
+            ...common,
+            idempotencyKey: dto.idempotencyKey
+              ? `${dto.idempotencyKey}${keySuffix}:in`
+              : undefined,
+          },
+        });
+        createdMovements.push(inMovement);
+      }
+
+      return Array.isArray(dto.items)
+        ? { transferredCount: createdMovements.length, movements: createdMovements }
+        : createdMovements[0];
     });
   }
 

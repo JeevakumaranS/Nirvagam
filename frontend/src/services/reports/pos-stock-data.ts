@@ -41,7 +41,7 @@ type PosCatalogPage = {
   meta?: { totalPages?: number };
 };
 
-const roundPosStock = (value: number) => Number((Number(value) || 0).toFixed(2));
+const roundPosStock = (value: number) => Number((Number(value) || 0).toFixed(3));
 
 export async function getPosStockProducts(): Promise<ProductRecord[]> {
   const firstPage = await apiFetch<PosCatalogPage>(
@@ -102,7 +102,7 @@ export async function getPosStockProducts(): Promise<ProductRecord[]> {
         latestCost: Number(variant?.purchasePrice ?? product.purchasePrice ?? 0),
         taxRate: Number(variant?.taxRate?.rate ?? product.taxRate?.rate ?? 0),
         reorderLevel: Number(
-          variant?.minStockLevel ?? product.minStockLevel ?? 5,
+          variant?.minStockLevel ?? product.minStockLevel ?? 0,
         ),
         trackExpiry: false,
         branchStock,

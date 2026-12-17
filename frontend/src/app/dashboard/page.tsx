@@ -96,51 +96,14 @@ function getPeriodRange(
 
 export default function DashboardPage() {
   const { user, tenant, activeBusiness } = useAuth();
+  const {
+    isHeadOffice,
+    branches,
+    selectedBranchId,
+    scopeLabel: selectedBranchLabel,
+    setSelectedBranchId,
+  } = useBranchScope();
   const { locale, t, formatCurrency, formatDate } = useDashboardI18n();
-
-  const isHeadOffice = Boolean(user?.isHeadOffice);
-  const [branches, setBranches] = useState<Array<{ id: string; name: string }>>([]);
-  const [selectedBranchId, setSelectedBranchId] = useState<string>(
-    () => activeBusiness?.branchId || "ALL",
-  );
-
-  useEffect(() => {
-    if (!isHeadOffice) {
-      if (activeBusiness?.branchId) {
-        setSelectedBranchId(activeBusiness.branchId);
-      }
-      return;
-    }
-    let cancelled = false;
-    apiFetch<any>("/products/inventory/branches")
-      .then((res) => {
-        if (cancelled) return;
-        const list = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
-        setBranches(
-          list.map((b: any) => ({
-            id: String(b.id),
-            name: String(b.name || b.branchName || b.code || b.id),
-          })),
-        );
-      })
-      .catch(() => {
-        if (!cancelled) setBranches([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isHeadOffice, activeBusiness?.branchId]);
-
-  const selectedBranchLabel = useMemo(() => {
-    if (!isHeadOffice) {
-      return activeBusiness?.branchName || t("noBranchAssigned");
-    }
-    if (selectedBranchId === "ALL") {
-      return "All Branches";
-    }
-    const matched = branches.find((b) => b.id === selectedBranchId);
-    return matched?.name || activeBusiness?.branchName || "All Branches";
-  }, [isHeadOffice, selectedBranchId, branches, activeBusiness?.branchName, t]);
 
   const [viewMode, setViewMode] = useState<PeriodViewMode>("month");
   const [anchorDate, setAnchorDate] = useState<Date>(() => getTodayUtc());

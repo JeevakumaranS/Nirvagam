@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { calculatePurchaseDocument, PurchaseCalculationCharge, PurchaseCalculationLine } from '@nirvagam/shared';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, getApiBaseUrl } from '@/lib/api';
 import { formatSupplierDisplayName } from '@/lib/formatters';
 import { Modal } from '@/components/ui/modal';
 import { Button } from '@/components/ui/button';
@@ -797,7 +797,7 @@ export function PurchaseDocumentDrawer({
           const form = new FormData();
           form.append('file', pendingInvoiceFile);
           const token = localStorage.getItem('nirvagam_access_token');
-          const base = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
+          const base = getApiBaseUrl();
           const uploadRes = await fetch(`${base}/purchases/attachments/INVOICE/${savedInvoice.id}`, {
             method: 'POST',
             headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -887,7 +887,7 @@ export function PurchaseDocumentDrawer({
     form.append('file', file);
     try {
       const token = localStorage.getItem('nirvagam_access_token');
-      const base = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
+      const base = getApiBaseUrl();
       const res = await fetch(`${base}/purchases/attachments/${kind}/${attachmentDocumentId}`, {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -1007,7 +1007,7 @@ export function PurchaseDocumentDrawer({
                 </div>
                 <div className="flex items-center gap-2">
                   <a
-                    href={`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1'}/purchases/attachments/${att.id}/download`}
+                    href={`${getApiBaseUrl()}/purchases/attachments/${att.id}/download`}
                     target="_blank"
                     rel="noreferrer"
                     className="p-1.5 rounded hover:bg-surface-secondary text-accent"
@@ -1222,25 +1222,6 @@ export function PurchaseDocumentDrawer({
             </div>
           ) : (
           <>
-          {kind === 'INVOICE' && !prefill?.grnIds?.length && !prefill?.purchaseOrderId && (
-            <div className="flex gap-2 p-1 bg-surface-secondary rounded-lg border border-border">
-              <button
-                type="button"
-                onClick={() => setMode('DIRECT')}
-                className={`flex-1 py-1.5 rounded-md text-xs font-medium transition-colors ${mode === 'DIRECT' ? 'bg-surface text-accent shadow-xs' : 'text-text-secondary'}`}
-              >
-                Direct Purchase (Stock + Accounting in 1 step)
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('AGAINST_PO_GRN')}
-                className={`flex-1 py-1.5 rounded-md text-xs font-medium transition-colors ${mode === 'AGAINST_PO_GRN' ? 'bg-surface text-accent shadow-xs' : 'text-text-secondary'}`}
-              >
-                Against PO / GRN
-              </button>
-            </div>
-          )}
-
           {/* Supplier and document details */}
           {kind === 'PR' ? (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

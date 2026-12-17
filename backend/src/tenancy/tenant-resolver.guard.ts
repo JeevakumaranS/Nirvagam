@@ -275,6 +275,61 @@ export class TenantResolverGuard implements CanActivate {
       );
     }
 
+    const rawHeaderBranch = req.headers['x-branch-id'];
+    const headerBranchId = Array.isArray(rawHeaderBranch) ? rawHeaderBranch[0] : rawHeaderBranch;
+    const queryBranchId = typeof req.query?.branchId === 'string' ? req.query.branchId : undefined;
+    const requestedBranchId = (headerBranchId || queryBranchId || '').trim();
+
+    if (requestedBranchId && requestedBranchId.toUpperCase() !== 'ALL') {
+      if (user.isHeadOffice) {
+        const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if (!uuidRe.test(requestedBranchId)) {
+          throw new HttpException('Invalid branch identifier.', HttpStatus.BAD_REQUEST);
+        }
+        const validBranch = await this.tenantDb.withTenant(
+          {
+            tenantId: tenant.id,
+            schemaName: tenant.schemaName,
+            slug: tenant.slug,
+            displayName: tenant.displayName,
+            status: tenant.status,
+            roleKeys: [],
+            branchIds: [],
+            planLimits: tenant.planLimits || {
+              maxBranches: 1,
+              maxUsers: 5,
+              maxInvoicesPerMonth: 500,
+              featureFlags: {},
+            },
+          },
+          (tx) =>
+            tx.queryOne<{ id: string }>(
+              `SELECT id FROM branches WHERE id = $1::uuid AND business_id = $2::uuid AND is_active = TRUE LIMIT 1;`,
+              [requestedBranchId, user.businessId],
+            ),
+        );
+        if (!validBranch) {
+          throw new HttpException(
+            'Requested branch does not exist or is inactive.',
+            HttpStatus.FORBIDDEN,
+          );
+        }
+        user.requestedBranchId = validBranch.id;
+      } else {
+        const allowed: string[] = Array.isArray(user.allowedBranchIds)
+          ? user.allowedBranchIds
+          : user.branchId
+            ? [user.branchId]
+            : [];
+        if (!allowed.includes(requestedBranchId)) {
+          throw new HttpException(
+            'Access denied: you do not have permission to access this branch.',
+            HttpStatus.FORBIDDEN,
+          );
+        }
+      }
+    }
+
     const tenantCtx: TenantContext = {
       tenantId: tenant.id,
       schemaName: tenant.schemaName,

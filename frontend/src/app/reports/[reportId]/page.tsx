@@ -5,6 +5,7 @@ import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigat
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { useBranchScope } from '@/lib/branch-context';
 import { resolvePresetRange } from '@/services/reports/date-utils';
 import { REPORT_REGISTRY } from '@/services/reports/report-registry';
 import { ReportsService } from '@/services/reports/reports.service';
@@ -20,7 +21,10 @@ export default function DynamicReportPage() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { user, activeBusiness } = useAuth();
-  const isHeadOffice = Boolean(user?.isHeadOffice);
+  const {
+    isHeadOffice,
+    selectedBranchId: globalBranchId,
+  } = useBranchScope();
   const lockedBranchId = !isHeadOffice ? activeBusiness?.branchId || user?.branchId || '' : undefined;
   const reportId = params?.reportId || 'sales-summary';
 
@@ -47,7 +51,9 @@ export default function DynamicReportPage() {
       preset,
       from,
       to,
-      branchId: searchParams.get('branchId') || 'ALL',
+      branchId:
+        searchParams.get('branchId') ||
+        (isHeadOffice && globalBranchId && globalBranchId !== 'ALL' ? globalBranchId : 'ALL'),
       period: periodParam || (reportId === 'purchase-summary' ? 'MONTHLY' : 'DAILY'),
       topBottom: topBottomParam || 'ALL',
       accountId: searchParams.get('accountId') || '',
@@ -65,8 +71,13 @@ export default function DynamicReportPage() {
         branchId: lockedBranchId,
         allowedBranchIds: [lockedBranchId],
       }));
+    } else if (isHeadOffice && globalBranchId && filters.branchId !== globalBranchId) {
+      setFilters((current) => ({
+        ...current,
+        branchId: globalBranchId,
+      }));
     }
-  }, [isHeadOffice, lockedBranchId, filters.branchId]);
+  }, [isHeadOffice, lockedBranchId, globalBranchId, filters.branchId]);
 
   useEffect(() => {
     const next = new URLSearchParams();
@@ -129,7 +140,7 @@ export default function DynamicReportPage() {
 
   useEffect(() => {
     void loadDataset();
-  }, [loadDataset, reportId]);
+  }, [loadDataset, reportId, globalBranchId]);
 
   // Track recently viewed reports
   useEffect(() => {

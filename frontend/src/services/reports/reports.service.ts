@@ -1756,8 +1756,9 @@ export const ReportsService = {
   getStockSummary(filters: ReportFilterState): ReportResult {
     const ds = getSharedDataset();
     const activeSkus = ds.products.filter((p) => isProductAssignedToBranch(p, filters));
+    const roundQty3 = (val: number) => Math.round((Number(val) || 0) * 1000) / 1000;
     const rows = activeSkus.map((p) => {
-      const qty = round2(
+      const qty = roundQty3(
         filters.branchId === 'ALL'
           ? p.totalStock ?? Object.values(p.branchStock).reduce((s, q) => s + q, 0)
           : p.branchStock[filters.branchId] || 0,

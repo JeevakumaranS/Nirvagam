@@ -19,8 +19,7 @@ export class ReportsController {
   private resolveReportBranchId(user: AuthUser, requestedBranchId?: string): string | undefined {
     const scope = requireBranchScope(user, requestedBranchId);
     if (scope.isHeadOffice) {
-      const cleanReq = requestedBranchId?.trim();
-      return cleanReq && cleanReq !== 'ALL' ? cleanReq : undefined;
+      return scope.allowedBranchIds.length === 1 ? scope.allowedBranchIds[0] : undefined;
     }
     return scope.activeBranchId;
   }

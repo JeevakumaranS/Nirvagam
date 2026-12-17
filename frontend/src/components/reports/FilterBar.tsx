@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
+import { useBranchScope } from '@/lib/branch-context';
 import { resolvePresetRange } from '@/services/reports/date-utils';
 import {
   AccountRecord,
@@ -243,7 +244,11 @@ export function FilterBar({
   const showDeadStockDays = reportId === 'dead-stock';
 
   const { user, activeBusiness } = useAuth();
-  const isHeadOffice = Boolean(user?.isHeadOffice);
+  const {
+    isHeadOffice,
+    branches: scopedBranches,
+    setSelectedBranchId,
+  } = useBranchScope();
   const lockedBranchId = !isHeadOffice
     ? activeBusiness?.branchId || user?.branchId || branches[0]?.id || ''
     : undefined;
@@ -295,13 +300,13 @@ export function FilterBar({
     });
   };
 
-  const branchOptions: SelectOption[] = useMemo(
-    () => [
+  const branchOptions: SelectOption[] = useMemo(() => {
+    const visibleBranches = isHeadOffice && scopedBranches.length > 0 ? scopedBranches : branches;
+    return [
       { value: 'ALL', label: 'All Branches' },
-      ...branches.map((b) => ({ value: b.id, label: b.name, subLabel: b.code })),
-    ],
-    [branches],
-  );
+      ...visibleBranches.map((b) => ({ value: b.id, label: b.name, subLabel: b.code })),
+    ];
+  }, [isHeadOffice, scopedBranches, branches]);
 
   const productOptions: SelectOption[] = useMemo(
     () => [
@@ -327,12 +332,15 @@ export function FilterBar({
         <SearchableFilterSelect
           value={filters.branchId}
           options={branchOptions}
-          onChange={(branchId) => onChange({ ...filters, branchId })}
+          onChange={(branchId) => {
+            if (isHeadOffice) setSelectedBranchId(branchId);
+            onChange({ ...filters, branchId });
+          }}
           placeholder="All Branches"
           ariaLabel="Branch filter"
           icon={<Building2 className="h-3.5 w-3.5" />}
           clearValue="ALL"
-          searchable={branches.length > 4}
+          searchable={branchOptions.length > 5}
         />
       ) : (
         <div

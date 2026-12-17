@@ -27,8 +27,10 @@ export class AccountingController {
   private branchScopedQuery(user: AuthUser, query: any = {}) {
     const scope = requireBranchScope(user, query?.branchId);
     if (scope.isHeadOffice) {
-      const clean = typeof query?.branchId === 'string' ? query.branchId.trim() : undefined;
-      return { ...query, branchId: clean && clean !== 'ALL' ? clean : undefined };
+      return {
+        ...query,
+        branchId: scope.allowedBranchIds.length === 1 ? scope.allowedBranchIds[0] : undefined,
+      };
     }
     return { ...query, branchId: scope.activeBranchId };
   }
@@ -326,6 +328,12 @@ export class AccountingController {
   @RequirePermissions('report:view', 'report:access_reports')
   async getReconciliationHealth(@CurrentUser() user: AuthUser, @Query() query: any) {
     return this.accountingService.getReconciliationHealth(user.businessId, this.branchScopedQuery(user, query));
+  }
+
+  @Get('health-check')
+  @RequirePermissions('report:view', 'report:access_reports')
+  async getAccountingHealthCheck(@CurrentUser() user: AuthUser, @Query() query: any) {
+    return this.accountingService.getAccountingHealthCheck(user.businessId, this.branchScopedQuery(user, query));
   }
 
   @Post('bank-statements')
