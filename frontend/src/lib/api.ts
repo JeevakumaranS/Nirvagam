@@ -25,6 +25,14 @@ export class ApiError extends Error {
   }
 }
 
+export function isSubscriptionAccessError(error: unknown): boolean {
+  const candidate = error as { status?: number; message?: string } | null;
+  return Boolean(
+    candidate?.status === 403 &&
+      /subscription|organization access/i.test(candidate.message || ''),
+  );
+}
+
 let refreshPromise: Promise<string | null> | null = null;
 
 // In-flight GET deduplication & short-lived response cache to prevent burst 429s
@@ -184,7 +192,19 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestOption
           response.status === 429
             ? parseRetryAfterSeconds(response.headers.get('Retry-After')) ?? 5
             : undefined;
-        throw new ApiError(await errorMessage(response), response.status, retryAfter);
+        const message = await errorMessage(response);
+        if (
+          response.status === 403 &&
+          typeof window !== 'undefined' &&
+          (message.toLowerCase().includes('subscription') ||
+            message.toLowerCase().includes('active subscription') ||
+            message.toLowerCase().includes('organization access'))
+        ) {
+          window.dispatchEvent(
+            new CustomEvent('nirvagam:subscription-blocked', { detail: { message } }),
+          );
+        }
+        throw new ApiError(message, response.status, retryAfter);
       }
       if (method !== 'GET' && method !== 'HEAD') {
         emitDataMutation(endpoint, method);

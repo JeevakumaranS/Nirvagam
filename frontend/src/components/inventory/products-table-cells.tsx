@@ -370,7 +370,7 @@ export function RowActions({
                 left: menuPos.left,
                 transform: menuPos.openUp ? "translateY(-100%)" : undefined,
               }}
-              className="fixed z-[9999] min-w-[220px] rounded-lg border border-border bg-white p-1 shadow-xl dark:bg-surface"
+              className="fixed z-[var(--z-popover)] min-w-[220px] rounded-lg border border-border bg-white p-1 shadow-xl dark:bg-surface"
             >
               <button
                 type="button"

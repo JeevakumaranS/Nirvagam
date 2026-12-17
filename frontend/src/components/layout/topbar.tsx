@@ -6,10 +6,12 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
+  BadgeCheck,
   Bell,
   CheckCheck,
   ChevronRight,
   Clock,
+  CalendarDays,
   Globe,
   LogOut,
   Menu,
@@ -18,7 +20,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
-  Search,
   Sun,
   Wallet,
 } from 'lucide-react';
@@ -143,10 +144,22 @@ export function Topbar({
   onToggleSidebar?: () => void;
 }) {
   const router = useRouter();
-  const { user, activeBusiness, theme, toggleTheme, textSize, setTextSize, logout } = useAuth();
+  const { user, activeBusiness, subscription, theme, toggleTheme, textSize, setTextSize, logout } = useAuth();
   const { locale, setLocale, t } = useI18n();
+  const isPlatformAdmin = Boolean(
+    user?.platformAdmin ||
+      user?.roles?.some((role) => role === 'SUPER_ADMIN' || role.startsWith('PLATFORM_')),
+  );
+  const subscriptionDays = subscription?.remainingDays ?? 0;
+  const subscriptionIsActive = ['ACTIVE', 'TRIALING'].includes(subscription?.status || '');
+  const subscriptionIconColor = !subscriptionIsActive || subscriptionDays <= 7
+    ? 'text-danger'
+    : subscriptionDays <= 30
+      ? 'text-warning'
+      : 'text-success';
 
   const [notifOpen, setNotifOpen] = useState(false);
+  const [subscriptionOpen, setSubscriptionOpen] = useState(false);
   const [notifLoading, setNotifLoading] = useState(false);
   const [notifFilter, setNotifFilter] = useState<'ALL' | 'STOCK' | 'PAYABLE' | 'DUE'>('ALL');
   const [alerts, setAlerts] = useState<
@@ -178,6 +191,7 @@ export function Topbar({
   });
   const notifBoxRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const subscriptionRef = useRef<HTMLDivElement>(null);
   const [popoverPos, setPopoverPos] = useState<{ top: number; right: number }>({
     top: 52,
     right: 16,
@@ -194,7 +208,7 @@ export function Topbar({
   }, []);
 
   const loadAlerts = useCallback(async () => {
-    if (!user) {
+    if (!user || user.platformAdmin) {
       setAlerts([]);
       setAlertCounts({ total: 0, outOfStock: 0, lowStock: 0, supplierPayables: 0, customerDues: 0 });
       return;
@@ -257,6 +271,9 @@ export function Topbar({
       ) {
         setNotifOpen(false);
       }
+      if (subscriptionRef.current && !subscriptionRef.current.contains(target)) {
+        setSubscriptionOpen(false);
+      }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setNotifOpen(false);
@@ -299,7 +316,7 @@ export function Topbar({
   }, [alerts, notifFilter]);
 
   return (
-    <header className="sticky top-0 z-30 h-[var(--header-h)] min-h-[var(--header-h)] px-3 sm:px-5 flex items-center gap-3 macos-vibrancy border-b border-border/80 shrink-0 select-none transition-colors duration-200">
+    <header className="sticky top-0 z-[var(--z-shell)] h-[var(--header-h)] min-h-[var(--header-h)] min-w-0 px-3 sm:px-5 flex items-center gap-3 macos-vibrancy border-b border-border/80 shrink-0 select-none transition-colors duration-200">
       <button
         type="button"
         onClick={onOpenMobileNav}
@@ -325,20 +342,7 @@ export function Topbar({
       )}
       <TopbarBreadcrumbContent />
 
-      <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
-        <button
-          onClick={() => {
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }));
-          }}
-          className="hidden lg:flex items-center gap-2.5 h-7 px-3 text-xs text-text-secondary bg-black/5 dark:bg-white/5 hover:bg-black/8 dark:hover:bg-white/10 rounded-full border border-border/60 hover:border-border transition-all duration-150 active:scale-[0.98]"
-        >
-          <Search className="w-3.5 h-3.5 text-text-tertiary stroke-[1.5]" />
-          <span className="text-text-tertiary">{t('quickSearch')}</span>
-          <kbd className="text-[0.625rem] bg-background/80 px-1.5 py-0.5 rounded border border-border/80 text-text-secondary font-mono tracking-tight shadow-sm">
-            ⌘K
-          </kbd>
-        </button>
-
+      <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-3">
         <div className="inline-flex items-center gap-1.5 h-7 rounded-full border border-border/60 bg-black/5 dark:bg-white/5 px-2.5 text-xs">
           <Globe className="w-3.5 h-3.5 text-text-tertiary stroke-[1.5]" />
           <select
@@ -432,7 +436,7 @@ export function Topbar({
               <div
                 ref={popoverRef}
                 style={{ top: popoverPos.top, right: popoverPos.right }}
-                className="fixed w-[calc(100vw-24px)] max-w-[400px] rounded-xl border border-border bg-surface shadow-2xl z-[9999] overflow-hidden"
+                className="fixed w-[calc(100vw-24px)] max-w-[400px] rounded-xl border border-border bg-surface shadow-2xl z-[var(--z-popover)] overflow-hidden"
               >
               <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
                 <div className="flex items-center gap-2">
@@ -560,6 +564,59 @@ export function Topbar({
             document.body,
           )}
         </div>
+
+        {!isPlatformAdmin && (
+          <div className="relative" ref={subscriptionRef}>
+            <button
+              type="button"
+              onClick={() => setSubscriptionOpen((open) => !open)}
+              title="Subscription details"
+              aria-label="Subscription details"
+              aria-expanded={subscriptionOpen}
+              className={`relative w-8 h-8 rounded-lg flex items-center justify-center ${subscriptionIconColor} hover:opacity-80 hover:bg-black/5 dark:hover:bg-white/5 active:scale-95 transition-all`}
+            >
+              <BadgeCheck className="w-4 h-4 stroke-[1.75]" />
+            </button>
+
+            {subscriptionOpen && (
+              <div className="absolute right-0 top-10 z-[var(--z-popover)] w-[280px] overflow-hidden rounded-xl border border-border bg-surface shadow-2xl">
+                <div className="border-b border-border bg-surface-secondary/50 px-4 py-3">
+                  <p className="text-sm font-semibold text-text-primary">Subscription</p>
+                  <p className="mt-0.5 text-[11px] text-text-tertiary">Current workspace access</p>
+                </div>
+                <div className="space-y-3 px-4 py-4 text-xs">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-text-secondary">Plan</span>
+                    <span className="font-semibold text-text-primary">
+                      {subscription?.planName || (subscription?.subscriptionType === 'TRIAL' ? 'Free trial' : 'No plan')}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-text-secondary">Type</span>
+                    <span className="font-semibold text-text-primary">
+                      {subscription?.subscriptionType === 'TRIAL' ? 'Trial' : subscription?.subscriptionType === 'PAID' ? 'Paid' : 'Not assigned'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-text-secondary">Status</span>
+                    <span className={`font-semibold ${['ACTIVE', 'TRIALING'].includes(subscription?.status || '') ? 'text-success' : 'text-warning'}`}>
+                      {subscription?.status || 'Loading'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+                    <span className="flex items-center gap-1.5 text-text-secondary"><CalendarDays className="h-3.5 w-3.5" /> Expires</span>
+                    <span className="font-semibold text-text-primary">
+                      {subscription?.periodEnd ? new Date(subscription.periodEnd).toLocaleDateString() : '—'}
+                    </span>
+                  </div>
+                  <div className="rounded-lg bg-accent-subtle px-3 py-2 text-center font-semibold text-accent">
+                    {subscription?.remainingDays ?? 0} days remaining
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="flex items-center gap-1.5 sm:gap-2.5 sm:pl-3 sm:border-l border-border/70">
           <div className="w-6 h-6 rounded-full bg-accent/15 text-accent flex items-center justify-center font-semibold text-[11px] shadow-sm">

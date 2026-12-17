@@ -1,9 +1,18 @@
 import { createHash } from "crypto";
 import { readFileSync } from "fs";
 import { resolve } from "path";
-import { getTenantSchemaMigrations } from "./tenant-schema-migrations";
+import {
+  ENSURE_PRODUCT_RUNTIME_COLUMNS_SQL,
+  getTenantSchemaMigrations,
+} from "./tenant-schema-migrations";
 
 describe("tenant schema migrations", () => {
+  it("repairs the product runtime columns used by POS catalog queries", () => {
+    expect(ENSURE_PRODUCT_RUNTIME_COLUMNS_SQL).toContain(
+      'ADD COLUMN IF NOT EXISTS "batch_number" TEXT',
+    );
+  });
+
   it("strips transaction wrappers for execution without changing source checksums", () => {
     const name = "20261208_purchase_accounting_single_identity";
     const migration = getTenantSchemaMigrations().find(

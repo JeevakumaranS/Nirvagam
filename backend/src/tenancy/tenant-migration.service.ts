@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { TenantDatabaseService, quoteIdent, validateSchemaName } from './tenant-database.service';
-import { getTenantSchemaMigrations } from './tenant-schema-migrations';
+import { ENSURE_JOURNAL_ENTRY_STATUS_SQL, getTenantSchemaMigrations } from './tenant-schema-migrations';
 
 export interface MigrationFile {
   version: number;
@@ -102,6 +102,11 @@ export class TenantMigrationService {
         await client.query(`CREATE SCHEMA IF NOT EXISTS ${quoteIdent(tenant.schema_name)};`);
       }
       await client.query(`SET LOCAL search_path TO ${quoteIdent(tenant.schema_name)};`);
+      if (!dryRun) {
+        // Repair/preflight the shared enum before applying any migration that
+        // references it. This also fixes tenants created before the guard was added.
+        await client.query(ENSURE_JOURNAL_ENTRY_STATUS_SQL);
+      }
 
       if (!dryRun) {
         await client.query(`

@@ -4,7 +4,7 @@ import { randomBytes, randomUUID } from 'crypto';
 import { BusinessType, IndustryType, AuthUser } from '@nirvagam/shared';
 import { SaveBusinessProfileDto } from './dto/save-business-profile.dto';
 import { TenantDatabaseService, quoteIdent, validateSchemaName } from './tenant-database.service';
-import { getTenantSchemaMigrations } from './tenant-schema-migrations';
+import { ENSURE_JOURNAL_ENTRY_STATUS_SQL, getTenantSchemaMigrations } from './tenant-schema-migrations';
 import { ProvisionTenantInput, TenantProvisionResult } from './tenancy.types';
 
 const PERMISSION_RESOURCES = [
@@ -171,6 +171,10 @@ export class TenantProvisioningService {
       transactionStarted = true;
       await client.query(`CREATE SCHEMA ${quoteIdent(schemaName)};`);
       await client.query(`SET LOCAL search_path TO ${quoteIdent(schemaName)};`);
+      // Must run before the migration batch: later accounting migrations cast
+      // values to this enum and PostgreSQL aborts the whole registration if it
+      // is absent.
+      await client.query(ENSURE_JOURNAL_ENTRY_STATUS_SQL);
 
       for (const migration of migrations) {
         await client.query(migration.sql);
@@ -252,6 +256,42 @@ export class TenantProvisioningService {
       );
       businessId = business.rows[0].id;
 
+      // Branch-scoped accounting schemas require every chart account to belong
+      // to a branch. Create the head office before seeding the chart of accounts.
+      const primaryBranch = branches.find((branch) => branch.isHeadOffice) || branches[0];
+      const primaryBranchResult = await client.query<{ id: string }>(
+        `INSERT INTO branches (
+          business_id, name, code, is_head_office, gstin, pan, email, address_line1, address_line2,
+          city, district, state, state_code, pincode, created_at, updated_at
+        ) VALUES ($1::uuid, $2, $3, TRUE, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW())
+        ON CONFLICT (business_id, code) DO UPDATE SET updated_at = NOW()
+        RETURNING id;`,
+        [
+          businessId,
+          primaryBranch.name.trim(),
+          primaryBranch.code.trim().toUpperCase(),
+          primaryBranch.gstin?.trim().toUpperCase() || null,
+          primaryBranch.pan?.trim().toUpperCase() || null,
+          primaryBranch.email?.trim().toLowerCase() || null,
+          primaryBranch.addressLine1.trim(),
+          primaryBranch.addressLine2?.trim() || null,
+          primaryBranch.city.trim(),
+          primaryBranch.district?.trim() || null,
+          primaryBranch.state.trim(),
+          primaryBranch.stateCode.trim(),
+          primaryBranch.pincode.trim(),
+        ]
+      );
+      defaultBranchId = primaryBranchResult.rows[0].id;
+
+      // The seed below relies on this conflict target. Keep the invariant at
+      // the provisioning boundary because older tenant migration chains may
+      // have created the table without successfully creating the index.
+      await client.query(
+        `CREATE UNIQUE INDEX IF NOT EXISTS "chart_of_accounts_business_id_code_key"
+         ON "chart_of_accounts" ("business_id", "code");`
+      );
+
       await client.query(
         `WITH defaults (code, name, account_group, sub_group, system_key, is_cash, is_bank) AS (
           VALUES
@@ -281,20 +321,21 @@ export class TenantProvisioningService {
             ('5090', 'Round-off Account', 'EXPENSE', 'Other Expenses', 'ROUNDING', FALSE, FALSE)
         )
         INSERT INTO chart_of_accounts (
-          business_id, code, name, "group", sub_group, system_key, is_cash, is_bank,
+          business_id, branch_id, code, name, "group", sub_group, system_key, is_cash, is_bank,
           description, is_system, is_active, created_at, updated_at
         )
-        SELECT $1::uuid, d.code, d.name, d.account_group::"AccountGroup", d.sub_group, d.system_key,
+        SELECT $1::uuid, $2::uuid, d.code, d.name, d.account_group::"AccountGroup", d.sub_group, d.system_key,
                d.is_cash, d.is_bank, 'System account provisioned for accounting mappings', TRUE, TRUE, NOW(), NOW()
         FROM defaults d
         ON CONFLICT (business_id, code) DO UPDATE SET
           system_key = COALESCE(chart_of_accounts.system_key, EXCLUDED.system_key),
           is_cash = chart_of_accounts.is_cash OR EXCLUDED.is_cash,
           is_bank = chart_of_accounts.is_bank OR EXCLUDED.is_bank,
+          branch_id = COALESCE(chart_of_accounts.branch_id, EXCLUDED.branch_id),
           is_system = TRUE,
           is_active = TRUE,
           updated_at = NOW();`,
-        [businessId]
+        [businessId, defaultBranchId]
       );
 
       await client.query(
@@ -351,7 +392,9 @@ export class TenantProvisioningService {
             city, district, state, state_code, pincode, created_at, updated_at
           ) VALUES (
             $1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW()
-          ) RETURNING id;`,
+          )
+          ON CONFLICT (business_id, code) DO UPDATE SET updated_at = NOW()
+          RETURNING id;`,
           [
             businessId,
             branch.name.trim(),
@@ -376,7 +419,8 @@ export class TenantProvisioningService {
         await client.query(
           `INSERT INTO document_sequences (
             business_id, branch_id, document_type, prefix, next_number, padding, created_at, updated_at
-          ) VALUES ($1::uuid, $2::uuid, 'TAX_INVOICE', $3, 1001, 4, NOW(), NOW());`,
+          ) VALUES ($1::uuid, $2::uuid, 'TAX_INVOICE', $3, 1001, 4, NOW(), NOW())
+          ON CONFLICT (business_id, branch_id, document_type) DO NOTHING;`,
           [businessId, insertedBranch.rows[0].id, dto.invoicePrefix.trim() || 'INV-']
         );
       }
@@ -384,7 +428,8 @@ export class TenantProvisioningService {
       await client.query(
         `INSERT INTO fiscal_periods (
           business_id, name, start_date, end_date, is_active, created_at, updated_at
-        ) VALUES ($1::uuid, $2, $3::date, $4::date, TRUE, NOW(), NOW());`,
+        ) VALUES ($1::uuid, $2, $3::date, $4::date, TRUE, NOW(), NOW())
+        ON CONFLICT (business_id, name) DO NOTHING;`,
         [
           businessId,
           `FY ${financialYear.start.slice(0, 4)}-${financialYear.end.slice(0, 4)}`,
@@ -519,11 +564,18 @@ export class TenantProvisioningService {
         [ownerUserId, roleId]
       );
 
-      if (selectedPlan) {
+      if (selectedPlan && dto.subscriptionType !== 'NONE') {
+        const durationDays = Number(dto.durationDays || (dto.subscriptionType === 'TRIAL' ? 14 : 30));
+        if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 3650) {
+          throw new BadRequestException('Subscription duration must be between 1 and 3650 days');
+        }
+        const start = dto.subscriptionStartDate ? new Date(dto.subscriptionStartDate) : new Date();
+        if (Number.isNaN(start.getTime())) throw new BadRequestException('Invalid subscription start date');
+        const end = new Date(start.getTime() + durationDays * 86400000);
         await client.query(
-          `INSERT INTO platform.subscriptions (tenant_id, plan_id, status)
-           VALUES ($1::uuid, $2::uuid, 'ACTIVE');`,
-          [tenantId, selectedPlan.id]
+          `INSERT INTO platform.subscriptions (tenant_id, plan_id, status, subscription_type, current_period_start, current_period_end, amount, renewal_period_days, created_by, reason)
+           VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9::uuid, 'Assigned during business registration');`,
+          [tenantId, selectedPlan.id, dto.subscriptionType === 'TRIAL' ? 'TRIALING' : 'ACTIVE', dto.subscriptionType || 'PAID', start.toISOString(), end.toISOString(), dto.amount ?? null, durationDays, actor?.id || null]
         );
       }
 

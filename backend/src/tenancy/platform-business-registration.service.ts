@@ -88,6 +88,13 @@ export class PlatformBusinessRegistrationService {
 
   async getTenantBusinessProfile(tenantId: string) {
     const context = await this.getTenantContext(tenantId);
+    const subscription = await this.tenantDb.withPlatform((tx) => tx.queryOne<{
+      subscriptionType: string; periodStart: string; periodEnd: string;
+    }>(`SELECT subscription_type AS "subscriptionType", current_period_start AS "periodStart",
+               current_period_end AS "periodEnd"
+        FROM platform.subscriptions
+        WHERE tenant_id = $1::uuid AND status IN ('ACTIVE', 'TRIALING', 'SCHEDULED')
+        ORDER BY current_period_end DESC LIMIT 1`, [tenantId]));
     return this.tenantDb.withTenant(context, async (tx) => {
       const business = await tx.queryOne<{
         id: string;
@@ -198,6 +205,11 @@ export class PlatformBusinessRegistrationService {
         username: owner.email,
         temporaryPassword: '',
         requirePasswordChange: owner.mustChangePassword,
+        subscriptionType: subscription?.subscriptionType || 'NONE',
+        durationDays: subscription
+          ? Math.max(1, Math.ceil((new Date(subscription.periodEnd).getTime() - new Date(subscription.periodStart).getTime()) / 86400000)).toString()
+          : '14',
+        subscriptionStartDate: subscription ? new Date(subscription.periodStart).toISOString().slice(0, 10) : '',
       };
     });
   }
@@ -489,7 +501,60 @@ export class PlatformBusinessRegistrationService {
     });
 
     await this.cache.invalidateTenant(tenantId, context.slug);
+    if (dto.subscriptionType) {
+      await this.updateSubscriptionSelection(tenantId, dto, actor);
+    }
     return { success: true };
+  }
+
+  private async updateSubscriptionSelection(tenantId: string, dto: SaveBusinessProfileDto, actor?: AuthUser) {
+    return this.tenantDb.withPlatform(async (tx) => {
+      const tenant = await tx.queryOne<{ id: string; slug: string }>(
+        'SELECT id, slug FROM platform.tenants WHERE id = $1::uuid FOR UPDATE', [tenantId]
+      );
+      if (!tenant) throw new NotFoundException('Tenant not found');
+      await tx.execute(`UPDATE platform.subscriptions SET status = 'CANCELLED', updated_at = NOW()
+        WHERE tenant_id = $1::uuid AND status IN ('ACTIVE', 'TRIALING', 'SCHEDULED')`, [tenantId]);
+      if (dto.subscriptionType === 'NONE') {
+        await tx.execute(`UPDATE platform.tenants SET updated_at = NOW() WHERE id = $1::uuid`, [tenantId]);
+        return;
+      }
+      const plan = await tx.queryOne<{ id: string }>(
+        `SELECT id FROM platform.plans WHERE is_active = TRUE ORDER BY price_monthly LIMIT 1`
+      );
+      if (!plan) throw new BadRequestException('An active plan is required for subscription assignment');
+      const durationDays = Number(dto.durationDays || (dto.subscriptionType === 'TRIAL' ? 14 : 30));
+      if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 3650) {
+        throw new BadRequestException('Subscription duration must be between 1 and 3650 days');
+      }
+      const start = dto.subscriptionStartDate ? new Date(dto.subscriptionStartDate) : new Date();
+      if (Number.isNaN(start.getTime())) throw new BadRequestException('Invalid subscription start date');
+      const end = new Date(start.getTime() + durationDays * 86400000);
+      const planLabel = dto.subscriptionType === 'TRIAL'
+        ? 'Free trial'
+        : durationDays >= 365
+          ? 'Yearly plan'
+          : durationDays >= 28 && durationDays <= 31
+            ? 'Monthly plan'
+            : 'Custom plan';
+      const created = await tx.queryOne<{ id: string }>(`INSERT INTO platform.subscriptions
+        (tenant_id, plan_id, status, subscription_type, current_period_start, current_period_end,
+         amount, renewal_period_days, plan_label, created_by, reason, updated_at)
+        VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::uuid,
+                'Updated during business registration', NOW()) RETURNING id`, [
+        tenantId, plan.id, dto.subscriptionType === 'TRIAL' ? 'TRIALING' : 'ACTIVE', dto.subscriptionType,
+        start.toISOString(), end.toISOString(), dto.amount ?? null, durationDays, planLabel, actor?.id || null,
+      ]);
+      await tx.execute(`INSERT INTO platform.subscription_history
+        (tenant_id, subscription_id, action, new_values, reason, actor_id)
+        VALUES ($1::uuid, $2::uuid, 'SUBSCRIPTION_UPDATED', $3::jsonb, $4, $5::uuid)`, [
+        tenantId, created?.id || null, JSON.stringify({ subscriptionType: dto.subscriptionType, durationDays, startDate: start.toISOString() }),
+        'Updated during business registration', actor?.id || null,
+      ]);
+      await tx.execute(`UPDATE platform.tenants SET status = 'active', suspended_at = NULL, updated_at = NOW()
+        WHERE id = $1::uuid`, [tenantId]);
+      await this.cache.invalidateTenant(tenantId, tenant.slug);
+    });
   }
 
   async deleteTenant(tenantId: string, actor?: AuthUser, profileId?: string) {

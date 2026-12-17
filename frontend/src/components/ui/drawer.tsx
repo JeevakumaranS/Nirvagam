@@ -54,7 +54,7 @@ export function Drawer({
   return createPortal(
     <div
       className={clsx(
-        'fixed inset-0 z-50 flex justify-end transition-all duration-[200ms]',
+        'fixed inset-0 z-[var(--z-modal)] flex justify-end transition-all duration-[200ms] overscroll-contain',
         isOpen
           ? 'bg-black/35 opacity-100 pointer-events-auto visible'
           : 'bg-black/0 opacity-0 pointer-events-none invisible'

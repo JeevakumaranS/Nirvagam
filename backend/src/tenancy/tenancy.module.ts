@@ -3,6 +3,7 @@ import { TenantDatabaseService } from './tenant-database.service';
 import { TenantCacheService } from './tenant-cache.service';
 import { TenantProvisioningService } from './tenant-provisioning.service';
 import { TenantMigrationService } from './tenant-migration.service';
+import { TenantSchemaCompatibilityService } from './tenant-schema-compatibility.service';
 import { TenantResolverGuard } from './tenant-resolver.guard';
 import { TenantContextMiddleware } from './tenant-context.middleware';
 import { TenantStorageService } from './tenant-storage.service';
@@ -24,6 +25,7 @@ import { PlatformSuperAdminGuard } from '../common/guards/platform-super-admin.g
     TenantCacheService,
     TenantProvisioningService,
     TenantMigrationService,
+    TenantSchemaCompatibilityService,
     TenantResolverGuard,
     TenantContextMiddleware,
     TenantStorageService,
@@ -39,6 +41,7 @@ import { PlatformSuperAdminGuard } from '../common/guards/platform-super-admin.g
     TenantCacheService,
     TenantProvisioningService,
     TenantMigrationService,
+    TenantSchemaCompatibilityService,
     TenantResolverGuard,
     TenantContextMiddleware,
     TenantStorageService,

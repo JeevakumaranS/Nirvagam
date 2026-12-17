@@ -231,7 +231,7 @@ export function SampleEwayBillModal({
       `}</style>
 
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-6 print:static print:bg-transparent print:p-0"
+        className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/50 p-3 sm:p-6 print:static print:bg-transparent print:p-0"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}

@@ -912,6 +912,13 @@
   }
 
   @layer utilities {
+    /* Keep the platform subscription action selector visibly native. */
+    select[class*="px-2"][class*="py-1"] {
+      appearance: auto !important;
+      -webkit-appearance: auto !important;
+      padding-right: 1.75rem;
+    }
+
     @media (min-width: 1400px) {
       .sales-document-layout {
         grid-template-columns: minmax(0, 1fr) 360px;

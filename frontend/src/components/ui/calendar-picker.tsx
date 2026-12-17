@@ -2,7 +2,7 @@
 
 import React, { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
 import { FieldLabel } from "./field-label";
 
 interface CalendarPickerBaseProps {
@@ -262,23 +262,22 @@ export function CalendarPicker(props: CalendarPickerProps) {
                 ? props["aria-label"] || "Choose date range"
                 : props["aria-label"] || "Choose date"
             }
-            className="fixed z-[100] w-80 max-w-[calc(100vw-1.5rem)] rounded-lg border border-border bg-surface p-3 shadow-xl"
+            className="fixed z-[var(--z-popover)] w-80 max-w-[calc(100vw-1.5rem)] rounded-lg border border-border bg-surface p-3 shadow-xl"
             style={{ top: position.top, left: position.left }}
           >
-            <div className="mb-3 flex items-center justify-between">
+            <div className="mb-3 flex items-center justify-between gap-1">
+              {!isMonth && <button
+                type="button"
+                aria-label="Previous year"
+                onClick={() => setVisibleMonth((month) => new Date(month.getFullYear() - 1, month.getMonth(), 1))}
+                className="inline-flex h-7 w-7 items-center justify-center rounded text-text-secondary hover:bg-surface-secondary hover:text-text-primary"
+              >
+                <ChevronsLeft className="h-4 w-4" />
+              </button>}
               <button
                 type="button"
                 aria-label={isMonth ? "Previous year" : "Previous month"}
-                onClick={() =>
-                  setVisibleMonth(
-                    (month) =>
-                      new Date(
-                        month.getFullYear(),
-                        month.getMonth() - (isMonth ? 12 : 1),
-                        1,
-                      ),
-                  )
-                }
+                onClick={() => setVisibleMonth((month) => new Date(month.getFullYear(), month.getMonth() - (isMonth ? 12 : 1), 1))}
                 className="inline-flex h-7 w-7 items-center justify-center rounded text-text-secondary hover:bg-surface-secondary hover:text-text-primary"
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -294,20 +293,19 @@ export function CalendarPicker(props: CalendarPickerProps) {
               <button
                 type="button"
                 aria-label={isMonth ? "Next year" : "Next month"}
-                onClick={() =>
-                  setVisibleMonth(
-                    (month) =>
-                      new Date(
-                        month.getFullYear(),
-                        month.getMonth() + (isMonth ? 12 : 1),
-                        1,
-                      ),
-                  )
-                }
+                onClick={() => setVisibleMonth((month) => new Date(month.getFullYear(), month.getMonth() + (isMonth ? 12 : 1), 1))}
                 className="inline-flex h-7 w-7 items-center justify-center rounded text-text-secondary hover:bg-surface-secondary hover:text-text-primary"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
+              {!isMonth && <button
+                type="button"
+                aria-label="Next year"
+                onClick={() => setVisibleMonth((month) => new Date(month.getFullYear() + 1, month.getMonth(), 1))}
+                className="inline-flex h-7 w-7 items-center justify-center rounded text-text-secondary hover:bg-surface-secondary hover:text-text-primary"
+              >
+                <ChevronsRight className="h-4 w-4" />
+              </button>}
             </div>
 
             {isRange ? (

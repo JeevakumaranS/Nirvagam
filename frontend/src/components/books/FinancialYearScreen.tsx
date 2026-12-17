@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
+import { CalendarPicker } from "@/components/ui/calendar-picker";
 import { useToast } from "@/components/ui/toast";
 import { ChevronDown, ChevronRight, Lock, MoreHorizontal, Plus, RefreshCw, Trash2, Unlock } from "lucide-react";
 
@@ -186,6 +187,6 @@ export function FinancialYearScreen({ canCreate, canEdit, canDelete }: { canCrea
       </> : <p className="p-6 text-center text-sm text-text-secondary">No financial years have been configured.</p>}
     </section>}
 
-    <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Add Financial Year" description="Create a financial year and generate monthly accounting periods." maxWidth="md"><form onSubmit={createYear} className="space-y-4"><Input placeholder="FY 2026-27" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /><div className="grid grid-cols-1 gap-3 sm:grid-cols-2"><Input type="date" value={form.startDate} onChange={(event) => setForm({ ...form, startDate: event.target.value })} required /><Input type="date" value={form.endDate} onChange={(event) => setForm({ ...form, endDate: event.target.value })} required /></div><div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={() => setModalOpen(false)}>Cancel</Button><Button type="submit">Create</Button></div></form></Modal>
+    <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Add Financial Year" description="Create a financial year and generate monthly accounting periods." maxWidth="md"><form onSubmit={createYear} className="space-y-4"><Input placeholder="FY 2026-27" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /><div className="grid grid-cols-1 gap-3 sm:grid-cols-2"><CalendarPicker mode="date" label="Start date" value={form.startDate} onChange={(value) => setForm({ ...form, startDate: value })} required /><CalendarPicker mode="date" label="End date" value={form.endDate} onChange={(value) => setForm({ ...form, endDate: value })} required /></div><div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={() => setModalOpen(false)}>Cancel</Button><Button type="submit">Create</Button></div></form></Modal>
   </div>;
 }

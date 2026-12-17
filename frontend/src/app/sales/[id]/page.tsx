@@ -6,6 +6,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, CheckCircle, ChevronRight, FileMinus, FilePlus, Pencil, Printer, RotateCcw } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { CalendarPicker } from "@/components/ui/calendar-picker";
 import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
@@ -869,12 +870,7 @@ export default function SalesDocumentViewPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block text-[13px] font-medium">Refund Date</label>
-                  <input
-                    type="date"
-                    value={settleDate}
-                    onChange={(e) => setSettleDate(e.target.value)}
-                    className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-[14px]"
-                  />
+                  <CalendarPicker mode="date" value={settleDate} onChange={setSettleDate} aria-label="Refund date" className="h-10 text-sm" />
                 </div>
                 <div>
                   <label className="mb-1 block text-[13px] font-medium">Amount (₹)</label>

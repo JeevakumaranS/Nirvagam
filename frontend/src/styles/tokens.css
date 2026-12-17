@@ -16,6 +16,13 @@
   --sidebar-w: 16rem;    /* 256px */
   --content-max-w: 100rem; /* 1600px centered desktop container */
 
+  /* Shared application layering: shell < popovers < modal < toast. */
+  --z-shell: 30;
+  --z-dropdown: 60;
+  --z-popover: 80;
+  --z-modal: 100;
+  --z-toast: 110;
+
   /* Typography Scale (rem-based, >= 13px / 0.8125rem at 16px base) */
   --text-page-title: 1.75rem;      /* 28px */
   --text-section-title: 1.25rem;   /* 20px */

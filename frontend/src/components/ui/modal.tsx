@@ -48,6 +48,24 @@ export function Modal({
   }, [isOpen]);
 
   useEffect(() => {
+    if (!isOpen) return;
+
+    const previousOverflow = document.body.style.overflow;
+    const previousPaddingRight = document.body.style.paddingRight;
+    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+
+    document.body.style.overflow = "hidden";
+    if (scrollbarWidth > 0) {
+      document.body.style.paddingRight = `${scrollbarWidth}px`;
+    }
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.body.style.paddingRight = previousPaddingRight;
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && isOpen) {
         onClose();
@@ -72,7 +90,7 @@ export function Modal({
   return createPortal(
     <div
       className={clsx(
-        "fixed inset-0 z-50 flex items-center justify-center p-4 transition-all duration-[200ms]",
+        "fixed inset-0 z-[var(--z-modal)] flex items-center justify-center p-4 transition-all duration-[200ms] overscroll-contain",
         isOpen
           ? "bg-black/35 opacity-100 pointer-events-auto visible"
           : "bg-black/0 opacity-0 pointer-events-none invisible",

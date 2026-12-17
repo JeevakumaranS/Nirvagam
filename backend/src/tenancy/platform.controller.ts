@@ -326,12 +326,125 @@ export class PlatformController {
 
   @Get('subscriptions')
   @RequirePlatformPermissions('subscriptions:view')
-  async listSubscriptions() {
+  async listSubscriptions(@Query('search') search?: string, @Query('status') status?: string, @Query('type') type?: string) {
     return this.tenantDb.withPlatform((tx) => tx.query(`SELECT s.id, t.id AS "tenantId", t.display_name AS "displayName",
-      p.name AS "planName", p.price_monthly AS "monthlyPrice", s.status,
-      s.current_period_start AS "periodStart", s.current_period_end AS "periodEnd"
-      FROM platform.subscriptions s JOIN platform.tenants t ON t.id = s.tenant_id
-      JOIN platform.plans p ON p.id = s.plan_id ORDER BY s.current_period_end ASC`));
+      COALESCE(s.plan_label, p.name) AS "planName", COALESCE(s.plan_label, p.name) AS "planLabel", p.price_monthly AS "monthlyPrice", COALESCE(s.status, 'UNASSIGNED') AS status,
+      COALESCE(s.subscription_type, 'NONE') AS "subscriptionType", s.current_period_start AS "periodStart",
+      s.current_period_end AS "periodEnd",
+      CASE WHEN s.current_period_end IS NULL THEN 0 ELSE GREATEST(0, CEIL(EXTRACT(EPOCH FROM (s.current_period_end - NOW())) / 86400))::int END AS "remainingDays",
+      CASE WHEN s.id IS NULL THEN 'UNASSIGNED' WHEN s.status = 'SUSPENDED' THEN 'SUSPENDED'
+        WHEN s.current_period_end < NOW() THEN 'EXPIRED'
+        WHEN s.current_period_end <= NOW() + INTERVAL '30 days' THEN 'EXPIRING_SOON' ELSE s.status END AS "effectiveStatus"
+      FROM platform.tenants t
+      LEFT JOIN LATERAL (
+        SELECT * FROM platform.subscriptions candidate
+        WHERE candidate.tenant_id = t.id AND candidate.status IN ('ACTIVE', 'TRIALING', 'SCHEDULED', 'SUSPENDED')
+        ORDER BY CASE WHEN candidate.status IN ('ACTIVE', 'TRIALING', 'SCHEDULED') THEN 0 ELSE 1 END,
+          candidate.updated_at DESC, candidate.current_period_end DESC NULLS LAST
+        LIMIT 1
+      ) s ON TRUE
+      LEFT JOIN platform.plans p ON p.id = s.plan_id
+      WHERE ($1::text IS NULL OR t.display_name ILIKE '%' || $1 || '%' OR t.slug ILIKE '%' || $1 || '%')
+        AND ($2::text IS NULL OR CASE WHEN s.id IS NULL THEN 'UNASSIGNED' WHEN s.status = 'SUSPENDED' THEN 'SUSPENDED'
+          WHEN s.current_period_end < NOW() THEN 'EXPIRED'
+          WHEN s.current_period_end <= NOW() + INTERVAL '30 days' THEN 'EXPIRING_SOON' ELSE s.status END = $2)
+        AND ($3::text IS NULL OR COALESCE(s.subscription_type, 'NONE') = $3)
+      ORDER BY CASE WHEN s.id IS NULL THEN 0 ELSE 1 END, s.current_period_end ASC NULLS FIRST, t.display_name ASC`, [search || null, status || null, type || null]));
+  }
+
+  @Post('tenants/:tenantId/trial')
+  @RequirePlatformPermissions('trials:manage')
+  async startTrial(@Param('tenantId') tenantId: string, @Body() body: { durationDays?: number; startDate?: string; reason?: string }, @CurrentUser() user: AuthUser) {
+    const days = Number(body.durationDays || 14);
+    if (!Number.isInteger(days) || days < 1 || days > 3650) throw new BadRequestException('Trial duration must be between 1 and 3650 days');
+    return this.assignSubscription(tenantId, { type: 'TRIAL', durationDays: days, startDate: body.startDate, reason: body.reason }, user);
+  }
+
+  @Post('tenants/:tenantId/subscription')
+  @RequirePlatformPermissions('subscriptions:manage')
+  async assignSubscriptionAction(@Param('tenantId') tenantId: string, @Body() body: { type?: 'NONE' | 'TRIAL' | 'PAID'; planId?: string; durationDays?: number; startDate?: string; endDate?: string; amount?: number; reason?: string }, @CurrentUser() user: AuthUser) {
+    if (body.type === 'NONE') return this.assignSubscription(tenantId, { type: 'NONE', durationDays: 0, reason: body.reason }, user);
+    if (body.type === 'TRIAL') {
+      const durationDays = Number(body.durationDays);
+      if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 3650) throw new BadRequestException('Trial duration must be between 1 and 3650 days');
+      return this.assignSubscription(tenantId, { type: 'TRIAL', durationDays, startDate: body.startDate, reason: body.reason }, user);
+    }
+    if (body.type !== 'PAID' || !body.startDate || !body.endDate) throw new BadRequestException('A paid subscription start date and end date are required');
+    const start = new Date(body.startDate);
+    const end = new Date(body.endDate);
+    const durationDays = Math.ceil((end.getTime() - start.getTime()) / 86400000);
+    if (!Number.isInteger(durationDays) || durationDays < 1 || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) throw new BadRequestException('A valid paid subscription start and end date are required');
+    return this.assignSubscription(tenantId, { ...body, type: 'PAID', durationDays, startDate: start.toISOString() }, user);
+  }
+
+  @Post('tenants/:tenantId/pause')
+  @RequirePlatformPermissions('subscriptions:manage')
+  async pauseSubscription(@Param('tenantId') tenantId: string, @Body() body: { until?: string | null; reason?: string }, @CurrentUser() user: AuthUser) {
+    const until = body.until ? new Date(body.until) : null;
+    if (until && (Number.isNaN(until.getTime()) || until <= new Date())) throw new BadRequestException('Pause until must be a future date');
+    return this.tenantDb.withPlatform(async (tx) => {
+      const row = await tx.queryOne(`UPDATE platform.subscriptions SET status = 'SUSPENDED', paused_at = NOW(), paused_until = $2::timestamptz, pause_reason = $3, updated_at = NOW()
+        WHERE id = (SELECT id FROM platform.subscriptions WHERE tenant_id = $1::uuid AND status IN ('ACTIVE','TRIALING') ORDER BY created_at DESC LIMIT 1)
+        RETURNING id, tenant_id AS "tenantId", status, paused_until AS "pausedUntil"`, [tenantId, until?.toISOString() || null, body.reason || 'Temporarily paused by administrator']);
+      if (!row) throw new HttpException('No active subscription found for this business', HttpStatus.NOT_FOUND);
+      await tx.execute(`INSERT INTO platform.subscription_history (tenant_id, subscription_id, action, new_values, reason, actor_id) VALUES ($1::uuid, $2::uuid, 'SUBSCRIPTION_PAUSED', $3::jsonb, $4, $5::uuid)`, [tenantId, row.id, JSON.stringify(row), body.reason || null, user.id]);
+      return row;
+    });
+  }
+
+  @Post('tenants/:tenantId/resume')
+  @RequirePlatformPermissions('subscriptions:manage')
+  async resumeSubscription(@Param('tenantId') tenantId: string, @CurrentUser() user: AuthUser) {
+    return this.tenantDb.withPlatform(async (tx) => {
+      const row = await tx.queryOne(`UPDATE platform.subscriptions SET
+        current_period_start = NOW(),
+        current_period_end = NOW() + GREATEST(INTERVAL '0 days', current_period_end - COALESCE(paused_at, NOW())),
+        status = CASE WHEN current_period_end - COALESCE(paused_at, NOW()) > INTERVAL '0 days'
+          THEN CASE WHEN subscription_type = 'TRIAL' THEN 'TRIALING' ELSE 'ACTIVE' END ELSE 'CANCELLED' END,
+        paused_at = NULL, paused_until = NULL, pause_reason = NULL, updated_at = NOW()
+        WHERE id = (SELECT id FROM platform.subscriptions WHERE tenant_id = $1::uuid AND status = 'SUSPENDED' ORDER BY created_at DESC LIMIT 1)
+        RETURNING id, tenant_id AS "tenantId", status, current_period_start AS "periodStart", current_period_end AS "periodEnd"`, [tenantId]);
+      if (!row) throw new HttpException('No paused subscription found for this business', HttpStatus.NOT_FOUND);
+      if (!['ACTIVE', 'TRIALING'].includes(row.status)) {
+        throw new HttpException('Subscription cannot be resumed because its validity has expired', HttpStatus.CONFLICT);
+      }
+      await tx.execute(`INSERT INTO platform.subscription_history (tenant_id, subscription_id, action, new_values, actor_id) VALUES ($1::uuid, $2::uuid, 'SUBSCRIPTION_RESUMED', $3::jsonb, $4::uuid)`, [tenantId, row.id, JSON.stringify(row), user.id]);
+      return row;
+    });
+  }
+
+  private async assignSubscription(tenantId: string, body: { type: 'NONE' | 'TRIAL' | 'PAID'; planId?: string; durationDays: number; startDate?: string; amount?: number; reason?: string }, user: AuthUser) {
+    return this.tenantDb.withPlatform(async (tx) => {
+      const tenant = await tx.queryOne<{ id: string }>('SELECT id FROM platform.tenants WHERE id = $1::uuid FOR UPDATE', [tenantId]);
+      if (!tenant) throw new HttpException('Tenant not found', HttpStatus.NOT_FOUND);
+      if (body.type === 'NONE') {
+        await tx.execute(`UPDATE platform.subscriptions SET status = 'CANCELLED', paused_at = NULL, paused_until = NULL, pause_reason = NULL, updated_at = NOW() WHERE tenant_id = $1::uuid AND status IN ('ACTIVE','TRIALING','SCHEDULED','SUSPENDED')`, [tenantId]);
+        await tx.execute(`INSERT INTO platform.subscription_history (tenant_id, action, new_values, reason, actor_id) VALUES ($1::uuid, 'ACCESS_UNASSIGNED', '{"subscriptionType":"NONE"}', $2, $3::uuid)`, [tenantId, body.reason || 'Access intentionally left unassigned', user.id]);
+        await tx.execute(`UPDATE platform.tenants SET status = 'active', suspended_at = NULL, updated_at = NOW() WHERE id = $1::uuid`, [tenantId]);
+        return { tenantId, subscriptionType: 'NONE', status: 'UNASSIGNED' };
+      }
+      const start = body.startDate ? new Date(body.startDate) : new Date();
+      if (Number.isNaN(start.getTime())) throw new BadRequestException('Invalid start date');
+      const end = new Date(start.getTime() + body.durationDays * 86400000);
+      const planLabel = body.type === 'TRIAL'
+        ? 'Free trial'
+        : body.durationDays >= 365
+          ? 'Yearly plan'
+          : body.durationDays >= 28 && body.durationDays <= 31
+            ? 'Monthly plan'
+            : 'Custom plan';
+      const planId = body.planId || (await tx.queryOne<{ id: string }>('SELECT id FROM platform.plans WHERE is_active = TRUE ORDER BY price_monthly LIMIT 1'))?.id;
+      if (!planId) throw new BadRequestException('An active plan is required');
+      await tx.execute(`UPDATE platform.subscriptions SET status = 'CANCELLED', updated_at = NOW() WHERE tenant_id = $1::uuid AND status IN ('ACTIVE','TRIALING','SCHEDULED')`, [tenantId]);
+      const row = await tx.queryOne(`INSERT INTO platform.subscriptions (tenant_id, plan_id, status, subscription_type, current_period_start, current_period_end, amount, renewal_period_days, plan_label, created_by, reason, updated_at)
+        VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::uuid, $11, NOW())
+        RETURNING id, tenant_id AS "tenantId", status, subscription_type AS "subscriptionType", current_period_start AS "periodStart", current_period_end AS "periodEnd"`, [tenantId, planId, body.type === 'TRIAL' ? 'TRIALING' : 'ACTIVE', body.type, start.toISOString(), end.toISOString(), body.amount ?? null, body.durationDays, planLabel, user.id, body.reason || null]);
+      await tx.execute(`INSERT INTO platform.subscription_history (tenant_id, subscription_id, action, new_values, reason, actor_id) VALUES ($1::uuid, $2::uuid, $3, $4::jsonb, $5, $6::uuid)`, [tenantId, row.id, body.type === 'TRIAL' ? 'TRIAL_STARTED' : 'SUBSCRIPTION_ASSIGNED', JSON.stringify(row), body.reason || null, user.id]);
+      await tx.execute(`UPDATE platform.tenants SET status = 'active', suspended_at = NULL, updated_at = NOW() WHERE id = $1::uuid`, [tenantId]);
+      const tenantRow = await tx.queryOne<{ slug: string }>('SELECT slug FROM platform.tenants WHERE id = $1::uuid', [tenantId]);
+      if (tenantRow) await this.cache.invalidateTenant(tenantId, tenantRow.slug);
+      return row;
+    });
   }
 
   @Patch('subscriptions/:id')
