@@ -10,6 +10,7 @@ import { Request } from 'express';
 import { TenantDatabaseService } from './tenant-database.service';
 import { TenantCacheService } from './tenant-cache.service';
 import { TenantContextStorage } from './tenant-context.storage';
+import { TenantSchemaCompatibilityService } from './tenant-schema-compatibility.service';
 import { TenantContext, TenantRecord } from './tenancy.types';
 import { mergeTenantConfig } from './tenant-config.types';
 
@@ -21,7 +22,8 @@ export class TenantResolverGuard implements CanActivate {
 
   constructor(
     private readonly tenantDb: TenantDatabaseService,
-    private readonly cache: TenantCacheService
+    private readonly cache: TenantCacheService,
+    private readonly schemaCompatibility?: TenantSchemaCompatibilityService
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -143,6 +145,49 @@ export class TenantResolverGuard implements CanActivate {
         },
         HttpStatus.FORBIDDEN
       );
+    }
+
+    // Repair additive runtime columns once per schema before Prisma-backed
+    // dashboard/module queries execute. This self-heals tenants provisioned
+    // before the latest sales invoice migration was introduced.
+    if (this.schemaCompatibility) {
+      await this.schemaCompatibility.ensure(tenant.schemaName);
+    }
+
+    // Subscription access is a server-side entitlement, not a UI preference.
+    // This check intentionally has no environment-controlled bypass: every
+    // tenant request must have an active trial or paid subscription.
+    const entitlement = await this.tenantDb.withPlatform(async (tx) => {
+        const current = await tx.queryOne<{
+          id: string; status: string; subscription_type: string; current_period_start: string; current_period_end: string; paused_at: string | null; paused_until: string | null;
+        }>(`SELECT id, status, subscription_type, current_period_start, current_period_end, paused_at, paused_until
+          FROM platform.subscriptions
+          WHERE tenant_id = $1::uuid
+          ORDER BY CASE WHEN status IN ('ACTIVE','TRIALING') THEN 0
+                        WHEN status = 'SUSPENDED' THEN 1
+                        WHEN status = 'SCHEDULED' THEN 2
+                        ELSE 3 END,
+                   current_period_end DESC LIMIT 1`, [tenant.id]);
+        if (current?.status === 'SUSPENDED' && current.paused_until && new Date(current.paused_until).getTime() <= Date.now()) {
+          const pausedDurationMs = Math.max(0, new Date(current.paused_until).getTime() - new Date(current.paused_at || current.paused_until).getTime());
+          const extendedEnd = new Date(new Date(current.current_period_end).getTime() + pausedDurationMs);
+          await tx.execute(`UPDATE platform.subscriptions SET current_period_end = current_period_end + (paused_until - COALESCE(paused_at, paused_until)), status = CASE WHEN current_period_end + (paused_until - COALESCE(paused_at, paused_until)) > NOW() THEN CASE WHEN subscription_type = 'TRIAL' THEN 'TRIALING' ELSE 'ACTIVE' END ELSE status END, paused_at = NULL, paused_until = NULL, updated_at = NOW() WHERE id = $1::uuid`, [current.id]);
+          return { ...current, current_period_end: extendedEnd.toISOString(), status: extendedEnd.getTime() > Date.now() ? (current.subscription_type === 'TRIAL' ? 'TRIALING' : 'ACTIVE') : current.status } as any;
+        }
+        return current;
+    });
+    const now = Date.now();
+    if (!entitlement) {
+      throw new HttpException({ statusCode: 403, error: 'SUBSCRIPTION_UNASSIGNED', message: 'No active subscription is assigned. Contact platform support.' }, 403);
+    }
+    if (entitlement.status === 'SUSPENDED') {
+      throw new HttpException({ statusCode: 403, error: 'SUBSCRIPTION_SUSPENDED', message: 'Subscription access is suspended. Contact platform support.' }, 403);
+    }
+    if (new Date(entitlement.current_period_start).getTime() > now) {
+      throw new HttpException({ statusCode: 403, error: 'SUBSCRIPTION_INACTIVE', message: 'Subscription access has not started yet.' }, 403);
+    }
+    if (new Date(entitlement.current_period_end).getTime() <= now || !['ACTIVE', 'TRIALING'].includes(entitlement.status)) {
+      throw new HttpException({ statusCode: 403, error: 'SUBSCRIPTION_EXPIRED', message: 'Subscription validity has expired. Contact platform support.' }, 403);
     }
 
     // 3b. Enforce Super Admin Tenant Config (Access Validity, Feature Toggles, IP Allowlist, Rate Limit)

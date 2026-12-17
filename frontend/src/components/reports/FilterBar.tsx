@@ -521,7 +521,7 @@ export function FilterBar({
         </div>
 
         {drawerOpen && (
-          <div className="fixed inset-0 z-50 flex justify-end bg-black/50">
+          <div className="fixed inset-0 z-[var(--z-modal)] flex justify-end overscroll-contain bg-black/50">
             <div className="flex h-full w-80 max-w-[90vw] flex-col gap-4 overflow-y-auto bg-surface p-4 shadow-modal">
               <div className="flex items-center justify-between border-b border-border pb-2.5">
                 <span className="text-sm font-semibold text-text-primary">Report Filters</span>

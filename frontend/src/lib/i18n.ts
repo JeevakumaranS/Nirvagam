@@ -152,7 +152,6 @@ const en = {
   errorLoading: 'Could not load dashboard data.',
 
   // Topbar & Navigation
-  quickSearch: 'Quick search...',
   signOut: 'Sign out',
   navGroup_commercial: 'COMMERCIAL',
   navGroup_operations: 'OPERATIONS',
@@ -342,7 +341,6 @@ const ta: Record<TranslationKey, string> = {
   errorLoading: 'பலகை தரவை ஏற்ற முடியவில்லை.',
 
   // Topbar & Navigation
-  quickSearch: 'விரைவு தேடல்...',
   signOut: 'வெளியேறு',
   navGroup_commercial: 'வணிகம்',
   navGroup_operations: 'செயல்பாடுகள்',

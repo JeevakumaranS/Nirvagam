@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { AlertTriangle, ChevronDown, Loader2, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { CalendarPicker } from "@/components/ui/calendar-picker";
 import {
   calculatePincodeDistanceKm,
   formatStateCodeLabel,
@@ -308,7 +309,7 @@ export function GenerateEwayBillModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+      className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/45 p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -712,17 +713,13 @@ export function GenerateEwayBillModal({
                   <label htmlFor="ewb-doc-date" className={LABEL_CLS}>
                     Transport Doc Date <span className="ml-1 text-red-500">*</span>
                   </label>
-                  <input
-                    id="ewb-doc-date"
-                    type="date"
+                  <CalendarPicker
+                    mode="date"
                     value={transDocDate}
-                    aria-invalid={Boolean(touched.transDocDate && transDocDateError)}
-                    aria-describedby="ewb-doc-date-msg"
-                    onBlur={() => markTouched("transDocDate")}
-                    onChange={(e) => setTransDocDate(e.target.value)}
-                    className={`${CONTROL_CLS} ${
-                      touched.transDocDate && transDocDateError ? CONTROL_ERROR_CLS : ""
-                    }`}
+                    onChange={setTransDocDate}
+                    aria-label="Transport document date"
+                    required
+                    className={touched.transDocDate && transDocDateError ? CONTROL_ERROR_CLS : ""}
                   />
                   {touched.transDocDate && transDocDateError && (
                     <p id="ewb-doc-date-msg" className="mt-1 text-sm text-red-600">

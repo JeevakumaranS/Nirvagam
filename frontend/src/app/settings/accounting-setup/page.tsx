@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
@@ -12,7 +13,8 @@ import { useToast } from "@/components/ui/toast";
 import { formatINR } from "@/components/accounting/format";
 import { CheckCircle2, Lock } from "lucide-react";
 
-export default function AccountingSetupPage({ embedded = false }: { embedded?: boolean }) {
+export default function AccountingSetupPage() {
+  const embedded = usePathname() === "/books";
   const { user } = useAuth();
   const { toast } = useToast();
   const [accounts, setAccounts] = useState<any[]>([]);

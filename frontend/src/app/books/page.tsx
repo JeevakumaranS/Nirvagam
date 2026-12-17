@@ -313,7 +313,7 @@ export default function AccountingWorkspacePage() {
           />
         )}
         {activeScreenId === "financial_periods" && <FinancialYearScreen canCreate={canFinancialYearCreate} canEdit={canEntryEdit} canDelete={canEntryDelete} />}
-        {activeScreenId === "opening_balances" && <AccountingSetupPage embedded />}
+        {activeScreenId === "opening_balances" && <AccountingSetupPage />}
       </div>
     </AccountingWorkspaceLayout>
   );

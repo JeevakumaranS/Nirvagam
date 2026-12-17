@@ -63,6 +63,14 @@ export interface ProvisionTenantInput {
   planCode?: string;
   region?: string;
   metadata?: Record<string, any>;
+  subscription?: {
+    type: 'TRIAL' | 'PAID' | 'NONE';
+    planId?: string;
+    startDate?: string;
+    endDate?: string;
+    durationDays?: number;
+    amount?: number;
+  };
 }
 
 export interface TenantProvisionResult {

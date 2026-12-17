@@ -30,6 +30,8 @@ import {
   Briefcase,
 } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
+import { CalendarPicker } from "@/components/ui/calendar-picker";
+import { lookupIndianPincode } from "@/lib/pincode-lookup";
 
 interface Branch {
   id?: string;
@@ -75,6 +77,9 @@ interface RegistrationForm {
   username: string;
   temporaryPassword: string;
   requirePasswordChange: boolean;
+  subscriptionType: "TRIAL" | "PAID" | "NONE";
+  durationDays: string;
+  subscriptionStartDate: string;
 }
 
 interface Workspace {
@@ -243,6 +248,9 @@ function emptyForm(defaultModules: string[] = []): RegistrationForm {
     username: "",
     temporaryPassword: "",
     requirePasswordChange: true,
+    subscriptionType: "NONE",
+    durationDays: "14",
+    subscriptionStartDate: "",
   };
 }
 
@@ -299,36 +307,19 @@ export default function PlatformBusinessRegistrationPage() {
     const timer = window.setTimeout(async () => {
       try {
         setPinLookupMessage("Looking up PIN location...");
-        const response = await fetch(
-          `https://api.postalpincode.in/pincode/${pincode}`,
-          { signal: controller.signal },
-        );
-        const result = await response.json();
-        const office =
-          result?.[0]?.Status === "Success" ? result[0].PostOffice?.[0] : null;
-        if (!office) {
-          setPinLookupMessage(
-            "PIN location was not found. You can enter the address manually.",
-          );
-          return;
-        }
-        const state = String(office.State || "").trim();
-        const district = String(
-          office.District || office.Division || "",
-        ).trim();
+        const lookup = await lookupIndianPincode(pincode, controller.signal);
+        const state = lookup.state;
         setForm((current) => ({
           ...current,
           pincode,
-          city: String(
-            office.Block || office.Name || district || current.city,
-          ).trim(),
-          district,
+          city: lookup.city || current.city,
+          district: current.district,
           state,
           stateCode: STATE_GST_CODES[state.toUpperCase()] || current.stateCode,
           currency: "INR",
         }));
         setPinLookupMessage(
-          `Location found: ${district}, ${state}. Currency set to INR.`,
+          `Location found: ${lookup.city}, ${state}. Currency set to INR.`,
         );
       } catch (error: any) {
         if (error?.name !== "AbortError")
@@ -355,34 +346,17 @@ export default function PlatformBusinessRegistrationPage() {
     const timer = window.setTimeout(async () => {
       try {
         setBranchPinLookupMessage("Looking up branch PIN location...");
-        const response = await fetch(
-          `https://api.postalpincode.in/pincode/${pincode}`,
-          { signal: controller.signal },
-        );
-        const result = await response.json();
-        const office =
-          result?.[0]?.Status === "Success" ? result[0].PostOffice?.[0] : null;
-        if (!office) {
-          setBranchPinLookupMessage(
-            "Branch PIN was not found. Enter the location manually.",
-          );
-          return;
-        }
-        const state = String(office.State || "").trim();
+        const lookup = await lookupIndianPincode(pincode, controller.signal);
+        const state = lookup.state;
         setBranchDraft((current) => ({
           ...current,
           pincode,
-          city: String(
-            office.Block || office.Name || office.District || current.city,
-          ).trim(),
-          district: String(
-            office.District || office.Division || current.district,
-          ).trim(),
+          city: lookup.city || current.city,
           state,
           stateCode: STATE_GST_CODES[state.toUpperCase()] || current.stateCode,
         }));
         setBranchPinLookupMessage(
-          `Branch location found: ${office.District || office.Division || ""}, ${state}.`,
+          `Branch location found: ${lookup.city}, ${state}.`,
         );
       } catch (error: any) {
         if (error?.name !== "AbortError")
@@ -885,6 +859,9 @@ export default function PlatformBusinessRegistrationPage() {
         username: form.username.trim(),
         temporaryPassword: form.temporaryPassword || undefined,
         requirePasswordChange: form.requirePasswordChange,
+        subscriptionType: form.subscriptionType,
+        durationDays: form.subscriptionType === "NONE" ? undefined : Number(form.durationDays),
+        subscriptionStartDate: form.subscriptionStartDate || undefined,
       };
 
       if (editingTenant) {
@@ -1161,7 +1138,7 @@ export default function PlatformBusinessRegistrationPage() {
         typeof document !== "undefined" &&
         createPortal(
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/35 p-3 animate-fade-in sm:p-4"
+            className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center overflow-y-auto overscroll-contain bg-black/35 p-3 animate-fade-in sm:p-4"
             onClick={closeRegistrationModal}
           >
             <div
@@ -1270,6 +1247,12 @@ export default function PlatformBusinessRegistrationPage() {
                             setForm({ ...form, legalName: e.target.value })
                           }
                         />
+                      </div>
+
+                      <div className="macos-card grid grid-cols-1 gap-4 p-4 md:grid-cols-3">
+                        <Select label="Initial access" value={form.subscriptionType} onChange={(e) => setForm({ ...form, subscriptionType: e.target.value as RegistrationForm["subscriptionType"] })} options={[{ value: "NONE", label: "Assign later" }, { value: "TRIAL", label: "Free trial" }, { value: "PAID", label: "Paid subscription" }]} />
+                        {form.subscriptionType !== "NONE" && <Input label="Duration (days)" type="number" min={1} value={form.durationDays} onChange={(e) => setForm({ ...form, durationDays: e.target.value })} />}
+                        {form.subscriptionType !== "NONE" && <CalendarPicker mode="date" label="Start date (optional)" value={form.subscriptionStartDate} onChange={(value) => setForm({ ...form, subscriptionStartDate: value })} className="h-10 text-sm" />}
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

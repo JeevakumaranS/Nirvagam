@@ -121,7 +121,7 @@ export function CommandPalette() {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[15vh] p-4 bg-black/35 animate-in fade-in duration-150"
+      className="fixed inset-0 z-[var(--z-modal)] flex items-start justify-center pt-[15vh] p-4 bg-black/35 animate-in fade-in duration-150 overscroll-contain"
       onClick={() => setIsOpen(false)}
     >
       <div

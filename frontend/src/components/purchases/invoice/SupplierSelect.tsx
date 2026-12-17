@@ -223,7 +223,7 @@ export function SupplierSelect({
               transform: pos.openUp ? 'translateY(-100%)' : undefined,
             }}
             onKeyDown={handleKeyDown}
-            className="fixed z-[9999] rounded-xl border border-border bg-surface shadow-xl overflow-hidden"
+            className="fixed z-[var(--z-popover)] rounded-xl border border-border bg-surface shadow-xl overflow-hidden"
           >
             <div className="flex items-center gap-2 border-b border-border px-3 py-2 bg-surface-secondary/40">
               <Search className="w-4 h-4 shrink-0 text-text-tertiary" />

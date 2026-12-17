@@ -275,7 +275,7 @@ export function SearchableSelect({
               transform: pos.openUp ? 'translateY(-100%)' : undefined,
             }}
             onKeyDown={handleKeyDown}
-            className="fixed z-[9999] rounded-md border border-border bg-surface shadow-xl overflow-hidden"
+            className="fixed z-[var(--z-popover)] rounded-md border border-border bg-surface shadow-xl overflow-hidden"
           >
             <div className="flex items-center gap-1.5 border-b border-border px-2 py-1.5 bg-surface-secondary/40">
               <Search className="w-3.5 h-3.5 shrink-0 text-text-tertiary" />

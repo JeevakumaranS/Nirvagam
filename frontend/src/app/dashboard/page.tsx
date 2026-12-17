@@ -19,8 +19,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
-import { useBranchScope } from "@/lib/branch-context";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, isSubscriptionAccessError } from "@/lib/api";
 import { useDashboardI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -282,6 +281,10 @@ export default function DashboardPage() {
         });
       }
     } catch (err) {
+      if (isSubscriptionAccessError(err)) {
+        setError(null);
+        return;
+      }
       setError(
         err instanceof Error ? err.message : "Could not load dashboard data.",
       );

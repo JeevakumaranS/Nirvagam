@@ -170,6 +170,24 @@ export class SaveBusinessProfileDto {
   @IsOptional()
   planId?: string | null;
 
+  @ApiPropertyOptional({ enum: ['TRIAL', 'PAID', 'NONE'], default: 'NONE' })
+  @IsIn(['TRIAL', 'PAID', 'NONE'])
+  @IsOptional()
+  subscriptionType?: 'TRIAL' | 'PAID' | 'NONE';
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  durationDays?: number;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
+  subscriptionStartDate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  amount?: number;
+
   @ApiPropertyOptional({ description: 'Owner login username (email address)' })
   @IsEmail()
   @IsOptional()

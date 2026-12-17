@@ -287,7 +287,7 @@ export function Sidebar({
         </div>
       </aside>
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden">
+        <div className="fixed inset-0 z-[var(--z-dropdown)] lg:hidden">
           <button
             type="button"
             aria-label="Close navigation"

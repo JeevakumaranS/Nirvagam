@@ -486,6 +486,39 @@ export class AuthService {
     const isHeadOffice = (user.branchAssignments || []).some((ba) =>
       Boolean(ba.branch?.isHeadOffice),
     );
+    const subscription = await this.tenantDb.withPlatform((tx) =>
+      tx.queryOne<{
+        planName: string | null;
+        subscriptionType: string | null;
+        status: string | null;
+        periodStart: string | null;
+        periodEnd: string | null;
+        remainingDays: number;
+      }>(
+        `SELECT COALESCE(s.plan_label, p.name) AS "planName",
+                COALESCE(s.subscription_type, 'NONE') AS "subscriptionType",
+                COALESCE(s.status, 'UNASSIGNED') AS status,
+                s.current_period_start AS "periodStart",
+                s.current_period_end AS "periodEnd",
+                CASE WHEN s.current_period_end IS NULL THEN 0
+                     ELSE GREATEST(0, CEIL(EXTRACT(EPOCH FROM (s.current_period_end - NOW())) / 86400))::int
+                END AS "remainingDays"
+         FROM platform.tenants t
+         LEFT JOIN LATERAL (
+           SELECT * FROM platform.subscriptions candidate
+           WHERE candidate.tenant_id = t.id
+           ORDER BY CASE WHEN candidate.status IN ('ACTIVE', 'TRIALING') THEN 0
+                         WHEN candidate.status = 'SUSPENDED' THEN 1
+                         ELSE 2 END,
+                    candidate.updated_at DESC, candidate.current_period_end DESC NULLS LAST
+           LIMIT 1
+         ) s ON TRUE
+         LEFT JOIN platform.plans p ON p.id = s.plan_id
+         WHERE t.id = $1::uuid
+         LIMIT 1`,
+        [user.tenantId],
+      ),
+    );
     return {
       ...user,
       branchId: user.branchAssignments?.[0]?.branch?.id,
@@ -493,6 +526,14 @@ export class AuthService {
       permissions,
       mustChangePassword: passwordState[0]?.mustChangePassword ?? false,
       platformAdmin: false,
+      subscription: subscription || {
+        planName: null,
+        subscriptionType: 'NONE',
+        status: 'UNASSIGNED',
+        periodStart: null,
+        periodEnd: null,
+        remainingDays: 0,
+      },
     };
   }
 

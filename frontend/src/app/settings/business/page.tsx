@@ -410,6 +410,18 @@ export default function BusinessSettingsPage() {
     setTimeout(() => el.focus(), 120);
   };
 
+  const openCompanyField = (fieldId: string) => {
+    // Company fields are rendered inside the modal. Open it before looking up
+    // the element, otherwise the checklist arrow appears to do nothing.
+    setIsCompanyDetailsOpen(true);
+    window.setTimeout(() => focusField(fieldId), 180);
+  };
+
+  const goToBranch = (branchId: string) => {
+    const row = document.querySelector<HTMLElement>(`[data-branch-id="${branchId}"]`);
+    row?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
   const openBranchEditor = (branch: any) => {
     setEditingBranchId(branch.id);
     setEditingBranchBusinessId(branch.businessId || business?.id);
@@ -557,9 +569,10 @@ export default function BusinessSettingsPage() {
       setSaveAttempted(false);
       toast({
         type: 'success',
-        title: 'Saved',
-        message: 'Changes saved',
+        title: 'Company details saved',
+        message: 'Business information has been updated successfully.',
       });
+      setIsCompanyDetailsOpen(false);
     } catch (err: any) {
       toast({
         type: 'error',
@@ -731,9 +744,13 @@ export default function BusinessSettingsPage() {
                   type="button"
                   onClick={() => {
                     if (item.fieldId) {
-                      focusField(item.fieldId);
-                    } else if (item.branch && canManageBusinessProfile) {
-                      openBranchEditor(item.branch);
+                      openCompanyField(item.fieldId);
+                    } else if (item.branch) {
+                      if (canManageBusinessProfile || canEditAssignedBranch) {
+                        openBranchEditor(item.branch);
+                      } else {
+                        goToBranch(item.branch.id);
+                      }
                     }
                   }}
                   className="w-full min-h-[40px] rounded-lg px-3 py-2 text-left text-[14px] font-medium text-text-primary transition-colors hover:bg-warning/15 focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-background flex items-center justify-between gap-3"
@@ -741,9 +758,9 @@ export default function BusinessSettingsPage() {
                   <span>{item.message}</span>
                   <span className="shrink-0 text-[13px] font-semibold text-accent">
                     {item.branch
-                      ? canManageBusinessProfile
+                      ? canManageBusinessProfile || canEditAssignedBranch
                         ? 'Edit branch'
-                        : 'Branch details'
+                        : 'View branch'
                       : 'Go to field'} →
                   </span>
                 </button>
@@ -1504,6 +1521,7 @@ export default function BusinessSettingsPage() {
                 return (
                   <div
                     key={b.id}
+                    data-branch-id={b.id}
                     className="grid grid-cols-[minmax(0,1.6fr)_84px_minmax(0,1.4fr)_minmax(0,1.2fr)_116px_84px] items-center gap-3 px-6 py-3.5 text-[15px] hover:bg-surface-secondary/25 transition-colors"
                   >
                     <div className="min-w-0">
@@ -1588,7 +1606,7 @@ export default function BusinessSettingsPage() {
               const cityWarn = detectCityMismatchWarning(b.name, b.city);
 
               return (
-                <div key={b.id} className="p-4 space-y-3">
+                <div key={b.id} data-branch-id={b.id} className="p-4 space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <p className="text-[15px] font-semibold text-text-primary">{b.name}</p>

@@ -995,7 +995,7 @@ export default function PosBillingPage() {
         </button>
 
         {mobileCartOpen && (
-          <div className="fixed inset-0 z-50 bg-black/50 flex flex-col justify-end">
+          <div className="fixed inset-0 z-[var(--z-modal)] bg-black/50 flex flex-col justify-end overscroll-contain">
             <div className="h-[85vh] bg-surface rounded-t-2xl p-4 flex flex-col gap-3 shadow-2xl">
               <div className="flex items-center justify-between border-b border-border pb-2">
                 <span className="text-sm font-bold text-text-primary">Current Bill</span>

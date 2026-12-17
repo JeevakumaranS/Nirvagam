@@ -9,9 +9,9 @@
   ],
   "scripts": {
     "build:shared": "npm run build --workspace=@nirvagam/shared",
-    "dev:backend": "npm run build:shared && npm run start:dev --workspace=@nirvagam/backend",
+    "dev:backend": "npm run build:shared && node scripts/start-backend-dev.js",
     "dev:frontend": "npm run build:shared && npm run dev --workspace=@nirvagam/frontend",
-    "dev": "npm run build:shared && concurrently \"npm run start:dev --workspace=@nirvagam/backend\" \"npm run dev --workspace=@nirvagam/frontend\"",
+    "dev": "npm run build:shared && concurrently \"node scripts/start-backend-dev.js\" \"npm run dev --workspace=@nirvagam/frontend\"",
     "build:backend": "npm run build --workspace=@nirvagam/backend",
     "build:frontend": "npm run build --workspace=@nirvagam/frontend",
     "build": "npm run build:shared && npm run build:backend && npm run build:frontend",

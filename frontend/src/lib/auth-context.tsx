@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { apiFetch, getApiBaseUrl } from './api';
+import { apiFetch, isSubscriptionAccessError } from './api';
 import { clearReportDataset } from '../services/reports/live-dataset';
 
 export interface UserSession {
@@ -32,6 +32,15 @@ export interface ActiveBusinessSession {
   branchName: string;
 }
 
+export interface SubscriptionSession {
+  planName?: string | null;
+  subscriptionType: string;
+  status: string;
+  periodStart?: string | null;
+  periodEnd?: string | null;
+  remainingDays: number;
+}
+
 export type TextSizePreference = 'small' | 'medium' | 'large';
 
 const TEXT_SIZE_PX: Record<TextSizePreference, string> = {
@@ -52,6 +61,7 @@ interface AuthContextType {
   user: UserSession | null;
   tenant: TenantSession | null;
   activeBusiness: ActiveBusinessSession | null;
+  subscription: SubscriptionSession | null;
   token: string | null;
   loading: boolean;
   theme: 'light' | 'dark';
@@ -68,17 +78,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserSession | null>(null);
   const [tenant, setTenant] = useState<TenantSession | null>(null);
   const [activeBusiness, setActiveBusiness] = useState<ActiveBusinessSession | null>(null);
+  const [subscription, setSubscription] = useState<SubscriptionSession | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [textSize, setTextSizeState] = useState<TextSizePreference>('medium');
   const [accessChangeNotice, setAccessChangeNotice] = useState(false);
+  const [subscriptionNotice, setSubscriptionNotice] = useState<string | null>(null);
   const accessSignatureRef = useRef<string | null>(null);
 
   const applyTextSize = (size: TextSizePreference) => {
     setTextSizeState(size);
     document.documentElement.style.setProperty('--text-size-root', TEXT_SIZE_PX[size]);
   };
+
+  useEffect(() => {
+    const handleSubscriptionBlocked = (event: Event) => {
+      const message = (event as CustomEvent<{ message?: string }>).detail?.message;
+      const notice = /suspended|paused/i.test(message || '')
+        ? 'Your organization’s subscription is currently paused. Please contact your platform administrator to resume access.'
+        : /expired|validity/i.test(message || '')
+          ? 'Your organization’s subscription has expired. Please contact your platform administrator to renew access.'
+          : 'Your organization does not have an active trial or paid subscription. Please contact your platform administrator to activate access.';
+      setSubscriptionNotice(
+        notice,
+      );
+    };
+    window.addEventListener('nirvagam:subscription-blocked', handleSubscriptionBlocked);
+    return () => window.removeEventListener('nirvagam:subscription-blocked', handleSubscriptionBlocked);
+  }, []);
 
   useEffect(() => {
     // Check saved theme
@@ -128,6 +156,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ) as TextSizePreference | null;
       if (perUserSize && TEXT_SIZE_PX[perUserSize]) applyTextSize(perUserSize);
       setTenant(profile.tenant || null);
+      setSubscription(profile.subscription || null);
       if (profile.branchAssignments?.[0]?.branch) {
         const b = profile.branchAssignments[0].branch;
         setActiveBusiness({
@@ -181,7 +210,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         void refreshProfile().catch(() => {});
       }, 10000);
       refreshProfile()
-        .catch(() => {
+        .catch((error: any) => {
+          if (isSubscriptionAccessError(error)) {
+            return;
+          }
           localStorage.removeItem('nirvagam_access_token');
           localStorage.removeItem('nirvagam_refresh_token');
           setToken(null);
@@ -232,6 +264,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAccessChangeNotice(false);
     setTenant(data.tenant);
     setActiveBusiness(data.activeBusiness);
+    setSubscription(data.subscription || null);
     return data;
   };
 
@@ -243,8 +276,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
     setTenant(null);
     setActiveBusiness(null);
+    setSubscription(null);
     accessSignatureRef.current = null;
     setAccessChangeNotice(false);
+    setSubscriptionNotice(null);
     window.location.href = '/login';
   };
 
@@ -254,6 +289,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         tenant,
         activeBusiness,
+        subscription,
         token,
         loading,
         theme,
@@ -279,6 +315,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             >
               Log in again
             </button>
+          </div>
+        </div>
+      )}
+      {subscriptionNotice && (
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-[2px]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="subscription-access-title"
+            className="w-full max-w-[460px] overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl"
+          >
+            <div className="border-b border-border bg-surface-secondary/60 px-6 py-5 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-warning/15 text-warning">
+                <span className="text-xl font-semibold">!</span>
+              </div>
+              <h2 id="subscription-access-title" className="mt-3 text-lg font-semibold text-text-primary">
+                Workspace access unavailable
+              </h2>
+            </div>
+            <div className="px-6 py-5 text-center">
+              <p className="text-sm leading-6 text-text-secondary">
+                Access to this workspace is currently unavailable.
+              </p>
+              <p className="mt-2 text-sm leading-6 text-text-secondary">{subscriptionNotice}</p>
+              <p className="mt-2 text-xs leading-5 text-text-tertiary">
+                After the administrator updates access, sign in again to continue.
+              </p>
+              <button
+                type="button"
+                onClick={logout}
+                className="mt-6 min-h-10 rounded-lg bg-accent px-5 text-sm font-semibold text-white shadow-sm transition hover:opacity-90"
+              >
+                Return to sign in
+              </button>
+            </div>
           </div>
         </div>
       )}
