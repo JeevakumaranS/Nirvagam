@@ -147,7 +147,7 @@ export function Topbar({
   onToggleSidebar?: () => void;
 }) {
   const router = useRouter();
-  const { user, activeBusiness, subscription, theme, toggleTheme, textSize, setTextSize, logout } = useAuth();
+  const { user, subscription, theme, toggleTheme, textSize, setTextSize, logout } = useAuth();
   const {
     isHeadOffice,
     selectedBranchId,

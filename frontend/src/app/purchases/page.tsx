@@ -32,8 +32,6 @@ import {
   Printer,
   ArrowRight,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   MoreVertical,
   XCircle,
   Send,

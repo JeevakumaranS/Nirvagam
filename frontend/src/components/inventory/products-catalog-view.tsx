@@ -14,7 +14,6 @@ import {
   ArrowUp,
   ArrowUpDown,
   ChevronDown,
-  ChevronRight,
   Layers,
   LayoutGrid,
   Loader2,
@@ -40,7 +39,6 @@ import {
   getStockStatusLabel,
   getVariantStockStatus,
   isZeroGstRate,
-  normalizeUnitLabel,
 } from "./inventory-table-utils";
 import {
   GstCell,

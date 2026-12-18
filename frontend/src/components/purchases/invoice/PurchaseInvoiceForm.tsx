@@ -20,7 +20,6 @@ import {
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { generateUuidV7 } from '@/lib/uuidv7';
-import { formatSupplierDisplayName } from '@/lib/formatters';
 import { Button } from '@/components/ui/button';
 import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { Input } from '@/components/ui/input';

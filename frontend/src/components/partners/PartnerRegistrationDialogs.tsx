@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Plus } from "lucide-react";
 import { INDIAN_STATES } from "@/lib/indian-states";
 import { validatePincodeForState } from "@/lib/indian-validation";
 import { Button } from "@/components/ui/button";

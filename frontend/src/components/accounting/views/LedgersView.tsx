@@ -5,7 +5,6 @@ import { AccountingState } from '@/services/accounting/accounting.service';
 import { loadLedger } from '@/services/accounting/accounting-api';
 import { AccountSelect } from '../AccountSelect';
 import { LedgerTable } from '../LedgerTable';
-import { Input } from '@/components/ui/input';
 import { CalendarPicker } from '@/components/ui/calendar-picker';
 
 export type LedgerMode = 'GENERAL' | 'CASH_BOOK' | 'BANK_BOOK' | 'CUSTOMER' | 'SUPPLIER';

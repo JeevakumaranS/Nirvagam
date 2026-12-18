@@ -14,7 +14,6 @@ import {
   BookOpen,
   PieChart,
   Users,
-  Settings,
   Moon,
   Sun,
   ShieldCheck,

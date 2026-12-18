@@ -9,8 +9,6 @@ import { Button } from "@/components/ui/button";
 import { DataTablePagination } from "@/components/ui/DataTablePagination";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { SegmentedControl } from "@/components/ui/segmented-control";
-import { Collapse } from "@/components/ui/collapse";
 import { VariantBuilder } from "@/components/inventory/product-variant-builder";
 import { Modal } from "@/components/ui/modal";
 import { Badge } from "@/components/ui/badge";
@@ -30,13 +28,11 @@ import { useAuth } from "@/lib/auth-context";
 import {
   AlertTriangle,
   Boxes,
-  ClipboardList,
   Layers,
   Package,
   PackageX,
   Plus,
   RefreshCw,
-  Upload,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ImportExportActions } from "@/components/import-export/import-export-actions";
