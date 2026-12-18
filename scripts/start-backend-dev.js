@@ -5,10 +5,12 @@ const port = Number(process.env.PORT || 4000);
 const host = '127.0.0.1';
 
 function startBackend() {
-  const child = spawn('npm', ['run', 'start:dev', '--workspace=@nirvagam/backend'], {
+  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const child = spawn(npmCmd, ['run', 'start:dev', '--workspace=@nirvagam/backend'], {
     cwd: process.cwd(),
     stdio: 'inherit',
     env: process.env,
+    shell: process.platform === 'win32',
   });
 
   child.on('exit', (code, signal) => {

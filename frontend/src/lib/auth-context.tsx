@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { apiFetch, isSubscriptionAccessError } from './api';
+import { apiFetch, getApiBaseUrl, isSubscriptionAccessError } from './api';
 import { clearReportDataset } from '../services/reports/live-dataset';
 
 export interface UserSession {

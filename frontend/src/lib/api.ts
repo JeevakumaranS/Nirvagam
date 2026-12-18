@@ -1,4 +1,4 @@
-import { emitDataMutation } from '../hooks/useAutoRefresh';
+import { BRANCH_CHANGED_EVENT, emitDataMutation } from '../hooks/useAutoRefresh';
 
 export function getApiBaseUrl(): string {
   if (process.env.NEXT_PUBLIC_API_URL) {

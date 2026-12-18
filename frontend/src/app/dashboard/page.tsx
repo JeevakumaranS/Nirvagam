@@ -19,6 +19,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { useBranchScope } from "@/lib/branch-context";
 import { apiFetch, isSubscriptionAccessError } from "@/lib/api";
 import { useDashboardI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";

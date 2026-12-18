@@ -20,6 +20,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
+  Search,
   Sun,
   Wallet,
 } from 'lucide-react';
@@ -147,7 +148,6 @@ export function Topbar({
 }) {
   const router = useRouter();
   const { user, activeBusiness, subscription, theme, toggleTheme, textSize, setTextSize, logout } = useAuth();
-  const { user, theme, toggleTheme, textSize, setTextSize, logout } = useAuth();
   const {
     isHeadOffice,
     selectedBranchId,
@@ -350,7 +350,6 @@ export function Topbar({
       <TopbarBreadcrumbContent />
 
       <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-3">
-      <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
         <BranchScopeSelector />
         <button
           onClick={() => {
@@ -359,7 +358,7 @@ export function Topbar({
           className="hidden lg:flex items-center gap-2.5 h-7 px-3 text-xs text-text-secondary bg-black/5 dark:bg-white/5 hover:bg-black/8 dark:hover:bg-white/10 rounded-full border border-border/60 hover:border-border transition-all duration-150 active:scale-[0.98]"
         >
           <Search className="w-3.5 h-3.5 text-text-tertiary stroke-[1.5]" />
-          <span className="text-text-tertiary">{t('quickSearch')}</span>
+          <span className="text-text-tertiary">Quick search...</span>
           <kbd className="text-[0.625rem] bg-background/80 px-1.5 py-0.5 rounded border border-border/80 text-text-secondary font-mono tracking-tight shadow-sm">
             ⌘K
           </kbd>
