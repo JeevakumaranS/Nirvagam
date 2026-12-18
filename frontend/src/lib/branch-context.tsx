@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { apiFetch, setApiBranchScope } from "./api";
 import { useAuth } from "./auth-context";
 
@@ -47,10 +47,11 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
   const [loadingBranches, setLoadingBranches] = useState(false);
   const [selectedBranchId, setSelectedBranchState] = useState<string>("ALL");
 
-  const storageKey = user?.id ? `${STORAGE_KEY_PREFIX}${user.id}` : null;
+  const userId = user?.id || null;
+  const storageKey = userId ? `${STORAGE_KEY_PREFIX}${userId}` : null;
 
   const refreshBranches = useCallback(async () => {
-    if (!user || !isHeadOffice) {
+    if (!userId || !isHeadOffice) {
       setBranches([]);
       return;
     }
@@ -70,15 +71,15 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
         }));
       setBranches(realBranches);
     } catch {
-      setBranches([]);
+      // Preserve existing branches on transient/rate-limit errors so selection does not snap back to ALL
     } finally {
       setLoadingBranches(false);
     }
-  }, [user, isHeadOffice]);
+  }, [userId, isHeadOffice]);
 
-  // Restore saved branch for HO or lock to assigned branch for branch users
-  useEffect(() => {
-    if (!user) {
+  // Restore saved branch for HO or lock to assigned branch for branch users before child effects fetch
+  useLayoutEffect(() => {
+    if (!userId) {
       setSelectedBranchState("ALL");
       setApiBranchScope(null);
       return;
@@ -99,7 +100,7 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
     }
     setSelectedBranchState(saved);
     setApiBranchScope(saved);
-  }, [user, isHeadOffice, lockedBranchId, storageKey]);
+  }, [userId, isHeadOffice, lockedBranchId, storageKey]);
 
   useEffect(() => {
     void refreshBranches();
@@ -107,7 +108,7 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
 
   // Validate selected branch when branch list loads; fall back to ALL if deleted/deactivated/HO
   useEffect(() => {
-    if (!isHeadOffice || branches.length === 0) return;
+    if (!isHeadOffice || loadingBranches || branches.length === 0) return;
     if (selectedBranchId !== "ALL" && !branches.some((b) => b.id === selectedBranchId)) {
       setSelectedBranchState("ALL");
       setApiBranchScope("ALL");
@@ -119,13 +120,15 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
         }
       }
     }
-  }, [isHeadOffice, branches, selectedBranchId, storageKey]);
+  }, [isHeadOffice, loadingBranches, branches, selectedBranchId, storageKey]);
 
   const setSelectedBranchId = useCallback(
     (nextId: string) => {
       if (!isHeadOffice) return;
       const valid =
-        nextId === "ALL" || branches.some((b) => b.id === nextId) ? nextId : "ALL";
+        nextId === "ALL" || branches.length === 0 || branches.some((b) => b.id === nextId)
+          ? nextId
+          : "ALL";
       setSelectedBranchState(valid);
       if (storageKey && typeof window !== "undefined") {
         try {

@@ -45,7 +45,7 @@ export class SalesController {
     const branchId = scope.hasNoBranchAccess
       ? '00000000-0000-0000-0000-000000000000'
       : scope.isHeadOffice
-        ? query.branchId || undefined
+        ? scope.allowedBranchIds[0] || undefined
         : scope.activeBranchId;
     return this.salesService.findAll(user.businessId, branchId, query);
   }
@@ -57,7 +57,7 @@ export class SalesController {
     const branchId = scope.hasNoBranchAccess
       ? '00000000-0000-0000-0000-000000000000'
       : scope.isHeadOffice
-        ? query.branchId || undefined
+        ? scope.allowedBranchIds[0] || undefined
         : scope.activeBranchId;
     return this.salesService.findAll(user.businessId, branchId, {
       ...query,
@@ -73,7 +73,7 @@ export class SalesController {
     const branchId = scope.hasNoBranchAccess
       ? '00000000-0000-0000-0000-000000000000'
       : scope.isHeadOffice
-        ? undefined
+        ? scope.allowedBranchIds[0] || undefined
         : scope.activeBranchId;
     return this.salesService.findOne(id, user.businessId, branchId);
   }

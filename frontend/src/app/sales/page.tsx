@@ -65,6 +65,7 @@ import {
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/lib/auth-context";
+import { useBranchScope } from "@/lib/branch-context";
 import {
   INDIAN_STATES,
   amountInWordsINR,
@@ -213,6 +214,7 @@ export default function SalesPage() {
   const router = useRouter();
   const { t } = useI18n();
   const { user } = useAuth();
+  const { selectedBranchId } = useBranchScope();
   const isSalesAdmin = Boolean(user?.roles?.some((role) => ["SUPER_ADMIN", "BUSINESS_OWNER", "BUSINESS_ADMIN"].includes(role)));
   const canCreateSales = isSalesAdmin || Boolean(user?.permissions?.includes("sales:document_create"));
   const canEditSales = isSalesAdmin || Boolean(user?.permissions?.includes("sales:document_edit"));
@@ -525,9 +527,15 @@ export default function SalesPage() {
       if (err?.name === "AbortError") return;
       toast({ type: "error", title: "Error", message: err.message });
     } finally {
-      setLoading(false);
+      if (invoicesAbortRef.current === controller) {
+        setLoading(false);
+      }
     }
-  }, [debouncedSearch, page, pageSize, docTypeFilter, toast]);
+  }, [debouncedSearch, page, pageSize, docTypeFilter, selectedBranchId, toast]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [selectedBranchId]);
 
   useEffect(() => {
     void loadData();
