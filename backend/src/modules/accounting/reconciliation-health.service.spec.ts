@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/tenant-client';
 import { AccountingService } from './accounting.service';
 
 const money = (value: number) => new Prisma.Decimal(value.toFixed(2));

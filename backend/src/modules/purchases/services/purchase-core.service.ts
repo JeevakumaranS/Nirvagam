@@ -459,7 +459,7 @@ export class PurchaseCoreService {
       unitCost: number;
       costingMethod: 'WAC' | 'FIFO';
       blockOnInsufficient: boolean;
-      movementType: 'RETURN_OUT_DEBIT_NOTE' | 'ADJUSTMENT_SUB';
+      movementType: 'RETURN_OUT_DEBIT_NOTE' | 'MANUAL_OUT';
       referenceId: string;
       referenceDocumentType: string;
       idempotencyKey: string;

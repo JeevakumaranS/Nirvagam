@@ -4,6 +4,7 @@ import { TenantDatabaseService } from '../../tenancy/tenant-database.service';
 import { TenantCacheService } from '../../tenancy/tenant-cache.service';
 import { TenantContextStorage } from '../../tenancy/tenant-context.storage';
 import { TenantContext } from '../../tenancy/tenancy.types';
+import { safeCreateTestSchema, safeDropTestSchema } from '../../tenancy/tests/test-schema-guard';
 
 describe('Customization Layer: Security, Invariants & DDL Isolation', () => {
   let tenantDb: TenantDatabaseService;
@@ -13,7 +14,7 @@ describe('Customization Layer: Security, Invariants & DDL Isolation', () => {
 
   const tenantA: TenantContext = {
     tenantId: 'cust-tenant-a-1111',
-    schemaName: 't_ca1111111111',
+    schemaName: 't_test_cust_a_1111',
     slug: 'cust-tenant-a',
     displayName: 'Customization Tenant A',
     status: 'active',
@@ -24,7 +25,7 @@ describe('Customization Layer: Security, Invariants & DDL Isolation', () => {
 
   const tenantB: TenantContext = {
     tenantId: 'cust-tenant-b-2222',
-    schemaName: 't_cb2222222222',
+    schemaName: 't_test_cust_b_2222',
     slug: 'cust-tenant-b',
     displayName: 'Customization Tenant B',
     status: 'active',
@@ -47,7 +48,7 @@ describe('Customization Layer: Security, Invariants & DDL Isolation', () => {
 
     // Create test schemas with required metadata tables
     for (const t of [tenantA, tenantB]) {
-      await pool.query(`CREATE SCHEMA IF NOT EXISTS "${t.schemaName}";`);
+      await safeCreateTestSchema(pool, t.schemaName);
       await pool.query(`
         SET search_path TO "${t.schemaName}", public;
         CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -157,8 +158,8 @@ describe('Customization Layer: Security, Invariants & DDL Isolation', () => {
 
   afterAll(async () => {
     const pool = tenantDb.getPool();
-    await pool.query(`DROP SCHEMA IF EXISTS "${tenantA.schemaName}" CASCADE;`);
-    await pool.query(`DROP SCHEMA IF EXISTS "${tenantB.schemaName}" CASCADE;`);
+    await safeDropTestSchema(pool, tenantA.schemaName);
+    await safeDropTestSchema(pool, tenantB.schemaName);
     await tenantDb.onModuleDestroy();
   });
 

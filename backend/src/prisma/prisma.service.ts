@@ -1,7 +1,13 @@
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient } from '@prisma/tenant-client';
 import { TenantContextStorage } from '../tenancy/tenant-context.storage';
 import { validateSchemaName } from '../tenancy/tenant-database.service';
+
+const MAX_TENANT_CLIENTS = Math.max(
+  5,
+  parseInt(process.env.TENANT_CLIENT_CACHE_MAX || '50', 10) || 50,
+);
+const DEFAULT_TENANT_CONNECTION_LIMIT = process.env.TENANT_CONNECTION_LIMIT || '3';
 
 const BRANCH_SCOPED_MODELS = new Set([
   'Product',
@@ -104,6 +110,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     validateSchemaName(schemaName);
     const existing = this.tenantClients.get(schemaName);
     if (existing) {
+      // Refresh LRU order (delete + re-insert moves key to most-recently-used)
+      this.tenantClients.delete(schemaName);
+      this.tenantClients.set(schemaName, existing);
       return existing;
     }
 
@@ -113,6 +122,12 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     }
     const tenantUrl = new URL(connectionString);
     tenantUrl.searchParams.set('schema', schemaName);
+    if (!tenantUrl.searchParams.has('connection_limit')) {
+      tenantUrl.searchParams.set('connection_limit', DEFAULT_TENANT_CONNECTION_LIMIT);
+    }
+    if (process.env.USE_PGBOUNCER === 'true' && !tenantUrl.searchParams.has('pgbouncer')) {
+      tenantUrl.searchParams.set('pgbouncer', 'true');
+    }
 
     const baseClient = new PrismaClient({
       datasources: { db: { url: tenantUrl.toString() } },
@@ -156,6 +171,18 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       },
     }) as unknown as PrismaClient;
 
+    if (this.tenantClients.size >= MAX_TENANT_CLIENTS) {
+      const oldestKey = this.tenantClients.keys().next().value;
+      if (oldestKey) {
+        const evicted = this.tenantClients.get(oldestKey);
+        this.tenantClients.delete(oldestKey);
+        if (evicted && typeof (evicted as any).$disconnect === 'function') {
+          void (evicted as any).$disconnect().catch((err: unknown) => {
+            this.logger.warn(`Failed disconnecting evicted client for ${oldestKey}: ${String(err)}`);
+          });
+        }
+      }
+    }
     this.tenantClients.set(schemaName, extendedClient);
     return extendedClient;
   }

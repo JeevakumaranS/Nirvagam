@@ -1203,7 +1203,7 @@ export class PurchaseProcurementService {
               unitCost: Number(item.landedCost || item.unitCost || 0),
               costingMethod: settings.costingMethod,
               blockOnInsufficient: true,
-              movementType: 'ADJUSTMENT_SUB',
+              movementType: 'MANUAL_OUT',
               referenceId: grn.id,
               referenceDocumentType: 'GRN_CANCEL',
               idempotencyKey: `GRN:${grn.id}:${item.id}:CANCEL`,

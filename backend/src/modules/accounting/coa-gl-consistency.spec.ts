@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/tenant-client';
 import { AccountingService } from './accounting.service';
 
 describe('AccountingService COA / GL / Trial Balance / Health Check consistency', () => {

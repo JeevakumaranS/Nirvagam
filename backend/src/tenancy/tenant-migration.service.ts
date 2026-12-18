@@ -1,6 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { execFileSync } from 'child_process';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 import { TenantDatabaseService, quoteIdent, validateSchemaName } from './tenant-database.service';
-import { ENSURE_JOURNAL_ENTRY_STATUS_SQL, getTenantSchemaMigrations } from './tenant-schema-migrations';
+import { buildDirectTenantDatabaseUrl } from './tenant-provisioning.service';
 
 export interface MigrationFile {
   version: number;
@@ -35,18 +39,34 @@ export class TenantMigrationService {
   constructor(private readonly tenantDb: TenantDatabaseService) {}
 
   getTenantMigrationFiles(): MigrationFile[] {
-    return getTenantSchemaMigrations().map((migration) => ({
-      ...migration,
-      filePath: '',
-    }));
+    const migrationsDir = path.resolve(__dirname, '../../prisma/tenant/migrations');
+    if (!fs.existsSync(migrationsDir)) return [];
+    const names = fs
+      .readdirSync(migrationsDir)
+      .filter((name) => /^\d+_.+$/.test(name) && fs.statSync(path.join(migrationsDir, name)).isDirectory())
+      .sort();
+
+    return names.map((name, idx) => {
+      const filePath = path.join(migrationsDir, name, 'migration.sql');
+      const sql = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '';
+      return {
+        version: idx + 1,
+        name,
+        filePath,
+        checksum: crypto.createHash('sha256').update(sql).digest('hex'),
+        sql,
+      };
+    });
   }
 
-  async runTenantMigrations(options: {
-    tenantId?: string;
-    concurrency?: number;
-    dryRun?: boolean;
-  } = {}): Promise<MigrationSummaryReport> {
-    const { tenantId, concurrency = 5, dryRun = false } = options;
+  async runTenantMigrations(
+    options: {
+      tenantId?: string;
+      concurrency?: number;
+      dryRun?: boolean;
+    } = {},
+  ): Promise<MigrationSummaryReport> {
+    const { tenantId, concurrency = 1, dryRun = false } = options;
     const migrations = this.getTenantMigrationFiles();
     const tenants = await this.tenantDb.withPlatform((tx) =>
       tx.query<any>(
@@ -58,28 +78,31 @@ export class TenantMigrationService {
              FROM platform.tenants
              WHERE status IN ('active', 'suspended')
              ORDER BY created_at ASC;`,
-        tenantId ? [tenantId] : undefined
-      )
+        tenantId ? [tenantId] : undefined,
+      ),
     );
 
     const results: TenantMigrationResult[] = [];
     let index = 0;
     const workerCount = Math.min(Math.max(1, concurrency), tenants.length || 1);
-    await Promise.all(Array.from({ length: workerCount }, async () => {
-      while (index < tenants.length) {
-        const tenant = tenants[index++];
-        results.push(await this.migrateSingleTenant(tenant, migrations, dryRun));
-      }
-    }));
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (index < tenants.length) {
+          const tenant = tenants[index++];
+          results.push(await this.migrateSingleTenant(tenant, migrations, dryRun));
+        }
+      }),
+    );
 
     return {
       totalTenants: tenants.length,
-      migratedCount: results.filter((result) =>
-        result.status === 'SUCCESS' && result.appliedVersions.length > 0
+      migratedCount: results.filter(
+        (result) => result.status === 'SUCCESS' && result.appliedVersions.length > 0,
       ).length,
-      skippedCount: results.filter((result) =>
-        result.status === 'SKIPPED' ||
-        (result.status === 'SUCCESS' && result.appliedVersions.length === 0)
+      skippedCount: results.filter(
+        (result) =>
+          result.status === 'SKIPPED' ||
+          (result.status === 'SUCCESS' && result.appliedVersions.length === 0),
       ).length,
       failedCount: results.filter((result) => result.status === 'FAILED').length,
       results,
@@ -89,58 +112,31 @@ export class TenantMigrationService {
   private async migrateSingleTenant(
     tenant: any,
     migrations: MigrationFile[],
-    dryRun: boolean
+    dryRun: boolean,
   ): Promise<TenantMigrationResult> {
     const startTime = Date.now();
     const client = await this.tenantDb.getPool().connect();
 
     try {
       validateSchemaName(tenant.schema_name);
-      await client.query('BEGIN;');
-      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1));`, [`tenant_migration_${tenant.id}`]);
-      if (!dryRun) {
-        await client.query(`CREATE SCHEMA IF NOT EXISTS ${quoteIdent(tenant.schema_name)};`);
-      }
-      await client.query(`SET LOCAL search_path TO ${quoteIdent(tenant.schema_name)};`);
-      if (!dryRun) {
-        // Repair/preflight the shared enum before applying any migration that
-        // references it. This also fixes tenants created before the guard was added.
-        await client.query(ENSURE_JOURNAL_ENTRY_STATUS_SQL);
-      }
-
-      if (!dryRun) {
-        await client.query(`
-          CREATE TABLE IF NOT EXISTS tenant_prisma_migrations (
-            name TEXT PRIMARY KEY,
-            checksum CHAR(64) NOT NULL,
-            applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-          );
-        `);
-      }
-
-      const trackerExists = !dryRun || (
+      const trackerExists = (
         await client.query<{ exists: boolean }>(
           `SELECT to_regclass($1) IS NOT NULL AS exists;`,
-          [`${tenant.schema_name}.tenant_prisma_migrations`]
+          [`${tenant.schema_name}._prisma_migrations`],
         )
-      ).rows[0].exists;
-      const appliedRows = trackerExists
-        ? (await client.query<{ name: string; checksum: string }>(
-            `SELECT name, checksum FROM tenant_prisma_migrations;`
-          )).rows
-        : [];
-      const applied = new Map(appliedRows.map((row) => [row.name, row.checksum.trim()]));
+      ).rows[0]?.exists;
 
-      for (const migration of migrations) {
-        const checksum = applied.get(migration.name);
-        if (checksum && checksum !== migration.checksum) {
-          throw new Error(`Checksum mismatch for tenant migration ${migration.name}`);
-        }
-      }
-      const pending = migrations.filter((migration) => !applied.has(migration.name));
+      const appliedRows = trackerExists
+        ? (
+            await client.query<{ migration_name: string }>(
+              `SELECT migration_name FROM ${quoteIdent(tenant.schema_name)}."_prisma_migrations" WHERE finished_at IS NOT NULL;`,
+            )
+          ).rows
+        : [];
+      const applied = new Set(appliedRows.map((r) => r.migration_name));
+      const pending = migrations.filter((m) => !applied.has(m.name));
 
       if (pending.length === 0) {
-        await client.query('COMMIT;');
         return {
           tenantId: tenant.id,
           slug: tenant.slug,
@@ -151,53 +147,35 @@ export class TenantMigrationService {
         };
       }
 
-      for (const migration of pending) {
-        if (!dryRun) {
-          const migrationStart = Date.now();
-          await client.query(migration.sql);
-          await client.query(
-            `INSERT INTO tenant_prisma_migrations (name, checksum) VALUES ($1, $2);`,
-            [migration.name, migration.checksum]
-          );
-          await client.query(
-            `INSERT INTO platform.tenant_migrations_registry (
-              tenant_id, version, status, started_at, finished_at, checksum, duration_ms
-            ) VALUES ($1, $2, 'SUCCESS', NOW(), NOW(), $3, $4);`,
-            [tenant.id, migration.version, migration.checksum, Date.now() - migrationStart]
-          );
-        }
-      }
-
       if (!dryRun) {
-        await client.query(
-          `UPDATE platform.tenants SET schema_version = $1, updated_at = NOW() WHERE id = $2;`,
-          [migrations.length, tenant.id]
+        const directUrl = buildDirectTenantDatabaseUrl(tenant.schema_name);
+        const schemaPath = path.resolve(__dirname, '../../prisma/tenant/schema.prisma');
+        const backendDir = path.resolve(__dirname, '../..');
+        const prismaCmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+        execFileSync(prismaCmd, ['prisma', 'migrate', 'deploy', '--schema', schemaPath], {
+          cwd: backendDir,
+          env: { ...process.env, DATABASE_URL: directUrl },
+          stdio: 'pipe',
+          shell: process.platform === 'win32',
+        });
+
+        await this.tenantDb.withPlatform((tx) =>
+          tx.execute(
+            `UPDATE platform.tenants SET schema_version = $1, updated_at = NOW() WHERE id = $2::uuid;`,
+            [migrations.length, tenant.id],
+          ),
         );
       }
-      await client.query('COMMIT;');
 
       return {
         tenantId: tenant.id,
         slug: tenant.slug,
         schemaName: tenant.schema_name,
-        appliedVersions: pending.map((migration) => migration.version),
+        appliedVersions: pending.map((m) => m.version),
         status: 'SUCCESS',
         durationMs: Date.now() - startTime,
       };
     } catch (error: any) {
-      await client.query('ROLLBACK;');
-      try {
-        await this.tenantDb.withPlatform((tx) =>
-          tx.execute(
-            `INSERT INTO platform.tenant_migrations_registry (
-              tenant_id, version, status, error, finished_at
-            ) VALUES ($1, $2, 'FAILED', $3, NOW());`,
-            [tenant.id, tenant.schema_version + 1, error.message]
-          )
-        );
-      } catch (logError) {
-        this.logger.error('Failed to log tenant migration failure', logError);
-      }
       return {
         tenantId: tenant.id,
         slug: tenant.slug,
@@ -219,7 +197,7 @@ export class TenantMigrationService {
          FROM platform.tenants
          WHERE status IN ('active', 'suspended')
          GROUP BY schema_version
-         ORDER BY schema_version DESC;`
+         ORDER BY schema_version DESC;`,
       );
       const recentFailures = await tx.query<any>(
         `SELECT r.tenant_id, t.slug, t.schema_name, r.version, r.error, r.finished_at
@@ -227,7 +205,7 @@ export class TenantMigrationService {
          JOIN platform.tenants t ON t.id = r.tenant_id
          WHERE r.status = 'FAILED'
          ORDER BY r.finished_at DESC
-         LIMIT 20;`
+         LIMIT 20;`,
       );
       return { versionDistribution: versionStats, recentFailures };
     });

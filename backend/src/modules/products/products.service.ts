@@ -7,7 +7,7 @@ import {
   ForbiddenException,
   Optional,
 } from "@nestjs/common";
-import { Prisma, StockMovementType } from "@prisma/client";
+import { Prisma, StockMovementType } from "@prisma/tenant-client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AccountingService } from "../accounting/accounting.service";
 import { CreateProductDto } from "./dto/create-product.dto";
@@ -876,7 +876,7 @@ export class ProductsService {
             data: {
               branchId: targetBranchId,
               variantId: standardVariant.id,
-              type: StockMovementType.ADJUSTMENT_ADD,
+              type: StockMovementType.MANUAL_IN,
               quantity: openingQty,
               unitCost: purchasePrice,
               totalCost: openingQty * purchasePrice,
@@ -934,7 +934,7 @@ export class ProductsService {
 
   async getCategories(businessId: string) {
     return this.prisma.category.findMany({
-      where: { businessId, isActive: true },
+      where: { businessId },
       orderBy: { name: "asc" },
     });
   }
@@ -946,8 +946,18 @@ export class ProductsService {
       where: { businessId, name: { equals: name, mode: "insensitive" } },
     });
     if (existing) throw new ConflictException("A category with this name already exists");
+    const baseSlug = name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "category";
+    let slug = baseSlug;
+    let suffix = 1;
+    while (await this.prisma.category.findFirst({ where: { businessId, slug }, select: { id: true } })) {
+      suffix += 1;
+      slug = `${baseSlug}-${suffix}`;
+    }
     return this.prisma.category.create({
-      data: { businessId, name },
+      data: { businessId, name, slug },
     });
   }
 

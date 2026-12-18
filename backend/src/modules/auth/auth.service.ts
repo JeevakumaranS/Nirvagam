@@ -134,7 +134,6 @@ export class AuthService {
     const user = await tenantPrisma.user.findUnique({
       where: { email },
       include: {
-        tenant: true,
         userRoles: {
           include: {
             role: {
@@ -164,10 +163,6 @@ export class AuthService {
     const isPasswordValid = await bcrypt.compare(dto.password, user.passwordHash);
     if (!isPasswordValid) {
       throw new UnauthorizedException('Invalid email or password');
-    }
-
-    if (user.tenant.status === TenantStatus.SUSPENDED) {
-      throw new UnauthorizedException('Organization account has been suspended. Please contact platform support.');
     }
 
     const roles = user.userRoles.map((ur) => ur.role.name);
@@ -222,10 +217,10 @@ export class AuthService {
         mustChangePassword: passwordState[0]?.mustChangePassword ?? false,
       },
       tenant: {
-        id: user.tenant.id,
-        slug: user.tenant.slug,
-        name: user.tenant.name,
-        status: user.tenant.status,
+        id: tenantRecord.id,
+        slug: tenantRecord.slug,
+        name: tenantRecord.display_name,
+        status: tenantRecord.status,
       },
       activeBusiness: primaryBranch ? {
         id: primaryBranch.business.id,
@@ -431,9 +426,6 @@ export class AuthService {
         avatarUrl: true,
         tenantId: true,
         createdAt: true,
-        tenant: {
-          select: { id: true, name: true, slug: true, status: true },
-        },
         userRoles: {
           select: {
             role: {
@@ -485,8 +477,12 @@ export class AuthService {
     const isHeadOffice = (user.branchAssignments || []).some((ba) =>
       Boolean(ba.branch?.isHeadOffice),
     );
-    const subscription = await this.tenantDb.withPlatform((tx) =>
+    const platformInfo = await this.tenantDb.withPlatform((tx) =>
       tx.queryOne<{
+        tenantId: string;
+        tenantSlug: string;
+        tenantName: string;
+        tenantStatus: string;
         planName: string | null;
         subscriptionType: string | null;
         status: string | null;
@@ -494,7 +490,11 @@ export class AuthService {
         periodEnd: string | null;
         remainingDays: number;
       }>(
-        `SELECT COALESCE(s.plan_label, p.name) AS "planName",
+        `SELECT t.id AS "tenantId",
+                t.slug AS "tenantSlug",
+                t.display_name AS "tenantName",
+                t.status AS "tenantStatus",
+                COALESCE(s.plan_label, p.name) AS "planName",
                 COALESCE(s.subscription_type, 'NONE') AS "subscriptionType",
                 COALESCE(s.status, 'UNASSIGNED') AS status,
                 s.current_period_start AS "periodStart",
@@ -518,8 +518,26 @@ export class AuthService {
         [user.tenantId],
       ),
     );
+    const subscription = platformInfo
+      ? {
+          planName: platformInfo.planName,
+          subscriptionType: platformInfo.subscriptionType,
+          status: platformInfo.status,
+          periodStart: platformInfo.periodStart,
+          periodEnd: platformInfo.periodEnd,
+          remainingDays: platformInfo.remainingDays,
+        }
+      : null;
     return {
       ...user,
+      tenant: platformInfo
+        ? {
+            id: platformInfo.tenantId,
+            slug: platformInfo.tenantSlug,
+            name: platformInfo.tenantName,
+            status: platformInfo.tenantStatus,
+          }
+        : undefined,
       branchId: user.branchAssignments?.[0]?.branch?.id,
       isHeadOffice,
       permissions,

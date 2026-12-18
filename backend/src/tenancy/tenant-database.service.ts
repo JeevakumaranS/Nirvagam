@@ -16,11 +16,17 @@ export function quoteIdent(identifier: string): string {
   return `"${identifier.replace(/"/g, '""')}"`;
 }
 
+const RESERVED_SCHEMA_NAMES = new Set(['public', 'platform', 'information_schema']);
+
 export function validateSchemaName(schemaName: string): void {
-  const schemaRegex = /^t_[a-f0-9]{8,32}$/;
-  if (!schemaRegex.test(schemaName)) {
+  const schemaRegex = /^t_[a-z0-9_]{6,60}$/;
+  if (
+    !schemaRegex.test(schemaName) ||
+    RESERVED_SCHEMA_NAMES.has(schemaName) ||
+    schemaName.startsWith('pg_')
+  ) {
     throw new Error(
-      `SECURITY VIOLATION: Invalid schema name "${schemaName}". Schema names must match ^t_[a-f0-9]{8,32}$ and cannot contain arbitrary characters.`
+      `SECURITY VIOLATION: Invalid schema name "${schemaName}". Schema names must match ^t_[a-z0-9_]{6,60}$ and cannot be reserved.`,
     );
   }
 }

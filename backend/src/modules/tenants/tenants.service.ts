@@ -1,24 +1,24 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { PrismaService } from '../../prisma/prisma.service';
+import { CommonPrismaService } from '../../prisma/common-prisma.service';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
 
 @Injectable()
 export class TenantsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private commonPrisma: CommonPrismaService) {}
 
   async getCurrentTenant(tenantId: string) {
-    const tenant = await this.prisma.tenant.findUnique({
+    const tenant = await this.commonPrisma.tenants.findUnique({
       where: { id: tenantId },
       include: {
         subscriptions: {
-          include: { plan: true },
-          orderBy: { createdAt: 'desc' },
+          include: { plans: true },
+          orderBy: { created_at: 'desc' },
           take: 1,
         },
         _count: {
           select: {
-            businesses: true,
-            users: true,
+            business_profiles: true,
+            tenant_memberships: true,
           },
         },
       },
@@ -28,15 +28,39 @@ export class TenantsService {
       throw new NotFoundException('Tenant not found');
     }
 
-    return tenant;
+    return {
+      id: tenant.id,
+      slug: tenant.slug,
+      name: tenant.display_name,
+      displayName: tenant.display_name,
+      schemaName: tenant.schema_name,
+      status: tenant.status,
+      config: tenant.config,
+      metadata: tenant.metadata,
+      createdAt: tenant.created_at,
+      updatedAt: tenant.updated_at,
+      subscriptions: tenant.subscriptions.map((s) => ({
+        ...s,
+        plan: s.plans,
+      })),
+      _count: {
+        businesses: tenant._count.business_profiles,
+        users: tenant._count.tenant_memberships,
+      },
+    };
   }
 
   async updateTenant(tenantId: string, dto: UpdateTenantDto) {
-    return this.prisma.tenant.update({
+    const updated = await this.commonPrisma.tenants.update({
       where: { id: tenantId },
       data: {
-        ...(dto.name && { name: dto.name }),
+        ...(dto.name && { display_name: dto.name }),
+        updated_at: new Date(),
       },
     });
+    return {
+      ...updated,
+      name: updated.display_name,
+    };
   }
 }

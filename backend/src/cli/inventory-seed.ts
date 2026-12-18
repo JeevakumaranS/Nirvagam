@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient } from "@prisma/tenant-client";
 
 /** Development-only inventory fixtures. Run with BUSINESS_ID=<id>. */
 async function main() {

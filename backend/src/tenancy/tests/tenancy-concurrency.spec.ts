@@ -1,5 +1,6 @@
 import { TenantDatabaseService } from '../tenant-database.service';
 import { TenantContext } from '../tenancy.types';
+import { safeCreateTestSchema, safeDropTestSchema } from './test-schema-guard';
 
 describe('Tenancy High Concurrency Isolation', () => {
   let tenantDb: TenantDatabaseService;
@@ -18,7 +19,7 @@ describe('Tenancy High Concurrency Isolation', () => {
     // Prepare 10 distinct tenant schemas matching ^t_[a-f0-9]{8,32}$
     for (let i = 0; i < NUM_TENANTS; i++) {
       const hex = i.toString(16).padStart(8, '0');
-      const schemaName = `t_cc000000${hex}`;
+      const schemaName = `t_test_conc_${hex}`;
       const tenantCtx: TenantContext = {
         tenantId: `tenant-conc-${i}`,
         schemaName,
@@ -31,7 +32,7 @@ describe('Tenancy High Concurrency Isolation', () => {
       };
       tenants.push(tenantCtx);
 
-      await pool.query(`CREATE SCHEMA IF NOT EXISTS "${schemaName}";`);
+      await safeCreateTestSchema(pool, schemaName);
       await pool.query(`
         CREATE TABLE IF NOT EXISTS "${schemaName}".tenant_marker (
           id SERIAL PRIMARY KEY,
@@ -46,7 +47,7 @@ describe('Tenancy High Concurrency Isolation', () => {
   afterAll(async () => {
     const pool = tenantDb.getPool();
     for (const t of tenants) {
-      await pool.query(`DROP SCHEMA IF EXISTS "${t.schemaName}" CASCADE;`);
+      await safeDropTestSchema(pool, t.schemaName);
     }
     await tenantDb.onModuleDestroy();
   });

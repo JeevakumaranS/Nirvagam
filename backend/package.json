@@ -15,7 +15,7 @@
     "tenant:migrate": "ts-node src/cli/tenant-cli.ts migrate",
     "super-admin:create": "ts-node src/account-creation/create-super-admin.ts",
     "inventory:seed": "ts-node src/cli/inventory-seed.ts",
-    "test": "jest",
+    "test": "jest --runInBand",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage"
   },
@@ -31,6 +31,9 @@
       "ts"
     ],
     "rootDir": "src",
+    "setupFiles": [
+      "<rootDir>/tenancy/tests/test-env.setup.ts"
+    ],
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
       "^.+\\.(t|j)s$": "ts-jest"

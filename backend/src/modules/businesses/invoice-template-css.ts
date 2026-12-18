@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import type { Prisma } from '@prisma/tenant-client';
 
 const CUSTOM_SCOPE = '.invoice-template-surface[data-invoice-template^="CUSTOM:"]';
 

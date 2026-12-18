@@ -7,6 +7,7 @@ import { TenantCacheService } from '../tenant-cache.service';
 import { TenantContextStorage } from '../tenant-context.storage';
 import { TenantStorageService } from '../tenant-storage.service';
 import { TenantContext } from '../tenancy.types';
+import { safeCreateTestSchema, safeDropTestSchema } from './test-schema-guard';
 
 describe('Tenancy Isolation & Security Boundaries', () => {
   let tenantDb: TenantDatabaseService;
@@ -59,7 +60,7 @@ describe('Tenancy Isolation & Security Boundaries', () => {
   describe('Cross-Tenant Data Isolation', () => {
     const tenantA: TenantContext = {
       tenantId: '11111111-1111-1111-1111-111111111111',
-      schemaName: 't_aaaaaaaaaaaa',
+      schemaName: 't_test_iso_aaaa',
       slug: 'tenant-a',
       displayName: 'Tenant A Ltd',
       status: 'active',
@@ -70,7 +71,7 @@ describe('Tenancy Isolation & Security Boundaries', () => {
 
     const tenantB: TenantContext = {
       tenantId: '22222222-2222-2222-2222-222222222222',
-      schemaName: 't_bbbbbbbbbbbb',
+      schemaName: 't_test_iso_bbbb',
       slug: 'tenant-b',
       displayName: 'Tenant B Ltd',
       status: 'active',
@@ -82,28 +83,28 @@ describe('Tenancy Isolation & Security Boundaries', () => {
     beforeAll(async () => {
       // Create schemas for testing
       const pool = tenantDb.getPool();
-      await pool.query(`CREATE SCHEMA IF NOT EXISTS "t_aaaaaaaaaaaa";`);
-      await pool.query(`CREATE SCHEMA IF NOT EXISTS "t_bbbbbbbbbbbb";`);
+      await safeCreateTestSchema(pool, 't_test_iso_aaaa');
+      await safeCreateTestSchema(pool, 't_test_iso_bbbb');
 
       await pool.query(`
-        CREATE TABLE IF NOT EXISTS "t_aaaaaaaaaaaa".customers (
+        CREATE TABLE IF NOT EXISTS "t_test_iso_aaaa".customers (
           id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           name TEXT NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS "t_bbbbbbbbbbbb".customers (
+        CREATE TABLE IF NOT EXISTS "t_test_iso_bbbb".customers (
           id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           name TEXT NOT NULL
         );
       `);
 
       // Clean existing
-      await pool.query(`TRUNCATE "t_aaaaaaaaaaaa".customers, "t_bbbbbbbbbbbb".customers;`);
+      await pool.query(`TRUNCATE "t_test_iso_aaaa".customers, "t_test_iso_bbbb".customers;`);
     });
 
     afterAll(async () => {
       const pool = tenantDb.getPool();
-      await pool.query(`DROP SCHEMA IF EXISTS "t_aaaaaaaaaaaa" CASCADE;`);
-      await pool.query(`DROP SCHEMA IF EXISTS "t_bbbbbbbbbbbb" CASCADE;`);
+      await safeDropTestSchema(pool, 't_test_iso_aaaa');
+      await safeDropTestSchema(pool, 't_test_iso_bbbb');
     });
 
     it('should insert records into Tenant A and confirm Tenant B cannot see them', async () => {
@@ -136,7 +137,7 @@ describe('Tenancy Isolation & Security Boundaries', () => {
       // 1. Run in Tenant A
       await tenantDb.withTenant(tenantA, async (tx) => {
         const pathRes = await tx.queryOne<any>('SHOW search_path;');
-        expect(pathRes.search_path).toContain('t_aaaaaaaaaaaa');
+        expect(pathRes.search_path).toContain('t_test_iso_aaaa');
       });
 
       // 2. Acquire a raw client from the pool outside withTenant
@@ -145,7 +146,7 @@ describe('Tenancy Isolation & Security Boundaries', () => {
       try {
         const defaultPath = await rawClient.query('SHOW search_path;');
         // SET LOCAL automatically expired upon COMMIT/ROLLBACK: no tenant A leakage!
-        expect(defaultPath.rows[0].search_path).not.toContain('t_aaaaaaaaaaaa');
+        expect(defaultPath.rows[0].search_path).not.toContain('t_test_iso_aaaa');
       } finally {
         rawClient.release();
       }

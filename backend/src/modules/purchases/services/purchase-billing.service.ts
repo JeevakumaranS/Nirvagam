@@ -872,7 +872,7 @@ export class PurchaseBillingService {
                 unitCost: Number(item.landedCost),
                 costingMethod: settings.costingMethod,
                 blockOnInsufficient: settings.blockReturnOnInsufficientStock,
-                movementType: 'ADJUSTMENT_SUB',
+                movementType: 'MANUAL_OUT',
                 referenceId: invoice.id,
                 referenceDocumentType: 'PURCHASE_INVOICE_CANCEL',
                 idempotencyKey: `INVOICE:${invoice.id}:${item.id}:CANCEL`,

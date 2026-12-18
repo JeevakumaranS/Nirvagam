@@ -1,0 +1,2093 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../../node_modules/@prisma/tenant-client"
+}
+
+// ----------------------------------------------------
+// 1. Tenancy, Plans & Subscriptions
+// ----------------------------------------------------
+
+// ----------------------------------------------------
+// 2. Organization, Business & Branches
+// ----------------------------------------------------
+
+enum BusinessType {
+  PROPRIETORSHIP
+  PARTNERSHIP
+  LLP
+  PRIVATE_LIMITED
+  PUBLIC_LIMITED
+  INDIVIDUAL
+  OTHER
+}
+
+enum IndustryType {
+  RETAIL
+  WHOLESALE
+  SUPERMARKET
+  TEXTILE
+  GROCERY
+  ELECTRICAL
+  HARDWARE
+  MEDICAL
+  RESTAURANT
+  MANUFACTURING
+  DISTRIBUTOR
+  SERVICE
+  TRADING
+  OTHER
+}
+
+model Business {
+  id              String       @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  tenantId        String       @map("tenant_id") @db.Uuid
+  legalName       String       @map("legal_name")
+  tradeName       String       @map("trade_name")
+  businessType    BusinessType @default(PROPRIETORSHIP) @map("business_type")
+  industry        IndustryType @default(RETAIL)
+  pan             String?
+  tan             String?
+  cin             String?
+  email           String?
+  phone           String?
+  website         String?
+  logoUrl         String?      @map("logo_url")
+  signatureUrl    String?      @map("signature_url")
+  currency        String       @default("INR")
+  addressLine1    String       @map("address_line1")
+  addressLine2    String?      @map("address_line2")
+  city            String
+  district        String?
+  state           String
+  stateCode       String       @map("state_code")
+  jurisdiction    String?
+  pincode         String
+  country         String       @default("India")
+  invoiceTemplate String       @default("MODERN_CLASSIC") @map("invoice_template")
+  enabledModules  Json         @default("[\"sales\", \"purchase\", \"inventory\", \"accounting\", \"pos\", \"gst\"]") @map("enabled_modules")
+  taxSettings     Json         @default("{}") @map("tax_settings")
+  isActive        Boolean      @default(true) @map("is_active")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
+  branches                  Branch[]
+  customInvoiceTemplates    BusinessInvoiceTemplate[]
+  gstRegistrations          GstRegistration[]
+  fiscalPeriods             FiscalPeriod[]
+  financialYears            FinancialYear[]
+  documentSequences         DocumentSequence[]
+  roles                     Role[]
+  taxRates                  TaxRate[]
+  units                     Unit[]
+  categories                Category[]
+  brands                    Brand[]
+  purchaseAdditionalCharges PurchaseAdditionalCharge[]
+  products                  Product[]
+  customers                 Customer[]
+  suppliers                 Supplier[]
+  chartOfAccounts           ChartOfAccount[]
+  journalEntries            JournalEntry[]
+  recurringIncomes          RecurringIncome[]
+  bankStatements            BankStatement[]
+  openingBalanceBatches     OpeningBalanceBatch[]
+  accountingSettings        AccountingSettings?
+  auditLogs                 AuditLog[]
+  importExportJobs          ImportExportJob[]
+  eWayBills                 EWayBill[]
+
+  @@map("businesses")
+}
+
+model BusinessInvoiceTemplate {
+  id            String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId    String   @map("business_id") @db.Uuid
+  name          String
+  description   String   @default("")
+  fileFormat    String   @map("file_format")
+  css           String   @db.Text
+  configuration Json?
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at")
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, createdAt])
+  @@map("business_invoice_templates")
+}
+
+model Branch {
+  id           String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId   String   @map("business_id") @db.Uuid
+  name         String
+  code         String
+  isHeadOffice Boolean  @default(false) @map("is_head_office")
+  gstin        String?
+  pan          String?
+  phone        String?
+  email        String?
+  addressLine1 String   @map("address_line1")
+  addressLine2 String?  @map("address_line2")
+  city         String
+  district     String?
+  state        String
+  stateCode    String   @map("state_code")
+  pincode      String
+  ownerId      String?  @map("owner_id") @db.Uuid
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  owner                 User?                  @relation("BranchOwner", fields: [ownerId], references: [id])
+  business              Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  userAssignments       UserBranchAssignment[]
+  salesInvoices         SalesInvoice[]
+  purchaseRequests      PurchaseRequest[]
+  purchaseOrders        PurchaseOrder[]
+  grns                  Grn[]
+  purchaseInvoices      PurchaseInvoice[]
+  purchaseReturns       PurchaseReturn[]
+  purchasePayments      PurchasePayment[]
+  expenses              Expense[]
+  payments              Payment[]
+  journalEntries        JournalEntry[]
+  bankStatements        BankStatement[]
+  openingBalanceBatches OpeningBalanceBatch[]
+  stockBalances         StockBalance[]
+  stockMovements        StockMovement[]
+  products              Product[]
+  productVariants       ProductVariant[]
+  customers             Customer[]
+  suppliers             Supplier[]
+  chartOfAccounts       ChartOfAccount[]
+  documentSequences     DocumentSequence[]
+  docSequences          DocSequence[]
+  documentNumberSeries  DocumentNumberSeries[]
+  ewayBills             EWayBill[]
+  inAppNotifications    InAppNotification[]
+  approvalRules         ApprovalRule[]
+  approvalRequests      ApprovalRequest[]
+  purchaseAttachments   PurchaseAttachment[]
+  recurringIncomes      RecurringIncome[]
+  auditLogs             AuditLog[]
+  importExportJobs      ImportExportJob[]
+
+  @@unique([businessId, code])
+  @@index([ownerId])
+  customData Json @default("{}") @map("custom_data")
+
+  @@index([customData], map: "idx_branches_custom_data", type: Gin)
+  @@map("branches")
+}
+
+model GstRegistration {
+  id         String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId String   @map("business_id") @db.Uuid
+  gstin      String   @unique
+  legalName  String   @map("legal_name")
+  state      String
+  stateCode  String   @map("state_code")
+  isDefault  Boolean  @default(false) @map("is_default")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@map("gst_registrations")
+}
+
+model FiscalPeriod {
+  id              String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId      String   @map("business_id") @db.Uuid
+  financialYearId String?  @map("financial_year_id") @db.Uuid
+  name            String // e.g. "FY 2026-2027"
+  startDate       DateTime @map("start_date")
+  endDate         DateTime @map("end_date")
+  isLocked        Boolean  @default(false) @map("is_locked")
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  business      Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  financialYear FinancialYear? @relation(fields: [financialYearId], references: [id], onDelete: Restrict)
+
+  @@unique([businessId, name])
+  @@index([businessId, financialYearId, startDate])
+  @@map("fiscal_periods")
+}
+
+model FinancialYear {
+  id          String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId  String    @map("business_id") @db.Uuid
+  name        String
+  startDate   DateTime  @map("start_date")
+  endDate     DateTime  @map("end_date")
+  isClosed    Boolean   @default(false) @map("is_closed")
+  isActive    Boolean   @default(true) @map("is_active")
+  closedAt    DateTime? @map("closed_at")
+  closedById  String?   @map("closed_by") @db.Uuid
+  closeReason String?   @map("close_reason")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  business              Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  periods               FiscalPeriod[]
+  journalEntries        JournalEntry[]
+  openingBalanceBatches OpeningBalanceBatch[]
+
+  @@unique([businessId, name])
+  @@index([businessId, startDate, endDate])
+  @@map("financial_years")
+}
+
+model AccountingSettings {
+  id                      String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId              String   @unique @map("business_id") @db.Uuid
+  inventoryMethod         String   @default("PERPETUAL") @map("inventory_method")
+  currencyCode            String   @default("INR") @map("currency_code")
+  timezone                String   @default("Asia/Kolkata")
+  approvalRequired        Boolean  @default(false) @map("approval_required")
+  allowBackdatedPosting   Boolean  @default(false) @map("allow_backdated_posting")
+  defaultCashAccountId    String?  @map("default_cash_account_id") @db.Uuid
+  defaultBankAccountId    String?  @map("default_bank_account_id") @db.Uuid
+  accountMappings         Json     @default("{}") @map("account_mappings")
+  cashFlowClassifications Json     @default("{}") @map("cash_flow_classifications")
+  createdAt               DateTime @default(now()) @map("created_at")
+  updatedAt               DateTime @default(now()) @updatedAt @map("updated_at")
+
+  business           Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  defaultCashAccount ChartOfAccount? @relation("AccountingSettingsCashAccount", fields: [defaultCashAccountId], references: [id], onDelete: Restrict, map: "accounting_settings_cash_account_fkey")
+  defaultBankAccount ChartOfAccount? @relation("AccountingSettingsBankAccount", fields: [defaultBankAccountId], references: [id], onDelete: Restrict, map: "accounting_settings_bank_account_fkey")
+
+  @@map("accounting_settings")
+}
+
+model DocumentSequence {
+  id           String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId   String   @map("business_id") @db.Uuid
+  branchId     String?  @map("branch_id") @db.Uuid
+  documentType String   @map("document_type") // INVOICE, QUOTATION, ORDER, etc.
+  prefix       String
+  nextNumber   Int      @default(1) @map("next_number")
+  padding      Int      @default(4)
+  suffix       String?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch   Branch?  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, branchId, documentType])
+  @@map("document_sequences")
+}
+
+// ----------------------------------------------------
+// 3. Identity, Users, Roles & Permissions
+// ----------------------------------------------------
+
+model User {
+  id                 String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  tenantId           String    @map("tenant_id") @db.Uuid
+  email              String    @unique
+  passwordHash       String    @map("password_hash")
+  mustChangePassword Boolean   @default(false) @map("must_change_password")
+  firstName          String    @map("first_name")
+  lastName           String    @map("last_name")
+  phone              String?
+  avatarUrl          String?   @map("avatar_url")
+  isActive           Boolean   @default(true) @map("is_active")
+  team               String?   @map("team")
+  designation        String?   @map("designation")
+  memberType         String    @default("EMPLOYEE") @map("member_type")
+  status             String    @default("ACTIVE") @map("status")
+  joiningDate        DateTime? @default(now()) @map("joining_date")
+  reportsToId        String?   @map("reports_to_id") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+  reportsTo         User?                  @relation("UserHierarchy", fields: [reportsToId], references: [id])
+  subordinates      User[]                 @relation("UserHierarchy")
+  ownedBranches     Branch[]               @relation("BranchOwner")
+  userRoles         UserRole[]
+  branchAssignments UserBranchAssignment[]
+  auditLogs         AuditLog[]
+  importExportJobs  ImportExportJob[]
+
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId  String?  @map("business_id") @db.Uuid // null for platform system roles
+  name        String
+  description String?
+  isSystem    Boolean  @default(false) @map("is_system")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  business        Business?        @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  userRoles       UserRole[]
+  rolePermissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  resource    String // e.g. "sales_invoice", "accounting", "user"
+  action      String // e.g. "view", "create", "edit", "delete", "approve", "cancel"
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  rolePermissions RolePermission[]
+
+  @@unique([resource, action])
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           String @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  roleId       String @map("role_id") @db.Uuid
+  permissionId String @map("permission_id") @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  id     String @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  roleId String @map("role_id") @db.Uuid
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@map("user_roles")
+}
+
+model UserBranchAssignment {
+  id        String  @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId    String  @map("user_id") @db.Uuid
+  branchId  String  @map("branch_id") @db.Uuid
+  isDefault Boolean @default(false) @map("is_default")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, branchId])
+  @@map("user_branch_assignments")
+}
+
+// ----------------------------------------------------
+// 4. Master Data: Taxes, Units, Catalog & Partners
+// ----------------------------------------------------
+
+model TaxRate {
+  id         String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId String   @map("business_id") @db.Uuid
+  name       String // e.g. "GST 18%", "GST 5%", "Nil"
+  rate       Decimal  @db.Decimal(5, 2) // e.g. 18.00
+  cgstRate   Decimal  @default(0) @map("cgst_rate") @db.Decimal(5, 2)
+  sgstRate   Decimal  @default(0) @map("sgst_rate") @db.Decimal(5, 2)
+  igstRate   Decimal  @default(0) @map("igst_rate") @db.Decimal(5, 2)
+  isDefault  Boolean  @default(false) @map("is_default")
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  business Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  products Product[]
+  variants ProductVariant[]
+
+  @@map("tax_rates")
+}
+
+model Unit {
+  id            String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId    String   @map("business_id") @db.Uuid
+  name          String // e.g. "Pieces", "Kilogram", "Box"
+  symbol        String // e.g. "PCS", "KG", "BOX"
+  decimalPlaces Int      @default(0) @map("decimal_places")
+  isDefault     Boolean  @default(false) @map("is_default")
+  isStandard    Boolean  @default(false) @map("is_standard")
+  isSystem      Boolean  @default(false) @map("is_system")
+  isActive      Boolean  @default(true) @map("is_active")
+  isQuickSelect Boolean  @default(false) @map("is_quick_select")
+  quantityType  String   @default("WHOLE") @map("quantity_type")
+  uqcCode       String?  @map("uqc_code")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([businessId, symbol])
+  @@map("units")
+}
+
+model Category {
+  id         String     @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId String     @map("business_id") @db.Uuid
+  name       String
+  slug       String
+  parentId   String?    @map("parent_id") @db.Uuid
+  createdAt  DateTime   @default(now()) @map("created_at")
+  updatedAt  DateTime   @updatedAt @map("updated_at")
+
+  business Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  parent   Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id])
+  children Category[] @relation("CategoryHierarchy")
+  products Product[]
+
+  @@unique([businessId, slug])
+  @@map("categories")
+}
+
+model Brand {
+  id         String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId String    @map("business_id") @db.Uuid
+  name       String
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([businessId, name])
+  @@map("brands")
+}
+
+model PurchaseAdditionalCharge {
+  id         String   @id(map: "purchase_additional_charge_types_pkey") @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId String   @map("business_id") @db.Uuid
+  name       String
+  isActive   Boolean  @default(true) @map("is_active")
+  isSystem   Boolean  @default(false) @map("is_system")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at")
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade, map: "purchase_additional_charge_types_business_id_fkey")
+
+  @@unique([businessId, name], map: "purchase_additional_charge_types_business_id_name_key")
+  @@map("purchase_additional_charges")
+}
+
+model Product {
+  id                String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId        String    @map("business_id") @db.Uuid
+  branchId          String    @map("branch_id") @db.Uuid
+  categoryId        String?   @map("category_id") @db.Uuid
+  brandId           String?   @map("brand_id") @db.Uuid
+  unitId            String    @map("unit_id") @db.Uuid
+  taxRateId         String    @map("tax_rate_id") @db.Uuid
+  name              String
+  sku               String
+  barcode           String?
+  hsnCode           String?   @map("hsn_code")
+  batchNumber       String?   @map("batch_number")
+  serialNumber      String?   @map("serial_number")
+  manufacturingDate DateTime? @map("manufacturing_date")
+  expiryDate        DateTime? @map("expiry_date")
+  description       String?
+  hasVariants       Boolean   @default(false) @map("has_variants")
+  purchasePrice     Decimal   @default(0) @map("purchase_price") @db.Decimal(15, 2)
+  mrp               Decimal   @default(0) @db.Decimal(15, 2)
+  wholesalePrice    Decimal   @default(0) @map("wholesale_price") @db.Decimal(15, 2)
+  retailPrice       Decimal   @default(0) @map("retail_price") @db.Decimal(15, 2)
+  minStockLevel     Decimal   @default(0) @map("min_stock_level") @db.Decimal(14, 3)
+  imageUrl          String?   @map("image_url")
+  isTaxInclusive    Boolean   @default(false) @map("is_tax_inclusive")
+  isActive          Boolean   @default(true) @map("is_active")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  business Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch   Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  category Category?        @relation(fields: [categoryId], references: [id])
+  brand    Brand?           @relation(fields: [brandId], references: [id])
+  unit     Unit             @relation(fields: [unitId], references: [id])
+  taxRate  TaxRate          @relation(fields: [taxRateId], references: [id])
+  variants ProductVariant[]
+
+  @@unique([branchId, sku])
+  customData Json @default("{}") @map("custom_data")
+
+  @@index([customData], map: "idx_products_custom_data", type: Gin)
+  @@map("products")
+}
+
+model ProductVariant {
+  id                String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  productId         String    @map("product_id") @db.Uuid
+  branchId          String    @map("branch_id") @db.Uuid
+  taxRateId         String    @map("tax_rate_id") @db.Uuid
+  name              String // e.g. "Standard", "Red - XL"
+  sku               String
+  barcode           String?
+  attributes        Json?     @db.JsonB
+  attributeSearch   String?   @map("attribute_search")
+  combinationKey    String?   @map("combination_key")
+  batchNumber       String?   @map("batch_number")
+  serialNumber      String?   @map("serial_number")
+  manufacturingDate DateTime? @map("manufacturing_date")
+  expiryDate        DateTime? @map("expiry_date")
+  purchasePrice     Decimal   @map("purchase_price") @db.Decimal(15, 2)
+  mrp               Decimal   @db.Decimal(15, 2)
+  retailPrice       Decimal?  @map("retail_price") @db.Decimal(15, 2)
+  salesPrice           Decimal  @default(0) @map("sales_price") @db.Decimal(15, 2)
+  overReceiptTolerance Decimal? @map("over_receipt_tolerance") @db.Decimal(5, 2)
+  minStockLevel     Decimal?  @map("min_stock_level") @db.Decimal(14, 3)
+  imageUrl          String?   @map("image_url")
+  isTaxInclusive    Boolean   @default(false) @map("is_tax_inclusive")
+  isActive          Boolean   @default(true) @map("is_active")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  product              Product               @relation(fields: [productId], references: [id], onDelete: Cascade)
+  branch               Branch                @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  taxRate              TaxRate               @relation(fields: [taxRateId], references: [id])
+  stockBalances        StockBalance[]
+  stockMovements       StockMovement[]
+  salesInvoiceItems    SalesInvoiceItem[]
+  purchaseRequestItems PurchaseRequestItem[]
+  purchaseOrderItems   PurchaseOrderItem[]
+  grnItems             GrnItem[]
+  purchaseInvoiceItems PurchaseInvoiceItem[]
+  purchaseReturnItems  PurchaseReturnItem[]
+
+  @@unique([productId, combinationKey])
+  @@unique([branchId, sku])
+  @@index([branchId, isActive])
+  customData Json @default("{}") @map("custom_data")
+
+  @@index([customData], map: "idx_product_variants_custom_data", type: Gin)
+  @@map("product_variants")
+}
+
+model Customer {
+  id                String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId        String   @map("business_id") @db.Uuid
+  branchId          String   @map("branch_id") @db.Uuid
+  name              String
+  companyName       String?  @map("company_name")
+  email             String?
+  phone             String
+  gstin             String?
+  pan               String?
+  billingStreet     String   @map("billing_street")
+  billingCity       String   @map("billing_city")
+  billingState      String   @map("billing_state")
+  billingStateCode  String   @map("billing_state_code")
+  billingPincode    String   @map("billing_pincode")
+  billingAddresses  Json     @default("[]") @map("billing_addresses")
+  shippingStreet    String?  @map("shipping_street")
+  shippingCity      String?  @map("shipping_city")
+  shippingState     String?  @map("shipping_state")
+  shippingStateCode String?  @map("shipping_state_code")
+  shippingPincode   String?  @map("shipping_pincode")
+  creditLimit       Decimal  @default(0) @map("credit_limit") @db.Decimal(15, 2)
+  creditPeriodDays  Int      @default(30) @map("credit_period_days")
+  openingBalance    Decimal  @default(0) @map("opening_balance") @db.Decimal(15, 2)
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  business      Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch        Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  salesInvoices SalesInvoice[]
+  payments      Payment[]
+
+  @@index([businessId, branchId])
+    customData Json @default("{}") @map("custom_data")
+
+  @@index([customData], map: "idx_customers_custom_data", type: Gin)
+  @@map("customers")
+}
+
+model Supplier {
+  id               String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId       String   @map("business_id") @db.Uuid
+  branchId         String   @map("branch_id") @db.Uuid
+  name             String
+  companyName      String?  @map("company_name")
+  email            String?
+  phone            String
+  gstin            String?
+  pan              String?
+  addressStreet    String   @map("address_street")
+  city             String
+  state            String
+  stateCode        String   @map("state_code")
+  pincode          String
+  creditPeriodDays Int      @default(30) @map("credit_period_days")
+  openingBalance   Decimal  @default(0) @map("opening_balance") @db.Decimal(15, 2)
+  creditLimit      Decimal  @default(0) @map("credit_limit") @db.Decimal(15, 2)
+  rating           Decimal  @default(0) @db.Decimal(3, 2)
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  business         Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch           Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  purchaseInvoices PurchaseInvoice[]
+  purchaseRequests PurchaseRequest[]
+  purchaseOrders   PurchaseOrder[]
+  grns             Grn[]
+  purchaseReturns  PurchaseReturn[]
+  purchasePayments PurchasePayment[]
+  payments         Payment[]
+
+  @@index([businessId, branchId])
+    customData Json @default("{}") @map("custom_data")
+
+  @@index([customData], map: "idx_suppliers_custom_data", type: Gin)
+  @@map("suppliers")
+}
+
+// ----------------------------------------------------
+// 5. Inventory & Stock
+// ----------------------------------------------------
+model StockBalance {
+  id          String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  branchId    String   @map("branch_id") @db.Uuid
+  variantId   String   @map("variant_id") @db.Uuid
+  quantity    Decimal  @default(0) @db.Decimal(14, 3)
+  averageCost Decimal  @default(0) @map("average_cost") @db.Decimal(15, 2)
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  branch  Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([branchId, variantId])
+  @@map("stock_balances")
+}
+
+enum StockMovementType {
+  MANUAL_IN
+  MANUAL_OUT
+  IN_PURCHASE
+  OUT_SALE
+  IN_TRANSFER
+  OUT_TRANSFER
+  RETURN_IN_CREDIT_NOTE
+  RETURN_OUT_DEBIT_NOTE
+}
+
+model StockMovement {
+  id                    String            @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  branchId              String            @map("branch_id") @db.Uuid
+  variantId             String            @map("variant_id") @db.Uuid
+  type                  StockMovementType
+  quantity              Decimal           @db.Decimal(14, 3)
+  remainingQuantity     Decimal           @default(0) @map("remaining_quantity") @db.Decimal(15, 3)
+  unitCost              Decimal           @map("unit_cost") @db.Decimal(15, 2)
+  totalCost             Decimal           @map("total_cost") @db.Decimal(15, 2)
+  referenceId           String?           @map("reference_id") @db.Uuid
+  referenceDocumentType String?           @map("reference_document_type")
+  performedById         String?           @map("performed_by_id") @db.Uuid
+  reason                String?
+  idempotencyKey        String?           @map("idempotency_key")
+  notes                 String?
+  createdAt             DateTime          @default(now()) @map("created_at")
+
+  branch  Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([branchId, idempotencyKey])
+  @@unique([idempotencyKey], map: "stock_movements_idempotency_key")
+  @@index([branchId])
+  @@index([createdAt])
+  @@index([variantId])
+  @@map("stock_movements")
+}
+
+// ----------------------------------------------------
+// 6. Double-Entry Accounting
+// ----------------------------------------------------
+
+enum AccountGroup {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+model ChartOfAccount {
+  id                String       @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId        String       @map("business_id") @db.Uuid
+  branchId          String       @map("branch_id") @db.Uuid
+  code              String // e.g. "1000", "2000"
+  name              String
+  group             AccountGroup
+  subGroup          String?      @map("sub_group") // Cash, Bank, AR, AP, etc.
+  description       String?
+  systemKey         String?      @map("system_key")
+  parentId          String?      @map("parent_id") @db.Uuid
+  isSystem          Boolean      @default(false) @map("is_system")
+  isActive          Boolean      @default(true) @map("is_active")
+  isCash            Boolean      @default(false) @map("is_cash")
+  isBank            Boolean      @default(false) @map("is_bank")
+  isExpenseCategory Boolean      @default(false) @map("is_expense_category")
+  createdAt         DateTime     @default(now()) @map("created_at")
+  updatedAt         DateTime     @updatedAt @map("updated_at")
+
+  business                 Business             @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch                   Branch               @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  journalLines             JournalLine[]
+  bankStatements           BankStatement[]
+  openingBalanceLines      OpeningBalanceLine[]
+  parent                   ChartOfAccount?      @relation("AccountHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children                 ChartOfAccount[]     @relation("AccountHierarchy")
+  incomeInvoices           SalesInvoice[]       @relation("SalesInvoiceIncomeAccount")
+  recurringCategoryIncomes RecurringIncome[]    @relation("RecurringIncomeCategory")
+  recurringPaymentIncomes  RecurringIncome[]    @relation("RecurringIncomePaymentAccount")
+  accountingSettingsCash   AccountingSettings[] @relation("AccountingSettingsCashAccount")
+  accountingSettingsBank   AccountingSettings[] @relation("AccountingSettingsBankAccount")
+
+  @@unique([branchId, code])
+  @@unique([branchId, systemKey])
+  @@index([businessId, parentId])
+  @@map("chart_of_accounts")
+}
+
+enum JournalEntryStatus {
+  DRAFT
+  PENDING_APPROVAL
+  POSTED
+  REVERSED
+}
+
+model JournalEntry {
+  id                String             @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId        String             @map("business_id") @db.Uuid
+  financialYearId   String?            @map("financial_year_id") @db.Uuid
+  entryNumber       String             @map("entry_number")
+  date              DateTime
+  narration         String
+  reference         String? // Document No or Invoice ID
+  branchId          String             @map("branch_id") @db.Uuid
+  sourceType        String?            @map("source_type")
+  sourceId          String?            @map("source_id") @db.Uuid
+  purchaseInvoiceId String?            @map("purchase_invoice_id") @db.Uuid
+  grnId             String?            @map("grn_id") @db.Uuid
+  idempotencyKey    String?            @map("idempotency_key")
+  status            JournalEntryStatus @default(POSTED)
+  reversalOfId      String?            @map("reversal_of_id") @db.Uuid
+  reversedById      String?            @map("reversed_by_id") @db.Uuid
+  createdById       String?            @map("created_by") @db.Uuid
+  approvedById      String?            @map("approved_by") @db.Uuid
+  postedById        String?            @map("posted_by") @db.Uuid
+  isPosted          Boolean            @default(true) @map("is_posted")
+  createdAt         DateTime           @default(now()) @map("created_at")
+
+  business            Business             @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  financialYear       FinancialYear?       @relation(fields: [financialYearId], references: [id], onDelete: Restrict)
+  branch              Branch               @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  lines               JournalLine[]
+  reversalOf          JournalEntry?        @relation("JournalReversals", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversals           JournalEntry[]       @relation("JournalReversals")
+  salesInvoices       SalesInvoice[]
+  purchaseInvoices    PurchaseInvoice[]
+  purchaseInvoice     PurchaseInvoice?     @relation("PurchaseInvoiceAccountingEntries", fields: [purchaseInvoiceId], references: [id], onDelete: Restrict)
+  grn                 Grn?                 @relation("GrnAccountingEntries", fields: [grnId], references: [id], onDelete: Restrict)
+  purchasePayments    PurchasePayment[]
+  openingBalanceBatch OpeningBalanceBatch?
+
+  @@unique([branchId, entryNumber])
+  @@unique([branchId, idempotencyKey])
+  @@index([businessId, date, status])
+  @@index([businessId, branchId, date])
+  @@index([businessId, financialYearId, date])
+  @@index([businessId, sourceType, sourceId])
+  @@index([purchaseInvoiceId], map: "idx_journal_entries_purchase_invoice_id")
+  @@index([grnId], map: "idx_journal_entries_grn_id")
+  @@map("journal_entries")
+}
+
+model JournalLine {
+  id                String  @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  journalEntryId    String  @map("journal_entry_id") @db.Uuid
+  accountId         String  @map("account_id") @db.Uuid
+  debit             Decimal @default(0) @db.Decimal(15, 2)
+  credit            Decimal @default(0) @db.Decimal(15, 2)
+  notes             String?
+  partyType         String? @map("party_type")
+  partyId           String? @map("party_id") @db.Uuid
+  purchaseInvoiceId String? @map("purchase_invoice_id") @db.Uuid
+  grnId             String? @map("grn_id") @db.Uuid
+
+  journalEntry    JournalEntry     @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  account         ChartOfAccount   @relation(fields: [accountId], references: [id])
+  purchaseInvoice PurchaseInvoice? @relation("PurchaseInvoiceJournalLines", fields: [purchaseInvoiceId], references: [id], onDelete: Restrict)
+  grn             Grn?             @relation("GrnJournalLines", fields: [grnId], references: [id], onDelete: Restrict)
+
+  @@index([partyType, partyId])
+  @@index([purchaseInvoiceId], map: "idx_journal_lines_purchase_invoice_id")
+  @@index([grnId], map: "idx_journal_lines_grn_id")
+  @@map("journal_lines")
+}
+
+enum OpeningBalanceBatchStatus {
+  DRAFT
+  FINALIZED
+  REVERSED
+}
+
+model OpeningBalanceBatch {
+  id              String                    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId      String                    @map("business_id") @db.Uuid
+  financialYearId String?                   @map("financial_year_id") @db.Uuid
+  branchId        String                    @map("branch_id") @db.Uuid
+  openingDate     DateTime                  @map("opening_date")
+  status          OpeningBalanceBatchStatus @default(DRAFT)
+  journalEntryId  String?                   @unique @map("journal_entry_id") @db.Uuid
+  createdById     String?                   @map("created_by") @db.Uuid
+  finalizedAt     DateTime?                 @map("finalized_at")
+  createdAt       DateTime                  @default(now()) @map("created_at")
+  updatedAt       DateTime                  @default(now()) @updatedAt @map("updated_at")
+
+  business      Business             @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  financialYear FinancialYear?       @relation(fields: [financialYearId], references: [id], onDelete: Restrict)
+  branch        Branch               @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  journalEntry  JournalEntry?        @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+  lines         OpeningBalanceLine[]
+
+  @@unique([businessId, branchId, openingDate], map: "opening_balance_batches_business_branch_date_key")
+  @@index([businessId, status], map: "opening_balance_batches_business_status_idx")
+  @@index([businessId, financialYearId])
+  @@map("opening_balance_batches")
+}
+
+model OpeningBalanceLine {
+  id        String  @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  batchId   String  @map("batch_id") @db.Uuid
+  accountId String  @map("account_id") @db.Uuid
+  debit     Decimal @default(0) @db.Decimal(15, 2)
+  credit    Decimal @default(0) @db.Decimal(15, 2)
+  partyType String? @map("party_type")
+  partyId   String? @map("party_id") @db.Uuid
+
+  batch   OpeningBalanceBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  account ChartOfAccount      @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@index([accountId], map: "opening_balance_lines_account_idx")
+  @@map("opening_balance_lines")
+}
+
+enum BankStatementStatus {
+  IMPORTED
+  FINALIZED
+  REOPENED
+}
+
+model BankStatement {
+  id             String              @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId     String              @map("business_id") @db.Uuid
+  branchId       String              @map("branch_id") @db.Uuid
+  bankAccountId  String              @map("bank_account_id") @db.Uuid
+  statementStart DateTime            @map("statement_start")
+  statementEnd   DateTime            @map("statement_end")
+  openingBalance Decimal             @default(0) @map("opening_balance") @db.Decimal(15, 2)
+  closingBalance Decimal             @default(0) @map("closing_balance") @db.Decimal(15, 2)
+  importHash     String              @map("import_hash")
+  status         BankStatementStatus @default(IMPORTED)
+  createdById    String?             @map("created_by") @db.Uuid
+  createdAt      DateTime            @default(now()) @map("created_at")
+  updatedAt      DateTime            @default(now()) @updatedAt @map("updated_at")
+
+  business    Business            @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch      Branch              @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  bankAccount ChartOfAccount      @relation(fields: [bankAccountId], references: [id], onDelete: Restrict)
+  lines       BankStatementLine[]
+
+  @@unique([businessId, branchId, bankAccountId, statementStart, statementEnd, importHash], map: "bank_statements_business_id_branch_id_bank_account_id_start_end")
+  @@unique([businessId, bankAccountId, statementStart, statementEnd, importHash], map: "bank_statements_import_key")
+  @@index([branchId])
+  @@index([businessId, bankAccountId, statementStart, statementEnd], map: "bank_statements_account_period_idx")
+  @@map("bank_statements")
+}
+
+model BankStatementLine {
+  id                    String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  statementId           String   @map("statement_id") @db.Uuid
+  transactionDate       DateTime @map("transaction_date")
+  description           String
+  reference             String?
+  debit                 Decimal  @default(0) @db.Decimal(15, 2)
+  credit                Decimal  @default(0) @db.Decimal(15, 2)
+  runningBalance        Decimal? @map("running_balance") @db.Decimal(15, 2)
+  lineHash              String   @map("line_hash")
+  matchedJournalEntryId String?  @map("matched_journal_entry_id") @db.Uuid
+  isMatched             Boolean  @default(false) @map("is_matched")
+  isLocked              Boolean  @default(false) @map("is_locked")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @default(now()) @updatedAt @map("updated_at")
+
+  statement BankStatement @relation(fields: [statementId], references: [id], onDelete: Cascade)
+
+  @@unique([statementId, lineHash])
+  @@index([statementId, transactionDate], map: "bank_statement_lines_statement_date_idx")
+  @@index([matchedJournalEntryId], map: "bank_statement_lines_matched_journal_idx")
+  @@map("bank_statement_lines")
+}
+
+// ----------------------------------------------------
+// 7. Sales, Purchases, Payments & Expenses
+// ----------------------------------------------------
+
+enum InvoiceType {
+  TAX_INVOICE
+  BILL_OF_SUPPLY
+  NON_GST
+  PROFORMA
+  POS_RECEIPT
+  QUOTATION
+  ESTIMATE
+  SALES_ORDER
+  DELIVERY_CHALLAN
+  CREDIT_NOTE
+  DEBIT_NOTE
+  SALES_RETURN
+  RECURRING_INVOICE
+}
+
+enum DocumentStatus {
+  DRAFT
+  POSTED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+}
+
+enum RecurrenceFrequency {
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  YEARLY
+}
+
+model SalesInvoice {
+  id                    String               @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  branchId              String               @map("branch_id") @db.Uuid
+  customerId            String               @map("customer_id") @db.Uuid
+  incomeAccountId       String?              @map("income_account_id") @db.Uuid
+  journalEntryId        String?              @map("journal_entry_id") @db.Uuid
+  relatedInvoiceId      String?              @map("related_invoice_id") @db.Uuid
+  invoiceType           InvoiceType          @default(TAX_INVOICE) @map("invoice_type")
+  recurrenceFrequency   RecurrenceFrequency? @map("recurrence_frequency")
+  invoiceNumber         String               @map("invoice_number")
+  invoiceDate           DateTime             @map("invoice_date")
+  dueDate               DateTime             @map("due_date")
+  documentStatus        DocumentStatus       @default(POSTED) @map("document_status")
+  paymentStatus         PaymentStatus?       @map("payment_status")
+  isRecurringActive     Boolean?             @map("is_recurring_active")
+  cancelledAt           DateTime?            @map("cancelled_at")
+  cancellationReason    String?              @map("cancellation_reason")
+  taxableAmount         Decimal              @default(0) @map("taxable_amount") @db.Decimal(15, 2)
+  cgstAmount            Decimal              @default(0) @map("cgst_amount") @db.Decimal(15, 2)
+  sgstAmount            Decimal              @default(0) @map("sgst_amount") @db.Decimal(15, 2)
+  igstAmount            Decimal              @default(0) @map("igst_amount") @db.Decimal(15, 2)
+  totalTax              Decimal              @default(0) @map("total_tax") @db.Decimal(15, 2)
+  productGstAmount      Decimal              @default(0) @map("product_gst_amount") @db.Decimal(15, 2)
+  freightGstAmount      Decimal              @default(0) @map("freight_gst_amount") @db.Decimal(15, 2)
+  discountAmount        Decimal              @default(0) @map("discount_amount") @db.Decimal(15, 2)
+  additionalCharges     Decimal              @default(0) @map("additional_charges") @db.Decimal(15, 2)
+  additionalChargeLines Json?                @map("additional_charge_lines")
+  pricesIncludeTax      Boolean              @default(false) @map("prices_include_tax")
+  roundOff              Decimal              @default(0) @map("round_off") @db.Decimal(15, 2)
+  grandTotal            Decimal              @default(0) @map("grand_total") @db.Decimal(15, 2)
+  paidAmount            Decimal              @default(0) @map("paid_amount") @db.Decimal(15, 2)
+  requestedAdvance      Decimal              @default(0) @map("requested_advance") @db.Decimal(15, 2)
+  billingAddress        String?              @map("billing_address")
+  deliveryMetadata      Json?                @map("delivery_metadata")
+  notes                 String?
+  terms                 String?
+  reasonCode            String?              @map("reason_code")
+  returnStatus          String?              @map("return_status")
+  settlementMethod      String?              @map("settlement_method")
+  settlementStatus      String?              @map("settlement_status")
+  settledAmount         Decimal              @default(0) @map("settled_amount") @db.Decimal(15, 2)
+  gstAdjustmentEligible Boolean              @default(true) @map("gst_adjustment_eligible")
+  physicalReturn        Boolean              @default(false) @map("physical_return")
+  stockDisposition      String?              @map("stock_disposition")
+  returnBranchId        String?              @map("return_branch_id") @db.Uuid
+  returnDate            DateTime?            @map("return_date") @db.Timestamptz(6)
+  irn                   String?              @map("irn")
+  ackNo                 String?              @map("ack_no")
+  ackDate               DateTime?            @map("ack_date") @db.Timestamptz(6)
+  signedQrCode          String?              @map("signed_qr_code")
+  irnStatus             String?              @map("irn_status")
+  ewayBillNo            String?              @map("eway_bill_no")
+  ewayBillDate          DateTime?            @map("eway_bill_date") @db.Timestamptz(6)
+  ewayBillValidUpto     DateTime?            @map("eway_bill_valid_upto") @db.Timestamptz(6)
+  ewayBillStatus        String?              @map("eway_bill_status")
+  createdAt             DateTime             @default(now()) @map("created_at")
+  updatedAt             DateTime             @updatedAt @map("updated_at")
+
+  branch         Branch              @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  customer       Customer            @relation(fields: [customerId], references: [id])
+  incomeAccount  ChartOfAccount?     @relation("SalesInvoiceIncomeAccount", fields: [incomeAccountId], references: [id], onDelete: Restrict)
+  journalEntry   JournalEntry?       @relation(fields: [journalEntryId], references: [id])
+  relatedInvoice SalesInvoice?       @relation("SalesInvoiceAdjustments", fields: [relatedInvoiceId], references: [id])
+  adjustments    SalesInvoice[]      @relation("SalesInvoiceAdjustments")
+  items          SalesInvoiceItem[]
+  allocations    PaymentAllocation[]
+  eWayBills      EWayBill[]
+
+  @@unique([branchId, invoiceNumber])
+  @@index([relatedInvoiceId])
+  @@index([ewayBillNo])
+  @@index([irn])
+  @@index([incomeAccountId])
+    customData Json @default("{}") @map("custom_data")
+
+  @@index([customData], map: "idx_sales_invoices_custom_data", type: Gin)
+  @@map("sales_invoices")
+}
+
+model EWayBill {
+  id                    String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId        String   @map("organization_id") @db.Uuid
+  branchId              String   @map("branch_id") @db.Uuid
+  sourceDocumentType    String   @map("source_document_type")
+  sourceDocumentId      String   @map("source_document_id") @db.Uuid
+  sampleReferenceNumber String   @map("sample_reference_number")
+  generationMode        String   @default("MOCK") @map("generation_mode")
+  status                String   @default("SAMPLE_GENERATED")
+  documentSnapshot      Json     @map("document_snapshot")
+  transportDetails      Json     @map("transport_details")
+  generatedAt           DateTime @default(now()) @map("generated_at")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @default(now()) @updatedAt @map("updated_at")
+
+  organization  Business     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch        Branch       @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  sourceInvoice SalesInvoice @relation(fields: [sourceDocumentId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, sampleReferenceNumber])
+  @@index([branchId])
+  @@index([organizationId, sourceDocumentId, generatedAt])
+  @@index([organizationId, status])
+  @@map("eway_bills")
+}
+
+model SalesInvoiceItem {
+  id             String  @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  salesInvoiceId String  @map("sales_invoice_id") @db.Uuid
+  variantId      String  @map("variant_id") @db.Uuid
+  description    String?
+  unitName       String? @map("unit_name")
+  quantity       Decimal @db.Decimal(14, 3)
+  unitPrice      Decimal @map("unit_price") @db.Decimal(15, 2)
+  discountAmount Decimal @default(0) @map("discount_amount") @db.Decimal(15, 2)
+  taxableValue   Decimal @map("taxable_value") @db.Decimal(15, 2)
+  gstRate        Decimal @map("gst_rate") @db.Decimal(5, 2)
+  cgstAmount     Decimal @default(0) @map("cgst_amount") @db.Decimal(15, 2)
+  sgstAmount     Decimal @default(0) @map("sgst_amount") @db.Decimal(15, 2)
+  igstAmount     Decimal @default(0) @map("igst_amount") @db.Decimal(15, 2)
+  totalAmount    Decimal @map("total_amount") @db.Decimal(15, 2)
+  returnedQuantity Decimal @default(0) @map("returned_quantity") @db.Decimal(14, 3)
+  itemCondition    String? @map("item_condition")
+
+  salesInvoice SalesInvoice   @relation(fields: [salesInvoiceId], references: [id], onDelete: Cascade)
+  variant      ProductVariant @relation(fields: [variantId], references: [id])
+
+  @@map("sales_invoice_items")
+}
+
+enum PurchaseRequestStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  CONVERTED
+  CANCELLED
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  PARTIALLY_RECEIVED
+  FULLY_RECEIVED
+  CLOSED
+  CANCELLED
+  ORDER_PLACED
+}
+
+enum GrnStatus {
+  DRAFT
+  POSTED
+  CANCELLED
+}
+
+enum PurchaseInvoiceMode {
+  DIRECT
+  AGAINST_PO_GRN
+}
+
+enum PurchaseInvoiceStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  PARTIALLY_PAID
+  PAID
+  CANCELLED
+}
+
+enum PurchaseReturnStatus {
+  DRAFT
+  APPROVED
+  POSTED
+  CANCELLED
+}
+
+enum PurchasePaymentStatus {
+  DRAFT
+  POSTED
+  CANCELLED
+}
+
+enum PurchasePaymentType {
+  BILL_PAYMENT
+  ADVANCE
+  RETURN_ADJUSTMENT
+}
+
+enum ApprovalRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SENT_BACK
+  DELEGATED
+  CANCELLED
+}
+
+enum DiscountType {
+  PERCENT
+  AMOUNT
+}
+
+enum PurchaseChargeAllocationMethod {
+  VALUE
+  QUANTITY
+  WEIGHT
+}
+
+enum InventoryCostingMethod {
+  WAC
+  FIFO
+}
+
+model PurchaseSettings {
+  id                             String                 @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId                     String                 @unique @map("business_id") @db.Uuid
+  costingMethod                  InventoryCostingMethod @default(WAC) @map("costing_method")
+  enableGrnAccrual               Boolean                @default(true) @map("enable_grn_accrual")
+  blockReturnOnInsufficientStock Boolean                @default(true) @map("block_return_on_insufficient_stock")
+  defaultOverReceiptTolerance    Decimal                @default(5) @map("default_over_receipt_tolerance") @db.Decimal(5, 2)
+  maxAttachmentSizeMb            Int                    @default(25) @map("max_attachment_size_mb")
+  allowedAttachmentMimeTypes     Json                   @default("[\"application/pdf\",\"image/jpeg\",\"image/png\",\"image/webp\",\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\",\"application/vnd.ms-excel\"]") @map("allowed_attachment_mime_types")
+  accountsPayableAccountId       String?                @map("accounts_payable_account_id") @db.Uuid
+  purchaseAccountId              String?                @map("purchase_account_id") @db.Uuid
+  inventoryAccountId             String?                @map("inventory_account_id") @db.Uuid
+  grnClearingAccountId           String?                @map("grn_clearing_account_id") @db.Uuid
+  priceVarianceAccountId         String?                @map("price_variance_account_id") @db.Uuid
+  discountReceivedAccountId      String?                @map("discount_received_account_id") @db.Uuid
+  freightAccountId               String?                @map("freight_account_id") @db.Uuid
+  otherChargesAccountId          String?                @map("other_charges_account_id") @db.Uuid
+  inputCgstAccountId             String?                @map("input_cgst_account_id") @db.Uuid
+  inputSgstAccountId             String?                @map("input_sgst_account_id") @db.Uuid
+  inputIgstAccountId             String?                @map("input_igst_account_id") @db.Uuid
+  supplierAdvanceAccountId       String?                @map("supplier_advance_account_id") @db.Uuid
+  defaultBankAccountId           String?                @map("default_bank_account_id") @db.Uuid
+  defaultCashAccountId           String?                @map("default_cash_account_id") @db.Uuid
+  updatedById                    String?                @map("updated_by") @db.Uuid
+  createdAt                      DateTime               @default(now()) @map("created_at")
+  updatedAt                      DateTime               @default(now()) @updatedAt @map("updated_at")
+
+  @@map("purchase_settings")
+}
+
+model DocSequence {
+  id         String @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId String @map("business_id") @db.Uuid
+  branchId   String @map("branch_id") @db.Uuid
+  docType    String @map("doc_type")
+  fy         String
+  lastNo     Int    @default(0) @map("last_no")
+
+  branch     Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, branchId, docType, fy], map: "doc_sequences_business_branch_type_fy_key")
+  @@map("doc_sequences")
+}
+
+model PurchaseRequest {
+  id            String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  chainId       String                @default(dbgenerated("uuidv7()")) @map("chain_id") @db.Uuid
+  businessId    String                @map("business_id") @db.Uuid
+  branchId      String                @map("branch_id") @db.Uuid
+  supplierId    String?               @map("supplier_id") @db.Uuid
+  requestNumber String                @map("request_number")
+  docNo         String?               @map("doc_no")
+  requestDate   DateTime              @map("request_date")
+  department    String?
+  currencyCode  String                @default("INR") @map("currency_code")
+  status        PurchaseRequestStatus @default(DRAFT)
+  notes         String?
+  createdById   String                @map("created_by") @db.Uuid
+  updatedById   String?               @map("updated_by") @db.Uuid
+  version       Int                   @default(1)
+  isDeleted     Boolean               @default(false) @map("is_deleted")
+  createdAt     DateTime              @default(now()) @map("created_at")
+  updatedAt     DateTime              @updatedAt @map("updated_at")
+
+  branch   Branch                @relation(fields: [branchId], references: [id], onDelete: Cascade, map: "purchase_requests_branch_fkey")
+  supplier Supplier?             @relation(fields: [supplierId], references: [id], map: "purchase_requests_supplier_fkey")
+  items    PurchaseRequestItem[]
+
+  @@unique([branchId, requestNumber], map: "purchase_requests_branch_request_number_key")
+  @@unique([branchId, docNo])
+  @@index([businessId, branchId, status], map: "purchase_requests_lookup_idx")
+  @@index([chainId])
+  @@map("purchase_requests")
+}
+
+model PurchaseRequestItem {
+  id                String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  purchaseRequestId String    @map("purchase_request_id") @db.Uuid
+  variantId         String?   @map("variant_id") @db.Uuid
+  itemName          String?   @map("item_name")
+  unit              String?   @default("PCS")
+  description       String?
+  quantity          Decimal   @db.Decimal(15, 3)
+  requiredDate      DateTime? @map("required_date")
+  preferredRate     Decimal   @default(0) @map("preferred_rate") @db.Decimal(15, 2)
+
+  purchaseRequest PurchaseRequest @relation(fields: [purchaseRequestId], references: [id], onDelete: Cascade, map: "purchase_request_items_request_fkey")
+  variant         ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict, map: "purchase_request_items_variant_fkey")
+
+  @@map("purchase_request_items")
+}
+
+model PurchaseOrder {
+  id                   String              @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  chainId              String              @default(dbgenerated("uuidv7()")) @map("chain_id") @db.Uuid
+  businessId           String              @map("business_id") @db.Uuid
+  branchId             String              @map("branch_id") @db.Uuid
+  supplierId           String              @map("supplier_id") @db.Uuid
+  purchaseRequestId    String?             @map("purchase_request_id") @db.Uuid
+  orderNumber          String              @map("order_number")
+  docNo                String?             @map("doc_no")
+  orderDate            DateTime            @map("order_date")
+  expectedDate         DateTime?           @map("expected_date")
+  status               PurchaseOrderStatus @default(DRAFT)
+  currencyCode         String              @default("INR") @map("currency_code")
+  overReceiptTolerance Decimal             @default(5) @map("over_receipt_tolerance") @db.Decimal(5, 2)
+  pricesIncludeTax     Boolean             @default(false) @map("prices_include_tax")
+  invoiceDiscountType  DiscountType?       @map("invoice_discount_type")
+  invoiceDiscountValue Decimal             @default(0) @map("invoice_discount_value") @db.Decimal(15, 2)
+  discountAmount       Decimal             @default(0) @map("discount_amount") @db.Decimal(15, 2)
+  roundOff             Decimal             @default(0) @map("round_off") @db.Decimal(15, 2)
+  taxableAmount        Decimal             @default(0) @map("taxable_amount") @db.Decimal(15, 2)
+  cgstAmount           Decimal             @default(0) @map("cgst_amount") @db.Decimal(15, 2)
+  sgstAmount           Decimal             @default(0) @map("sgst_amount") @db.Decimal(15, 2)
+  igstAmount           Decimal             @default(0) @map("igst_amount") @db.Decimal(15, 2)
+  totalTax             Decimal             @default(0) @map("total_tax") @db.Decimal(15, 2)
+  additionalCharges    Decimal             @default(0) @map("additional_charges") @db.Decimal(15, 2)
+  grandTotal           Decimal             @default(0) @map("grand_total") @db.Decimal(15, 2)
+  calculationRule      Json                @default("{}") @map("calculation_rule")
+  taxSummary           Json                @default("{}") @map("tax_summary")
+  notes                String?
+  terms                String?
+  createdById          String              @map("created_by") @db.Uuid
+  updatedById          String?             @map("updated_by") @db.Uuid
+  version              Int                 @default(1)
+  isDeleted            Boolean             @default(false) @map("is_deleted")
+  createdAt            DateTime            @default(now()) @map("created_at")
+  updatedAt            DateTime            @updatedAt @map("updated_at")
+
+  branch   Branch                @relation(fields: [branchId], references: [id], onDelete: Cascade, map: "purchase_orders_branch_fkey")
+  supplier Supplier              @relation(fields: [supplierId], references: [id], map: "purchase_orders_supplier_fkey")
+  items    PurchaseOrderItem[]
+  charges  PurchaseOrderCharge[]
+  grns     Grn[]
+  invoices PurchaseInvoice[]
+
+  @@unique([branchId, orderNumber], map: "purchase_orders_branch_order_number_key")
+  @@unique([branchId, docNo])
+  @@index([businessId, branchId, status, supplierId], map: "purchase_orders_lookup_idx")
+  @@index([purchaseRequestId])
+  @@index([chainId])
+  customData Json @default("{}") @map("custom_data")
+
+  @@index([customData], map: "idx_purchase_orders_custom_data", type: Gin)
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id                   String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  purchaseOrderId      String   @map("purchase_order_id") @db.Uuid
+  sourcePrItemId       String?  @map("source_pr_item_id") @db.Uuid
+  variantId            String?  @map("variant_id") @db.Uuid
+  itemName             String?  @map("item_name")
+  unit                 String?  @default("PCS")
+  description          String?
+  quantity             Decimal  @db.Decimal(15, 3)
+  receivedQuantity     Decimal  @default(0) @map("received_quantity") @db.Decimal(15, 3)
+  invoicedQuantity     Decimal  @default(0) @map("invoiced_quantity") @db.Decimal(15, 3)
+  overReceiptTolerance Decimal? @map("over_receipt_tolerance") @db.Decimal(5, 2)
+  unitRate             Decimal  @map("unit_rate") @db.Decimal(15, 4)
+  taxableValue         Decimal  @default(0) @map("taxable_value") @db.Decimal(15, 2)
+  taxRate              Decimal  @default(0) @map("tax_rate") @db.Decimal(5, 2)
+  cgstAmount           Decimal  @default(0) @map("cgst_amount") @db.Decimal(15, 2)
+  sgstAmount           Decimal  @default(0) @map("sgst_amount") @db.Decimal(15, 2)
+  igstAmount           Decimal  @default(0) @map("igst_amount") @db.Decimal(15, 2)
+  totalAmount          Decimal  @default(0) @map("total_amount") @db.Decimal(15, 2)
+
+  purchaseOrder PurchaseOrder   @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade, map: "purchase_order_items_order_fkey")
+  variant       ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict, map: "purchase_order_items_variant_fkey")
+
+  @@index([sourcePrItemId])
+  @@map("purchase_order_items")
+}
+
+model PurchaseOrderCharge {
+  id               String                          @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  purchaseOrderId  String                          @map("purchase_order_id") @db.Uuid
+  name             String
+  amount           Decimal                         @db.Decimal(15, 2)
+  isTaxable        Boolean                         @default(false) @map("is_taxable")
+  taxRate          Decimal                         @default(0) @map("tax_rate") @db.Decimal(5, 2)
+  taxAmount        Decimal                         @default(0) @map("tax_amount") @db.Decimal(15, 2)
+  allocationMethod PurchaseChargeAllocationMethod? @map("allocation_method")
+  accountId        String?                         @map("account_id") @db.Uuid
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@map("purchase_order_charges")
+}
+
+model Grn {
+  id                 String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  chainId            String    @default(dbgenerated("uuidv7()")) @map("chain_id") @db.Uuid
+  businessId         String    @map("business_id") @db.Uuid
+  branchId           String    @map("branch_id") @db.Uuid
+  supplierId         String    @map("supplier_id") @db.Uuid
+  purchaseOrderId    String?   @map("purchase_order_id") @db.Uuid
+  grnNumber          String    @map("grn_number")
+  docNo              String?   @map("doc_no")
+  grnDate            DateTime  @map("grn_date")
+  deliveryDate       DateTime? @map("delivery_date")
+  status             GrnStatus @default(DRAFT)
+  totalAmount        Decimal   @default(0) @map("total_amount") @db.Decimal(15, 2)
+  currencyCode         String    @default("INR") @map("currency_code")
+  postedAt             DateTime? @map("posted_at")
+  taxableAmount      Decimal   @default(0) @map("taxable_amount") @db.Decimal(15, 2)
+  totalTax           Decimal   @default(0) @map("total_tax") @db.Decimal(15, 2)
+  grandTotal         Decimal   @default(0) @map("grand_total") @db.Decimal(15, 2)
+  journalEntryId     String?   @map("journal_entry_id") @db.Uuid
+  cancelledAt        DateTime? @map("cancelled_at")
+  cancellationReason String?   @map("cancellation_reason")
+  notes              String?
+  createdById        String    @map("created_by") @db.Uuid
+  updatedById        String?   @map("updated_by") @db.Uuid
+  version            Int       @default(1)
+  isDeleted          Boolean   @default(false) @map("is_deleted")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  branch            Branch               @relation(fields: [branchId], references: [id], onDelete: Cascade, map: "grn_branch_fkey")
+  supplier          Supplier             @relation(fields: [supplierId], references: [id], map: "grn_supplier_fkey")
+  purchaseOrder     PurchaseOrder?       @relation(fields: [purchaseOrderId], references: [id], map: "grn_order_fkey")
+  items             GrnItem[]
+  invoiceLinks      PurchaseInvoiceGrn[]
+  accountingEntries JournalEntry[]       @relation("GrnAccountingEntries")
+  journalLines      JournalLine[]        @relation("GrnJournalLines")
+
+  @@unique([branchId, grnNumber], map: "grn_branch_number_key")
+  @@unique([branchId, docNo])
+  @@index([businessId, branchId, status, supplierId], map: "grn_lookup_idx")
+  @@index([purchaseOrderId])
+  @@index([chainId])
+  customData Json @default("{}") @map("custom_data")
+
+  @@index([customData], map: "idx_grn_custom_data", type: Gin)
+  @@map("grn")
+}
+
+model GrnItem {
+  id                  String  @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  grnId               String  @map("grn_id") @db.Uuid
+  variantId           String? @map("variant_id") @db.Uuid
+  itemName            String? @map("item_name")
+  unit                String? @default("PCS")
+  purchaseOrderItemId String? @map("purchase_order_item_id") @db.Uuid
+  quantity            Decimal @db.Decimal(15, 3)
+  invoicedQuantity    Decimal @default(0) @map("invoiced_quantity") @db.Decimal(15, 3)
+  rejectedQuantity    Decimal @default(0) @map("rejected_quantity") @db.Decimal(15, 3)
+  unitCost            Decimal @map("unit_cost") @db.Decimal(15, 4)
+  landedCost          Decimal @default(0) @map("landed_cost") @db.Decimal(15, 4)
+  taxRate             Decimal @default(0) @map("tax_rate") @db.Decimal(5, 2)
+  taxableValue        Decimal @default(0) @map("taxable_value") @db.Decimal(15, 2)
+  cgstAmount          Decimal @default(0) @map("cgst_amount") @db.Decimal(15, 2)
+  sgstAmount          Decimal @default(0) @map("sgst_amount") @db.Decimal(15, 2)
+  igstAmount          Decimal @default(0) @map("igst_amount") @db.Decimal(15, 2)
+  totalTax            Decimal @default(0) @map("total_tax") @db.Decimal(15, 2)
+
+  grn     Grn             @relation(fields: [grnId], references: [id], onDelete: Cascade, map: "grn_items_grn_fkey")
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict, map: "grn_items_variant_fkey")
+
+  @@index([purchaseOrderItemId])
+  @@map("grn_items")
+}
+
+model PurchaseInvoice {
+  id                   String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  chainId              String                @default(dbgenerated("uuidv7()")) @map("chain_id") @db.Uuid
+  businessId           String                @map("business_id") @db.Uuid
+  branchId             String                @map("branch_id") @db.Uuid
+  supplierId           String                @map("supplier_id") @db.Uuid
+  purchaseOrderId      String?               @map("purchase_order_id") @db.Uuid
+  grnId                String?               @map("grn_id") @db.Uuid
+  journalEntryId       String?               @map("journal_entry_id") @db.Uuid
+  invoiceNumber        String                @map("invoice_number")
+  docNo                String?               @map("doc_no")
+  supplierBillNumber   String                @map("supplier_bill_number")
+  invoiceDate          DateTime              @map("invoice_date")
+  dueDate              DateTime              @map("due_date")
+  mode                 PurchaseInvoiceMode   @default(DIRECT)
+  currencyCode         String                @default("INR") @map("currency_code")
+  status               PurchaseInvoiceStatus @default(DRAFT)
+  pricesIncludeTax     Boolean               @default(false) @map("prices_include_tax")
+  invoiceDiscountType  DiscountType?         @map("invoice_discount_type")
+  invoiceDiscountValue Decimal               @default(0) @map("invoice_discount_value") @db.Decimal(15, 2)
+  discountAmount       Decimal               @default(0) @map("discount_amount") @db.Decimal(15, 2)
+  roundOff             Decimal               @default(0) @map("round_off") @db.Decimal(15, 2)
+  taxableAmount        Decimal               @default(0) @map("taxable_amount") @db.Decimal(15, 2)
+  cgstAmount           Decimal               @default(0) @map("cgst_amount") @db.Decimal(15, 2)
+  sgstAmount           Decimal               @default(0) @map("sgst_amount") @db.Decimal(15, 2)
+  igstAmount           Decimal               @default(0) @map("igst_amount") @db.Decimal(15, 2)
+  totalTax             Decimal               @default(0) @map("total_tax") @db.Decimal(15, 2)
+  additionalCharges    Decimal               @default(0) @map("additional_charges") @db.Decimal(15, 2)
+  grandTotal           Decimal               @default(0) @map("grand_total") @db.Decimal(15, 2)
+  paidAmount           Decimal               @default(0) @map("paid_amount") @db.Decimal(15, 2)
+  balanceAmount        Decimal               @default(0) @map("balance_amount") @db.Decimal(15, 2)
+  calculationRule      Json                  @default("{}") @map("calculation_rule")
+  taxSummary           Json                  @default("{}") @map("tax_summary")
+  idempotencyKey       String?               @map("idempotency_key")
+  postedAt             DateTime?             @map("posted_at")
+  cancelledAt          DateTime?             @map("cancelled_at")
+  cancellationReason   String?               @map("cancellation_reason")
+  notes                String?
+  terms                String?
+  createdById          String                @map("created_by") @db.Uuid
+  updatedById          String?               @map("updated_by") @db.Uuid
+  version              Int                   @default(1)
+  isDeleted            Boolean               @default(false) @map("is_deleted")
+  createdAt            DateTime              @default(now()) @map("created_at")
+  updatedAt            DateTime              @updatedAt @map("updated_at")
+
+  branch             Branch                      @relation(fields: [branchId], references: [id], onDelete: Cascade, map: "purchase_invoices_branch_fkey")
+  supplier           Supplier                    @relation(fields: [supplierId], references: [id], map: "purchase_invoices_supplier_fkey")
+  purchaseOrder      PurchaseOrder?              @relation(fields: [purchaseOrderId], references: [id], map: "purchase_invoices_order_fkey")
+  journalEntry       JournalEntry?               @relation(fields: [journalEntryId], references: [id])
+  items              PurchaseInvoiceItem[]
+  charges            PurchaseInvoiceCharge[]
+  grnLinks           PurchaseInvoiceGrn[]
+  allocations        PaymentAllocation[]
+  paymentAllocations PurchasePaymentAllocation[]
+  accountingEntries  JournalEntry[]              @relation("PurchaseInvoiceAccountingEntries")
+  journalLines       JournalLine[]               @relation("PurchaseInvoiceJournalLines")
+  returns            PurchaseReturn[]
+
+  @@unique([branchId, invoiceNumber], map: "purchase_invoices_number_key")
+  @@unique([branchId, docNo])
+  @@unique([branchId, idempotencyKey])
+  @@unique([idempotencyKey], map: "purchase_invoices_idempotency_key")
+  @@unique([branchId, supplierBillNumber], map: "purchase_invoices_supplier_bill_key")
+  @@index([businessId, branchId, status, supplierId], map: "purchase_invoices_lookup_idx")
+  @@index([purchaseOrderId])
+  @@index([grnId])
+  @@index([chainId])
+  customData Json @default("{}") @map("custom_data")
+
+  @@index([customData], map: "idx_purchase_invoices_custom_data", type: Gin)
+  @@map("purchase_invoices")
+}
+
+model PurchaseInvoiceGrn {
+  id                String @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  purchaseInvoiceId String @map("purchase_invoice_id") @db.Uuid
+  grnId             String @map("grn_id") @db.Uuid
+
+  purchaseInvoice PurchaseInvoice @relation(fields: [purchaseInvoiceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  grn             Grn             @relation(fields: [grnId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([purchaseInvoiceId, grnId])
+  @@map("purchase_invoice_grn")
+}
+
+model PurchaseInvoiceItem {
+  id                  String  @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  purchaseInvoiceId   String  @map("purchase_invoice_id") @db.Uuid
+  variantId           String? @map("variant_id") @db.Uuid
+  itemName            String? @map("item_name")
+  unit              String?      @default("PCS")
+  grnItemId           String? @map("grn_item_id") @db.Uuid
+  purchaseOrderItemId String? @map("purchase_order_item_id") @db.Uuid
+  description         String?
+  unitRate            Decimal      @map("unit_rate") @db.Decimal(15, 4)
+  quantity            Decimal      @db.Decimal(15, 3)
+  discountType        DiscountType @default(AMOUNT) @map("discount_type")
+  discountValue       Decimal      @default(0) @map("discount_value") @db.Decimal(15, 2)
+  taxableValue        Decimal      @default(0) @map("taxable_value") @db.Decimal(15, 2)
+  taxRate             Decimal      @default(0) @map("tax_rate") @db.Decimal(5, 2)
+  cgstAmount          Decimal      @default(0) @map("cgst_amount") @db.Decimal(15, 2)
+  sgstAmount          Decimal      @default(0) @map("sgst_amount") @db.Decimal(15, 2)
+  igstAmount          Decimal      @default(0) @map("igst_amount") @db.Decimal(15, 2)
+  landedCost          Decimal      @default(0) @map("landed_cost") @db.Decimal(15, 4)
+  totalAmount         Decimal      @default(0) @map("total_amount") @db.Decimal(15, 2)
+
+  purchaseInvoice PurchaseInvoice @relation(fields: [purchaseInvoiceId], references: [id], onDelete: Cascade, map: "purchase_invoice_items_invoice_fkey")
+  variant         ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict, map: "purchase_invoice_items_variant_fkey")
+
+  @@index([grnItemId])
+  @@index([purchaseOrderItemId])
+  @@map("purchase_invoice_items")
+}
+
+model PurchaseInvoiceCharge {
+  id                String                          @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  purchaseInvoiceId String                          @map("purchase_invoice_id") @db.Uuid
+  name              String
+  amount            Decimal                         @db.Decimal(15, 2)
+  isTaxable         Boolean                         @default(false) @map("is_taxable")
+  taxRate           Decimal                         @default(0) @map("tax_rate") @db.Decimal(5, 2)
+  taxAmount         Decimal                         @default(0) @map("tax_amount") @db.Decimal(15, 2)
+  allocationMethod  PurchaseChargeAllocationMethod? @map("allocation_method")
+  accountId         String?                         @map("account_id") @db.Uuid
+
+  purchaseInvoice PurchaseInvoice @relation(fields: [purchaseInvoiceId], references: [id], onDelete: Cascade, map: "purchase_invoice_charges_invoice_fkey")
+
+  @@map("purchase_invoice_charges")
+}
+
+model PurchaseReturn {
+  id                 String               @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId         String               @map("business_id") @db.Uuid
+  branchId           String               @map("branch_id") @db.Uuid
+  supplierId         String               @map("supplier_id") @db.Uuid
+  purchaseInvoiceId  String               @map("purchase_invoice_id") @db.Uuid
+  journalEntryId     String?              @map("journal_entry_id") @db.Uuid
+  postedAt           DateTime?            @map("posted_at")
+  cancelledAt        DateTime?            @map("cancelled_at")
+  cancellationReason String?              @map("cancellation_reason")
+  returnNumber       String               @map("return_number")
+  returnDate         DateTime             @map("return_date")
+  currencyCode       String               @default("INR") @map("currency_code")
+  status             PurchaseReturnStatus @default(DRAFT)
+  taxableAmount      Decimal              @default(0) @map("taxable_amount") @db.Decimal(15, 2)
+  totalTax           Decimal              @default(0) @map("total_tax") @db.Decimal(15, 2)
+  grandTotal         Decimal              @default(0) @map("grand_total") @db.Decimal(15, 2)
+  cgstAmount         Decimal              @default(0) @map("cgst_amount") @db.Decimal(15, 2)
+  sgstAmount         Decimal              @default(0) @map("sgst_amount") @db.Decimal(15, 2)
+  igstAmount         Decimal              @default(0) @map("igst_amount") @db.Decimal(15, 2)
+  calculationRule    Json                 @default("{}") @map("calculation_rule")
+  taxSummary         Json                 @default("{}") @map("tax_summary")
+  reason             String?
+  noteType           String               @default("PURCHASE_DEBIT_NOTE") @map("note_type")
+  reasonCode         String?              @map("reason_code")
+  referenceNumber    String?              @map("reference_number")
+  remarks            String?
+  supplierNoteNumber String?              @map("supplier_note_number")
+  supplierNoteDate   DateTime?            @map("supplier_note_date") @db.Timestamptz(6)
+  attachmentUrl      String?              @map("attachment_url")
+  physicalReturn     Boolean              @default(false) @map("physical_return")
+  returnWarehouseId  String?              @map("return_warehouse_id") @db.Uuid
+  dispatchDate       DateTime?            @map("dispatch_date") @db.Timestamptz(6)
+  transporterDetails String?              @map("transporter_details")
+  settlementMethod   String?              @map("settlement_method")
+  settlementStatus   String               @default("UNSETTLED") @map("settlement_status")
+  settledAmount      Decimal              @default(0) @map("settled_amount") @db.Decimal(15, 2)
+  gstAdjustmentEligible Boolean           @default(true) @map("gst_adjustment_eligible")
+  roundOff           Decimal              @default(0) @map("round_off") @db.Decimal(15, 2)
+  createdById        String               @map("created_by") @db.Uuid
+  updatedById        String?              @map("updated_by") @db.Uuid
+  version            Int                  @default(1)
+  isDeleted          Boolean              @default(false) @map("is_deleted")
+  createdAt          DateTime             @default(now()) @map("created_at")
+  updatedAt          DateTime             @updatedAt @map("updated_at")
+
+  branch          Branch               @relation(fields: [branchId], references: [id], onDelete: Cascade, map: "purchase_returns_branch_fkey")
+  supplier        Supplier             @relation(fields: [supplierId], references: [id], map: "purchase_returns_supplier_fkey")
+  purchaseInvoice PurchaseInvoice      @relation(fields: [purchaseInvoiceId], references: [id], map: "purchase_returns_invoice_fkey")
+  items           PurchaseReturnItem[]
+
+  @@unique([branchId, returnNumber], map: "purchase_returns_number_key")
+  @@index([purchaseInvoiceId])
+  @@index([noteType])
+  @@map("purchase_returns")
+}
+
+model PurchaseReturnItem {
+  id               String  @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  purchaseReturnId String  @map("purchase_return_id") @db.Uuid
+  variantId        String? @map("variant_id") @db.Uuid
+  itemName         String? @map("item_name")
+  unit             String? @default("PCS")
+  hsnCode          String? @map("hsn_code")
+  invoiceItemId    String? @map("invoice_item_id") @db.Uuid
+  quantity         Decimal @db.Decimal(14, 3)
+  unitRate         Decimal @map("unit_rate") @db.Decimal(15, 4)
+  discountAmount   Decimal @default(0) @map("discount_amount") @db.Decimal(15, 2)
+  taxableValue     Decimal @default(0) @map("taxable_value") @db.Decimal(15, 2)
+  taxRate          Decimal @default(0) @map("tax_rate") @db.Decimal(5, 2)
+  cgstAmount       Decimal @default(0) @map("cgst_amount") @db.Decimal(15, 2)
+  sgstAmount       Decimal @default(0) @map("sgst_amount") @db.Decimal(15, 2)
+  igstAmount       Decimal @default(0) @map("igst_amount") @db.Decimal(15, 2)
+  totalAmount      Decimal @default(0) @map("total_amount") @db.Decimal(15, 2)
+
+  purchaseReturn PurchaseReturn  @relation(fields: [purchaseReturnId], references: [id], onDelete: Cascade, map: "purchase_return_items_return_fkey")
+  variant        ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict, map: "purchase_return_items_variant_fkey")
+
+  @@map("purchase_return_items")
+}
+
+model PurchasePayment {
+  id                 String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId         String                @map("business_id") @db.Uuid
+  branchId           String                @map("branch_id") @db.Uuid
+  supplierId         String                @map("supplier_id") @db.Uuid
+  paymentNumber      String                @map("payment_number")
+  paymentDate        DateTime              @map("payment_date")
+  currencyCode       String                @default("INR") @map("currency_code")
+  paymentType        PurchasePaymentType   @default(BILL_PAYMENT) @map("payment_type")
+  mode               PaymentMode           @default(BANK_TRANSFER)
+  amount             Decimal               @db.Decimal(15, 2)
+  allocatedAmount    Decimal               @default(0) @map("allocated_amount") @db.Decimal(15, 2)
+  unallocatedAmount  Decimal               @default(0) @map("unallocated_amount") @db.Decimal(15, 2)
+  status             PurchasePaymentStatus @default(DRAFT)
+  bankAccountId      String?               @map("bank_account_id") @db.Uuid
+  journalEntryId     String?               @map("journal_entry_id") @db.Uuid
+  reference          String?
+  notes              String?
+  cancelledAt        DateTime?             @map("cancelled_at")
+  cancellationReason String?               @map("cancellation_reason")
+  idempotencyKey     String?               @map("idempotency_key")
+  createdById        String                @map("created_by") @db.Uuid
+  updatedById        String?               @map("updated_by") @db.Uuid
+  version            Int                   @default(1)
+  isDeleted          Boolean               @default(false) @map("is_deleted")
+  createdAt          DateTime              @default(now()) @map("created_at")
+  updatedAt          DateTime              @updatedAt @map("updated_at")
+
+  branch       Branch                      @relation(fields: [branchId], references: [id], onDelete: Cascade, map: "purchase_payments_branch_fkey")
+  supplier     Supplier                    @relation(fields: [supplierId], references: [id], map: "purchase_payments_supplier_fkey")
+  journalEntry JournalEntry?               @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+  allocations  PurchasePaymentAllocation[]
+
+  @@unique([branchId, paymentNumber], map: "purchase_payments_number_key")
+  @@unique([branchId, idempotencyKey])
+  @@unique([idempotencyKey], map: "purchase_payments_idempotency_key")
+  @@index([journalEntryId], map: "idx_purchase_payments_journal_entry_id")
+  @@map("purchase_payments")
+}
+
+model PurchasePaymentAllocation {
+  id                String  @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  purchasePaymentId String  @map("purchase_payment_id") @db.Uuid
+  purchaseInvoiceId String  @map("purchase_invoice_id") @db.Uuid
+  amount            Decimal @db.Decimal(15, 2)
+
+  purchasePayment PurchasePayment @relation(fields: [purchasePaymentId], references: [id], onDelete: Cascade, map: "purchase_payment_allocations_payment_fkey")
+  purchaseInvoice PurchaseInvoice @relation(fields: [purchaseInvoiceId], references: [id], map: "purchase_payment_allocations_invoice_fkey")
+
+  @@unique([purchasePaymentId, purchaseInvoiceId], map: "purchase_payment_allocations_unique")
+  @@map("purchase_payment_allocations")
+}
+
+model InAppNotification {
+  id           String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId   String   @map("business_id") @db.Uuid
+  branchId     String?  @map("branch_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  title        String
+  message      String
+  documentType String?  @map("document_type")
+  documentId   String?  @map("document_id") @db.Uuid
+  isRead       Boolean  @default(false) @map("is_read")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  branch Branch? @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@index([branchId])
+  @@map("in_app_notifications")
+}
+
+model ApprovalRule {
+  id           String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId   String   @map("business_id") @db.Uuid
+  branchId     String?  @map("branch_id") @db.Uuid
+  department   String?
+  documentType String   @map("document_type")
+  minAmount    Decimal  @default(0) @map("min_amount") @db.Decimal(15, 2)
+  maxAmount    Decimal? @map("max_amount") @db.Decimal(15, 2)
+  levels       Json
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  branch Branch? @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, branchId, documentType, isActive], map: "approval_rules_lookup_idx")
+  @@map("approval_rules")
+}
+
+model ApprovalRequest {
+  id            String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId    String                @map("business_id") @db.Uuid
+  branchId      String                @map("branch_id") @db.Uuid
+  documentType  String                @map("document_type")
+  documentId    String                @map("document_id") @db.Uuid
+  ruleId        String?               @map("rule_id") @db.Uuid
+  status        ApprovalRequestStatus @default(PENDING)
+  currentLevel  Int                   @default(1) @map("current_level")
+  requestedById String                @map("requested_by") @db.Uuid
+  reason        String?
+  createdAt     DateTime              @default(now()) @map("created_at")
+  updatedAt     DateTime              @updatedAt @map("updated_at")
+
+  branch  Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  history ApprovalHistory[]
+
+  @@index([businessId, branchId, documentType, status], map: "approval_requests_lookup_idx")
+  @@map("approval_requests")
+}
+
+model ApprovalHistory {
+  id                String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  approvalRequestId String   @map("approval_request_id") @db.Uuid
+  action            String
+  actorId           String   @map("actor_id") @db.Uuid
+  level             Int
+  reason            String?
+  delegatedToId     String?  @map("delegated_to") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  approvalRequest ApprovalRequest @relation(fields: [approvalRequestId], references: [id], onDelete: Cascade, map: "approval_history_request_fkey")
+
+  @@map("approval_history")
+}
+
+model PurchaseAttachment {
+  id           String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId   String   @map("business_id") @db.Uuid
+  branchId     String   @map("branch_id") @db.Uuid
+  documentType String   @map("document_type")
+  documentId   String   @map("document_id") @db.Uuid
+  fileName     String   @map("file_name")
+  filePath     String   @map("file_path")
+  mimeType     String   @map("mime")
+  size         Int
+  checksum     String?
+  uploadedById String   @map("uploaded_by") @db.Uuid
+  isDeleted    Boolean  @default(false) @map("is_deleted")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, branchId, documentType, documentId], map: "purchase_attachments_lookup_idx")
+  @@map("purchase_attachments")
+}
+
+model DocumentNumberSeries {
+  id            String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId    String   @map("business_id") @db.Uuid
+  branchId      String   @map("branch_id") @db.Uuid
+  documentType  String   @map("document_type")
+  prefix        String
+  currentNumber Int      @default(1) @map("current_number")
+  padding       Int      @default(4)
+  suffix        String?
+  resetPeriod   String   @default("YEAR") @map("reset_period")
+  resetYear     Int?     @map("reset_year")
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, branchId, documentType], map: "document_number_series_unique")
+  @@map("document_number_series")
+}
+
+enum PaymentType {
+  CUSTOMER_RECEIPT
+  SUPPLIER_DISBURSEMENT
+}
+
+enum PaymentMode {
+  CASH
+  BANK_TRANSFER
+  UPI
+  CARD
+  CHEQUE
+  CREDIT
+}
+
+model Payment {
+  id             String      @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  branchId       String      @map("branch_id") @db.Uuid
+  type           PaymentType
+  customerId     String?     @map("customer_id") @db.Uuid
+  supplierId     String?     @map("supplier_id") @db.Uuid
+  mode           PaymentMode @default(CASH)
+  amount         Decimal     @db.Decimal(15, 2)
+  paymentDate    DateTime    @map("payment_date")
+  reference      String?
+  notes          String?
+  idempotencyKey String?     @map("idempotency_key")
+  createdAt      DateTime    @default(now()) @map("created_at")
+
+  branch      Branch              @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  customer    Customer?           @relation(fields: [customerId], references: [id])
+  supplier    Supplier?           @relation(fields: [supplierId], references: [id])
+  allocations PaymentAllocation[]
+
+  @@unique([branchId, idempotencyKey])
+  @@map("payments")
+}
+
+model PaymentAllocation {
+  id                String  @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  paymentId         String  @map("payment_id") @db.Uuid
+  salesInvoiceId    String? @map("sales_invoice_id") @db.Uuid
+  purchaseInvoiceId String? @map("purchase_invoice_id") @db.Uuid
+  amount            Decimal @db.Decimal(15, 2)
+
+  payment         Payment          @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  salesInvoice    SalesInvoice?    @relation(fields: [salesInvoiceId], references: [id])
+  purchaseInvoice PurchaseInvoice? @relation(fields: [purchaseInvoiceId], references: [id])
+
+  @@map("payment_allocations")
+}
+
+model Expense {
+  id          String      @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  branchId    String      @map("branch_id") @db.Uuid
+  category    String // Rent, Salary, Electricity, Fuel, etc.
+  amount      Decimal     @db.Decimal(15, 2)
+  expenseDate DateTime    @map("expense_date")
+  paymentMode PaymentMode @default(CASH) @map("payment_mode")
+  gstin       String?
+  taxAmount   Decimal     @default(0) @map("tax_amount") @db.Decimal(15, 2)
+  receiptUrl  String?     @map("receipt_url")
+  notes       String?
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@index([branchId])
+  @@map("expenses")
+}
+
+model RecurringIncome {
+  id                String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId        String    @map("business_id") @db.Uuid
+  branchId          String    @map("branch_id") @db.Uuid
+  title             String
+  categoryAccountId String    @map("category_account_id") @db.Uuid
+  paymentAccountId  String    @map("payment_account_id") @db.Uuid
+  paymentMode       String    @default("BANK") @map("payment_mode")
+  amount            Decimal   @db.Decimal(15, 2)
+  frequency         String    @default("MONTHLY") // DAILY, WEEKLY, MONTHLY, YEARLY
+  startDate         DateTime  @map("start_date")
+  nextRunDate       DateTime  @map("next_run_date")
+  lastGeneratedAt   DateTime? @map("last_generated_at")
+  reference         String?
+  notes             String?
+  isActive          Boolean   @default(true) @map("is_active")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  business        Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch          Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  categoryAccount ChartOfAccount @relation("RecurringIncomeCategory", fields: [categoryAccountId], references: [id])
+  paymentAccount  ChartOfAccount @relation("RecurringIncomePaymentAccount", fields: [paymentAccountId], references: [id])
+
+  @@index([businessId, isActive])
+  @@index([branchId])
+  @@map("recurring_incomes")
+}
+
+// ----------------------------------------------------
+// 8. System Audit Logs
+// ----------------------------------------------------
+
+model AuditLog {
+  id         String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  businessId String?  @map("business_id") @db.Uuid
+  branchId   String?  @map("branch_id") @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  action     String // CREATE, UPDATE, DELETE, CANCEL, POST
+  entityType String   @map("entity_type") // SalesInvoice, User, etc.
+  entityId   String   @map("entity_id") @db.Uuid
+  diff       Json? // before and after state
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
+  business Business? @relation(fields: [businessId], references: [id])
+  branch   Branch?   @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  user     User?     @relation(fields: [userId], references: [id])
+
+  @@index([branchId])
+  @@map("audit_logs")
+}
+
+// ----------------------------------------------------
+// 9. Centralized Import / Export
+// ----------------------------------------------------
+enum ImportExportJobKind {
+  IMPORT
+  EXPORT
+}
+
+enum ImportExportJobStatus {
+  VALIDATING
+  READY
+  QUEUED
+  PROCESSING
+  COMPLETED
+  PARTIAL
+  FAILED
+  CANCELLED
+}
+
+model ImportExportJob {
+  id             String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  businessId     String                @map("business_id") @db.Uuid
+  branchId       String?               @map("branch_id") @db.Uuid
+  createdById    String                @map("created_by_id") @db.Uuid
+  kind           ImportExportJobKind
+  operation      String
+  format         String
+  mode           String?
+  status         ImportExportJobStatus @default(VALIDATING)
+  fileName       String?               @map("file_name")
+  storageKey     String?               @map("storage_key")
+  totalRows      Int                   @default(0) @map("total_rows")
+  processedRows  Int                   @default(0) @map("processed_rows")
+  successRows    Int                   @default(0) @map("success_rows")
+  failedRows     Int                   @default(0) @map("failed_rows")
+  skippedRows    Int                   @default(0) @map("skipped_rows")
+  validation     Json?
+  result         Json?
+  errorMessage   String?               @map("error_message")
+  idempotencyKey String?               @unique @map("idempotency_key")
+  createdAt      DateTime              @default(now()) @map("created_at")
+  updatedAt      DateTime              @updatedAt @map("updated_at")
+  startedAt      DateTime?             @map("started_at")
+  completedAt    DateTime?             @map("completed_at")
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch   Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  creator  User     @relation(fields: [createdById], references: [id])
+
+  @@index([businessId, createdAt])
+  @@index([businessId, status])
+  @@index([branchId])
+  @@map("import_export_jobs")
+}
+
+
+// ----------------------------------------------------
+// Customization Metadata (tenant-scoped)
+// ----------------------------------------------------
+
+model CustomEntity {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  key         String   @unique @db.VarChar(50)
+  label       String   @db.VarChar(100)
+  pluralLabel String   @map("plural_label") @db.VarChar(100)
+  tableName   String   @unique @map("table_name") @db.VarChar(63)
+  icon        String   @default("Layers") @db.VarChar(50)
+  status      String   @default("active") @db.VarChar(20)
+  isSystem    Boolean  @default(false) @map("is_system")
+  version     Int      @default(1)
+  createdBy   String?  @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@index([status], map: "idx_custom_entities_status")
+  @@map("custom_entities")
+}
+
+model CustomEntityRelation {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  fromEntity   String   @map("from_entity") @db.VarChar(50)
+  toEntity     String   @map("to_entity") @db.VarChar(50)
+  relationType String   @default("many_to_one") @map("relation_type") @db.VarChar(30)
+  onDelete     String   @default("restrict") @map("on_delete") @db.VarChar(20)
+  fieldName    String   @map("field_name") @db.VarChar(50)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([fromEntity, fieldName], map: "uq_custom_entity_rel")
+  @@map("custom_entity_relations")
+}
+
+model CustomField {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  entityKey     String   @map("entity_key") @db.VarChar(50)
+  fieldKey      String   @map("field_key") @db.VarChar(50)
+  label         String   @db.VarChar(100)
+  datatype      String   @db.VarChar(30)
+  storage       String   @default("jsonb") @db.VarChar(20)
+  required      Boolean  @default(false)
+  uniqueField   Boolean  @default(false) @map("unique_field")
+  defaultValue  String?  @map("default_value")
+  validation    Json     @default("{}")
+  visibleRoles  String[] @default([]) @map("visible_roles")
+  editableRoles String[] @default([]) @map("editable_roles")
+  sortOrder     Int      @default(0) @map("sort_order")
+  showInList    Boolean  @default(true) @map("show_in_list")
+  showInPrint   Boolean  @default(false) @map("show_in_print")
+  status        String   @default("active") @db.VarChar(20)
+  version       Int      @default(1)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([entityKey, fieldKey], map: "uq_entity_field")
+  @@index([entityKey, status], map: "idx_custom_fields_entity")
+  @@map("custom_fields")
+}
+
+model SchemaChangeLog {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  changeType  String   @map("change_type") @db.VarChar(50)
+  target      String   @db.VarChar(100)
+  beforeState Json?    @map("before_state")
+  afterState  Json?    @map("after_state")
+  ddlSql      String?  @map("ddl_sql")
+  status      String   @default("APPLIED") @db.VarChar(30)
+  requestedBy String?  @map("requested_by") @db.Uuid
+  approvedBy  String?  @map("approved_by") @db.Uuid
+  appliedAt   DateTime @default(now()) @map("applied_at") @db.Timestamptz(6)
+  rollbackSql String?  @map("rollback_sql")
+  error       String?
+
+  @@index([target, appliedAt(sort: Desc)], map: "idx_schema_change_log_target")
+  @@map("schema_change_log")
+}

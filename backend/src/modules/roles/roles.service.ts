@@ -6,7 +6,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/tenant-client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TenantDatabaseService } from '../../tenancy/tenant-database.service';
 import { TenantContextStorage } from '../../tenancy/tenant-context.storage';

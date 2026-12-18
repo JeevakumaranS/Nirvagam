@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { PurchaseSettings } from '@prisma/client';
+import { PurchaseSettings } from '@prisma/tenant-client';
 import { PaymentMode } from '@nirvagam/shared';
 import { generateUuidV7 } from '../../common/uuidv7';
 import { AccountingService } from '../accounting/accounting.service';
