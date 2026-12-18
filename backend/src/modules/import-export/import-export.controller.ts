@@ -4,7 +4,7 @@ import { Response } from 'express';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { RequirePermissions, RequireInventoryPermissions } from '../../common/decorators/permissions.decorator';
+import { RequireInventoryPermissions } from '../../common/decorators/permissions.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthUser } from '@nirvagam/shared';
 import { ImportExportService } from './import-export.service';

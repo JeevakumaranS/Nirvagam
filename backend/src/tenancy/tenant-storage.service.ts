@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as path from 'path';
-import { TenantContext } from './tenancy.types';
 import { TenantContextStorage } from './tenant-context.storage';
 
 @Injectable()

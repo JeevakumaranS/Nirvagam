@@ -3,7 +3,6 @@
 import React, { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
-import { Badge } from "@/components/ui/badge";
 import {
   CashBankBookScreen,
   ChartOfAccountsScreen,

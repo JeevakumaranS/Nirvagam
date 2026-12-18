@@ -34,7 +34,6 @@ import {
   getStateNameByCode,
   gstinMatchesState,
   normalizePhoneDigits,
-  normalizeTitleCase,
   pan as validatePan,
   panMatchesGstin,
   phone as validatePhone,

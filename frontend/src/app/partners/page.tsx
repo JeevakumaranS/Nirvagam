@@ -10,7 +10,6 @@ import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs } from "@/components/ui/tabs";
-import { Badge } from "@/components/ui/badge";
 import {
   Table,
   TableHeader,

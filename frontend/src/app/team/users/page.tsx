@@ -33,7 +33,6 @@ import {
   User,
   Crown,
   Briefcase,
-  ChevronDown,
   ChevronRight,
   Mail,
   Phone,

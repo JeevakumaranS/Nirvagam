@@ -33,14 +33,6 @@ import {
   validateCreditNoteRemainingQuantity,
 } from "@nirvagam/shared";
 
-const DRAFT_DOCUMENT_TYPES = new Set<string>([
-  InvoiceType.QUOTATION,
-  InvoiceType.ESTIMATE,
-  InvoiceType.PROFORMA,
-  InvoiceType.SALES_ORDER,
-  InvoiceType.RECURRING_INVOICE,
-]);
-
 const PAYMENT_TRACKING_DOCUMENT_TYPES = new Set<string>([
   InvoiceType.TAX_INVOICE,
   InvoiceType.BILL_OF_SUPPLY,
@@ -339,20 +331,6 @@ const extractCreditNoteSettlementSummary = (
     status,
     history: Array.isArray(meta.settlementHistory) ? meta.settlementHistory : [],
   };
-};
-
-const computeCreditNoteSettlementStatus = (
-  grandTotal: number,
-  deliveryMetadata: unknown,
-  settledAmount?: unknown,
-  settlementStatus?: unknown,
-) => {
-  return extractCreditNoteSettlementSummary(
-    grandTotal,
-    deliveryMetadata,
-    settledAmount,
-    settlementStatus,
-  ).status;
 };
 
 const enrichInvoiceStatuses = <T extends Record<string, any>>(

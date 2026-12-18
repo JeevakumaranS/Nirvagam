@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CalendarDays, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
 import { FieldLabel } from "./field-label";
@@ -96,25 +96,39 @@ export function CalendarPicker(props: CalendarPickerProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
+  const updatePosition = useCallback(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    const rect = input.getBoundingClientRect();
+    const width =
+      popoverRef.current?.offsetWidth || Math.min(320, window.innerWidth - 24);
+    const left = Math.max(
+      12,
+      Math.min(rect.left, window.innerWidth - width - 12),
+    );
+    const popupHeight =
+      popoverRef.current?.offsetHeight || (isRange ? 400 : 320);
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const openAbove = spaceBelow < popupHeight && spaceAbove > spaceBelow;
+    const top = openAbove
+      ? Math.max(12, rect.top - popupHeight - 6)
+      : Math.min(
+          rect.bottom + 6,
+          Math.max(12, window.innerHeight - popupHeight - 12),
+        );
+    setPosition((prev) =>
+      prev && prev.top === top && prev.left === left ? prev : { top, left },
+    );
+  }, [isRange]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    updatePosition();
+  }, [isOpen, updatePosition]);
+
   useEffect(() => {
     if (!isOpen) return;
-
-    const updatePosition = () => {
-      const input = inputRef.current;
-      if (!input) return;
-      const rect = input.getBoundingClientRect();
-      const width = Math.min(320, window.innerWidth - 24);
-      const left = Math.max(
-        12,
-        Math.min(rect.left, window.innerWidth - width - 12),
-      );
-      const estimatedHeight = isRange ? 420 : 360;
-      const top =
-        rect.bottom + estimatedHeight > window.innerHeight - 12
-          ? Math.max(12, rect.top - estimatedHeight - 8)
-          : rect.bottom + 8;
-      setPosition({ top, left });
-    };
 
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
@@ -140,7 +154,7 @@ export function CalendarPicker(props: CalendarPickerProps) {
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, isRange]);
+  }, [isOpen, updatePosition]);
 
   const openCalendar = () => {
     const selectedFrom = props.mode === "range" ? props.from : props.value;
@@ -218,8 +232,12 @@ export function CalendarPicker(props: CalendarPickerProps) {
         <input
           ref={inputRef}
           id={inputId}
+          name={`nirvagam-calendar-${inputId}`}
           type="text"
           inputMode="none"
+          autoComplete="off"
+          data-lpignore="true"
+          data-form-type="other"
           required={props.required}
           disabled={props.disabled}
           value={
@@ -262,7 +280,7 @@ export function CalendarPicker(props: CalendarPickerProps) {
                 ? props["aria-label"] || "Choose date range"
                 : props["aria-label"] || "Choose date"
             }
-            className="fixed z-[var(--z-popover)] w-80 max-w-[calc(100vw-1.5rem)] rounded-lg border border-border bg-surface p-3 shadow-xl"
+            className="fixed z-[120] w-80 max-w-[calc(100vw-1.5rem)] rounded-lg border border-border bg-surface p-3 shadow-xl"
             style={{ top: position.top, left: position.left }}
           >
             <div className="mb-3 flex items-center justify-between gap-1">

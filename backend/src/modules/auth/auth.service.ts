@@ -16,7 +16,6 @@ import { RefreshTokenDto } from './dto/refresh-token.dto';
 import {
   TenantStatus,
   JwtPayload,
-  AuthUser,
 } from '@nirvagam/shared';
 import { TenantContext } from '../../tenancy/tenancy.types';
 import { jwtExpirySecondsFromHours } from './jwt-expiry';

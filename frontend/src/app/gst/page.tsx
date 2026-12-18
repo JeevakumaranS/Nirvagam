@@ -7,7 +7,6 @@ import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { INDIAN_STATES } from "@/lib/indian-states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { GenerateEwayBillModal } from "@/components/gst/GenerateEwayBillModal";
 import {
