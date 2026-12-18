@@ -3,17 +3,13 @@ import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagg
 import { ProductsService } from './products.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { CreateUnitDto, UpdateUnitDto } from './dto/create-unit.dto';
-import { CreateTaxRateDto, UpdateTaxRateDto } from './dto/tax-rate.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantResolverGuard } from '../../tenancy/tenant-resolver.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import {
-  assertRecordBranchAccess,
-  resolveBranchScope,
-} from '../../common/utils/branch-scope.util';
+import { resolveBranchScope } from '../../common/utils/branch-scope.util';
 import { AuthUser, PaginationParams, UserRoleName } from '@nirvagam/shared';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { RequireAnyPermissions, RequirePermissions, RequirePosPermissions, RequireInventoryPermissions } from '../../common/decorators/permissions.decorator';
+import { RequireAnyPermissions, RequirePosPermissions, RequireInventoryPermissions } from '../../common/decorators/permissions.decorator';
 
 @ApiTags('Products & Inventory')
 @ApiBearerAuth()

@@ -10,7 +10,6 @@ import {
   Query,
   HttpException,
   HttpStatus,
-  Headers,
   UseGuards,
   BadRequestException,
 } from '@nestjs/common';

@@ -10,7 +10,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { PartnersService } from './partners.service';
 import { CreateCustomerDto } from './dto/create-customer.dto';
 import { CreateSupplierDto } from './dto/create-supplier.dto';
@@ -22,7 +22,7 @@ import { BusinessContextGuard } from '../../common/guards/business-context.guard
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthUser, PaginationParams } from '@nirvagam/shared';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { RequirePermissions, RequirePosPermissions, RequirePartnersPermissions } from '../../common/decorators/permissions.decorator';
+import { RequirePosPermissions, RequirePartnersPermissions } from '../../common/decorators/permissions.decorator';
 
 @ApiTags('Customers & Suppliers')
 @ApiBearerAuth()

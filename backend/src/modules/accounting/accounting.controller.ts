@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Body, Query, UseGuards, Param, Patch, Delete, UploadedFile, UseInterceptors, BadRequestException, ForbiddenException, Res } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Response } from 'express';
-import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AccountingService } from './accounting.service';
 import { CreateJournalDto } from './dto/create-journal.dto';
 import { CreateAccountDto, CreateExpenseCategoryDto, CreateIncomeCategoryDto, UpdateAccountDto, UpdateCategoryNameDto } from './dto/account.dto';

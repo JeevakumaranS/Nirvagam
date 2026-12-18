@@ -1,5 +1,5 @@
 import { Controller, Get, Post, Patch, Body, Param, Query, UseGuards } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { SalesService } from './sales.service';
 import { CreateInvoiceDto, CreateInvoicePaymentDto, ConvertProformaDto, AcknowledgeDeliveryDto, CancelInvoiceDto, ToggleRecurringDto, SettleCreditNoteDto } from './dto/create-invoice.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -12,7 +12,7 @@ import {
   resolveWriteBranchId,
 } from '../../common/utils/branch-scope.util';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { RequirePermissions, RequirePosPermissions, RequireSalesPermissions } from '../../common/decorators/permissions.decorator';
+import { RequirePosPermissions, RequireSalesPermissions } from '../../common/decorators/permissions.decorator';
 
 @ApiTags('Sales & Billing')
 @ApiBearerAuth()
